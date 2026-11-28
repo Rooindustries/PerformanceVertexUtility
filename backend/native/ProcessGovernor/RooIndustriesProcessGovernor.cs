@@ -14,7 +14,9 @@ public sealed class RooIndustriesProcessGovernor
     private const string ActionId = "performance.nativeGovernor.startSession";
     private const int ProcessIoPriorityInformationClass = 33;
     private const int DeleteAccess = 0x110000;
+    private const int RenameInfo = 3;
     private const int RenameInfoEx = 22;
+    private const byte ReplaceExisting = 1;
     private const byte ReplacePosix = 3;
     private const int UnsupportedHere = 87;
 
@@ -2092,6 +2094,8 @@ public sealed class RooIndustriesProcessGovernor
             {
                 Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
             }
+            rename[0] = ReplaceExisting;
+            if (SetFileInformationByHandle(file, RenameInfo, rename, rename.Length)) return;
         }
         if (File.Exists(path)) File.Replace(temporary, path, null);
         else File.Move(temporary, path);

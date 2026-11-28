@@ -92,7 +92,9 @@ public static class OperationFiles
     }
 
     private const uint DeleteAccess = 0x110000;
+    private const int RenameInfo = 3;
     private const int RenameInfoEx = 22;
+    private const byte ReplaceExisting = 1;
     private const byte ReplacePosix = 3;
     private const int UnsupportedHere = 87;
 
@@ -109,7 +111,8 @@ public static class OperationFiles
         name.CopyTo(rename, offset);
         if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
         if (Marshal.GetLastWin32Error() != UnsupportedHere) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-        return false;
+        rename[0] = ReplaceExisting;
+        return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]

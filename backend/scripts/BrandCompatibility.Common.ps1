@@ -204,3 +204,61 @@ function Get-RooIndustriesDevelopmentDotNet {
     if(Test-Path -LiteralPath $candidate){return $candidate}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
+
+function Move-RooIndustriesReplacement {
+    param([Parameter(Mandatory=$true)][string]$Temporary, [Parameter(Mandatory=$true)][string]$Path)
+    if (-not ('RooIndustriesAtomicReplace' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesAtomicReplace {
+    const int DeleteAccess = 0x110000;
+    const int RenameInfo = 3;
+    const int RenameInfoEx = 22;
+    const byte ReplaceExisting = 1;
+    const byte ReplacePosix = 3;
+    const int UnsupportedHere = 87;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(
+        string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] information, int length);
+    public static void Move(string temporary, string path) {
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT && Renamed(temporary, path)) return;
+        try {
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        } catch (IOException error) {
+            int code = error.HResult & 0xffff;
+            if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
+            File.Move(temporary, path);
+        }
+    }
+    static bool Renamed(string temporary, string path) {
+        FileInfo current = new FileInfo(path);
+        if (current.Exists) File.SetCreationTimeUtc(temporary, current.CreationTimeUtc);
+        FileShare share = FileShare.ReadWrite | FileShare.Delete;
+        IntPtr none = IntPtr.Zero;
+        using (SafeFileHandle file = CreateFileW(temporary, DeleteAccess, share, none, FileMode.Open, 0, none)) {
+            if (file.IsInvalid) Fail();
+            byte[] name = Encoding.Unicode.GetBytes(path);
+            int offset = IntPtr.Size == 8 ? 20 : 12;
+            byte[] rename = new byte[offset + name.Length + 8];
+            rename[0] = ReplacePosix;
+            BitConverter.GetBytes(name.Length).CopyTo(rename, offset - 4);
+            name.CopyTo(rename, offset);
+            if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
+            if (Marshal.GetLastWin32Error() != UnsupportedHere) Fail();
+            rename[0] = ReplaceExisting;
+            return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
+        }
+    }
+    static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
+}
+'@
+    }
+    [RooIndustriesAtomicReplace]::Move([IO.Path]::GetFullPath($Temporary), [IO.Path]::GetFullPath($Path))
+}
