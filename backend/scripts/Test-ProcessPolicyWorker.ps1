@@ -41,7 +41,7 @@ function Get-GovernorChecks([Diagnostics.Process]$Process){
     $created=$Process.StartTime.ToFileTimeUtc()
     $lines=if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}else{@()}
     $records=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}})
-    return @($records|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created}|Sort-Object {[int64]$_.checkStarted})
+    return @($records|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created}|Sort-Object {[int64]$_.check})
 }
 function Get-NewProcessCheck([Diagnostics.Process]$Process){
     $records=@(Get-GovernorChecks $Process)
@@ -53,9 +53,9 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
     }
     if(-not $finish){return [ordered]@{complete=$false;records=$records}}
     $first=$records[0]
-    $inFirst=[int64]$first.previousCheckStarted -lt [int64]$first.created
-    $next=@($records|Where-Object {[int64]$_.previousCheckStarted -eq [int64]$first.checkStarted})
-    $gpuNext=$first.refused.gpuPriority -eq 1 -and $next.Count -eq 1 -and @($next[0].applied) -contains 'gpuPriority'
+    $inFirst=[int64]$first.check -eq [int64]$first.firstCheck -and [int64]$first.beforeFirstCheckStarted -lt [int64]$first.created
+    $next=@($records|Where-Object {[int64]$_.check -eq [int64]$first.check+1})
+    $gpuNext=$first.refused.gpuPriority.attempt -eq 1 -and $next.Count -eq 1 -and @($next[0].applied) -contains 'gpuPriority'
     return [ordered]@{complete=$true;records=$records
         sevenInFirstCheck=($inFirst -and @($first.applied|Where-Object {$_ -ne 'gpuPriority'}).Count -eq 7)
         gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
@@ -208,13 +208,17 @@ try {
     $held=[Diagnostics.Process]::GetProcessById($heldId)
     $probes.Add($held)
     $heldTries={@(Get-GovernorChecks $held|Where-Object {$null -ne $_.refused.gpuPriority})}
-    $null=Wait-Until {@(& $heldTries|Where-Object {$_.refused.gpuPriority -eq 4}).Count -gt 0} 30
+    $null=Wait-Until {@(& $heldTries|Where-Object {$_.refused.gpuPriority.attempt -eq 4}).Count -gt 0} 30
     $tries=@(& $heldTries)
-    Note 'alwaysRefusedGpu' @($tries|ForEach-Object {[ordered]@{attempt=$_.refused.gpuPriority;checkStarted=$_.checkStarted}})
-    $firstTry=@($tries|Where-Object {$_.refused.gpuPriority -eq 1})
-    $fourthTry=@($tries|Where-Object {$_.refused.gpuPriority -eq 4})
-    $span=if($firstTry.Count -eq 1 -and $fourthTry.Count -eq 1){([int64]$fourthTry[0].checkStarted-[int64]$firstTry[0].checkStarted)/1e7}
-    Assert ($null -ne $span -and $span -ge 4.0) ('A process Windows keeps refusing GPU priority for is retried on the normal backoff, not every check ('+$span+' s to its 4th try)')
+    $byTry=@(1..4|ForEach-Object {$n=$_;,@($tries|Where-Object {$_.refused.gpuPriority.attempt -eq $n})})
+    $t=@($byTry|Where-Object {$_.Count -eq 1}|ForEach-Object {$_[0]})
+    $waits=@($t|ForEach-Object {[int64]$_.refused.gpuPriority.due-[int64]$_.at})
+    Note 'alwaysRefusedGpu' @($tries|ForEach-Object {[ordered]@{try=$_.refused.gpuPriority.attempt;check=$_.check;at=$_.at;due=$_.refused.gpuPriority.due}})
+    $fastOnce=$t.Count -eq 4 -and [int64]$t[1].check -eq [int64]$t[0].check+1
+    Assert $fastOnce 'A process Windows keeps refusing GPU priority for is tried once more in the very next check'
+    $early=@(0..2|Where-Object {$t.Count -eq 4 -and [int64]$t[$_+1].at -lt [int64]$t[$_].refused.gpuPriority.due})
+    $backoff=$t.Count -eq 4 -and $waits[1] -gt 0 -and $waits[2] -gt $waits[1] -and $waits[3] -gt $waits[2] -and $early.Count -eq 0
+    Assert $backoff ('After that each wait is longer than the last and no try comes before its wait ends ('+($waits -join ', ')+' ms)')
     $held.Kill()
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'Enforcement happened with the desktop app closed'
 

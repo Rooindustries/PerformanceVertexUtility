@@ -742,8 +742,7 @@ public sealed partial class ProcessPolicyHost
 
     public PolicyHostState Tick()
     {
-        _previousCheckStarted = _checkStarted;
-        _checkStarted = DateTime.UtcNow.ToFileTimeUtc();
+        BeginCheck();
         Progress();
         _state.Errors = [];
         _state.Issues = [];
@@ -1188,7 +1187,7 @@ public sealed partial class ProcessPolicyHost
     {
         var attempt = _retries.TryGetValue(key, out var earlier) ? earlier.Attempt + 1 : 0;
         var retryAt = attempt == 0 && starting ? Now : Now + Delay(attempt);
-        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _checkStarted);
+        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _check);
     }
 
     private bool Due(string key, string identity)
