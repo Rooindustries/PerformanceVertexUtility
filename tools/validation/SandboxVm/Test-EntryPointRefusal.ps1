@@ -35,7 +35,7 @@ $running = New-Object System.Collections.Generic.List[object]
 $results = New-Object System.Collections.Generic.List[object]
 while ($queue.Count -or $running.Count) {
     while ($queue.Count -and $running.Count -lt 8) { $running.Add((Start-Check $queue.Dequeue() $true)) }
-    foreach ($check in @($running)) { if ($check.Process.HasExited -or (Get-Date) -gt $check.Deadline) { $results.Add((Complete-Check $check)); [void]$running.Remove($check) } }
+    foreach ($check in $running.ToArray()) { if ($check.Process.HasExited -or (Get-Date) -gt $check.Deadline) { $results.Add((Complete-Check $check)); [void]$running.Remove($check) } }
     Start-Sleep -Milliseconds 100
 }
 foreach ($project in $projects) { $results.Add((Complete-Check (Start-Check $project $true))) }

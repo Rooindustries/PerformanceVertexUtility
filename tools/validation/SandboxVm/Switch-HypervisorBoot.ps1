@@ -32,12 +32,15 @@ if ($earlier) {
 if ($Remove) { return }
 
 $current = [regex]::Match((Bcd /enum '{current}' /v), $guid).Value
+$before = Bcd /enum '{bootmgr}' /v
 $entry = [regex]::Match((Bcd /copy $current /d $description), $guid).Value
 if (-not $entry) { throw 'Copying the current start entry did not return its identifier.' }
 @{ entry = $entry; copiedFrom = $current } | ConvertTo-Json | Set-Content -LiteralPath $mark
+Bcd /displayorder $entry /remove | Out-Null
 Bcd /set $entry hypervisorlaunchtype off | Out-Null
 Bcd /bootsequence $entry | Out-Null
 $copy = Bcd /enum $entry /v
-$manager = Bcd /enum '{bootmgr}' /v
-if ($copy -notmatch 'hypervisorlaunchtype\s+Off' -or -not $manager.Contains($entry)) { throw 'The hypervisor-off start entry was not set as expected.' }
+$after = Bcd /enum '{bootmgr}' /v
+$unchanged = (@($after -split "`n" | Where-Object { -not $_.Contains($entry) }) -join "`n") -ceq $before
+if ($copy -notmatch 'hypervisorlaunchtype\s+Off' -or -not $after.Contains($entry) -or -not $unchanged) { throw 'The hypervisor-off start entry was not set as expected.' }
 Write-Host "Created $entry, a copy of $current with the hypervisor off, and picked it for the next start only. Restart now; the start after that returns to the normal entry. Run this script with -Remove afterwards to delete the copy."
