@@ -381,7 +381,7 @@ function Save-SetupFile([string]$Path,[string]$Text){
         $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
         Move-RooIndustriesReplacement $temporary $Path
-    } finally {if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
+    } finally {if([IO.File]::Exists($Path) -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
 }
 
 function Save-Records($Records){
