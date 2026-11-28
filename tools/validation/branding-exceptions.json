@@ -17,16 +17,14 @@
     {
       "text": "%ROO_HISTORICAL_ABSENT%",
       "files": [
-        "tools/validation/Release/Test-HistoricalBlackwell.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Release/Test-HistoricalBlackwell.ps1"
       ],
       "reason": "Literal environment-variable reference stored in registry fixture values; restoration checks compare the original unexpanded bytes."
     },
     {
       "text": "%ROO_RAW%",
       "files": [
-        "tools/validation/LoadTimes/Test-CleanupOwnership.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/LoadTimes/Test-CleanupOwnership.ps1"
       ],
       "reason": "Literal environment-variable reference stored in registry fixture values; restoration checks compare the original unexpanded bytes."
     },
@@ -54,8 +52,7 @@
     {
       "text": "*RooShipped*",
       "files": [
-        "tools/validation/Memory/Memory.Common.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Memory/Memory.Common.ps1"
       ],
       "reason": "Existing firewall-rule description matcher used by before/after host-state audits."
     },
@@ -108,8 +105,7 @@
       "files": [
         "tools/validation/Release/Analyze-HistoricalBlackwell.py",
         "tools/validation/Release/HistoricalBlackwell.Common.ps1",
-        "tools/validation/Release/Run-HistoricalBlackwell.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Release/Run-HistoricalBlackwell.py"
       ],
       "reason": "Historical recovery frame path stored in the sealed receipt; readers require this exact ProgramData path prefix."
     },
@@ -129,8 +125,7 @@
         "tools/validation/Update/Harness.Common.ps1",
         "tools/validation/BugReportE2E/shared/OwnedBoundary.cs",
         "tools/validation/BugReportE2E/phases/Contract.Common.ps1",
-        "tools/validation/Background/Invoke-RestoreE2EGates.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Invoke-RestoreE2EGates.ps1"
       ],
       "reason": "Windows harness staging and host-lease root; existing frames, cleanup ownership and path-length guards depend on this exact path spelling, including its source escaping."
     },
@@ -267,8 +262,7 @@
     {
       "text": "Roo Optimization Suite",
       "files": [
-        "tools/validation/Release/Get-FixRound9070EndState.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Release/Get-FixRound9070EndState.ps1"
       ],
       "reason": "Legacy uninstall-registry DisplayName queried by historical end-state inspection."
     },
@@ -328,8 +322,7 @@
     {
       "text": "RooFixtureAbsentGame.exe",
       "files": [
-        "tools/validation/Background/Test-FixRound.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-FixRound.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -337,8 +330,7 @@
       "text": "RooFixtureChild.exe",
       "files": [
         "tools/validation/Background/Test-GpuRelease.ps1",
-        "tools/validation/Background/Test-Review2.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-Review2.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -355,8 +347,7 @@
         "tools/validation/Background/Invoke-BackgroundScenario.ps1",
         "tools/validation/Background/Invoke-DesktopScenario.ps1",
         "tools/validation/Background/Test-Review2.ps1",
-        "tools/validation/Update/Invoke-ShippedScenario.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Update/Invoke-ShippedScenario.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -365,16 +356,14 @@
       "files": [
         "tools/validation/Background/Invoke-DesktopScenario.ps1",
         "tools/validation/Background/REVIEW2.md",
-        "tools/validation/Background/Test-Review2.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-Review2.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
     {
       "text": "RooFixtureOwnedUpdater.exe",
       "files": [
-        "tools/validation/Background/Test-MemoryOwnership.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-MemoryOwnership.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -399,16 +388,14 @@
         "tools/validation/Background/Test-FixRound.ps1",
         "tools/validation/Background/Test-RecoverySlot.ps1",
         "tools/validation/Background/Test-Review2.ps1",
-        "tools/validation/Update/Invoke-ShippedScenario.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Update/Invoke-ShippedScenario.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
     {
       "text": "RooFixtureUpdaterAuto.exe",
       "files": [
-        "tools/validation/Background/Test-GovernorAutoRestore.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-GovernorAutoRestore.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -432,8 +419,7 @@
         "tools/validation/Background/Invoke-BackgroundScenario.ps1",
         "tools/validation/Background/Test-RecoverySlot.ps1",
         "tools/validation/Background/Test-Review2.ps1",
-        "tools/validation/Update/Invoke-ShippedScenario.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Update/Invoke-ShippedScenario.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -447,8 +433,7 @@
     {
       "text": "RooFixtureWebHelperIdentity.exe",
       "files": [
-        "tools/validation/Background/Test-GovernorRestoreIdentity.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Background/Test-GovernorRestoreIdentity.ps1"
       ],
       "reason": "On-disk fixture executable/process identity used by process profiles, UI selection and ownership or restoration readbacks; the harness may find an earlier run by this image name."
     },
@@ -516,8 +501,7 @@
         "tools/validation/Update/Invoke-UpdateScenario.ps1",
         "tools/validation/Update/Invoke-UpgradeRehearsal.ps1",
         "tools/validation/Update/UpgradeRehearsal.State.ps1",
-        "tools/validation/Update/run_shipped.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Update/run_shipped.py"
       ],
       "reason": "Legacy data directory, registry root, process image and scheduled-task prefix from BrandCompatibility; migration, ownership and historical recovery must recognize the existing identities."
     },
@@ -546,8 +530,7 @@
     {
       "text": "RooTest-*",
       "files": [
-        "tools/validation/Memory/Memory.Common.ps1",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Memory/Memory.Common.ps1"
       ],
       "reason": "Existing firewall-rule name matcher used by before/after host-state audits."
     },
@@ -639,8 +622,7 @@
     {
       "text": "roo-blackwell-private-state-",
       "files": [
-        "tools/validation/Release/Analyze-HistoricalBlackwell.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Release/Analyze-HistoricalBlackwell.py"
       ],
       "reason": "On-disk temporary file or directory prefix used by harness evidence or restoration; retained conservatively because earlier-run artifacts can outlive the creating process."
     },
@@ -675,8 +657,7 @@
     {
       "text": "roo-f12-",
       "files": [
-        "tools/validation/SetupMigration/run.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/SetupMigration/run.py"
       ],
       "reason": "On-disk temporary file or directory prefix used by harness evidence or restoration; retained conservatively because earlier-run artifacts can outlive the creating process."
     },
@@ -764,16 +745,14 @@
     {
       "text": "roo-unreachable-",
       "files": [
-        "tools/validation/Update/check_windows_transport.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Update/check_windows_transport.py"
       ],
       "reason": "On-disk temporary file or directory prefix used by harness evidence or restoration; retained conservatively because earlier-run artifacts can outlive the creating process."
     },
     {
       "text": "roo-verification-evidence-",
       "files": [
-        "tools/validation/Release/Test-VerificationEvidence.py",
-        "tools/validation/reparse-walk-allowlist.json"
+        "tools/validation/Release/Test-VerificationEvidence.py"
       ],
       "reason": "On-disk temporary file or directory prefix used by harness evidence or restoration; retained conservatively because earlier-run artifacts can outlive the creating process."
     },
@@ -797,13 +776,6 @@
         "tools/validation/Background/README.md"
       ],
       "reason": "Linear issue key for the restore test-harness repair that moves the harness-blocked scenarios back into the default group."
-    },
-    {
-      "text": "C:\\\\ProgramData\\\\RooHistoricalLive-",
-      "files": [
-        "tools/validation/reparse-walk-allowlist.json"
-      ],
-      "reason": "Private on-disk historical recovery folder from Test-HistoricalBlackwell.ps1, quoted as that line's text in the walk check's known list."
     }
   ]
 }
