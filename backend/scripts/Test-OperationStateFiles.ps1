@@ -1,5 +1,7 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+. (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
 $writer=$null
@@ -46,8 +48,10 @@ try {
         } finally {if(-not $child.HasExited){$child.Kill()};$child.WaitForExit();$child.Dispose()}
         $kills++
         try {
-            $saved=[IO.File]::ReadAllText($killed)|ConvertFrom-Json
-            if([int]$saved.check -ne [int]$saved.generation){throw 'The saved generation is mixed'}
+            $text=[IO.File]::ReadAllText($killed)
+            if([string]::IsNullOrWhiteSpace($text)){throw 'The saved file is empty'}
+            $saved=$text|ConvertFrom-Json
+            if($null -eq $saved.generation -or [int]$saved.check -ne [int]$saved.generation){throw 'The saved generation is mixed'}
         } catch {$unreadable++;$lost=$_.Exception.Message}
     }
     Write-Output ('Killed writer: samples='+$samples+' absent='+$absent+' kills='+$kills+' unreadable='+$unreadable+' '+$lost)
@@ -56,6 +60,17 @@ try {
     $missing=$false
     try{Read-RooIndustriesOperationJson (Join-Path $root 'absent.json')|Out-Null}catch{$missing=$true}
     Assert $missing 'A missing operation file still fails after its bounded wait'
+    $empty=Join-Path $root 'empty.json'
+    [IO.File]::WriteAllText($empty,'')
+    foreach($reader in 'Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile','Read-RooIndustriesUninstallJsonFile'){
+        $refused=$false
+        try{& $reader $empty|Out-Null}catch{$refused=$true}
+        Assert $refused ($reader+' refuses an empty file instead of reading it as no data')
+    }
+    $name='Zo'+[char]0xEB
+    $named=Join-Path $root 'named.json'
+    Write-RooIndustriesOperationJson @{name=$name} $named
+    Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
 } finally {
     if($writer){Remove-Job -Job $writer -Force}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
