@@ -184,6 +184,10 @@ try {
     $apply = $v + '\'
     & dism.exe /Apply-Image /ImageFile:$wim /Index:1 /ApplyDir:$apply | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Applying the image failed: $LASTEXITCODE" }
+    foreach ($folder in 'Windows\System32\Microsoft\Protect', 'ProgramData\Microsoft\Crypto', 'ProgramData\Microsoft\Vault', 'ProgramData\Microsoft\Wlansvc', 'Windows\Panther', 'Windows\System32\config\systemprofile\AppData\Local\Microsoft\Credentials') {
+        $count = @(Get-ChildItem -LiteralPath (Join-Path $v $folder) -Recurse -Force -File -ErrorAction SilentlyContinue).Count
+        Check ('copied-from-pc-' + ($folder -replace '\\', '-')) ($count -eq 0) "$count files copied from the PC"
+    }
     Remove-OwnedTree $wim
     foreach ($folder in 'Windows\Temp', 'Windows\Logs', 'Windows\Installer', 'Windows\System32\winevt\Logs', 'Windows\System32\config\systemprofile\AppData\Local\Temp', 'Windows\System32\config\systemprofile\AppData\Roaming', 'Windows\ServiceProfiles\LocalService\AppData\Local\Temp', 'Windows\ServiceProfiles\NetworkService\AppData\Local\Temp') {
         [void][IO.Directory]::CreateDirectory((Join-Path $v $folder))
@@ -294,10 +298,6 @@ try {
     Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest.key')).Length -eq 0) 'the first start removed it'
     $users = @(Get-ChildItem -LiteralPath (Join-Path $v 'Users') -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object Name)
     Check 'user-folders' (@($users | Where-Object { $_ -notin 'Default', 'Public', 'ValidationGuest' }).Count -eq 0) ('Users holds: ' + ($users -join ', '))
-    foreach ($folder in 'Windows\System32\Microsoft\Protect', 'ProgramData\Microsoft\Crypto', 'ProgramData\Microsoft\Vault', 'ProgramData\Microsoft\Wlansvc', 'Windows\Panther') {
-        $count = @(Get-ChildItem -LiteralPath (Join-Path $v $folder) -Recurse -Force -File -ErrorAction SilentlyContinue).Count
-        Check ('empty-' + ($folder -replace '\\', '-')) ($count -eq 0) "$count files"
-    }
     $secretNames = '^(id_rsa|id_dsa|id_ecdsa|id_ed25519|known_hosts|authorized_keys|\.git-credentials|\.netrc|_netrc|login data|logins\.json|key4\.db|cookies|web data)$|\.(ppk|kdbx|pfx|p12|pem|key)$'
     $sizes = @{}
     $found = New-Object System.Collections.Generic.List[string]
@@ -307,7 +307,7 @@ try {
     while ($stack.Count) {
         $item, $top = $stack.Pop()
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        if ($item.PSIsContainer) {
+        if ($item -is [IO.DirectoryInfo]) {
             try { foreach ($child in $item.GetFileSystemInfos()) { $stack.Push(@($child, $top)) } } catch { $found.Add('unreadable: ' + $item.FullName.Substring(2)) }
             continue
         }

@@ -10,6 +10,7 @@ try {
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     foreach ($value in @{ AutoAdminLogon = '1'; DefaultUserName = 'ValidationGuest'; DefaultDomainName = '.'; DefaultPassword = $password }.GetEnumerator()) { Set-ItemProperty -LiteralPath $winlogon -Name $value.Key -Value $value.Value }
     Remove-Variable password
+    Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' -and $_.Name -ne 'Administrator' } | Rename-LocalUser -NewName Administrator
     $users = @(Get-LocalUser)
     Check 'account' ($users.Name -contains 'ValidationGuest') ('local accounts: ' + (($users | ForEach-Object { $_.Name + $(if ($_.Enabled) { '(on)' } else { '(off)' }) }) -join ', '))
     $others = @($users | Where-Object { [int]($_.SID.Value -split '-')[-1] -ge 1000 -and $_.Name -ne 'ValidationGuest' })
