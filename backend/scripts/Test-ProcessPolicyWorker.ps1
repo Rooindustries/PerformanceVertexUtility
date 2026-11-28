@@ -402,8 +402,9 @@ public static class RooIndustriesGovernorDenied {
     $env:ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS='4000'
     $manual=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
-    Assert ($null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 15)) 'A worker with the restore pause hook applies the rule'
-    $crashInstance=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]
+    $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
+    Assert ($null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} 15)) 'A worker with the restore pause hook applies the rule'
+    $crashInstance=& $crashActive
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null
     $midway=Wait-Until {@((Read-RooIndustriesOperationJson $crashInstance.journalPath).data.changes|Where-Object {$_.status -eq 'restored'}).Count -eq 1} 120 100
