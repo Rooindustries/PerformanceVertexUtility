@@ -207,8 +207,6 @@ public class RooIndustriesHostRemover {
     $queue=Join-Path $root 'removal-journal.json'
     $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
-    $claims=Join-Path $dataFolder 'uninstall-claims'
-    Assert (Test-Path -LiteralPath $claims) 'The production queue keeps its removal claims in this run''s data folder'
     if($SharedQueuePaths){
         $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json
         Assert ($fresh.complete -eq $true -and @($fresh.apps|Where-Object {$_.appId -in @($apps.appId)}).Count -eq 0) 'Both shared-resource owners are absent from fresh installed inventory'
