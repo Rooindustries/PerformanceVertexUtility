@@ -10,7 +10,8 @@ $hostDirectory=Join-Path $root 'host'
 $operations=Join-Path $root 'operations'
 $registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
-$apps=@();$reviews=@()
+$fixturePrefix=$registrationRoot+'\RooIndustriesHostFixture-'+$caseId+'-'
+$apps=@();$reviews=@();$current=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $dataFolder=Join-Path $root 'data'
@@ -106,7 +107,7 @@ if($Scenario -eq 'RequestFiles'){
     return
 }
 function Core([string]$CoreAction,[object]$Fields){
-    $request=@{schemaVersion=1;repoRoot=$repoRoot}
+    $request=@{schemaVersion=1;repoRoot=$probeRepo}
     foreach($key in $Fields.Keys){$request[$key]=$Fields[$key]}
     $path=Join-Path $root ('request-'+[Guid]::NewGuid().ToString('N')+'.json')
     Write-RooIndustriesOperationJson $request $path
@@ -117,8 +118,92 @@ function Core([string]$CoreAction,[object]$Fields){
     return $result.data
 }
 function Get-HelperEnvironment {
-    $null=Core 'cleanup-authority' @{repoRoot=$probeRepo;queueJournalPath=$queue;appId=$apps[0].appId}
+    $null=Core 'cleanup-authority' @{queueJournalPath=$queue;appId=$apps[0].appId}
     return @([IO.File]::ReadAllLines($helperLog))[-1]
+}
+function Invoke-Viewed([string]$CoreAction,[object]$Fields){
+    $before=@(if(Test-Path -LiteralPath $viewLog){[IO.File]::ReadAllLines($viewLog)}).Count
+    $failure=$null;$data=$null
+    try {$data=Core $CoreAction $Fields} catch {$failure=$_.Exception.Message}
+    $views=@(if(Test-Path -LiteralPath $viewLog){[IO.File]::ReadAllLines($viewLog)|Select-Object -Skip $before})
+    return @{data=$data;failure=$failure;views=$views}
+}
+function Get-Review($App){
+    while($true){
+        $name=$App.label+'-'+[Guid]::NewGuid().ToString('N')
+        $reviewPath=Join-Path $root ($name+'-review.json')
+        $fields=@{queueJournalPath=$queue;appId=$App.appId;itemIds=$App.itemIds;outputPath=$reviewPath}
+        $fields+=@{ownershipReviewed=$true;acceptKeyRecreation=$true}
+        $call=Invoke-Viewed 'cleanup-preview' $fields
+        $seen=@($call.views|Select-Object -Unique)
+        if($call.failure -like '*Installed app ownership changed after review*'){
+            $message='The review of '+$App.label+' is refused only after the Host saw installed apps change while it ran'
+            Assert ($seen.Count -gt 1) $message|Out-Host
+            Write-Host ('BRANCH changed: the review of '+$App.label+' was refused; reviewing again')
+            continue
+        }
+        if($call.failure){throw $call.failure}
+        $message='The review of '+$App.label+' completes only when every Host check saw the same installed apps'
+        Assert ($seen.Count -eq 1) $message|Out-Host
+        Write-Host ('BRANCH unchanged: the review of '+$App.label+' completed')
+        $reviewHash=(Get-FileHash -LiteralPath $reviewPath -Algorithm SHA256).Hash
+        $operation=@{previewPath=$reviewPath;reviewHash=$reviewHash;journalPath=(Join-Path $root ($name+'-journal.json'))}
+        $review=@{preview=$call.data;operation=$operation;view=$seen[0];app=$App}
+        $script:reviews+=$review
+        return $review
+    }
+}
+function New-Batch {
+    $script:current=@(foreach($app in $apps){Get-Review $app})
+    $script:batchPath=Join-Path $root ('batch-'+[Guid]::NewGuid().ToString('N')+'.json')
+    $script:batchJournal=Join-Path $operations ('batch-journal-'+[Guid]::NewGuid().ToString('N')+'.json')
+    $parts=@($script:current|ForEach-Object {$_.operation})
+    Core 'cleanup-batch-preview' @{cleanupOperations=$parts;outputPath=$script:batchPath}|Out-Null
+}
+function Test-FixturesIntact {
+    foreach($app in $apps){
+        $key=$hive.OpenSubKey($app.dataPath)
+        $shared=$hive.OpenSubKey($dataRoot+'\SharedReferences')
+        try {
+            if($null -eq $key -or $null -eq $shared){return $false}
+            if($key.GetValue('Original') -ne ($app.label+' original registry')){return $false}
+            if($key.GetValue('VendorCreated') -ne 17 -or $shared.GetValue($app.label) -ne $app.install){return $false}
+        } finally {if($key){$key.Dispose()};if($shared){$shared.Dispose()}}
+        $preferences=Join-Path $app.install 'preferences.txt'
+        if(-not(Test-Path -LiteralPath $preferences)){return $false}
+        if([IO.File]::ReadAllText($preferences) -ne ($app.label+' original preferences')){return $false}
+        if(-not(Test-Path -LiteralPath (Join-Path $app.install 'vendor-created.txt'))){return $false}
+    }
+    return $true
+}
+function Restore-RefusedBatch {
+    $parts=@($script:current|ForEach-Object {$_.preview.registry.journalPath;$_.preview.files.journalPath})
+    if(@($parts|Where-Object {$_ -and (Test-Path -LiteralPath $_)}).Count){
+        $restored=Core 'cleanup-batch-restore' @{journalPath=$script:batchJournal;confirm=$true}
+        Assert ($restored.status -eq 'restored') 'A refused batch restores what it had already changed'|Out-Host
+    }
+    Assert (Test-FixturesIntact) 'A refused batch leaves nothing of the applications changed'|Out-Host
+}
+function Invoke-ReviewedApply {
+    while($true){
+        $hash=(Get-FileHash -LiteralPath $script:batchPath -Algorithm SHA256).Hash
+        $fields=@{previewPath=$script:batchPath;reviewHash=$hash;journalPath=$script:batchJournal;confirm=$true}
+        $call=Invoke-Viewed 'cleanup-batch-apply' $fields
+        if($call.failure){throw $call.failure}
+        $refused=@($call.data.entries|Where-Object {$_.error -like '*Installed app ownership changed after review*'})
+        if($refused.Count -eq 0){
+            $seen=@(@($script:current|ForEach-Object {$_.view})+$call.views|Select-Object -Unique)
+            Assert ($seen.Count -eq 1) 'A batch applies only when every Host check saw the reviewed installed apps'|Out-Host
+            Write-Host 'BRANCH unchanged: the batch applied against its review'
+            return $call.data
+        }
+        $review=@($script:current|Where-Object {$_.preview.operationId -eq $refused[0].operationId})[0]
+        $changed=@($call.views|Where-Object {$_ -cne $review.view}).Count
+        Assert ($changed -gt 0) 'A batch is refused only after the Host saw installed apps change since its review'|Out-Host
+        Restore-RefusedBatch
+        New-Batch
+        Write-Host 'BRANCH changed: the batch was refused after an installed-app change; reviewed again'
+    }
 }
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
@@ -168,6 +253,34 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
     $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
     $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
+    $viewLog=Join-Path $root 'inventory-views.log'
+    $forcePath=Join-Path $root 'install-after-registry.json'
+    $inventory=@'
+$force='@FORCE@'
+if([IO.File]::Exists($force)){
+    $plan=[IO.File]::ReadAllText($force)|ConvertFrom-Json
+    $journal=if([IO.File]::Exists($plan.journal)){[IO.File]::ReadAllText($plan.journal)|ConvertFrom-Json}
+    if($journal.registryStatus -eq 'applied'){
+        $late=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($plan.key)
+        try {$late.SetValue('DisplayName',$plan.name);$late.SetValue('InstallLocation',$plan.install)}
+        finally {$late.Dispose()}
+        [IO.File]::Delete($force)
+    }
+}
+$output=& '@SCRIPTS@\Get-InstalledAppInventory.ps1'
+$rows=@((($output|Out-String)|ConvertFrom-Json).apps|ForEach-Object {
+    @($_.appId,$_.displayName,$_.publisher,$_.installLocation,$_.packageFamilyName) -join '|'
+})
+$set=[Collections.Generic.SortedSet[string]]::new([string[]]$rows,[StringComparer]::Ordinal)
+$sha=[Security.Cryptography.SHA256]::Create()
+try {$view=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]::Join("`n",$set))))}
+finally {$sha.Dispose()}
+[IO.File]::AppendAllText('@VIEWS@',$view.Replace('-','')+[Environment]::NewLine)
+$output
+'@
+    $inventory=$inventory.Replace('@FORCE@',$forcePath.Replace("'","''")).Replace('@VIEWS@',$viewLog.Replace("'","''"))
+    $inventory=$inventory.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
+    [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-InstalledAppInventory.ps1'),$inventory)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'
 using System;
@@ -258,13 +371,9 @@ public class RooIndustriesHostRemover {
             foreach($scanError in @($scan.errors)){Write-Output ('SCAN_ERROR '+$app.label+': '+$scanError)}
             $selected=@($scan.candidates|Where-Object {($_.target -eq $app.install) -or ($_.registry.keyPath -eq $app.dataPath -and $_.registry.kind -eq 'key') -or ($_.registry.keyPath -eq ($dataRoot+'\SharedReferences') -and $_.registry.valueName -eq $app.label)})
             Assert ($selected.Count -eq 3 -and @($selected|Where-Object {$_.protected -or -not $_.ownershipComplete -or @($_.sharedOwners).Count -gt 0}).Count -eq 0) 'Broad discovery finds the owned folder, whole key and shared-container value'
-            $reviewPath=Join-Path $root ($app.label+'-cleanup-review.json')
-            $preview=Core 'cleanup-preview' @{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=$reviewPath;ownershipReviewed=$true;acceptKeyRecreation=$true}
-            $reviews+=@{preview=$preview;operation=@{previewPath=$reviewPath;reviewHash=(Get-FileHash -LiteralPath $reviewPath -Algorithm SHA256).Hash;journalPath=(Join-Path $root ($app.label+'-cleanup-journal.json'))}}
+            $app.itemIds=@($selected|ForEach-Object {$_.itemId})
         }
-        $batchPath=Join-Path $root 'batch-review.json'
-        Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
-        $batchJournal=Join-Path $operations 'batch-journal.json'
+        New-Batch
         $originalExclusions=Core 'cleanup-exclusions-status' @{}
         $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@((Join-Path $apps[0].install 'preferences.txt'));registry=@($originalExclusions.exclusions.registry)}
         $savedExclusions=Core 'cleanup-exclusions-save' @{exclusions=$protectedExclusions;expectedRevision=$originalExclusions.revision;confirm=$true}
@@ -288,9 +397,44 @@ public class RooIndustriesHostRemover {
         Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
         $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
-        $applied=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash;journalPath=$batchJournal;confirm=$true}
+        $late=$hive.CreateSubKey($fixturePrefix+'Late')
+        try {
+            $late.SetValue('DisplayName','Disposable inventory change '+$caseId)
+            $late.SetValue('InstallLocation',(Join-Path $root 'late'))
+        } finally {$late.Dispose()}
+        $hash=(Get-FileHash -LiteralPath $batchPath).Hash
+        $fields=@{previewPath=$batchPath;reviewHash=$hash;journalPath=$batchJournal;confirm=$true}
+        $forced=Core 'cleanup-batch-apply' $fields
+        $ownership=$forced.entries[0].error -like '*Installed app ownership changed after review*'
+        $stopped=$forced.status -eq 'needsReconciliation' -and $ownership -and (Test-FixturesIntact)
+        Assert $stopped 'An app installed between review and apply stops the batch before any deletion'
+        do {
+            New-Batch
+            $first=$current[0]
+            $later=@{journal=$first.operation.journalPath;key=($fixturePrefix+'Later');install=(Join-Path $root 'later')}
+            $later.name='Disposable inventory change after the registry part '+$caseId
+            Write-RooIndustriesOperationJson $later $forcePath
+            $hash=(Get-FileHash -LiteralPath $batchPath).Hash
+            $fields=@{previewPath=$batchPath;reviewHash=$hash;journalPath=$batchJournal;confirm=$true}
+            $forced=Core 'cleanup-batch-apply' $fields
+            $fired=-not(Test-Path -LiteralPath $forcePath)
+            if($fired){continue}
+            if($forced.status -eq 'applied'){throw 'The forced install never ran before the file part.'}
+            Remove-Item -LiteralPath $forcePath
+            Write-Host 'BRANCH changed: installed apps changed before the registry part; forcing the case again'
+            Restore-RefusedBatch
+        } until($fired)
+        $partial=Get-Content -LiteralPath $first.operation.journalPath -Raw|ConvertFrom-Json
+        $ownership=$forced.entries[0].error -like '*Installed app ownership changed after review*'
+        $split=$forced.status -eq 'needsReconciliation' -and $ownership -and $partial.registryStatus -eq 'applied'
+        $message='An app installed after the registry part commits stops the batch before its file part'
+        Assert $split $message
+        Restore-RefusedBatch
+        New-Batch
+        $applied=Invoke-ReviewedApply
+        foreach($label in 'Late','Later'){$hive.DeleteSubKeyTree($fixturePrefix+$label,$false)}
         Assert ($applied.status -eq 'applied') 'The public batch endpoint completes both reviewed cleanup operations'
-        foreach($review in $reviews){
+        foreach($review in $current){
             $registry=Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json
             $key=$hive.OpenSubKey($registry.receipt.keyPath)
             $owned=$registry.receipt.keyPath -like ($dataRoot+'\*') -and $null -ne $key
