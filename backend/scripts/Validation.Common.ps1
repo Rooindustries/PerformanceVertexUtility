@@ -33,6 +33,17 @@ function Start-RooIndustriesFixtureGuard {
 $plan=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('PLAN'))|ConvertFrom-Json
 try {$test=[Diagnostics.Process]::GetProcessById($plan.processId)} catch [ArgumentException] {$test=$null}
 if($test -and $test.StartTime.ToUniversalTime().Ticks -eq $plan.started){$test.WaitForExit()}
+$parents=[Collections.Generic.Queue[object]]::new()
+$parents.Enqueue(@([int]$plan.processId,[long]$plan.started))
+while($parents.Count){
+    $parent=$parents.Dequeue()
+    foreach($child in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$parent[0]))){
+        $created=$child.CreationDate.ToUniversalTime().Ticks
+        if($created -lt $parent[1]){continue}
+        $parents.Enqueue(@([int]$child.ProcessId,$created))
+        try {[Diagnostics.Process]::GetProcessById([int]$child.ProcessId).WaitForExit()} catch [ArgumentException] {}
+    }
+}
 $keys=@($plan.keys)
 if($plan.receipts -and [IO.Directory]::Exists($plan.receipts)){
     foreach($preview in [IO.Directory]::GetFiles($plan.receipts,'*-registry-preview.json')){

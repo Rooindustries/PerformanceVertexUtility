@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-host-'+[Guid]::NewGuid().ToString('N'))
 $source=Join-Path $root 'source\backend'
 $scripts=Join-Path $source 'scripts'
@@ -10,6 +11,7 @@ $policy=Join-Path $root 'cleanup-exclusions.json'
 $command=Join-Path $scripts 'Invoke-CleanupExclusions.ps1'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 try {
+    Start-RooIndustriesFixtureGuard -Folders @($root)
     [IO.Directory]::CreateDirectory($source)|Out-Null
     $backend=Split-Path $PSScriptRoot -Parent
     foreach($folder in 'scripts','profiles','uninstall'){
