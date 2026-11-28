@@ -260,11 +260,12 @@ $force='@FORCE@'
 if([IO.File]::Exists($force)){
     $plan=[IO.File]::ReadAllText($force)|ConvertFrom-Json
     $journal=if([IO.File]::Exists($plan.journal)){[IO.File]::ReadAllText($plan.journal)|ConvertFrom-Json}
-    if($journal.registryStatus -eq 'applied'){
+    $found=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($plan.key)
+    if($found){$found.Dispose()}
+    elseif($journal.registryStatus -eq 'applied'){
         $late=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($plan.key)
         try {$late.SetValue('DisplayName',$plan.name);$late.SetValue('InstallLocation',$plan.install)}
         finally {$late.Dispose()}
-        [IO.File]::Delete($force)
     }
 }
 $output=& '@SCRIPTS@\Get-InstalledAppInventory.ps1'
@@ -417,10 +418,10 @@ public class RooIndustriesHostRemover {
             $hash=(Get-FileHash -LiteralPath $batchPath).Hash
             $fields=@{previewPath=$batchPath;reviewHash=$hash;journalPath=$batchJournal;confirm=$true}
             $forced=Core 'cleanup-batch-apply' $fields
-            $fired=-not(Test-Path -LiteralPath $forcePath)
+            Remove-Item -LiteralPath $forcePath
+            $fired=Test-Path -LiteralPath ('HKCU:\'+$later.key)
             if($fired){continue}
             if($forced.status -eq 'applied'){throw 'The forced install never ran before the file part.'}
-            Remove-Item -LiteralPath $forcePath
             Write-Host 'BRANCH changed: installed apps changed before the registry part; forcing the case again'
             Restore-RefusedBatch
         } until($fired)
