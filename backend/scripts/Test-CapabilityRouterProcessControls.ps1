@@ -349,10 +349,10 @@ try {
     $busyCommand = "Add-Type -TypeDefinition 'using System; using System.Threading; public static class RooIndustriesRouterBurn { public static void Run() { while (true) { Thread.SpinWait(1000000); } } }'; `$method = [RooIndustriesRouterBurn].GetMethod('Run'); `$starter = [System.Delegate]::CreateDelegate([System.Threading.ThreadStart], `$method); `$threads = @(); for (`$i = 0; `$i -lt [Environment]::ProcessorCount; `$i++) { `$thread = [System.Threading.Thread]::new(`$starter); `$thread.IsBackground = `$true; `$thread.Start(); `$threads += `$thread }"
     $busyCommand += "; `$self = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName"
     $busyCommand += "; Set-Content -LiteralPath (Join-Path (Split-Path `$self) 'busy.ready') -Value ready"
-    $busyCommand += '; Start-Sleep -Seconds 120'
+    $busyCommand += '; [Threading.Thread]::Sleep(-1)'
 
     $busyProbe = Start-Process -FilePath $busyExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',$busyCommand -WindowStyle Hidden -PassThru
-    $protectedProbe = Start-Process -FilePath $protectedExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
+    $protectedProbe = Start-Process -FilePath $protectedExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','[Threading.Thread]::Sleep(-1)' -WindowStyle Hidden -PassThru
     while (-not (Test-Path -LiteralPath $busyReady)) {
         if ($busyProbe.HasExited) { throw 'Disposable governor busy probe exited before its spin threads started.' }
         Start-Sleep -Milliseconds 100
