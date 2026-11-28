@@ -346,7 +346,7 @@ try {
     Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $protectedExe -Force
 
     $busyReady = Join-Path $liveRoot 'busy.ready'
-    $busyCommand = "`$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Threading; public static class RooIndustriesRouterBurn { public static void Run() { while (true) { Thread.SpinWait(1000000); } } }'; `$method = [RooIndustriesRouterBurn].GetMethod('Run'); `$starter = [System.Delegate]::CreateDelegate([System.Threading.ThreadStart], `$method); `$threads = @(); for (`$i = 0; `$i -lt [Environment]::ProcessorCount; `$i++) { `$thread = [System.Threading.Thread]::new(`$starter); `$thread.IsBackground = `$true; `$thread.Start(); `$threads += `$thread }"
+    $busyCommand = "trap { [Diagnostics.Process]::GetCurrentProcess().Kill() }; `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Threading; public static class RooIndustriesRouterBurn { public static void Run() { while (true) { Thread.SpinWait(1000000); } } }'; `$method = [RooIndustriesRouterBurn].GetMethod('Run'); `$starter = [System.Delegate]::CreateDelegate([System.Threading.ThreadStart], `$method); `$threads = @(); for (`$i = 0; `$i -lt [Environment]::ProcessorCount; `$i++) { `$thread = [System.Threading.Thread]::new(`$starter); `$thread.IsBackground = `$true; `$thread.Start(); `$threads += `$thread }"
     $busyCommand += "; `$self = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName"
     $busyCommand += "; Set-Content -LiteralPath (Join-Path (Split-Path `$self) 'busy.ready') -Value ready"
     $busyCommand += '; [Threading.Thread]::Sleep(-1)'
