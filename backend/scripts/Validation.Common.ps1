@@ -25,8 +25,9 @@ function Start-RooIndustriesFixtureGuard {
     param([string[]]$CurrentUserKeys=@(),[string]$MachineKey='',[string[]]$MachineValues=@(),[string[]]$Files=@(),
         [string[]]$Folders=@(),[string[]]$EmptyFolders=@(),[string]$ReceiptFolder='')
     $current=[Diagnostics.Process]::GetCurrentProcess()
-    $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks;keys=@($CurrentUserKeys);machineKey=$MachineKey
-        values=@($MachineValues);files=@($Files);folders=@($Folders);emptyFolders=@($EmptyFolders);receipts=$ReceiptFolder}
+    $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks;receipts=$ReceiptFolder}
+    $plan+=@{keys=@($CurrentUserKeys);machineKey=$MachineKey;values=@($MachineValues)}
+    $plan+=@{files=@($Files);folders=@($Folders);emptyFolders=@($EmptyFolders)}
     $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($plan|ConvertTo-Json -Compress)))
     $guard=@'
 $plan=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('PLAN'))|ConvertFrom-Json
@@ -42,17 +43,24 @@ if($plan.receipts -and [IO.Directory]::Exists($plan.receipts)){
 foreach($key in $keys){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
 if($plan.machineKey){
     $machine=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($plan.machineKey,$true)
-    if($machine){try{foreach($value in @($plan.values)){$machine.DeleteValue($value,$false)}}finally{$machine.Dispose()}}
+    if($machine){
+        try {foreach($value in @($plan.values)){$machine.DeleteValue($value,$false)}}
+        finally {$machine.Dispose()}
+    }
 }
 foreach($file in @($plan.files)){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}}
-foreach($folder in @($plan.folders)){if([IO.Directory]::Exists($folder)){Remove-Item -LiteralPath $folder -Recurse -Force}}
+foreach($folder in @($plan.folders)){
+    if([IO.Directory]::Exists($folder)){Remove-Item -LiteralPath $folder -Recurse -Force}
+}
 foreach($folder in @($plan.emptyFolders)){
-    if([IO.Directory]::Exists($folder) -and [IO.Directory]::GetFileSystemEntries($folder).Length -eq 0){[IO.Directory]::Delete($folder)}
+    if(-not [IO.Directory]::Exists($folder)){continue}
+    if([IO.Directory]::GetFileSystemEntries($folder).Length -eq 0){[IO.Directory]::Delete($folder)}
 }
 '@
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($guard.Replace('PLAN',$payload)))
     $shell=Join-Path $PSHOME 'powershell.exe'
-    $line='"'+$shell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand '+$encoded
+    $options='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand '
+    $line='"'+$shell+'" '+$options+$encoded
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
-    if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (Win32_Process.Create returned '+$started.ReturnValue+').')}
+    if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
