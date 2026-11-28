@@ -78,18 +78,20 @@ python tools/validation/check_baseline.py
 
 The static checker validates declared schemas, their mapped fixtures, route manifests, JSON syntax, XML structure, public-source hygiene, and empty runtime state. `validation-map.json` names the domain checks for curated examples without a dedicated schema; schema coverage is reported separately.
 
-On Windows, run the complete suite in an isolated source copy:
+On Windows, validation runs only inside a throwaway Hyper-V VM, so nothing it does can reach the PC. It needs Windows Pro, Enterprise, Education or Server with Hyper-V turned on (`Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`, then restart). From an administrator PowerShell in a git checkout, run the complete suite:
 
 ```powershell
-.\tools\scripts\Test-Baseline.ps1 -BuildFrontend
+.\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-BuildFrontend
 ```
+
+The first run builds a read-only base image from the PC's own Windows, with no user folders, accounts or saved secrets, and writes its listing to `%ProgramData%\RooIndustriesValidationVm\base\<build>\listing.txt`; it rebuilds when the Windows build changes. Every run boots a fresh copy of that image with no network adapter and no access to the PC's disks, copies the checkout in, runs `Initialize-CiDataFolder.ps1` and the command, brings back only plain files under `artifacts\vm-<id>`, and deletes the VM. Started on their own, validation scripts and programs refuse on a PC. The few suites that need the PC's own hardware are listed in `tools/validation/SandboxVm/hardware-list.json`; run one with `Invoke-HardwareSuite.ps1` after `Switch-HypervisorBoot.ps1 -Off` and one restart, because the hypervisor changes the timers and scheduling they measure.
 
 Set `ROO_INDUSTRIES_PYTHON_EXE` or `ROO_INDUSTRIES_DOTNET_EXE` when the development interpreters are outside `PATH`. Desktop compilation needs the .NET 8 SDK. The suite invokes Windows PowerShell 5.1, captures one log per test and a JSON summary under ignored `artifacts/validation`, and checks that `backend/state` is empty. It does not launch the WinUI app.
 
-Run individual regressions with `-TestName`:
+Run one regression with `-TestName`:
 
 ```powershell
-.\tools\scripts\Test-Baseline.ps1 -TestName Test-LegacyModuleRollback.ps1,Test-UninstallCleanupApplyPackage.ps1
+.\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
 ```
 
 The legacy rollback suite also has a fixture-only base/new apply comparison. Supply the harness from your change's base branch (for example `git show origin/main:LeanClientOptimizer.ps1`), exported to an owned folder, and its SHA-256. On a disposable HKCU key it records what the base does with an absent or present UInt32-max DWORD and with an existing String value. The base must write the exact UInt32-max DWORD without an error, and its existing String may stay a String (harnesses before PR #78) or become the exact DWORD (later ones). The new harness must write exact DWORD data in all three cases:
@@ -110,7 +112,7 @@ python3 tools/validation/windows_ssh.py --host windows-test --expected-machine T
 python3 tools/validation/windows_ssh.py --host windows-test --expected-machine TEST-PC run validation.ps1
 ```
 
-The helper disables SSH proxying, checks the Windows computer name before writes, and preserves argument boundaries through encoded PowerShell. It expects Windows PowerShell as the OpenSSH default shell, as on the test PCs, and pipes its script through that shell so a script that reaches the PC late still runs. If the script never arrives, the PC side says so before it quits. Upload includes tracked working-tree source and a SHA-256 manifest under the current Windows user's Temp directory; it excludes frontend sources. Add new source files to Git before uploading them. The returned staging path can be used by a trusted validation script that runs `Test-Baseline.ps1` and verifies the manifest before and after testing. Retrieve results before removing the owned staging directory.
+Its `run`, `interactive` and `interactive-frame` actions refuse anything that is not on the hardware list, because they would run validation on the PC itself; run other suites on the PC through the launcher above. The helper disables SSH proxying, checks the Windows computer name before writes, and preserves argument boundaries through encoded PowerShell. It expects Windows PowerShell as the OpenSSH default shell, as on the test PCs, and pipes its script through that shell so a script that reaches the PC late still runs. If the script never arrives, the PC side says so before it quits. Upload includes tracked working-tree source and a SHA-256 manifest under the current Windows user's Temp directory; it excludes frontend sources. Add new source files to Git before uploading them. The returned staging path can be used by a trusted validation script that runs `Test-Baseline.ps1` and verifies the manifest before and after testing. Retrieve results before removing the owned staging directory.
 
 A green build or fixture suite does not establish real-provider operation, real uninstall success, a performance gain, or visual quality. Record those separately on the relevant Windows machine.
 
