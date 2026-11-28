@@ -7,7 +7,9 @@ param(
     [ValidateRange(1, 86400)][int]$TestTimeoutSeconds = 900,
     [string[]]$ExcludeTestName = @(),
     [ValidateRange(1, 64)][int]$ShardCount = 1,
-    [ValidateRange(0, 63)][int]$ShardIndex = 0
+    [ValidateRange(0, 63)][int]$ShardIndex = 0,
+    [ValidateRange(1, 64)][int]$ScenarioShardCount = 1,
+    [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -30,6 +32,7 @@ $results = New-Object System.Collections.Generic.List[object]
 $outputReaderFailure = $false
 $suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700 }
 if ($ShardIndex -ge $ShardCount) { throw 'ShardIndex must be lower than ShardCount.' }
+if ($ScenarioShardIndex -ge $ScenarioShardCount) { throw 'ScenarioShardIndex must be lower than ScenarioShardCount.' }
 $allTestScripts = @(Get-ChildItem (Join-Path $repoRoot 'backend\scripts') -Filter 'Test-*.ps1' -File | Sort-Object Name)
 $unknown = @(@($TestName) + @($ExcludeTestName) | Where-Object { $_ -notin $allTestScripts.Name })
 if ($unknown.Count -gt 0) { throw ('Unknown tests: ' + ($unknown -join ', ')) }
@@ -53,7 +56,11 @@ foreach ($test in $testScripts) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = 'powershell.exe'
-    $start.Arguments = Join-RooIndustriesWindowsArguments @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$test.FullName)
+    $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$test.FullName)
+    if ($ScenarioShardCount -gt 1 -and (Get-Command $test.FullName).Parameters.ContainsKey('ShardCount')) {
+        $arguments += @('-ShardCount',[string]$ScenarioShardCount,'-ShardIndex',[string]$ScenarioShardIndex)
+    }
+    $start.Arguments = Join-RooIndustriesWindowsArguments $arguments
     $start.WorkingDirectory = $repoRoot
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -150,7 +157,7 @@ if ($BuildFrontend) {
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }
 $newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
-$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
+$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
 Write-Host "Summary: $ResultsRoot\summary.json"
 if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 }).Count -gt 0 -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }
