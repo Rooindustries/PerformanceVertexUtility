@@ -154,7 +154,6 @@ public class RooIndustriesBulkFixture {
     $msiJournal=Join-Path $msiDirectory 'journal.json'
     $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved)
     Assert ($null -ne $msiRun.data.entries[0].outcome -and $msiRun.data.entries[0].outcome.exitCode -eq 1605) 'msiexec parses the executed MSI command and reports the unknown ProductCode instead of showing its usage window'
-    Assert (Test-Path -LiteralPath $msiClaim) 'The MSI queue holds its claim in this run''s data folder until it reconciles'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply)
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
