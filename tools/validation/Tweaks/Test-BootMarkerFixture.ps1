@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath=(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'))
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))

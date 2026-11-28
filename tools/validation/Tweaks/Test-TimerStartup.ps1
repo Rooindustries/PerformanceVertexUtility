@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory = $true)][string]$OutRoot,
     [string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE

@@ -1,0 +1,17 @@
+{
+  "suites": [],
+  "hostTools": [
+    {"path": "tools/validation/SandboxVm/Invoke-IsolatedValidation.ps1", "reason": "the launcher: it starts the validation VM and runs nothing from the repository on the PC"},
+    {"path": "tools/validation/SandboxVm/New-ValidationBaseVhd.ps1", "reason": "builds the read-only base image the launcher boots"},
+    {"path": "tools/validation/SandboxVm/SandboxVm.Common.ps1", "reason": "helpers of the launcher and the image builder"},
+    {"path": "tools/validation/SandboxVm/validation-guest-init.ps1", "reason": "runs once inside the image on its first start, never on the PC"},
+    {"path": "tools/validation/SandboxVm/Invoke-HardwareSuite.ps1", "reason": "runs a suite from the suites list on the PC after a start with the hypervisor off"},
+    {"path": "tools/validation/SandboxVm/Switch-HypervisorBoot.ps1", "reason": "picks the one-time start with the hypervisor off"},
+    {"path": "tools/validation/SandboxVm/Test-VmIsolationBoundary.ps1", "reason": "the canary test: its red half attacks its own canary on the PC on purpose"},
+    {"path": "tools/validation/SandboxVm/Invoke-AttackBattery.ps1", "reason": "the canary test's attacks, aimed only at the canary the test creates"},
+    {"path": "tools/validation/SandboxVm/Test-EntryPointRefusal.ps1", "reason": "starts every entry point as if on a PC to see each one refuse"},
+    {"path": "tools/scripts/Build-Release.ps1", "reason": "builds the release installer on Windows (tools/release/PUBLISHING.md); not validation"},
+    {"path": "tools/scripts/Build-Frontend.ps1", "reason": "builds the desktop app for Build-Release.ps1 and, inside the VM, for Test-Baseline.ps1 -BuildFrontend"},
+    {"path": "tools/scripts/Release.Checks.ps1", "reason": "release build checks dot-sourced by Build-Release.ps1"}
+  ]
+}

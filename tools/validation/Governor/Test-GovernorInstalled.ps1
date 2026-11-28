@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Phase,[Parameter(Mandatory)][Alias('GIWork')][string]$Work,[Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$SourceManifestSha256,[Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$FixtureId,[string]$OwnerSha256='',[string]$Installer='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
     [Parameter(Mandatory)][ValidateSet('start-game','stop-game','block-setup','unblock-setup','read-security','reset-download','contract-probe')][string]$Action,[string]$Version='',[string]$CurrentVersion='',[string]$Probe='',[string]$Manifest='',[string]$FeedUrl='',[string]$InstallerPath='')
 $ErrorActionPreference='Stop'

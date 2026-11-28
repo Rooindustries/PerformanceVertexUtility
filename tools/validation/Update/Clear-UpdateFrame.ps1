@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Frame,[string]$ExpectedMachine=$env:ROO_TEST_COMPUTER)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Harness.Common.ps1')

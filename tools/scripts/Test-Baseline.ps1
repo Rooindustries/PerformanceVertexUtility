@@ -1,3 +1,4 @@
+using module ..\validation\SandboxVm\IsolationGuard.psm1
 param(
     [string[]]$TestName = @(),
     [string]$ResultsRoot = '',

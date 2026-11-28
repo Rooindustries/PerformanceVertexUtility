@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Repo,[string]$Scratch,[string]$Phase='overlap')
 $ErrorActionPreference='Stop'
 [Reflection.Assembly]::LoadFrom((Join-Path $Scratch 'FolderFixture.dll'))|Out-Null

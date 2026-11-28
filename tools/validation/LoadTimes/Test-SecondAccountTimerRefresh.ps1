@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string]$BackupRoot,

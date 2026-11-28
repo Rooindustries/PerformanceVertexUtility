@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 if(-not ('RooIndustriesHarnessWindow' -as [type])){
  Add-Type @'

@@ -1,3 +1,4 @@
+using module ..\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $PSScriptRoot 'Release.Checks.ps1')

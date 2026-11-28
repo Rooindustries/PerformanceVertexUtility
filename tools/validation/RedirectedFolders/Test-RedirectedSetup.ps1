@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Repo,[string]$Scratch,[string]$Phase='after',[string[]]$Scenario=@(),[string]$ExpectedMachine=$env:ROO_TEST_COMPUTER,[string]$IsccPath=$env:ROO_ISCC_EXE)
 $ErrorActionPreference='Stop';Import-Module Microsoft.PowerShell.Utility,Microsoft.PowerShell.Management
 if([string]::IsNullOrWhiteSpace($ExpectedMachine) -or [string]::IsNullOrWhiteSpace($IsccPath)){throw 'ExpectedMachine and IsccPath are required; pass arguments or set ROO_TEST_COMPUTER and ROO_ISCC_EXE.'}

@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 if(-not (Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')){throw 'Restore simulations need PowerShell 7.5 or later to keep saved JSON dates as text, like Windows PowerShell 5.1.'}
 $PSDefaultParameterValues['ConvertFrom-Json:DateKind']='String'
 if(-not ('RooIndustriesNativeProcessControl' -as [type])) {

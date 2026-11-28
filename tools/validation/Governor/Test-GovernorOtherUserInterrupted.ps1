@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $fixture=Join-Path $PSScriptRoot 'Test-GovernorOtherUser.ps1'

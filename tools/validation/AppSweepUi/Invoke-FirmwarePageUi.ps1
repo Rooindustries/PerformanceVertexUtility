@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [ValidateSet('before', 'after')][string]$Label = 'after',
     [string]$OutRoot,

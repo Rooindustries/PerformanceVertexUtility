@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Runner,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture computer'}

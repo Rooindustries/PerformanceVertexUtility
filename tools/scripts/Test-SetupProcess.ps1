@@ -1,3 +1,4 @@
+using module ..\validation\SandboxVm\IsolationGuard.psm1
 param([string]$IsccPath = '')
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path

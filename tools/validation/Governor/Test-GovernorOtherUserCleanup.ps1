@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Script,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
 if(-not $Script){$Script=Join-Path $PSScriptRoot 'Test-GovernorOtherUser.ps1'}

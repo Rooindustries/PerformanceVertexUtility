@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][ValidateSet('Capture','Stage','Restore','Verify','Diagnose')][string]$Phase,[Parameter(Mandatory=$true)][string]$Frame,[Parameter(Mandatory=$true)][string]$Runner,[string]$CaptureHash='',[string]$StageHash='',[switch]$ExecuteRestoration,[Parameter(Mandatory)][string]$ExpectedMachine,[Parameter(Mandatory)][string]$ExpectedUserSid)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

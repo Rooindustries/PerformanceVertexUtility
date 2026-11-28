@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Scratch,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -ne $ExpectedMachine -or -not(Test-Path -LiteralPath (Join-Path $Scratch 'fixture-owner.txt'))){throw 'Not our fixture'}

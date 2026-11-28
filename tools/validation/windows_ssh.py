@@ -8,12 +8,20 @@ import io
 import json
 from pathlib import Path, PureWindowsPath
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
 import tempfile
 import uuid
 
+GUARD = runpy.run_path(str(Path(__file__).resolve().with_name('vm_guard.py')))
+HARDWARE = GUARD['pc_driver']()
+HARDWARE_PREFIX = (
+    "if((Get-CimInstance Win32_ComputerSystem).HypervisorPresent){throw 'A hypervisor is running on this PC, so hardware measurements would be wrong. "
+    "Run tools\\validation\\SandboxVm\\Switch-HypervisorBoot.ps1 -Off, restart once, and run this again.'}\n"
+    "$env:ROO_INDUSTRIES_HARDWARE_RUN='1';$hardwareRun=[IO.File]::Open((Join-Path $env:ProgramData 'RooIndustriesHardwareRun.lock'),'OpenOrCreate','ReadWrite','None')\n"
+)
 
 SSH_OPTIONS = [
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15',
@@ -70,6 +78,7 @@ def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: 
     guarded = (
         "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n"
         f"if ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n"
+        + (HARDWARE_PREFIX if HARDWARE else '')
         + script
     )
     payload = guarded.encode('utf-8')
@@ -120,7 +129,9 @@ def inspect(host: str, machine: str):
 
 def harness_tree_helpers():
     root = Path(__file__).resolve().parents[2]
-    native = (root / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1').read_text().split('function Copy-OwnedProbe(')[0]
+    native = (root / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1').read_text()
+    native = native[native.index('\n') + 1:] if native.startswith('using module') else native
+    native = native.split('function Copy-OwnedProbe(')[0]
     text = (root / 'tools/validation/Update/Harness.Common.ps1').read_text()
     return native + text[text.index('function Get-HarnessLongPath('):text.index('function Test-HarnessVisiblePath(')]
 
@@ -551,6 +562,14 @@ def main():
     args = parser.parse_args()
     if args.host.startswith('-') or any(char.isspace() for char in args.host):
         parser.error('Use an SSH hostname or alias; configure usernames with spaces in SSH config.')
+    global HARDWARE
+    if args.action in ('run', 'interactive', 'interactive-frame'):
+        target = Path(args.script).resolve() if args.action == 'run' else Path(__file__).resolve().parents[2] / args.script.replace('\\', '/')
+        relative = target.relative_to(Path(__file__).resolve().parents[2]).as_posix() if target.is_relative_to(Path(__file__).resolve().parents[2]) else ''
+        HARDWARE = relative and GUARD['hardware_entry'](relative)
+        if not HARDWARE:
+            parser.exit(3, 'This would run validation on the Windows PC itself, outside the throwaway validation VM. Run it on the PC with tools\\validation\\SandboxVm\\Invoke-IsolatedValidation.ps1, '
+                           'or add it to tools/validation/SandboxVm/hardware-list.json after it failed in the VM for a hardware reason.\n')
     try:
         if args.action == 'inspect':
             print(json.dumps(inspect(args.host, args.expected_machine), indent=2))

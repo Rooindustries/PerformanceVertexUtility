@@ -1,5 +1,6 @@
 """Analyze paired CPU-contention trials without treating individual bursts as independent runs."""
 from __future__ import annotations
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
 
 import argparse
 import json

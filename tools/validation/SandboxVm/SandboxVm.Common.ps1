@@ -34,7 +34,7 @@ function Remove-OwnedTree([string]$Path) {
 function Expand-PlainArchive([string]$Archive, [string]$Destination, [long]$MaxBytes = 2GB) {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     if (Test-Path -LiteralPath $Destination) { throw "The results folder already exists: $Destination" }
-    $device = '^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$'
+    $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$'
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)

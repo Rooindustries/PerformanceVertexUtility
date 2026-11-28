@@ -1,4 +1,5 @@
-﻿Add-Type @'
+﻿using module ..\SandboxVm\IsolationGuard.psm1
+Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class LauncherCheckEnv {
  [StructLayout(LayoutKind.Sequential)] struct PBI { public IntPtr Exit, Peb, Affinity, Priority, Pid, ParentPid; }

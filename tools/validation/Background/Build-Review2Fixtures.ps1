@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$Stage,[Parameter(Mandatory)][string]$OutRoot)
 $ErrorActionPreference='Stop'
 $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'

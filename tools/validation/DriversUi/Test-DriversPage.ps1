@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Label='drivers')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

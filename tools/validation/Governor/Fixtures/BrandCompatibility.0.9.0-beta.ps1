@@ -1,3 +1,4 @@
+using module ..\..\SandboxVm\IsolationGuard.psm1
 $script:RooIndustriesLegacyIdentity = @{
     policyTask = 'RooOptimizationSuite.ProcessRules.'
     policyDescription = 'Roo process rules | '

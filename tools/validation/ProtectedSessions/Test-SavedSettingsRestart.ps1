@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory)][ValidateSet('Save','Check','TurnOff')][string]$Phase,
     [Parameter(Mandatory)][string]$App,

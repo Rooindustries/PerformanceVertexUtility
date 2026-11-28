@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
  [Parameter(Mandatory)][ValidateSet('build','start-governor','verify-A','verify-B','negative','cleanup')][string]$Scenario,
  [string]$FeedUrl='',[string]$VersionA='',[string]$VersionB='')
