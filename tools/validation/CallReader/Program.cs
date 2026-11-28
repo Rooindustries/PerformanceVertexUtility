@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.Text;
 
 var input = JsonNode.Parse(File.ReadAllText(args[0]))!;
 var facts = new JsonArray();
+Unit.SafeNames = [.. input["environment"]!.AsArray().Select(name => (string)name!)];
 var units = input["units"]!.AsArray().Select(unit => new Unit(unit!, (string)input["root"]!, facts)).ToList();
 foreach (var unit in units)
     unit.Read(units);
@@ -36,10 +37,7 @@ sealed class Unit
     CSharpCompilation compilation = null!;
     readonly HashSet<IAssemblySymbol> repo = new(SymbolEqualityComparer.Default);
     readonly Dictionary<ISymbol, List<IOperation>> calls = new(SymbolEqualityComparer.Default);
-    readonly Dictionary<(ISymbol, string), List<IOperation>> writes = new();
     readonly HashSet<ISymbol> grouped = new(SymbolEqualityComparer.Default);
-    readonly HashSet<ISymbol> visiting = new(SymbolEqualityComparer.Default);
-    readonly HashSet<ISymbol> escaped = new(SymbolEqualityComparer.Default);
 
     public Unit(JsonNode unit, string root, JsonArray facts)
     {
@@ -150,8 +148,6 @@ sealed class Unit
     List<SyntaxTree> trees = [];
     Dictionary<string, (string, int)> report = [];
     static readonly HashSet<string> Launching = [];
-    IMethodSymbol? launching;
-    bool touched, argumentsTouched;
 
     static string Qualified(IMethodSymbol method) => method.ContainingType.OriginalDefinition.ToDisplayString(TypeFormat) + "." + method.Name;
 
@@ -161,9 +157,6 @@ sealed class Unit
             if (report.TryGetValue(Path.GetFullPath(tree.FilePath), out var place))
                 Scan(tree, place.Item1, place.Item2);
     }
-
-    bool FromParameter(IOperation operation, ISymbol? method) =>
-        method is not null && operation.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Any(p => SymbolEqualityComparer.Default.Equals(p.Parameter.ContainingSymbol.OriginalDefinition, method.OriginalDefinition));
 
     static int Errors(CSharpCompilation compilation, Dictionary<string, (string, int)> report) =>
         compilation.SyntaxTrees.Where(t => report.ContainsKey(Path.GetFullPath(t.FilePath)))
@@ -182,18 +175,12 @@ sealed class Unit
     {
         foreach (var operation in Operations(tree))
         {
-            if (Escapes(operation) && Key(Holder(operation)) is { } holder)
-                escaped.Add(holder.Item1);
             switch (operation)
             {
                 case IInvocationOperation invocation:
                     Add(calls, invocation.TargetMethod.OriginalDefinition, operation);
                     if (IsStart(invocation.TargetMethod) && Encloser(invocation) is { } starter)
                         Launching.Add(Qualified(starter.OriginalDefinition));
-                    if (invocation.TargetMethod.Name == "Add" && invocation.Instance is { } list && Key(list) is { } added)
-                        Add(writes, added, invocation.Arguments.FirstOrDefault()?.Value ?? operation);
-                    foreach (var argument in invocation.Arguments.Where(a => a.Parameter?.RefKind is RefKind.Out or RefKind.Ref && Key(a.Value) is not null))
-                        Add(writes, Key(argument.Value)!.Value, argument);
                     break;
                 case IObjectCreationOperation { Constructor: { } constructor }:
                     Add(calls, constructor.OriginalDefinition, operation);
@@ -201,57 +188,8 @@ sealed class Unit
                 case IMethodReferenceOperation reference:
                     grouped.Add(reference.Method.OriginalDefinition);
                     break;
-                case ISimpleAssignmentOperation assignment when Key(assignment.Target) is { } key:
-                    Add(writes, key, assignment.Value);
-                    break;
-                case ICompoundAssignmentOperation or IDeconstructionAssignmentOperation or IIncrementOrDecrementOperation:
-                    foreach (var target in operation.ChildOperations.Take(1).SelectMany(t => t.DescendantsAndSelf()))
-                        if (Key(target) is { } changed)
-                            Add(writes, changed, operation);
-                    break;
-                case IVariableDeclaratorOperation { Initializer: { } initializer } declarator:
-                    Add(writes, (declarator.Symbol, ""), initializer.Value);
-                    break;
-                case IForEachLoopOperation loop:
-                    foreach (var local in loop.Locals)
-                        foreach (var element in Elements(loop.Collection))
-                            Add(writes, (local, ""), element);
-                    break;
             }
         }
-    }
-
-    static bool Starting(ITypeSymbol? type) => type?.ToDisplayString(TypeFormat) is "System.Diagnostics.Process" or "System.Diagnostics.ProcessStartInfo";
-
-    static IOperation Holder(IOperation operation)
-    {
-        while (operation is IPropertyReferenceOperation { Instance: { } instance } && Starting(instance.Type))
-            operation = instance;
-        return operation;
-    }
-
-    static bool Escapes(IOperation operation)
-    {
-        if (operation is not (ILocalReferenceOperation or IParameterReferenceOperation or IFieldReferenceOperation or IPropertyReferenceOperation))
-            return false;
-        var type = operation.Type?.ToDisplayString(TypeFormat);
-        var list = operation is IPropertyReferenceOperation { Property.Name: "ArgumentList" or "Environment" or "EnvironmentVariables" } property && Starting(property.Instance?.Type);
-        if (!Starting(operation.Type) && !list)
-            return false;
-        var parent = operation.Parent;
-        while (parent is IConversionOperation)
-            parent = parent.Parent;
-        return parent switch
-        {
-            IPropertyReferenceOperation { Property.IsIndexer: true } when operation is IPropertyReferenceOperation { Property.Name: "ArgumentList" } => true,
-            IPropertyReferenceOperation { Instance: not null } or IEventReferenceOperation => false,
-            IInvocationOperation { Instance: not null } call => list && call.TargetMethod.Name != "Add",
-            IArgumentOperation { Parent: IInvocationOperation start } when IsStart(start.TargetMethod) => false,
-            ISimpleAssignmentOperation assignment when assignment.Target == operation => false,
-            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: "StartInfo" } } => !Starting(operation.Type) || list,
-            IReturnOperation or IBinaryOperation or IIsTypeOperation or IIsPatternOperation => false,
-            _ => true,
-        };
     }
 
     static void Add<TKey>(Dictionary<TKey, List<IOperation>> map, TKey key, IOperation value) where TKey : notnull
@@ -259,34 +197,6 @@ sealed class Unit
         if (!map.TryGetValue(key, out var list))
             map[key] = list = [];
         list.Add(value);
-    }
-
-    static (ISymbol, string)? Key(IOperation? operation)
-    {
-        var path = "";
-        while (true)
-        {
-            switch (operation)
-            {
-                case IConversionOperation conversion:
-                    operation = conversion.Operand;
-                    continue;
-                case ILocalReferenceOperation local:
-                    return (local.Local, path);
-                case IParameterReferenceOperation parameter:
-                    return (parameter.Parameter, path);
-                case IFieldReferenceOperation field when field.Instance is null or IInstanceReferenceOperation:
-                    return (field.Field.OriginalDefinition, path);
-                case IPropertyReferenceOperation property when property.Instance is null or IInstanceReferenceOperation && property.Property.DeclaringSyntaxReferences.Length > 0:
-                    return (property.Property.OriginalDefinition, path);
-                case IPropertyReferenceOperation member when member.Instance is not null:
-                    path = member.Property.Name + (path.Length > 0 ? "." + path : "");
-                    operation = member.Instance;
-                    continue;
-                default:
-                    return null;
-            }
-        }
     }
 
     void Scan(SyntaxTree tree, string file, int offset)
@@ -315,7 +225,7 @@ sealed class Unit
                     break;
                 case IInvocationOperation invocation:
                     Reach(file, line, invocation, invocation.TargetMethod, invocation.Arguments);
-                    Use(file, line, invocation.TargetMethod, Arguments(invocation.Arguments));
+                    Use(file, line, invocation.TargetMethod, Keyed(invocation, Arguments(invocation.Arguments)));
                     break;
                 case IObjectCreationOperation { Constructor: { } constructor } creation:
                     Reach(file, line, creation, constructor, creation.Arguments);
@@ -463,7 +373,7 @@ sealed class Unit
     JsonObject Argument(int ordinal, string name, IOperation value)
     {
         var argument = new JsonObject { ["i"] = ordinal, ["name"] = name, ["type"] = value.Type?.ToDisplayString(TypeFormat) };
-        if (Created(value))
+        if (Strip(value) is IObjectCreationOperation)
             argument["created"] = true;
         if (value is IConversionOperation { IsImplicit: true } conversion && conversion.Operand.ConstantValue.HasValue)
             value = conversion.Operand;
@@ -493,10 +403,6 @@ sealed class Unit
         facts.Add(fact);
     }
 
-    sealed record Start(List<List<string>> Programs, List<List<string>?> Raws, List<List<string>> List);
-
-    static Start Unknown => new([[Hole]], [null], []);
-
     static JsonObject Within(IMethodSymbol method, bool from) => new() { ["within"] = Qualified(method.OriginalDefinition), ["fromParameter"] = from };
 
     static IMethodSymbol? Encloser(IOperation operation)
@@ -525,185 +431,100 @@ sealed class Unit
     {
         if ((SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, compilation.Assembly) || repo.Contains(target.ContainingAssembly))
             && Launching.Contains(Qualified(target.OriginalDefinition)) && Encloser(operation) is { } caller)
-            Emit(file, line, "call", "repo:" + Qualified(target.OriginalDefinition), null, Within(caller, arguments.Any(a => FromParameter(a.Value, caller))));
+            Emit(file, line, "call", "repo:" + Qualified(target.OriginalDefinition), null, Within(caller, arguments.Any(a => Varied(a.Value))));
+    }
+
+    static readonly string[] Settings = ["FileName", "Arguments", "ArgumentList", "UseShellExecute", "CreateNoWindow", "RedirectStandardOutput", "RedirectStandardError", "RedirectStandardInput",
+        "StandardOutputEncoding", "StandardErrorEncoding", "WorkingDirectory", "WindowStyle", "Environment", "EnvironmentVariables"];
+
+    static IOperation Strip(IOperation operation)
+    {
+        while (operation is IConversionOperation conversion)
+            operation = conversion.Operand;
+        return operation;
+    }
+
+    static bool Varied(IOperation? operation) => operation is not null && operation.DescendantsAndSelf().Any(o => o is IParameterReferenceOperation or ILocalReferenceOperation);
+
+    JsonArray Keyed(IInvocationOperation invocation, JsonArray arguments)
+    {
+        var hive = invocation.Instance is IFieldReferenceOperation or IPropertyReferenceOperation && Strip(invocation.Instance) is IMemberReferenceOperation { Member: var member }
+            && member.ContainingType.ToDisplayString(TypeFormat) == "Microsoft.Win32.Registry" && member.IsStatic ? member.Name : null;
+        var root = hive switch { "CurrentUser" => "HKEY_CURRENT_USER", "LocalMachine" => "HKEY_LOCAL_MACHINE", "ClassesRoot" => "HKEY_CLASSES_ROOT", "Users" => "HKEY_USERS", "CurrentConfig" => "HKEY_CURRENT_CONFIG", _ => null };
+        if (root is not null && invocation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value.ConstantValue is { HasValue: true, Value: string subkey })
+            arguments.Add(new JsonObject { ["name"] = "key", ["value"] = root + "\\" + subkey });
+        return arguments;
     }
 
     void Launch(string file, int line, IInvocationOperation invocation)
     {
-        var method = Encloser(invocation);
-        (launching, touched, argumentsTouched) = (method, false, false);
-        var sites = method is not null && method.MethodKind != MethodKind.AnonymousFunction && !grouped.Contains(method.OriginalDefinition)
-            && !method.IsVirtual && !method.IsOverride && !method.IsAbstract && calls.TryGetValue(method.OriginalDefinition, out var found) ? found : [];
-        var emitted = new HashSet<string>();
-        foreach (var site in sites.Count > 0 ? sites.Cast<IOperation?>() : [null])
+        IOperation? program = null, arguments = null;
+        var list = new List<IOperation>();
+        var why = invocation.Instance is not null ? "the program this starts comes from start settings made elsewhere, which the check does not follow" : null;
+        if (why is null && invocation.Arguments.FirstOrDefault() is { Value.Type.Name: "ProcessStartInfo" } info)
         {
-            binding = site is null ? null : (site is IInvocationOperation i ? i.Arguments : ((IObjectCreationOperation)site).Arguments)
-                .Where(a => a.Parameter is not null && a.ArgumentKind != ArgumentKind.ParamArray)
-                .ToDictionary(a => (IParameterSymbol)a.Parameter!.OriginalDefinition, a => a.Value, (IEqualityComparer<IParameterSymbol>)SymbolEqualityComparer.Default);
-            var starts = invocation.Instance is { } process ? Info(process, "StartInfo")
-                : invocation.Arguments.FirstOrDefault() is { Value.Type.Name: "ProcessStartInfo" } info ? Info(info.Value, "")
-                : [Make(Argument(invocation.Arguments, "fileName"), Argument(invocation.Arguments, "arguments"), [])];
-            binding = null;
-            foreach (var start in starts)
-                foreach (var program in start.Programs.DefaultIfEmpty([Hole]))
-                    foreach (var raw in start.Raws.DefaultIfEmpty(null))
-                        if (emitted.Add(string.Join("\u0004", program) + "\u0005" + string.Join("\u0004", raw ?? []) + "\u0005" + string.Join("\u0006", start.List.Select(i => string.Join("\u0004", i)))))
-                            Command(file, line, program, raw, start.List);
+            if (Strip(info.Value) is not IObjectCreationOperation creation)
+                why = "the program this starts comes from start settings made elsewhere, which the check does not follow";
+            else
+            {
+                program = Argument(creation.Arguments, "fileName");
+                arguments = Argument(creation.Arguments, "arguments");
+                foreach (var setting in creation.Initializer?.Initializers ?? [])
+                {
+                    var (name, value) = setting switch
+                    {
+                        ISimpleAssignmentOperation { Target: IPropertyReferenceOperation target } assigned => (target.Property.Name, (IOperation?)assigned.Value),
+                        IMemberInitializerOperation { InitializedMember: IPropertyReferenceOperation target } nested => (target.Property.Name, nested.Initializer),
+                        _ => ("", null),
+                    };
+                    if (!Settings.Contains(name))
+                        why = "these start settings set something the check has no rule for";
+                    else if (name == "FileName")
+                        program = value;
+                    else if (name == "Arguments")
+                        arguments = value;
+                    else if (name == "ArgumentList" && value is IObjectOrCollectionInitializerOperation items)
+                        list.AddRange(items.Initializers.OfType<IInvocationOperation>().Select(add => add.Arguments[0].Value));
+                    else if (name is "Environment" or "EnvironmentVariables" && value is IObjectOrCollectionInitializerOperation pairs)
+                        foreach (var pair in pairs.Initializers)
+                            if ((pair is IInvocationOperation { Arguments: [var key, ..] } ? key.Value : pair is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Arguments: [var index] } } ? index.Value : null)?.ConstantValue
+                                is not { HasValue: true, Value: string named } || !SafeNames.Contains(named))
+                                why = "this starts a program with an environment variable that is not on the safe list of names";
+                }
+            }
         }
+        else if (why is null)
+        {
+            program = Argument(invocation.Arguments, "fileName");
+            arguments = Argument(invocation.Arguments, "arguments");
+        }
+        if (arguments is not null && arguments.Type?.SpecialType != SpecialType.System_String)
+        {
+            list.AddRange(Elements(arguments));
+            arguments = null;
+        }
+        var given = invocation.Arguments.Select(a => a.Value).Append(invocation.Instance).ToList();
+        var context = Encloser(invocation) is { } method ? Within(method, why is not null ? given.Any(Varied) : Varied(program) || Varied(arguments) || list.Any(Varied)) : new JsonObject();
+        if (context.ContainsKey("within"))
+            context["programFromParameter"] = why is not null ? given.Any(Varied) : Varied(program);
+        if (why is not null)
+        {
+            Emit(file, line, "unreadable", why, null, context);
+            return;
+        }
+        Command(file, line, program is null ? [Hole] : Single(program), arguments is null ? null : Single(arguments), list.Select(Single).ToList(), context);
     }
 
-    Dictionary<IParameterSymbol, IOperation>? binding;
+    public static HashSet<string> SafeNames = [];
 
-    bool Created(IOperation value)
-    {
-        while (value is IConversionOperation conversion)
-            value = conversion.Operand;
-        if (value is IObjectCreationOperation)
-            return true;
-        return Key(value) is { } key && key.Item2.Length == 0 && key.Item1 is ILocalSymbol && writes.TryGetValue(key, out var made) && made.Count > 0
-            && made.All(write => write is IObjectCreationOperation or IConversionOperation { Operand: IObjectCreationOperation });
-    }
+    List<string> Single(IOperation operation) => Resolve(operation) is { Count: 1 } single ? single[0] : [Hole];
 
     static IOperation? Argument(IEnumerable<IArgumentOperation> arguments, string name) =>
         arguments.FirstOrDefault(a => a.Parameter?.Name == name && a.ArgumentKind != ArgumentKind.DefaultValue)?.Value;
 
-    Start Make(IOperation? program, IOperation? arguments, IEnumerable<IOperation> list)
+    static IEnumerable<IOperation> Elements(IOperation operation)
     {
-        var items = list.ToList();
-        if (arguments is not null && arguments.Type?.SpecialType != SpecialType.System_String)
-        {
-            items.AddRange(Elements(arguments));
-            arguments = null;
-        }
-        var wasProgram = resolvingProgram;
-        resolvingProgram = true;
-        var programs = program is null ? [] : Resolve(program);
-        resolvingProgram = false;
-        var start = new Start(programs, arguments is null ? [] : Resolve(arguments).Select(r => (List<string>?)r).ToList(), items.Select(Item).ToList());
-        resolvingProgram = wasProgram;
-        return start;
-    }
-
-    List<string> Item(IOperation item) => Resolve(item) is { Count: 1 } single ? single[0] : [Hole];
-
-    List<Start> Info(IOperation operation, string member)
-    {
-        while (operation is IConversionOperation conversion)
-            operation = conversion.Operand;
-        if (operation is IParameterReferenceOperation reached && launching is not null && SymbolEqualityComparer.Default.Equals(reached.Parameter.ContainingSymbol.OriginalDefinition, launching.OriginalDefinition))
-            touched = true;
-        var wasProgram = resolvingProgram;
-        resolvingProgram = true;
-        try { return InfoOf(operation, member); } finally { resolvingProgram = wasProgram; }
-    }
-
-    bool resolvingProgram;
-
-    List<Start> InfoOf(IOperation operation, string member)
-    {
-        if (operation is IInvocationOperation call && Returns(call.TargetMethod) is { } returned)
-            return returned.SelectMany(r => Info(r, member)).ToList();
-        if (operation is IObjectCreationOperation creation)
-        {
-            if (member.Length == 0)
-                return [FromInitializer(creation.Initializer, creation.Arguments)];
-            var found = new List<Start>();
-            foreach (var initializer in creation.Initializer?.Initializers ?? [])
-                if (initializer is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: "StartInfo" } } assignment)
-                    found.AddRange(Info(assignment.Value, ""));
-                else if (initializer is IMemberInitializerOperation { InitializedMember: IPropertyReferenceOperation { Property.Name: "StartInfo" } } nested)
-                    found.Add(FromInitializer(nested.Initializer, []));
-            return found;
-        }
-        if (operation is IParameterReferenceOperation parameter && binding is not null && binding.TryGetValue((IParameterSymbol)parameter.Parameter.OriginalDefinition, out var bound))
-        {
-            var saved = binding;
-            binding = null;
-            try { return Info(bound, member); } finally { binding = saved; }
-        }
-        if (Key(operation) is not { } key || key.Item2.Length > 0 || escaped.Contains(key.Item1) || !visiting.Add(key.Item1))
-            return [Unknown];
-        try
-        {
-            var symbol = key.Item1;
-            var bases = new List<Start>();
-            foreach (var origin in Origins(symbol) ?? [])
-                bases.AddRange((origin is IArgumentOperation or ICompoundAssignmentOperation) ? [Unknown] : Info(origin, member));
-            if (member.Length > 0)
-                foreach (var whole in Writes(symbol, member))
-                    bases.AddRange(Info(whole, ""));
-            var programs = Writes(symbol, Join(member, "FileName")).SelectMany(p => Resolve(p)).ToList();
-            resolvingProgram = false;
-            var raws = Writes(symbol, Join(member, "Arguments")).SelectMany(p => Resolve(p)).Select(r => (List<string>?)r).ToList();
-            var items = Writes(symbol, Join(member, "ArgumentList")).Select(Item).ToList();
-            var merged = bases.Select(b => new Start([.. b.Programs, .. programs], [.. b.Raws, .. raws], [.. b.List, .. items])).ToList();
-            return merged.Count > 0 ? merged : [new Start(programs, raws, items)];
-        }
-        finally { visiting.Remove(key.Item1); }
-    }
-
-    Start FromInitializer(IObjectOrCollectionInitializerOperation? initializer, IEnumerable<IArgumentOperation> arguments)
-    {
-        var assigned = initializer?.Initializers.OfType<ISimpleAssignmentOperation>().ToList() ?? [];
-        IOperation? Set(string name) => assigned.LastOrDefault(a => a.Target is IPropertyReferenceOperation p && p.Property.Name == name)?.Value;
-        var list = initializer?.Initializers.OfType<IMemberInitializerOperation>()
-            .Where(m => m.InitializedMember is IPropertyReferenceOperation { Property.Name: "ArgumentList" })
-            .SelectMany(m => m.Initializer.Initializers.OfType<IInvocationOperation>().Select(add => add.Arguments[0].Value)).ToList() ?? [];
-        var start = Make(Set("FileName") ?? Argument(arguments, "fileName"), Argument(arguments, "arguments"), list);
-        return Set("Arguments") is { } text ? start with { Raws = Resolve(text).Select(r => (List<string>?)r).ToList() } : start;
-    }
-
-    List<IOperation>? Returns(IMethodSymbol method)
-    {
-        var syntax = method.OriginalDefinition.DeclaringSyntaxReferences.FirstOrDefault(r => compilation.ContainsSyntaxTree(r.SyntaxTree))?.GetSyntax();
-        if (syntax is null || !visiting.Add(method.OriginalDefinition))
-            return null;
-        try
-        {
-            var body = compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax);
-            return body?.Descendants().OfType<IReturnOperation>().Where(r => r.ReturnedValue is not null).Select(r => r.ReturnedValue!).ToList();
-        }
-        finally { visiting.Remove(method.OriginalDefinition); }
-    }
-
-    IEnumerable<IOperation> Values(IOperation instance, string member) =>
-        Key(instance) is { } key ? Writes(key.Item1, Join(key.Item2, member)) : [];
-
-    static string Join(string path, string member) => path.Length > 0 ? path + "." + member : member;
-
-    List<IOperation> Writes(ISymbol symbol, string path) =>
-        writes.TryGetValue((symbol.OriginalDefinition, path), out var found) ? found : writes.TryGetValue((symbol, path), out found) ? found : [];
-
-    List<IOperation>? Origins(ISymbol symbol)
-    {
-        if (symbol is IParameterSymbol parameter)
-            return Callers(parameter);
-        var found = Writes(symbol, "");
-        return found.Count > 0 ? found : null;
-    }
-
-    List<IOperation>? Callers(IParameterSymbol parameter)
-    {
-        if (parameter.ContainingSymbol is not IMethodSymbol method || method.MethodKind is MethodKind.AnonymousFunction || grouped.Contains(method.OriginalDefinition)
-            || method.IsVirtual || method.IsOverride || method.IsAbstract || method.ExplicitInterfaceImplementations.Length > 0
-            || !calls.TryGetValue(method.OriginalDefinition, out var sites))
-            return null;
-        var values = new List<IOperation>();
-        foreach (var site in sites)
-        {
-            var arguments = site is IInvocationOperation i ? i.Arguments : ((IObjectCreationOperation)site).Arguments;
-            var argument = arguments.FirstOrDefault(a => a.Parameter?.Ordinal == parameter.Ordinal);
-            if (argument is null || argument.ArgumentKind == ArgumentKind.ParamArray)
-                return null;
-            values.Add(argument.Value);
-        }
-        return values;
-    }
-
-    IEnumerable<IOperation> Elements(IOperation operation)
-    {
-        while (operation is IConversionOperation conversion)
-            operation = conversion.Operand;
+        operation = Strip(operation);
         return operation switch
         {
             IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,
@@ -714,8 +535,6 @@ sealed class Unit
 
     List<List<string>> Resolve(IOperation? operation, int depth = 0)
     {
-        if (operation is IParameterReferenceOperation reached && launching is not null && SymbolEqualityComparer.Default.Equals(reached.Parameter.ContainingSymbol.OriginalDefinition, launching.OriginalDefinition))
-            (touched, argumentsTouched) = (touched || resolvingProgram, argumentsTouched || !resolvingProgram);
         if (operation is null || depth > 12)
             return [[Hole]];
         if (operation.ConstantValue is { HasValue: true } constant)
@@ -735,10 +554,6 @@ sealed class Unit
                 return Concat(Resolve(add.LeftOperand, depth + 1), Resolve(add.RightOperand, depth + 1));
             case IConditionalOperation { WhenFalse: { } otherwise } conditional:
                 return Union(Resolve(conditional.WhenTrue, depth + 1), Resolve(otherwise, depth + 1));
-            case ICoalesceOperation coalesce:
-                return coalesce.WhenNull is IThrowOperation or IConversionOperation { Operand: IThrowOperation }
-                    ? Resolve(coalesce.Value, depth + 1)
-                    : Union(Resolve(coalesce.Value, depth + 1), Resolve(coalesce.WhenNull, depth + 1));
             case IInvocationOperation call when call.TargetMethod.ContainingType.ToDisplayString(TypeFormat) == "System.IO.Path"
                     && call.TargetMethod.Name is "Combine" or "Join":
                 var parts = call.Arguments.SelectMany(a => a.ArgumentKind == ArgumentKind.ParamArray ? Elements(a.Value) : [a.Value]).ToList();
@@ -758,45 +573,8 @@ sealed class Unit
                 return [[Self]];
             case IPropertyReferenceOperation { Property.Name: "Location", Instance: IInvocationOperation { TargetMethod.Name: "GetEntryAssembly" or "GetExecutingAssembly" } }:
                 return [[Self]];
-            case IParameterReferenceOperation parameter when binding is not null && binding.TryGetValue((IParameterSymbol)parameter.Parameter.OriginalDefinition, out var bound):
-                var saved = binding;
-                binding = null;
-                try { return Resolve(bound, depth + 1); } finally { binding = saved; }
-            case ILocalReferenceOperation or IParameterReferenceOperation or IFieldReferenceOperation or IPropertyReferenceOperation when Key(operation) is { } key && key.Item2.Length == 0:
-                var symbol = key.Item1;
-                if (!visiting.Add(symbol))
-                    return [[Hole]];
-                try
-                {
-                    var origins = Origins(symbol) ?? (symbol is IPropertySymbol property ? Returns(property.GetMethod!) : null);
-                    if (symbol is IFieldSymbol or IPropertySymbol && origins is not null && Initializer(symbol) is { } initial)
-                        origins.Add(initial);
-                    else if (symbol is IFieldSymbol or IPropertySymbol && Initializer(symbol) is { } only)
-                        origins = [only];
-                    if (origins is null || origins.Count == 0)
-                        return [[Hole]];
-                    return origins.Select(o => (o is IArgumentOperation or ICompoundAssignmentOperation or IDeconstructionAssignmentOperation or IIncrementOrDecrementOperation) ? [[Hole]] : Resolve(o, depth + 1))
-                        .Aggregate(new List<List<string>>(), Union);
-                }
-                finally { visiting.Remove(symbol); }
         }
         return [[Hole]];
-    }
-
-    IOperation? Initializer(ISymbol symbol)
-    {
-        foreach (var reference in symbol.DeclaringSyntaxReferences.Where(r => compilation.ContainsSyntaxTree(r.SyntaxTree)))
-        {
-            var model = compilation.GetSemanticModel(reference.SyntaxTree);
-            var node = reference.GetSyntax();
-            var clause = node.ChildNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.EqualsValueClauseSyntax>().FirstOrDefault();
-            if (clause is not null && model.GetOperation(clause) is ISymbolInitializerOperation initializer)
-                return initializer.Value;
-            var arrow = node.ChildNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax>().FirstOrDefault();
-            if (arrow is not null && model.GetOperation(arrow.Expression) is { } body)
-                return body;
-        }
-        return null;
     }
 
     static List<List<string>> PathOf(List<List<string>> values) =>
@@ -827,16 +605,13 @@ sealed class Unit
 
     static bool IsMarker(string piece) => piece is Hole or PathPiece or Self;
 
-    void Command(string file, int line, List<string> program, List<string>? raw, List<List<string>> list)
+    void Command(string file, int line, List<string> program, List<string>? raw, List<List<string>> list, JsonObject context)
     {
         var name = Program(program);
         var tokens = new JsonArray();
         foreach (var token in (raw is null ? [] : Split(raw)).Concat(list))
             tokens.Add(Token(token));
         var text = raw is not null && raw.All(p => !IsMarker(p)) && list.Count == 0 ? string.Concat(raw) : null;
-        var context = launching is null ? new JsonObject() : Within(launching, touched || argumentsTouched);
-        if (launching is not null)
-            context["programFromParameter"] = touched;
         if (name is null)
             Emit(file, line, "unreadable", "the program this starts is built from values the check cannot read", null, context);
         else

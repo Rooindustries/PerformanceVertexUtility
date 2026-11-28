@@ -3,7 +3,6 @@ import json
 import posixpath
 from pathlib import Path
 import re
-import xml.parsers.expat
 
 HERE = Path(__file__).resolve().parent
 TABLE = json.loads((HERE / 'reparse-walk-calls.json').read_text(encoding='utf-8'))
@@ -13,7 +12,7 @@ PRODUCT = ('backend/native/', 'docs/internal/frontend/')
 HOLE, PATH, SELF, BLOCK, ROOT = '\0', '\1', '\2', '\3', '\4'
 MARKERS = (HOLE, PATH, SELF, BLOCK, ROOT)
 UNREADABLE_FILE = ('Python cannot read this file', 'PowerShell cannot read this:', 'bash cannot read this', 'MSBuild cannot read this project', 'MSBuild cannot give the compiler arguments',
-                   'YAML cannot read this workflow', 'the compiler cannot read this', 'cmd reads this file in the console code page', 'the check has no reader for the')
+                   'YAML cannot read this workflow', 'the compiler cannot read this', 'cmd reads this file in the console code page', 'cmd drops a carriage return', 'the check has no reader for the')
 
 
 def fact(file, line, text, kind, name, args=None, **extra):
@@ -57,112 +56,20 @@ def split_command_line(pieces):
     return tokens
 
 
-def cmd_facts(relative, line, text, source):
-    out = []
-    if re.search(r'[%^!`\r\n]', source):
-        return [fact(relative, line, text, 'unreadable', 'cmd expands %, ! or ^ or breaks at a new line in this command line, so the check cannot read it')]
-    for part in re.split(r'&&|\|\||[&|]', source):
-        words = [''.join(w) for w in split_command_line([re.sub(r'\d?>>?\s*\S+|<\s*\S+', ' ', part)]) if w]
-        while words and words[0].lower().lstrip('@') == 'if':
-            words = words[1:]
-            while words and words[0].lower() in ('/i', 'not'):
-                words = words[1:]
-            first = words[0].lower() if words else ''
-            if first in ('exist', 'defined', 'errorlevel', 'cmdextversion'):
-                words = words[2:]
-            elif len(words) > 2 and words[1].lower() in ('==', 'equ', 'neq', 'lss', 'leq', 'gtr', 'geq'):
-                words = words[3:]
-            elif '==' in first:
-                words = words[1:]
-            else:
-                out.append(fact(relative, line, text, 'unreadable', 'cmd runs a command after a condition the check cannot read', language='cmd'))
-                words = []
-        if not words or words[0].startswith(':'):
-            continue
-        if words[0].startswith('('):
-            out.append(fact(relative, line, text, 'unreadable', 'cmd runs a parenthesized block the check does not read', language='cmd'))
-            continue
-        name = words[0].lstrip('@').lower()
-        head = re.match(r'[^/]+', name)
-        if head and head.group(0) in APPROVED['cmd'] and head.group(0) != name:
-            words = [head.group(0), name[len(head.group(0)):]] + words[1:]
-            name = head.group(0)
-        out.append(fact(relative, line, text, 'command', name, words[1:], shell='cmd', language='cmd', path=words[0].lstrip('@')))
-    return out
-
-
-def msbuild_facts(relative, data, files=()):
-    facts, stack, texts, properties = [], [], [], {}
-
-    def expanded(value, depth=0):
-        if depth > 8:
-            return value
-        return re.sub(r'\$\((\w+)\)', lambda m: '' if m.group(1) in TABLE['msbuild path properties'] else expanded(properties[m.group(1)], depth + 1) if m.group(1) in properties else m.group(0), value)
-    lines = lines_of(data.decode('utf-8-sig', 'replace'))
-    parser = xml.parsers.expat.ParserCreate()
-
-    def functions(value, line, source):
-        for named in re.finditer(r'\$\(\s*\[([\w.]+)\]::(\w+)|\$\(\s*\[', value):
-            if named.group(1):
-                facts.append(fact(relative, line, source, 'call', named.group(1) + '.' + named.group(2), None))
-            else:
-                facts.append(fact(relative, line, source, 'unreadable', 'an MSBuild property function is written in a form the check cannot read'))
-
-    def start(name, attributes):
-        line = parser.CurrentLineNumber
-        source = lines[line - 1] if line <= len(lines) else ''
-        texts.append([])
-        project = attributes.get('Project', '')
-        local = posixpath.normpath(posixpath.join(posixpath.dirname(relative), re.sub(r'^\$\(MSBuildThisFileDirectory\)', '', project).replace('\\', '/'))) if name == 'Import' else None
-        if name == 'UsingTask':
-            facts.append(fact(relative, line, source, 'unreadable', 'an MSBuild task defined here runs code the check cannot read'))
-        elif name == 'Import' and not ('$' not in project.replace('$(MSBuildThisFileDirectory)', '') and '*' not in project and local in files) or name == 'Sdk' or (
-                name in ('Project', 'Import') and 'Sdk' in attributes and not re.fullmatch(r'Microsoft\.NET\.Sdk(\.\w+)*', attributes['Sdk'])):
-            facts.append(fact(relative, line, source, 'call', 'msbuild:import', None))
-        elif name == 'Project' and 'Sdk' in attributes:
-            facts.append(fact(relative, line, source, 'call', 'msbuild:sdk default items', None))
-        elif stack and stack[-1] == 'ItemGroup' and any(re.search(r'\$\(|[*?]', expanded(attributes.get(key, ''))) for key in ('Include', 'Exclude', 'Remove', 'Update')):
-            facts.append(fact(relative, line, source, 'call', 'msbuild:item pattern', None))
-        elif stack and stack[-1] == 'Target' and name not in ('PropertyGroup', 'ItemGroup', 'OnError'):
-            if name == 'Exec':
-                facts.append(fact(relative, line, source, 'command', 'cmd', [], language='cmd'))
-                facts.extend(cmd_facts(relative, line, source, attributes.get('Command', '')))
-            else:
-                facts.append(fact(relative, line, source, 'call', 'msbuild:' + name, None))
-        if name == 'Target' and any(re.search(r'\$\(|[*?]', expanded(attributes.get(key, ''))) for key in ('Inputs', 'Outputs')):
-            facts.append(fact(relative, line, source, 'call', 'msbuild:item pattern', None))
-        for value in attributes.values():
-            functions(value, line, source)
-        stack.append(name)
-
-    def end(name):
-        stack.pop()
-        content = ''.join(texts.pop())
-        if stack and stack[-1] == 'PropertyGroup':
-            properties[name] = content
-        line = parser.CurrentLineNumber
-        functions(content, line, lines[line - 1] if line <= len(lines) else '')
-
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
-    parser.CharacterDataHandler = lambda content: texts[-1].append(content)
-    try:
-        parser.Parse(data, True)
-    except xml.parsers.expat.ExpatError as error:
-        return [fact(relative, error.lineno, '', 'unreadable', f'MSBuild cannot read this project: {error}')]
-    return facts
-
-
 def holds(condition, args):
     if args is None or any('splat' in a for a in args):
         return False
     found = [a for a in args if a.get('i') == condition['arg'] or a.get('name') == condition['arg']]
     if not found:
         return condition.get('absent', False)
+    if 'callable' in condition:
+        return bool(found[0].get('callable'))
     if condition.get('absent') and not condition.get('in') and 'value' not in condition:
         return False
-    if 'literal not in' in condition:
-        return isinstance(found[0].get('value'), str) and found[0]['value'].lower() not in (v.lower() for v in condition['literal not in'])
+    if 'listed in' in condition:
+        return isinstance(found[0].get('value'), str) and found[0]['value'] in TABLE[condition['listed in']]
+    if 'under' in condition:
+        return isinstance(found[0].get('value'), str) and under(found[0]['value'], TABLE[condition['under']])
     if 'one folder' in condition:
         value = found[0].get('value')
         return isinstance(value, str) and '**' not in value and not any(re.search(r'[*?[]', part) for part in re.split(r'[\\/]', value)[:-1])
@@ -171,32 +78,75 @@ def holds(condition, args):
     return 'value' in found[0] and found[0]['value'] in condition['in']
 
 
+def under(value, prefixes):
+    folded = value.replace('/', '\\').lower().rstrip('\\')
+    return '\\..' not in folded + '\\' and any(folded == p.lower() or folded.startswith(p.lower() + '\\') for p in prefixes)
+
+
+def file_path(value):
+    if value is None or any(m in value for m in (HOLE, PATH, SELF, BLOCK)) or ROOT in value[1:]:
+        return False
+    text = value[1:] if value.startswith(ROOT) else value
+    return '::' not in text and not re.match(r'\s*[^\\/:]{2,}:', text)
+
+
+def registry_key(value):
+    if value is None or any(m in value for m in MARKERS):
+        return None
+    found = re.fullmatch(r'(?i)(HKCU|HKLM):\\(.*)|Registry::(HKEY_CURRENT_USER|HKEY_LOCAL_MACHINE)\\(.*)', value.strip())
+    if not found:
+        return None
+    hive = {'hkcu': 'HKEY_CURRENT_USER', 'hklm': 'HKEY_LOCAL_MACHINE'}.get((found.group(1) or '').lower(), found.group(3))
+    return hive.upper() + '\\' + (found.group(2) if found.group(1) else found.group(4))
+
+
 def fits(kind, value):
     if kind == 'any':
         return True
-    if value is None:
+    if kind == 'file path':
+        return file_path(value)
+    if kind == 'plain file path':
+        return file_path(value) and not re.search(r'[*?[`]', value)
+    if kind == 'read path':
+        return file_path(value) and not re.search(r'[*?[`]', value) or registry_key(value) is not None
+    if kind == 'owned item':
+        return fits('plain file path', value) or fits('owned key', value)
+    if kind == 'owned key':
+        return registry_key(value) is not None and under(registry_key(value), TABLE['registry keys'])
+    if value is None or any(m in value for m in MARKERS):
         return False
     if kind == 'literal':
         return True
     if kind == 'plain':
         return not re.search(r'[*?[`]', value)
-    if kind == 'name':
-        return bool(re.fullmatch(r'[A-Za-z_]\w*', value)) and value.lower() != 'psdefaultparametervalues' and value not in ('PATH', 'PATHEXT', 'BASH_ENV', 'ENV')
+    if kind == 'environment':
+        return value in TABLE['environment']
+    if kind == 'cmd assignment':
+        return '=' in value and value.partition('=')[0].lower() in (n.lower() for n in TABLE['environment'])
+    if kind == 'shell name':
+        return bool(re.fullmatch(r'[a-z_][a-z0-9_]*', value)) or value in TABLE['environment']
     return value.lower() in (v.lower() for v in kind)
 
 
 def program_tokens(row, tokens):
-    case = (lambda t: t) if row.get('case') == 'sensitive' else str.lower
-    options = {case(k): v for k, v in row.get('options', {}).items()}
-    operands, at = row.get('operands'), 0
-    if any(t is None or t.startswith('-') for t in tokens[:row.get('literal', 0)]):
+    sensitive = row.get('case') == 'sensitive'
+    options = {k if sensitive else k.lower(): v for k, v in row.get('options', {}).items()}
+    operands, at, ended = row.get('operands'), 0, False
+    if any(t is None or t[:1] in row.get('switch', '-') for t in tokens[:row.get('literal', 0)]):
         return False
     while at < len(tokens):
         token = tokens[at]
-        if token is not None and token[:1] in row.get('switch', '-') and token not in ('-', '--'):
-            key, _, attached = case(token).partition('=')
+        if token == '--' and row.get('end') == '--' and not ended:
+            ended = True
+        elif ended:
+            if not (operands and fits(operands, token)):
+                return False
+        elif token is None:
+            return False
+        elif token[:1] in row.get('switch', '-') and token not in ('-', '--'):
+            key, _, attached = (token if sensitive else token.lower()).partition('=')
             if '=' not in token or key not in options:
-                key, attached = case(token), None
+                key, attached = token if sensitive else token.lower(), None
             if key not in options and len(key) > 2 and options.get(key[:2]) not in (None, 'flag') and not isinstance(options.get(key[:2]), int):
                 key, attached = key[:2], token[2:]
             spec = options.get(key)
@@ -209,14 +159,16 @@ def program_tokens(row, tokens):
                 at += attached is None
                 if not fits(spec, value):
                     return False
-        elif not (token == '--' and operands) and not (operands and fits(operands, token)):
+        elif not (operands and fits(operands, token)):
             return False
+        else:
+            ended = row.get('end') == 'operand'
         at += 1
     return at == len(tokens)
 
 
 def program_row(path, tokens):
-    if path is None or not re.fullmatch(r'[^\\/]+|([A-Za-z]:)?[\\/].*', path):
+    if path is None or not re.fullmatch(r'[A-Za-z]:[\\/].*|/.*', path):
         return None
     base = re.sub(r'\.(exe|com)$', '', re.split(r'[\\/]', path.lower())[-1])
     row = PROGRAMS.get(base)
@@ -229,15 +181,12 @@ def program_row(path, tokens):
     return base if program_tokens(row, tokens) else None
 
 
-COMMON = {'erroraction': 'any', 'warningaction': 'any', 'informationaction': 'any', 'errorvariable': 'any', 'warningvariable': 'any', 'informationvariable': 'any',
-          'outvariable': 'any', 'outbuffer': 'any', 'pipelinevariable': 'any', 'verbose': 'switch', 'debug': 'switch', 'whatif': 'switch', 'confirm': 'switch'}
+VARIABLES = ('outvariable', 'errorvariable', 'warningvariable', 'informationvariable', 'pipelinevariable')
+COMMON = {'erroraction': 'any', 'warningaction': 'any', 'informationaction': 'any', 'outbuffer': 'any', 'verbose': 'switch', 'debug': 'switch', 'whatif': 'switch', 'confirm': 'switch'}
 
 
 def element_values(element):
-    if 'many' in element:
-        return [v if isinstance(v, str) and not any(m in v for m in MARKERS) else None for v in element['many']]
-    values = element.get('values') or [element.get('pieces')]
-    return [v if isinstance(v, str) and not any(m in v for m in MARKERS) else None for v in values]
+    return [v if isinstance(v, str) else None for v in (element['many'] if 'many' in element else [element.get('pieces')])]
 
 
 def cmdlet_fits(row, args, piped):
@@ -262,7 +211,7 @@ def cmdlet_fits(row, args, piped):
             bound.add(name)
             if kind != 'switch':
                 if 'value' in element:
-                    values = [element['value'] if isinstance(element['value'], str) and not any(m in element['value'] for m in MARKERS) else None]
+                    values = [element['value'] if isinstance(element['value'], str) else None]
                 elif at + 1 < len(args) and 'param' not in args[at + 1] and 'splat' not in args[at + 1]:
                     at += 1
                     if kind == 'block':
@@ -296,7 +245,7 @@ def call_fits(entry, args):
 class Classifier:
     def __init__(self, paths, defined, types=(), includes=None, read=()):
         self.files = set(paths)
-        self.read = set(read)
+        self.readable = set(read)
         self.defined = {file: [(n.lower(), plain, at, start, end, top) for n, plain, at, start, end, top in found] for file, found in defined['functions'].items()}
         self.starts = defined.get('starts', {})
         self.changed = {file: {n.lower() for n in names} for file, names in defined['aliases'].items()}
@@ -306,7 +255,7 @@ class Classifier:
             for target, kind, at in found:
                 if kind in ('dot', 'call'):
                     self.includers.setdefault(target, []).append((file, at))
-        self.types = {name.lower() for name in types}
+        self.types = {(file, name.lower()) for file, name in types}
         self.scopes = {}
         self.launchers = set()
 
@@ -349,10 +298,6 @@ class Classifier:
         return [] if name in changed or '*' in changed else [f for f, plain, at, start, end, top in found if plain and (self.ready(file, offset, f, at) if top else f == file and start <= offset < end and at < offset)]
 
     def scripts(self, file, pieces):
-        if len(pieces) == 2 and pieces[0] in (HOLE, PATH) and pieces[1] not in MARKERS:
-            tail = pieces[1].replace('\\', '/').strip('/')
-            found = [p for p in self.files if re.search(r'\.(ps1|psm1)$', tail.lower()) and (p == tail or p.endswith('/' + tail))]
-            return found if len(found) == 1 else []
         if len(pieces) < 2 or pieces[0] != ROOT or any(p in MARKERS for p in pieces[1:]):
             return []
         rest = ''.join(pieces[1:]).replace('\\', '/').lstrip('/')
@@ -361,15 +306,13 @@ class Classifier:
             return []
         return [p for p in self.files if p.rpartition('/')[0] == folder and fnmatch.fnmatchcase(p.rpartition('/')[2].lower(), name.lower())]
 
-    @staticmethod
-    def call(section, name, args, what):
+    def call(self, section, name, args, what):
         entry = APPROVED[section].get(name)
         if entry is None:
             return [(f'{what}, which the safe table does not list', 'reason', '')]
         return [] if call_fits(entry, args) else [(f'{what} in a form its row does not allow', 'reason', '')]
 
-    @staticmethod
-    def launch(path, name, tokens):
+    def launch(self, path, name, tokens):
         if not name:
             return [('this starts a program named by a value the check cannot read', 'reason', '')]
         row = program_row(path, tokens)
@@ -377,8 +320,7 @@ class Classifier:
             return [(f'this starts {name}', 'known', row)]
         return [(f'this starts {name}, which no program row allows in this form', 'reason', '')]
 
-    @staticmethod
-    def tokens(item):
+    def tokens(self, item):
         out = []
         for a in item['args'] or []:
             if a is None or isinstance(a, str):
@@ -408,15 +350,21 @@ class Classifier:
             return self.call('native', name.lower(), item['args'], f'this calls native code {name}')
         if kind == 'call' and name.startswith('com:'):
             return [(f'this uses the COM class {name[4:]}', 'reason', '')]
-        if kind == 'call' and name.startswith(('glob:', 'msbuild:item', 'msbuild:sdk', 'msbuild:import')):
+        if kind == 'call' and name.startswith(('glob:', 'msbuild:')):
             return [({'glob:wildcard folder': 'this glob has a wildcard folder, so it walks every folder it matches',
+                      'msbuild:package': 'this brings in a NuGet package, whose build files and analyzers run when the project is built and the check does not read them',
                       'msbuild:item pattern': 'this MSBuild item or target names files by a wildcard or a property, which can walk every folder it matches when the project is evaluated',
                       'msbuild:sdk default items': 'the .NET SDK lists this project folder with recursive wildcards when the project is evaluated',
                       'msbuild:import': 'this imports MSBuild code the check does not read'}[name], 'reason', '')]
-        if kind == 'call' and language == 'powershell' and re.sub(r'\.(\.ctor|[^.]+)$', '', name).lower() in self.types:
+        if kind == 'call' and language == 'powershell' and (item['file'], re.sub(r'\.(\.ctor|[^.]+)$', '', name).lower()) in self.types:
             return []
+        if kind == 'define':
+            shadowed = TABLE['powershell aliases'].get(name.lower(), name.lower()) in APPROVED['powershell']
+            return [(f'this defines a function named {name}, like a command the safe table approves, so it changes what that name runs wherever it is in effect', 'reason', '')] if shadowed else []
         if kind == 'call' and name.startswith('repo:'):
             return [(f'this runs a repo function that starts a program from what its caller passes: {name[5:]}', 'reason', '')] if (language, name[5:].lower()) in self.launchers else []
+        if kind == 'method' and language == 'python' and any(entry[0] == 'python' and entry[-1].rsplit('.', 1)[-1] == name[1:] for entry in self.launchers):
+            return [(f'this calls {name} on a value the check cannot type, and a repo function of that name starts a program from what its caller passes', 'reason', '')]
         if kind in ('call', 'method'):
             section = 'workflow' if name.startswith(('action:', 'msbuild:')) else f'{language} methods' if kind == 'method' else 'python' if language == 'python' else 'dotnet'
             return self.call(section, name.lower() if kind == 'method' else name, item['args'], f'this calls {name}')
@@ -434,8 +382,10 @@ class Classifier:
         if not name:
             pieces = [p for p in re.split('([\0-\4])', item['pieces']) if p]
             targets = self.scripts(file, pieces) if item.get('operator') in ('Dot', 'Ampersand') else []
-            if targets and any(t not in self.read for t in targets):
-                return [(f'this runs {", ".join(sorted(t for t in targets if t not in self.read))}, a script the check does not read', 'file', '')]
+            if targets and any(t not in self.readable for t in targets):
+                return [(f'this runs {", ".join(sorted(t for t in targets if t not in self.readable))}, a script the check does not read', 'file', '')]
+            if targets and pieces[0] == ROOT and any(('powershell', t, '<script>') in self.launchers for t in targets):
+                return [(f'this runs {targets[0]}, a repo script that starts a program from the parameters its caller passes', 'reason', '')]
             if targets:
                 return [] if pieces[0] == ROOT else [(f'this runs {targets[0]} from a folder the check cannot read', 'reason', '')]
             if item.get('operator') in ('Dot', 'Ampersand') and len(pieces) == 1 and re.fullmatch(r'[A-Za-z]+-\w+', pieces[0]):
@@ -443,6 +393,9 @@ class Classifier:
             path = literal(pieces)
             return self.launch(path, path and re.split(r'[\\/]', path)[-1], self.tokens(item))
         lowered = name.lower()
+        captured = [a['param'] for a in item['args'] or [] if 'param' in a and (a['param'].lower() in ('ov', 'ev', 'wv', 'iv', 'pv') or len(a['param']) >= 4 and any(v.startswith(a['param'].lower()) for v in VARIABLES))]
+        if captured:
+            return [(f'{name} -{captured[0]} stores its output in a variable, which the check does not follow', 'reason', '')]
         if re.search(r'[\\/]|\.\w+$', lowered):
             return self.launch(name, re.split(r'[\\/]', name)[-1], self.tokens(item))
         own = self.function(file, item.get('offset', 0), lowered)
@@ -451,7 +404,9 @@ class Classifier:
         changed = set().union(*(self.changed.get(f, set()) for f in self.scope(file)))
         if lowered in changed or '*' in changed:
             return [(f'{name} may be renamed by Set-Alias or the function: drive in this scope', 'reason', '')]
-        cmdlet = TABLE['powershell aliases'].get(lowered, lowered) if lowered not in TABLE['powershell platform aliases'] else lowered
+        if lowered in TABLE['powershell platform aliases']:
+            return [(f'{name} is a PowerShell alias on Windows and a program elsewhere, so the check cannot tell what it runs', 'reason', '')]
+        cmdlet = TABLE['powershell aliases'].get(lowered, lowered)
         row = APPROVED['powershell'].get(cmdlet)
         if row is not None:
             return [] if cmdlet_fits(row, item['args'], item.get('piped')) else [(f'{name} in a form its row does not allow', 'reason', '')]
@@ -473,8 +428,8 @@ class Classifier:
                 found = [message for message, outcome, _ in self.classify(item) if outcome in ('reason', 'known')]
                 named = 'invoke-expression' if item['kind'] == 'unreadable' and item['name'].startswith('Invoke-Expression') else item.get('path') or item.get('name') or ''
                 runner = re.sub(r'\.(exe|com)$', '', re.split(r'[\\/]', named.lower())[-1]) in TABLE['runners']
-                forwards = any(m.startswith('this runs a repo function that starts') for m in found)
-                if forwards or found and runner or any(m.startswith(('this starts', 'the program', 'arguments passed', 'a starred')) for m in found) and item.get('programFromParameter'):
+                forwards = any(m.startswith(('this runs a repo function that starts', 'this runs a repo script that starts')) for m in found)
+                if forwards or found and runner or any(m.startswith(('this starts', 'the program', 'arguments passed', 'a starred', 'Start-Process', 'New-ScheduledTaskAction')) for m in found) and item.get('programFromParameter'):
                     self.launchers.add(('powershell', item['file'], item['within'].lower()) if item.get('language') == 'powershell' else (item.get('language'), item['within'].lower()))
         findings = {}
         for item in facts:

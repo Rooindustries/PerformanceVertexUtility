@@ -20,7 +20,8 @@ HERE = Path(__file__).resolve().parent
 local_tree = runpy.run_path(str(HERE / 'local_tree.py'))['entries']
 ALLOWLIST = 'tools/validation/reparse-walk-allowlist.json'
 sys.path.insert(0, str(HERE))
-from reparse_rows import (HOLE, PATH, SELF, BLOCK, ROOT, MARKERS, split_command_line, cmd_facts, TABLE, APPROVED, SCOPE, PRODUCT, fact, tagged, lines_of, msbuild_facts, literal, Classifier)
+from reparse_rows import (HOLE, PATH, SELF, BLOCK, ROOT, MARKERS, split_command_line, TABLE, APPROVED, SCOPE, PRODUCT, fact, tagged, lines_of, literal, Classifier)
+from reparse_syntax import cmd_script, msbuild_facts
 PROJECTS = ('.csproj', '.props', '.targets')
 
 
@@ -94,66 +95,40 @@ class PythonReader:
                 'USub Eq NotEq Lt LtE Gt GtE Is IsNot In NotIn comprehension ExceptHandler arguments arg keyword alias withitem match_case MatchValue MatchSingleton MatchSequence MatchMapping '
                 'MatchClass MatchStar MatchAs MatchOr TypeIgnore TypeVar ParamSpec TypeVarTuple'.split())
     SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    repo_modules = set()
-    files = set()
+    DUNDERS = {'__name__', '__file__', '__doc__', '__init__'}
+    FIXED = ('builtin', 'module', 'import', 'def', 'repo name', 'repo module')
+    files, stems, methods, tops, root = set(), set(), set(), {}, None
 
     def __init__(self, relative, data):
         self.relative = relative
+        self.stem = Path(relative).stem
         self.facts = []
         try:
             encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
             self.lines = lines_of(data.decode(encoding))
             self.tree = ast.parse(data, relative)
         except (SyntaxError, ValueError, UnicodeDecodeError) as error:
-            self.facts.append(fact(relative, getattr(error, 'lineno', None) or 1, '', 'unreadable', f'Python cannot read this file: {error}'))
+            self.facts.append(fact(relative, (error.lineno if isinstance(error, SyntaxError) else None) or 1, '', 'unreadable', f'Python cannot read this file: {error}'))
             return
         self.parent = {child: node for node in ast.walk(self.tree) for child in ast.iter_child_nodes(node)}
         self.scopes = {}
         self.read()
 
-    def add(self, node, kind, name, args=None, **extra):
-        line = getattr(node, 'lineno', 1)
-        program = extra.pop('program', None)
-        context = self.within(node, program) if extra.pop('launch', False) or kind == 'command' or kind == 'call' and name.startswith('repo:') else {}
-        self.facts.append(fact(self.relative, line, self.lines[line - 1] if line <= len(self.lines) else '', kind, name, args, **context, **extra))
-
-    def within(self, node, program=None):
-        context = self.within_one(node)
-        if context and program is not None:
-            context['programFromParameter'] = self.within_one(program).get('fromParameter', False)
-        return context
-
-    def within_one(self, node):
+    def add(self, node, kind, name, args=None, varied=None, **extra):
+        line = node.lineno if isinstance(node, (ast.stmt, ast.expr)) else 1
         function = self.parent.get(node)
         while function is not None and not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function = self.parent.get(function)
-        if function is None:
-            return {}
-        names = {a.arg for a in function.args.posonlyargs + function.args.args + function.args.kwonlyargs + [a for a in (function.args.vararg, function.args.kwarg) if a]}
-        pending, seen = [node], set()
-        while pending:
-            for name in (n for n in ast.walk(pending.pop()) if isinstance(n, ast.Name)):
-                if name.id in names:
-                    return {'within': f'{Path(self.relative).stem}.{function.name}', 'fromParameter': True}
-                for binding in (self.lookup(name.id, name) or []) if name.id not in seen else []:
-                    seen.add(name.id)
-                    if binding[0] == 'value' and binding[1] is not None:
-                        pending.append(binding[1])
-        return {'within': f'{Path(self.relative).stem}.{function.name}', 'fromParameter': False}
+        if function is not None and varied is not None:
+            extra.update(within=f'{self.stem}.{function.name}', fromParameter=self.varied(varied), programFromParameter=self.varied(varied[:1]))
+        self.facts.append(fact(self.relative, line, self.lines[line - 1] if line <= len(self.lines) else '', kind, name, args, **extra))
 
-    def target(self, func):
-        if isinstance(func, ast.Name):
-            found = {f'{Path(self.relative).stem}.{b[1].name}' if isinstance(b[1], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else f'{b[1].module}.{b[2]}' if isinstance(b[1], ast.ImportFrom) else None
-                     for b in self.lookup(func.id, func) or [] if b[0] == 'repo'}
-            return found.pop() if len(found) == 1 else None
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            found = {f'{b[2]}.{func.attr}' for b in self.lookup(func.value.id, func.value) or [] if b[0] == 'repo' and isinstance(b[1], ast.Import)}
-            return found.pop() if len(found) == 1 else None
-        return None
+    def varied(self, nodes):
+        return any(isinstance(n, ast.Name) and self.binding(n.id, n)[0] not in self.FIXED for node in nodes if node is not None for n in ast.walk(node))
 
     def scope_of(self, node):
         node = self.parent.get(node)
-        while node is not None and not isinstance(node, self.SCOPES + (ast.Module,)):
+        while node is not None and not isinstance(node, self.SCOPES + (ast.Module, ast.ClassDef)):
             node = self.parent.get(node)
         return node
 
@@ -162,22 +137,22 @@ class PythonReader:
         while pending:
             node = pending.pop()
             yield node
-            if not isinstance(node, self.SCOPES):
+            if not isinstance(node, self.SCOPES + (ast.ClassDef,)):
                 pending += list(ast.iter_child_nodes(node))
+
+    def module_file(self, dotted):
+        parts = dotted.split('.')
+        for candidate in (posixpath.join(posixpath.dirname(self.relative), *parts) + '.py', posixpath.join(posixpath.dirname(self.relative), *parts, '__init__.py')):
+            if candidate in self.files:
+                return candidate
+        return 'ambiguous' if parts[0] in self.stems else None
 
     def binds(self, scope):
         if scope in self.scopes:
             return self.scopes[scope]
         found = {}
-        def bind(name, value):
-            found.setdefault(name, []).append(value)
-        if isinstance(scope, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-            for generator in scope.generators:
-                for name in ast.walk(generator.target):
-                    if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                        for element in generator.iter.elts if isinstance(generator.iter, (ast.List, ast.Tuple)) and name is generator.target else [None]:
-                            bind(name.id, ('value', element) if element is not None else ('unknown',))
-        elif isinstance(scope, self.SCOPES):
+        bind = lambda name, value: found.setdefault(name, []).append(value)
+        if isinstance(scope, self.SCOPES) and not isinstance(scope, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
             arguments = scope.args
             for argument in arguments.posonlyargs + arguments.args + arguments.kwonlyargs + [a for a in (arguments.vararg, arguments.kwarg) if a]:
                 bind(argument.arg, ('param', scope))
@@ -185,32 +160,30 @@ class PythonReader:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     module = alias.name if alias.asname else alias.name.split('.')[0]
-                    bind(alias.asname or alias.name.split('.')[0], ('repo', node, module) if module.split('.')[0] in self.repo_modules else ('module', module))
+                    place = self.module_file(module)
+                    if place == 'ambiguous':
+                        self.add(node, 'unreadable', f'{module} names a repo module outside this folder, so the check cannot tell which file Python imports')
+                    bind(alias.asname or alias.name.split('.')[0], ('ambiguous', module) if place == 'ambiguous' else ('repo module', place) if place else ('module', module))
             elif isinstance(node, ast.ImportFrom):
                 for alias in node.names:
                     if alias.name == '*' or node.level:
                         self.add(node, 'unreadable', 'a star or relative import binds names the check cannot list')
-                    else:
-                        bind(alias.asname or alias.name, ('repo', node, alias.name) if node.module.split('.')[0] in self.repo_modules else ('import', f'{node.module}.{alias.name}'))
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node is not scope:
-                bind(node.name, ('repo', node))
-            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and getattr(node, 'value', None) is not None:
-                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                    for name in ast.walk(target):
-                        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                            bind(name.id, ('value', node.value) if name is target and not isinstance(node, ast.AugAssign) else ('unknown',))
-            elif isinstance(node, (ast.For, ast.AsyncFor)):
-                for name in ast.walk(node.target):
-                    if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                        for element in node.iter.elts if isinstance(node.iter, (ast.List, ast.Tuple)) and name is node.target else [None]:
-                            bind(name.id, ('value', element) if element is not None else ('unknown',))
-            elif isinstance(node, (ast.With, ast.AsyncWith)):
-                for item in node.items:
-                    for name in ast.walk(item.optional_vars) if item.optional_vars else []:
-                        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                            bind(name.id, ('with', item.context_expr) if name is item.optional_vars else ('unknown',))
-            elif isinstance(node, ast.ExceptHandler) and node.name:
-                bind(node.name, ('unknown',))
+                        continue
+                    place = self.module_file(node.module)
+                    if place == 'ambiguous' and alias is node.names[0]:
+                        self.add(node, 'unreadable', f'{node.module} names a repo module outside this folder, so the check cannot tell which file Python imports')
+                    bind(alias.asname or alias.name, ('ambiguous', node.module) if place == 'ambiguous' else ('repo name', place, alias.name) if place else ('import', f'{node.module}.{alias.name}'))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bind(node.name, ('def', node) if not node.decorator_list and self.parent.get(node) is scope else ('changed', node))
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.ExceptHandler, ast.Delete)):
+                targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target] if hasattr(node, 'target') else [i.optional_vars for i in node.items if i.optional_vars] if hasattr(node, 'items') else []
+                for name in (n for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))):
+                    bind(name.id, ('value', node.value) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and name is (node.targets[0] if isinstance(node, ast.Assign) else node.target) and getattr(node, 'value', None) is not None else ('unknown',))
+                if isinstance(node, ast.ExceptHandler) and node.name:
+                    bind(node.name, ('unknown',))
+            elif isinstance(node, ast.comprehension):
+                for name in (n for n in ast.walk(node.target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)):
+                    bind(name.id, ('unknown',))
             elif isinstance(node, (ast.Global, ast.Nonlocal)):
                 for name in node.names:
                     found[name] = [('outer',)]
@@ -218,165 +191,110 @@ class PythonReader:
         return found
 
     def lookup(self, name, node):
-        scope = self.scope_of(node)
+        scope, first = self.scope_of(node), True
         while scope is not None:
-            bindings = self.binds(scope).get(name)
-            if bindings and bindings != [('outer',)]:
-                return bindings
+            if first or not isinstance(scope, ast.ClassDef):
+                bindings = self.binds(scope).get(name)
+                if bindings and bindings != [('outer',)]:
+                    return bindings
+            first = False
             scope = self.scope_of(scope) if not isinstance(scope, ast.Module) else None
         return None
 
-    def qualified(self, node, seen=frozenset()):
-        if len(seen) > 40:
-            return {None}
-        if isinstance(node, ast.Name):
-            bindings = self.lookup(node.id, node)
-            if bindings is None:
-                return {'builtins.' + node.id} if hasattr(builtins, node.id) else {None}
-            found = set()
-            for binding in bindings:
-                if binding[0] in ('import', 'module'):
-                    found.add(binding[1])
-                elif binding[0] == 'repo':
-                    found.add('<repo>')
-                elif binding[0] == 'value' and (id(binding[1])) not in seen:
-                    found |= self.callable(binding[1], seen | {id(binding[1])})
+    def binding(self, name, node):
+        bindings = self.lookup(name, node)
+        if bindings is None:
+            return ('builtin', 'builtins.' + name) if hasattr(builtins, name) else ('none',)
+        return bindings[0] if len(bindings) == 1 or all(b == bindings[0] and b[0] in ('module', 'import') for b in bindings) else ('many',)
+
+    def top(self, path, name):
+        if path not in self.tops:
+            counted = {}
+            for node in ast.parse((self.root / path).read_bytes(), path).body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names = [node.name]
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    names = [(a.asname or a.name).split('.')[0] for a in node.names]
                 else:
-                    found.add(None)
-            return found
-        if isinstance(node, ast.Attribute):
-            if isinstance(node.value, ast.Name):
-                libraries = self.libraries(node.value, seen)
-                if libraries:
-                    return {f'{library}!{node.attr}' for library in libraries}
-                bindings = self.lookup(node.value.id, node.value) or []
-                if node.value.id in ('self', 'cls') and len(bindings) == 1 and bindings[0][0] == 'param' and self.own_method(bindings[0][1], node.value.id, node.attr):
-                    return {'<repo>'}
-                if bindings and all(b[0] == 'value' and isinstance(b[1], ast.Call) and id(b[1]) not in seen and self.made_by(b[1], node.attr, seen) for b in bindings):
-                    return {'<repo>'}
-                typed = {self.archive(b[1], seen) if b[0] in ('value', 'with') else None for b in bindings}
-                if bindings and None not in typed and typed:
-                    return {f'{kind}.{node.attr}' for kind in typed}
-            base = self.qualified(node.value, seen) if isinstance(node.value, (ast.Name, ast.Attribute)) else {None}
-            if isinstance(node.value, ast.Name) and self.lookup(node.value.id, node.value) is None and not hasattr(builtins, node.value.id):
-                return {None}
-            if base == {'<repo>'} and isinstance(node.value, ast.Name) and all(b[0] == 'repo' and isinstance(b[1], (ast.Import, ast.ImportFrom)) for b in self.lookup(node.value.id, node.value) or []):
-                return {'<repo>'}
-            if base and None not in base and '<repo>' not in base and all('!' not in b and not b.startswith('.') for b in base):
-                return {b + '.' + node.attr for b in base}
-            return {'.' + node.attr}
-        return {None}
+                    names = [n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+                for each in names:
+                    counted.setdefault(each, []).append(node)
+            self.tops[path] = {n: v[0] for n, v in counted.items() if len(v) == 1 and isinstance(v[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not v[0].decorator_list}
+        return name in self.tops[path]
 
-    def libraries(self, name, seen=frozenset()):
-        found = set()
-        for binding in self.lookup(name.id, name) or []:
-            value = binding[1] if binding[0] == 'value' else None
-            if isinstance(value, ast.Call) and id(value) not in seen and value.args and isinstance(value.args[0], ast.Constant) \
-                    and self.qualified(value.func, seen | {id(value)}) & {'ctypes.WinDLL', 'ctypes.CDLL', 'ctypes.OleDLL'}:
-                found.add(Path(str(value.args[0].value)).stem.lower())
-        return found
 
-    def own_method(self, function, receiver, name):
+    def method(self, receiver, attr):
+        bound = self.lookup(receiver.id, receiver) or []
+        function = bound[0][1] if len(bound) == 1 and bound[0][0] == 'param' else None
         owner = self.parent.get(function)
-        arguments = function.args.posonlyargs + function.args.args if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
-        return isinstance(owner, ast.ClassDef) and arguments[:1] and arguments[0].arg == receiver and self.defines(owner, name)
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or function.decorator_list or not isinstance(owner, ast.ClassDef) or (function.args.posonlyargs + function.args.args)[:1] == [] \
+                or (function.args.posonlyargs + function.args.args)[0].arg != receiver.id:
+            return None
+        defined = [n for n in owner.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == attr]
+        others = [n for n in owner.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(isinstance(x, ast.Name) and x.id == attr for x in ast.walk(n))]
+        return owner if len(defined) == 1 and not defined[0].decorator_list and not others else None
 
-    @staticmethod
-    def defines(owner, name):
-        return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name for n in owner.body)
+    def qualified(self, node):
+        if isinstance(node, ast.Name):
+            found = self.binding(node.id, node)
+            if found[0] in ('builtin', 'module', 'import'):
+                return ('name', found[1])
+            if found[0] == 'def':
+                return ('repo', f'{self.stem}.{found[1].name}')
+            if found[0] == 'repo name':
+                return ('repo', f'{Path(found[1]).stem}.{found[2]}') if self.top(found[1], found[2]) else ('value', f'{node.id} is not a function or class defined once at the top of {found[1]}')
+            if found[0] == 'many':
+                return ('value', f'{node.id} is bound more than once here, so the check cannot tell what it calls')
+            if found[0] == 'value' and isinstance(found[1], ast.Lambda):
+                return ('repo', None)
+            return ('value', f'{node.id} holds a value the check does not follow')
+        if not isinstance(node, ast.Attribute):
+            return ('value', 'this calls a value the check does not follow')
+        attr, base = node.attr, node.value
+        if attr.startswith('__') and attr.endswith('__') and attr not in self.DUNDERS:
+            return ('refused', f'{attr} reaches Python internals, which can hold any function')
+        if isinstance(base, ast.Call) and self.qualified(base.func) == ('name', 'builtins.type') and attr != '__name__':
+            return ('refused', 'this reaches a class through type(), which can run its methods with any value as self')
+        if isinstance(base, ast.Call) and base.args and isinstance(base.args[0], ast.Constant) and isinstance(base.args[0].value, str) \
+                and self.qualified(base.func) in (('name', 'ctypes.WinDLL'), ('name', 'ctypes.CDLL'), ('name', 'ctypes.OleDLL')):
+            return ('native', Path(base.args[0].value).stem.lower() + '!' + attr)
+        if isinstance(base, ast.Name) and base.id in ('self', 'cls'):
+            return ('repo', f'{self.stem}.{attr}') if self.method(base, attr) else ('method', '.' + attr)
+        if isinstance(base, ast.Name):
+            found = self.binding(base.id, base)
+            if found[0] in ('builtin', 'module', 'import'):
+                return ('name', f'{found[1]}.{attr}')
+            if found[0] == 'repo module':
+                return ('repo', f'{Path(found[1]).stem}.{attr}') if self.top(found[1], attr) else ('value', f'{attr} is not a function or class defined once at the top of {found[1]}')
+            if found[0] == 'ambiguous':
+                return ('value', f'{base.id}.{attr} is reached through a module the check cannot place')
+            if found[0] == 'def' and isinstance(found[1], ast.ClassDef) and any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == attr for n in found[1].body):
+                return ('refused', f'{base.id}.{attr} reaches a method through its class, which can run it with any value as self')
+            return ('method', '.' + attr)
+        if isinstance(base, ast.Attribute):
+            inner = self.qualified(base)
+            return ('name', f'{inner[1]}.{attr}') if inner[0] == 'name' else inner if inner[0] == 'refused' else ('method', '.' + attr)
+        return ('method', '.' + attr)
 
-    def made_by(self, call, name, seen):
-        if not isinstance(call.func, ast.Name):
-            return False
-        bindings = self.lookup(call.func.id, call.func) or []
-        return bool(bindings) and all(b[0] == 'repo' and isinstance(b[1], ast.ClassDef) and self.defines(b[1], name) for b in bindings)
+    def argument(self, value, **key):
+        out = dict(key)
+        if isinstance(value, ast.Constant) and isinstance(value.value, (str, bool, int, float, type(None))):
+            out['value'] = value.value
+        if isinstance(value, ast.Lambda) or isinstance(value, (ast.Name, ast.Attribute)) and self.qualified(value)[0] in ('name', 'repo', 'native'):
+            out['callable'] = True
+        return out
 
-    def archive(self, value, seen):
-        if isinstance(value, ast.Call) and id(value) not in seen:
-            made = self.qualified(value.func, seen | {id(value)})
-            if made & {'tarfile.open', 'tarfile.TarFile', 'tarfile.TarFile.open'}:
-                return 'tarfile.TarFile'
-            if made & {'zipfile.ZipFile'}:
-                return 'zipfile.ZipFile'
-        return None
-
-    def callable(self, value, seen):
-        if isinstance(value, ast.Lambda):
-            return {'<repo>'}
-        if isinstance(value, (ast.Name, ast.Attribute)):
-            return self.qualified(value, seen)
-        if isinstance(value, ast.IfExp):
-            return self.callable(value.body, seen) | self.callable(value.orelse, seen)
-        if isinstance(value, ast.BoolOp):
-            return set().union(*(self.callable(v, seen) for v in value.values))
-        if isinstance(value, ast.Subscript) and self.loaded(value.value, seen):
-            return {'<repo>'}
-        if isinstance(value, ast.Call) and self.qualified(value.func, seen) == {'functools.partial'} and value.args:
-            return self.callable(value.args[0], seen)
-        return {None}
-
-    def loaded(self, node, seen=frozenset()):
-        values = [b[1] if b[0] == 'value' else None for b in self.lookup(node.id, node) or [('unknown',)]] if isinstance(node, ast.Name) else [node]
-        return all(isinstance(v, ast.Call) and id(v) not in seen and self.qualified(v.func, seen | {id(v)}) == {'runpy.run_path'} and self.repo_path(v.args[0] if v.args else None) for v in values)
-
-    def traced(self, node, seen=frozenset()):
-        if id(node) in seen:
-            return False
-        seen = seen | {id(node)}
-        if isinstance(node, (ast.IfExp, ast.BoolOp)):
-            return all(self.traced(v, seen) for v in ([node.body, node.orelse] if isinstance(node, ast.IfExp) else node.values))
-        if isinstance(node, ast.Lambda):
-            return True
-        if isinstance(node, ast.Subscript):
-            return self.loaded(node.value)
-        if isinstance(node, ast.Call) and self.qualified(node.func) == {'functools.partial'} and node.args:
-            return self.traced(node.args[0], seen)
-        if isinstance(node, ast.Call) and self.callable(node, frozenset()) != {None}:
-            names = self.callable(node, frozenset())
-            for name in names - {None, '<repo>'}:
-                self.add(node, 'native' if '!' in name else 'method' if name.startswith('.') else 'call', name, None, reference=True)
-            return None not in names
-        if not isinstance(node, (ast.Name, ast.Attribute)):
-            return False
-        names = self.qualified(node)
-        for name in names - {None, '<repo>'}:
-            self.add(node, 'native' if '!' in name else 'method' if name.startswith('.') else 'call', name, None, reference=True)
-        if None not in names:
-            return True
-        if not isinstance(node, ast.Name) or self.lookup(node.id, node) is None:
-            return False
-        for binding in self.lookup(node.id, node):
-            if binding[0] == 'value':
-                if not self.traced(binding[1], seen):
-                    return False
-            elif binding[0] == 'param':
-                function = binding[1]
-                if isinstance(function, ast.Lambda):
-                    return False
-                names = [a.arg for a in function.args.posonlyargs + function.args.args]
-                index = names.index(node.id) if node.id in names else None
-                calls = [c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and (
-                    isinstance(c.func, ast.Name) and any(b == ('repo', function) for b in self.lookup(c.func.id, c.func) or [])
-                    or isinstance(c.func, ast.Attribute) and c.func.attr == function.name)]
-                if not calls:
-                    return False
-                for call in calls:
-                    if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
-                        return False
-                    offset = 1 if isinstance(call.func, ast.Attribute) and names[:1] in (['self'], ['cls']) else 0
-                    value = next((k.value for k in call.keywords if k.arg == node.id), None)
-                    if value is None and index is not None and 0 <= index - offset < len(call.args):
-                        value = call.args[index - offset]
-                    if value is not None and not self.traced(value, seen):
-                        return False
-            elif binding[0] != 'repo':
-                return False
-        return True
+    def arguments(self, node):
+        args = [self.argument(value, i=index) for index, value in enumerate(node.args) if not isinstance(value, ast.Starred)]
+        args += [self.argument(keyword.value, name=keyword.arg) for keyword in node.keywords if keyword.arg]
+        if any(isinstance(value, ast.Starred) for value in node.args) or any(keyword.arg is None for keyword in node.keywords):
+            args.append({'splat': True})
+        return args
 
     def repo_path(self, node):
-        return all(anchored(self.relative, v, self.files) for v in self.resolve(node))
+        return all(anchored(self.relative, v, self.files) and ''.join(v).endswith('.py') for v in self.resolve(node))
 
-    def resolve(self, node, depth=0, seen=frozenset()):
+    def resolve(self, node, depth=0):
         if node is None or depth > 12:
             return [[HOLE]]
         if isinstance(node, ast.Constant):
@@ -385,70 +303,58 @@ class PythonReader:
         if isinstance(node, ast.JoinedStr):
             out = [[]]
             for part in node.values:
-                if isinstance(part, ast.FormattedValue):
-                    out = concat(out, self.resolve(part.value, depth + 1, seen) if part.format_spec is None and part.conversion == -1 else [[HOLE]])
-                else:
-                    out = concat(out, self.resolve(part, depth + 1, seen))
+                out = concat(out, (self.resolve(part.value, depth + 1) if part.format_spec is None and part.conversion == -1 else [[HOLE]]) if isinstance(part, ast.FormattedValue) else self.resolve(part, depth + 1))
             return out
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            return concat(self.resolve(node.left, depth + 1, seen), self.resolve(node.right, depth + 1, seen))
+            return concat(self.resolve(node.left, depth + 1), self.resolve(node.right, depth + 1))
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            return concat(concat(as_path(self.resolve(node.left, depth + 1, seen)), [['\\']]), self.resolve(node.right, depth + 1, seen))
+            return concat(concat(as_path(self.resolve(node.left, depth + 1)), [['\\']]), self.resolve(node.right, depth + 1))
         if isinstance(node, ast.IfExp):
-            return union(self.resolve(node.body, depth + 1, seen), self.resolve(node.orelse, depth + 1, seen))
-        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
-            return union(*(self.resolve(v, depth + 1, seen) for v in node.values))
-        if isinstance(node, ast.Name):
-            if node.id == '__file__':
-                return [[ROOT, '\\' + Path(self.relative).name]]
-            bindings = self.lookup(node.id, node) or []
-            if bindings and id(node) not in seen and all(b[0] == 'value' for b in bindings):
-                return union(*(self.resolve(b[1], depth + 1, seen | {id(node)}) for b in bindings))
-            return [[HOLE]]
-        if isinstance(node, ast.Attribute):
-            if self.qualified(node) == {'sys.executable'}:
-                return [['python']]
-            if node.attr == 'parent':
-                return self.up(self.resolve(node.value, depth + 1, seen), 1)
+            return union(self.resolve(node.body, depth + 1), self.resolve(node.orelse, depth + 1))
+        if isinstance(node, ast.Name) and node.id == '__file__' and self.binding('__file__', node)[0] in ('builtin', 'none'):
+            return [[ROOT, '\\' + Path(self.relative).name]]
+        if isinstance(node, ast.Attribute) and node.attr == 'parent':
+            return self.up(self.resolve(node.value, depth + 1), 1)
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == 'parents':
             level = node.slice.value if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int) else None
-            return self.up(self.resolve(node.value.value, depth + 1, seen), level + 1) if level is not None else [[PATH]]
+            return self.up(self.resolve(node.value.value, depth + 1), level + 1) if level is not None else [[PATH]]
         if isinstance(node, ast.Call):
-            function = self.qualified(node.func)
-            if function & {'builtins.str', 'os.fspath', 'pathlib.Path', 'os.path.abspath', 'os.path.realpath', 'os.path.normpath'} and len(node.args) == 1:
-                return self.resolve(node.args[0], depth + 1, seen)
-            if function == {'pathlib.Path'} and not node.args:
-                return [[PATH]]
-            if function == {'os.path.join'}:
-                out = as_path(self.resolve(node.args[0], depth + 1, seen)) if node.args else [[HOLE]]
+            function = self.qualified(node.func) if isinstance(node.func, (ast.Name, ast.Attribute)) else None
+            if function in (('name', 'builtins.str'), ('name', 'os.fspath'), ('name', 'pathlib.Path'), ('name', 'os.path.abspath'), ('name', 'os.path.realpath'), ('name', 'os.path.normpath')) and len(node.args) == 1:
+                return self.resolve(node.args[0], depth + 1)
+            if function == ('name', 'os.path.join') and node.args:
+                out = as_path(self.resolve(node.args[0], depth + 1))
                 for part in node.args[1:]:
-                    out = concat(concat(out, [['\\']]), self.resolve(part, depth + 1, seen))
+                    out = concat(concat(out, [['\\']]), self.resolve(part, depth + 1))
                 return out
             if isinstance(node.func, ast.Attribute) and node.func.attr in ('resolve', 'absolute') and not node.args:
-                return as_path(self.resolve(node.func.value, depth + 1, seen))
-            if function == {'os.path.dirname'} and len(node.args) == 1:
-                return self.up(self.resolve(node.args[0], depth + 1, seen), 1)
+                return as_path(self.resolve(node.func.value, depth + 1))
+            if function == ('name', 'os.path.dirname') and len(node.args) == 1:
+                return self.up(self.resolve(node.args[0], depth + 1), 1)
             if isinstance(node.func, ast.Attribute) and node.func.attr in ('with_name', 'joinpath') and node.args:
-                head = self.up(self.resolve(node.func.value, depth + 1, seen), 1) if node.func.attr == 'with_name' else as_path(self.resolve(node.func.value, depth + 1, seen))
-                return concat(concat(head, [['\\']]), self.resolve(node.args[-1], depth + 1, seen))
-            if function & {'tempfile.gettempdir', 'tempfile.mkdtemp', 'os.getcwd'}:
-                return [[PATH]]
+                head = self.up(self.resolve(node.func.value, depth + 1), 1) if node.func.attr == 'with_name' else as_path(self.resolve(node.func.value, depth + 1))
+                return concat(concat(head, [['\\']]), self.resolve(node.args[-1], depth + 1))
         return [[HOLE]]
 
-    @staticmethod
-    def up(values, levels):
+    def up(self, values, levels):
         return [v + ['\\..'] * levels if v and v[0] == ROOT else [PATH] for v in values]
 
-    def arguments(self, node):
-        args = [{'i': index, 'value': self.constant(value)} for index, value in enumerate(node.args) if not isinstance(value, ast.Starred)]
-        args += [{'name': keyword.arg, 'value': self.constant(keyword.value)} for keyword in node.keywords if keyword.arg]
-        if any(isinstance(value, ast.Starred) for value in node.args) or any(keyword.arg is None for keyword in node.keywords):
-            args.append({'splat': True})
-        return [a if a.get('value') != {'unknown': True} else {k: v for k, v in a.items() if k != 'value'} for a in args]
+    def environ(self, node):
+        holder = self.parent.get(node)
+        if isinstance(holder, ast.Subscript) and holder.value is node:
+            if isinstance(holder.ctx, ast.Load) or isinstance(holder.slice, ast.Constant) and holder.slice.value in TABLE['environment']:
+                return
+            return self.add(node, 'unreadable', 'this changes an environment variable that is not on the safe list of names, or one named by a value')
+        if isinstance(holder, ast.Attribute) or isinstance(holder, ast.Dict) and None in holder.keys and holder.values[holder.keys.index(None)] is node \
+                or isinstance(holder, ast.Call) and holder.args[:1] == [node] and self.qualified(holder.func) == ('name', 'builtins.dict'):
+            return
+        self.add(node, 'unreadable', 'this reaches os.environ as a value, so the check cannot see which variables it changes')
 
-    @staticmethod
-    def constant(node):
-        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, (str, bool, int, float, type(None))) else {'unknown': True}
+    def environment(self, node):
+        if isinstance(node, ast.Dict):
+            return all(isinstance(v, (ast.Name, ast.Attribute)) and self.qualified(v) == ('name', 'os.environ') if k is None else isinstance(k, ast.Constant) and k.value in TABLE['environment'] for k, v in zip(node.keys, node.values))
+        return isinstance(node, ast.Call) and self.qualified(node.func) == ('name', 'builtins.dict') and len(node.args) == 1 and isinstance(node.args[0], (ast.Name, ast.Attribute)) \
+            and self.qualified(node.args[0]) == ('name', 'os.environ') and all(k.arg in TABLE['environment'] for k in node.keywords)
 
     def read(self):
         skipped = set()
@@ -457,78 +363,70 @@ class PythonReader:
                 self.add(node, 'unreadable', f'the check has no rule for the Python construct {type(node).__name__}')
             if isinstance(node, ast.Attribute):
                 skipped.add(id(node.value))
+                if isinstance(node.ctx, (ast.Store, ast.Del)) and node.attr in self.methods:
+                    self.add(node, 'unreadable', f'this sets an attribute named {node.attr}, like a method of a repo class, which changes what a call of that method runs')
+            if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load) and self.qualified(node) == ('name', 'os.environ'):
+                self.environ(node)
             if not isinstance(node, ast.Call):
                 continue
             skipped.add(id(node.func))
-            names = self.qualified(node.func)
-            if None in names and not self.traced(node.func):
-                self.add(node, 'unreadable', 'this calls a value the check cannot trace to a function it can classify')
-            if '<repo>' in names and self.target(node.func):
-                self.add(node, 'call', 'repo:' + self.target(node.func), None)
-            for name in names - {None, '<repo>'}:
-                if name in self.LAUNCHERS:
-                    self.launch(node, name)
-                elif name == 'runpy.run_path' and node.args and self.repo_path(node.args[0]):
-                    continue
-                else:
-                    self.add(node, 'native' if '!' in name else 'method' if name.startswith('.') else 'call', name, self.arguments(node))
+            kind, name = self.qualified(node.func) if isinstance(node.func, (ast.Name, ast.Attribute)) else ('repo', None) if isinstance(node.func, ast.Lambda) else ('value', 'this calls a value the check does not follow')
+            if kind in ('value', 'refused'):
+                self.add(node, 'unreadable', name, varied=[node.func])
+            elif kind == 'repo':
+                name and self.add(node, 'call', 'repo:' + name, None, varied=[node.func] + node.args + [k.value for k in node.keywords])
+            elif kind == 'native':
+                self.add(node, 'native', name, self.arguments(node))
+            elif kind == 'method':
+                self.add(node, 'method', name, self.arguments(node))
+            elif name in self.LAUNCHERS:
+                self.launch(node, name)
+            elif not (name == 'runpy.run_path' and node.args and self.repo_path(node.args[0])):
+                self.add(node, 'call', name, self.arguments(node))
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in skipped and isinstance(node.ctx, ast.Load):
-                if isinstance(node, ast.Name) and all(b[0] == 'module' for b in self.lookup(node.id, node) or [('none',)]):
-                    continue
-                for name in self.qualified(node) - {None, '<repo>'}:
-                    if not name.startswith('.') and not (isinstance(node, ast.Name) and name.startswith('builtins.') and not hasattr(builtins, node.id)):
-                        self.add(node, 'native' if '!' in name else 'call', name, None, reference=True)
+                kind, name = self.qualified(node)
+                if kind == 'refused' or kind == 'native':
+                    self.add(node, 'unreadable' if kind == 'refused' else 'native', name, None)
+                elif kind == 'repo' and name:
+                    self.add(node, 'call', 'repo:' + name, None, reference=True)
+                elif kind == 'name' and not (isinstance(node, ast.Name) and self.binding(node.id, node)[0] == 'module'):
+                    self.add(node, 'call', name, None, reference=True)
 
     def launch(self, node, name):
         first = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg in ('args', 'command')), None)
-        self.program = first.elts[0] if isinstance(first, (ast.List, ast.Tuple)) and first.elts else first
-        shell = name == 'os.system' or any(k.arg == 'shell' and not (isinstance(k.value, ast.Constant) and k.value.value is False) for k in node.keywords)
+        listed = isinstance(first, (ast.List, ast.Tuple))
+        varied = ([first.elts[0]] + first.elts[1:] if listed and first.elts else [first])
+        refuse = lambda why: self.add(node, 'unreadable', why, varied=varied)
+        if any(k.arg is None for k in node.keywords) or any(isinstance(a, ast.Starred) for a in node.args) or listed and any(isinstance(e, ast.Starred) for e in first.elts):
+            return refuse('arguments passed with * or ** hide the program this starts')
+        if name == 'os.system' or any(k.arg == 'shell' and not (isinstance(k.value, ast.Constant) and k.value.value is False) for k in node.keywords):
+            return self.add(node, 'command', '<shell>', [], varied=varied, raw=None, path=None)
+        environment = next((k.value for k in node.keywords if k.arg == 'env'), None)
+        if environment is not None and not self.environment(environment):
+            return refuse('this starts a program with an environment built where the check does not follow it, or with a variable that is not on the safe list of names')
         executable = next((k.value for k in node.keywords if k.arg == 'executable'), None)
-        if any(k.arg is None for k in node.keywords) or any(isinstance(a, ast.Starred) for a in node.args):
-            self.add(node, 'unreadable', 'arguments passed with * or ** hide the program this starts', launch=True, program=self.program)
-            return
-        candidates = [first]
-        if isinstance(first, ast.Name):
-            bindings = self.lookup(first.id, first) or []
-            if bindings and all(b[0] == 'value' for b in bindings) and not self.changed(first):
-                candidates = [b[1] for b in bindings]
-            elif bindings:
-                self.add(node, 'unreadable', 'the program list this starts is changed or built where the check cannot follow it', launch=True, program=self.program)
-                return
-        for value in candidates:
-            if isinstance(value, (ast.List, ast.Tuple)):
-                if any(isinstance(e, ast.Starred) for e in value.elts):
-                    self.add(node, 'unreadable', 'a starred program list hides what this starts', launch=True, program=self.program)
-                    continue
-                pieces = [t[0] if len(t) == 1 else [HOLE] for t in (self.resolve(e) for e in value.elts)]
-                if shell:
-                    self.command(node, ['<shell>'], [], None)
-                else:
-                    self.command(node, self.resolve(executable)[0] if executable else (pieces[0] if pieces else [HOLE]), [token_of(p) for p in pieces[1:]], None)
-            else:
-                for text in self.resolve(value):
-                    if shell:
-                        self.command(node, ['<shell>'], [], None)
-                    else:
-                        split = split_command_line(text)
-                        self.command(node, self.resolve(executable)[0] if executable else (split[0] if split else [HOLE]), [token_of(t) for t in split[1:]], None)
-
-    def changed(self, name):
-        for node in ast.walk(self.tree):
-            target = node.value if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)) else \
-                node.func.value if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('append', 'extend', 'insert', 'remove', 'pop', 'clear', 'reverse', 'sort', '__setitem__') else \
-                node.target if isinstance(node, ast.AugAssign) else None
-            if isinstance(target, ast.Name) and target.id == name.id:
-                return True
-        return False
-
-    def command(self, node, program, tokens, raw):
-        name = program_of(program)
-        if name is None:
-            self.add(node, 'unreadable', 'the program this starts is built from values the check cannot read', launch=True, program=self.program)
+        if executable is not None and not (isinstance(executable, ast.Constant) and isinstance(executable.value, str)):
+            return refuse('the program this starts is a value the check does not follow')
+        literal_text = lambda value: value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else None
+        if listed and first.elts:
+            tokens = [literal_text(e) for e in first.elts]
+        elif literal_text(first) is not None:
+            tokens = [''.join(t) for t in split_command_line([first.value])]
         else:
-            self.add(node, 'command', name, tokens, raw=raw, path=literal(program), program=self.program)
+            return refuse('the program list this starts is built where the check does not follow it')
+        program = executable.value if executable is not None else tokens[0] if tokens else None
+        if program is None:
+            return refuse('the program this starts is a value the check does not follow')
+        self.add(node, 'command', program_of([program]), tokens[1:], varied=varied, raw=None, path=program)
+
+
+def methods_of(path):
+    try:
+        tree = ast.parse(path.read_bytes())
+    except (SyntaxError, ValueError):
+        return []
+    return [n for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for n in c.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
 
 def git(root, *arguments):
@@ -539,7 +437,7 @@ def read_powershell(root, files, texts, definitions=()):
     with tempfile.TemporaryDirectory() as folder:
         request = Path(folder, 'request.json')
         request.write_text(json.dumps({'root': str(root), 'files': files, 'texts': texts, 'definitions': list(definitions),
-                                       'passthrough': list(TABLE['powershell path functions']), 'joiners': list(TABLE['powershell argument joiners'])}), encoding='utf-8')
+                                       'types': [t.lower() for t in TABLE['powershell types']], 'environment': list(TABLE['environment'])}), encoding='utf-8')
         output = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', str(HERE / 'read_powershell.ps1'), str(request)], capture_output=True, text=True, encoding='utf-8')
     if output.returncode:
         raise SystemExit('The PowerShell reader failed: ' + output.stdout + output.stderr)
@@ -590,7 +488,7 @@ def read_csharp(root, paths, sources):
             units.append({'args': options + ['/target:library', path, *providers, *usings], 'dir': str(HERE / 'OptimizerCore'), 'report': {path: {'file': item['file'], 'offset': item['line'] - 1}},
                           'framework': [a for a in options if not a.startswith(('/reference', '/define', '/langversion'))] + ['/target:library', '/unsafe+', path, *providers]})
         request = Path(folder, 'request.json')
-        request.write_text(json.dumps({'root': str(root), 'units': units}), encoding='utf-8')
+        request.write_text(json.dumps({'root': str(root), 'units': units, 'environment': list(TABLE['environment'])}), encoding='utf-8')
         output = subprocess.run(['dotnet', 'run', '--project', str(HERE / 'CallReader'), '-c', 'Release', '--', str(request)], capture_output=True, text=True, encoding='utf-8')
     if output.returncode:
         raise SystemExit('The C# reader failed: ' + output.stdout + output.stderr)
@@ -602,20 +500,6 @@ def read_csharp(root, paths, sources):
         lines = texts[item['file']]
         item['text'] = lines[item['line'] - 1] if item['line'] <= len(lines) else ''
     return facts + found
-
-
-def cmd_script(relative, source, offset=0, lines=None):
-    try:
-        text = source if isinstance(source, str) else source.decode('ascii')
-    except UnicodeDecodeError:
-        return [fact(relative, 1, '', 'unreadable', 'cmd reads this file in the console code page, so only ASCII is readable')]
-    lines = lines or lines_of(text)
-    facts = []
-    for number, line in enumerate(lines_of(text), 1 + offset):
-        stripped = line.strip().lstrip('@')
-        if stripped and not re.match(r'(?i)(rem\b|::|:)', stripped):
-            facts += cmd_facts(relative, number, lines[number - 1] if number <= len(lines) else line, stripped)
-    return facts
 
 
 BASH_KINDS = {'File', 'CallExpr', 'BinaryCmd', 'Block', 'Subshell', 'IfClause', 'WhileClause', 'ForClause', 'WordIter', 'CStyleLoop', 'CaseClause', 'FuncDecl', 'ArithmCmd', 'TestClause',
@@ -656,6 +540,18 @@ def bash_facts(relative, text, offset=0, lines=None):
                 pending += [v for k, v in item.items() if k not in ('Pos', 'End')]
         return found
 
+    def word_text(word):
+        out = ''
+        for part in (word or {}).get('Parts', []):
+            if part.get('Type') in ('Lit', 'SglQuoted'):
+                out += part.get('Value', '')
+            elif part.get('Type') == 'DblQuoted' and all(q.get('Type') == 'Lit' for q in part.get('Parts', [])):
+                out += ''.join(q.get('Value', '') for q in part.get('Parts', []))
+            else:
+                return None
+        return out
+
+    named = lambda name: bool(re.fullmatch(r'[a-z_][a-z0-9_]*', name or '')) or name in TABLE['environment']
     pending = [(tree, True)]
     while pending:
         node, globbed = pending.pop()
@@ -670,6 +566,32 @@ def bash_facts(relative, text, offset=0, lines=None):
         if kind == 'FuncDecl':
             functions.setdefault(node['Name'].get('Value', ''), []).append((node['Pos']['Offset'], id(node) in top))
             spans.append((node['Name'].get('Value', ''), node['Pos']['Offset'], node['End']['Offset']))
+        if kind == 'FuncDecl' and node['Name'].get('Value', '') in APPROVED['bash']:
+            refuse(node, f'this defines a function named {node["Name"].get("Value")}, like a builtin the safe table approves, so it changes what that name runs')
+        if kind == 'CallExpr':
+            for assign in node.get('Assigns') or []:
+                if not named((assign.get('Name') or {}).get('Value')):
+                    refuse(assign, f'bash assigns {(assign.get("Name") or {}).get("Value")}, an upper-case name off the environment list; bash and the programs it starts read such names as settings')
+            for word in (node.get('Args') or [])[1:]:
+                if any(part.get('Type') == 'CmdSubst' or part.get('Type') == 'ParamExp' and (part.get('Param') or {}).get('Value') not in ('#', '?', '$', '!') for part in word.get('Parts', [])):
+                    refuse(word, 'bash splits and globs this unquoted expansion, so its words can be options or wildcard paths')
+        if kind == 'WordIter':
+            for word in node.get('Items') or []:
+                if any(part.get('Type') in ('CmdSubst', 'ParamExp') for part in word.get('Parts', [])):
+                    refuse(word, 'bash splits and globs this unquoted expansion, so its words can be wildcard paths')
+        if kind == 'ParamExp' and (node.get('Param') or {}).get('Value') in ('GITHUB_ENV', 'GITHUB_PATH'):
+            refuse(node, f'this reaches {node["Param"]["Value"]}, a file whose lines set the environment or program search path of later workflow steps')
+        if kind == 'DeclClause':
+            variant = (node.get('Variant') or {}).get('Value', '')
+            row = APPROVED['bash'].get(variant)
+            for assign in node.get('Args') or []:
+                text = word_text(assign.get('Value')) if assign.get('Naked') and not assign.get('Name') else None
+                if assign.get('Name') and not named(assign['Name'].get('Value')):
+                    refuse(assign, f'bash {variant} names {assign["Name"].get("Value")}, an upper-case name off the environment list')
+                elif assign.get('Naked') and not assign.get('Name') and (text is None or not isinstance(row, dict) or text not in row.get('options', {})):
+                    refuse(assign, f'bash {variant} is given an option or name its row does not list')
+            if row is None:
+                refuse(node, f'bash {variant} has no row in the safe table')
         if kind == 'CallExpr' and node.get('Args'):
             calls.append(node)
             first = node['Args'][0].get('Parts', [{}])
@@ -733,8 +655,10 @@ def json_parts(node):
     return found
 
 
-WORKFLOW_KEYS = {'job': {'name', 'permissions', 'needs', 'if', 'runs-on', 'environment', 'concurrency', 'outputs', 'env', 'defaults', 'steps', 'timeout-minutes', 'strategy', 'continue-on-error'},
-                 'step': {'id', 'if', 'name', 'uses', 'run', 'working-directory', 'shell', 'with', 'env', 'continue-on-error', 'timeout-minutes'}}
+WORKFLOW_KEYS = {'workflow': {'name', 'run-name', 'on', 'permissions', 'concurrency', 'env', 'defaults', 'jobs'},
+                 'job': {'name', 'permissions', 'needs', 'if', 'runs-on', 'environment', 'concurrency', 'outputs', 'env', 'defaults', 'steps', 'timeout-minutes', 'strategy', 'continue-on-error'},
+                 'step': {'id', 'if', 'name', 'uses', 'run', 'working-directory', 'shell', 'with', 'env', 'continue-on-error', 'timeout-minutes'}, 'defaults': {'run'}, 'run': {'shell', 'working-directory'}}
+SHELLS = ('bash', 'sh', 'pwsh', 'powershell', 'python', 'cmd')
 
 
 def yaml_scalars(node):
@@ -766,10 +690,15 @@ def workflow_facts(relative, data, texts):
         runner = ' '.join(n.value for n in yaml_scalars(fields.get('runs-on')))
         default = mapping(mapping(fields.get('defaults')).get('run')).get('shell') or mapping(mapping(mapping(document).get('defaults')).get('run')).get('shell')
         steps = fields.get('steps').value if isinstance(fields.get('steps'), yaml.SequenceNode) else []
-        for owner, known in [(job, WORKFLOW_KEYS['job'])] + [(step, WORKFLOW_KEYS['step']) for step in steps]:
-            for key, value in owner.value:
+        defaults = [mapping(job).get('defaults'), mapping(mapping(job).get('defaults')).get('run')] + ([document, mapping(document).get('defaults'), mapping(mapping(document).get('defaults')).get('run')] if job is jobs.value[0][1] else [])
+        for owner, known in [(job, WORKFLOW_KEYS['job'])] + [(step, WORKFLOW_KEYS['step']) for step in steps] + [(d, WORKFLOW_KEYS[k]) for d, k in zip(defaults, ['defaults', 'run', 'workflow', 'defaults', 'run'])]:
+            for key, value in owner.value if isinstance(owner, yaml.MappingNode) else []:
                 if key.value not in known:
                     facts.append(fact(relative, key.start_mark.line + 1, lines[key.start_mark.line], 'unreadable', f'the check has no rule for the workflow key {key.value}'))
+                if key.value == 'env':
+                    for name, _ in value.value if isinstance(value, yaml.MappingNode) else [(value, None)]:
+                        if not isinstance(value, yaml.MappingNode) or name.value not in TABLE['environment']:
+                            facts.append(fact(relative, name.start_mark.line + 1, lines[name.start_mark.line], 'unreadable', f'the workflow sets the environment variable {name.value}, which is not on the safe list of names'))
         for step in [fields] + [mapping(step) for step in steps]:
             if 'uses' in step:
                 line = step['uses'].start_mark.line + 1
@@ -781,7 +710,8 @@ def workflow_facts(relative, data, texts):
                 continue
             node = step['run']
             offset = node.start_mark.line + (1 if node.style in ('|', '>') else 0)
-            shell = (step.get('shell') or default).value.split()[0] if (step.get('shell') or default) else ('pwsh' if 'windows' in runner else 'bash')
+            shell = (step.get('shell') or default).value if (step.get('shell') or default) else ('pwsh' if 'windows' in runner else 'bash')
+            shell = shell if shell in SHELLS else repr(shell)
             matrix = mapping(mapping(fields.get('strategy')).get('matrix'))
             variants = [{}]
             if re.search(r'\$\{\{\s*matrix\.', node.value):
@@ -817,8 +747,10 @@ def check(root):
         entries = [p for p in local_tree(root, links=True) if p.is_symlink() or p.is_file()]
         failures += [f'{p.relative_to(root).as_posix()}: a link lets a copy of the repo reach outside it' for p in entries if p.is_symlink()]
         paths = sorted(p.relative_to(root).as_posix() for p in entries if not p.is_symlink())
-    PythonReader.repo_modules = {Path(p).stem for p in paths if p.endswith('.py') and p.startswith(SCOPE + PRODUCT)}
+    PythonReader.root, PythonReader.tops = root, {}
     PythonReader.files = {p for p in paths if p.startswith(SCOPE + PRODUCT)}
+    PythonReader.stems = {Path(p).stem for p in PythonReader.files if p.endswith('.py')} | {p.split('/')[-2] for p in PythonReader.files if p.endswith('/__init__.py')}
+    PythonReader.methods = {n.name for p in PythonReader.files if p.endswith('.py') for n in methods_of(root / p)}
     projects = [f for p in paths if p.lower().endswith(PROJECTS) for f in tagged(msbuild_facts(p, (root / p).read_bytes(), set(paths)), 'msbuild')]
     findings = Classifier(paths, {'functions': {}, 'aliases': {}}).run(projects)
     allowed = {(e.get('file'), e.get('line')) for e in sum(lists(root), [])}
@@ -871,7 +803,7 @@ def check(root):
             for element in item['args'] or []:
                 for target in classifier.scripts(item['file'], pieces_of(element['pieces'])) if 'pieces' in element else []:
                     includes.setdefault(item['file'], []).append((target, 'module', item['offset']))
-    classifier = Classifier(paths, read, {f['name'] for f in facts if f['kind'] == 'type'}, includes, powershell)
+    classifier = Classifier(paths, read, {(f['file'], f['name']) for f in facts if f['kind'] == 'type' and f.get('language') == 'powershell'}, includes, powershell)
     findings.update(classifier.run([f for f in facts if f['kind'] != 'type']))
     return failures, findings, True
 

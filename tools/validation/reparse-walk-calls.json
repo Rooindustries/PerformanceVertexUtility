@@ -1,12 +1,16 @@
 {
  "contract": [
-  "1. Outcomes. Every program launch and every call a reader finds in a scanned file is approved, known or refused. Approved: a row in 'approved' allows it in the form written, and it needs no list entry. Known: a row in 'programs' allows it in the form written, and it needs an exact-line entry in the known list that names that row. Refused: no row allows it, and it needs an exact-line reasoned exception whose reason is true of that line. A line that has a refused call needs a reason even if its other calls are approved or known. A file a reader cannot parse, or a code file of a type no reader reads, fails the check, and no entry clears it.",
-  "2. What a row may allow. A row names one program, cmdlet or fully resolved call, and the subcommands, options and argument shapes under which it cannot walk a tree, enter a link while walking, make a link, mount a volume, map a drive, make a share or a virtual disk, or change a permission or an owner. Walking a tree means listing or acting on what lies below the entries of a folder it is given, or matching a wildcard against folder names. Opening, reading, writing, renaming or deleting one named file or empty folder, and listing the entries of one named folder, is not a walk. When in doubt the row is left out and the lines carry reasons.",
-  "3. Programs ('programs', and the bash and cmd rows in 'approved'). A program matches its row only when it is named by its bare name or by a literal absolute path; .exe or .com may follow the name. If the row has 'subcommands', the first argument must be one of them, written literally, and the rest is matched against that subcommand's row. Every argument that starts with the row's switch characters ('-' unless 'switch' says otherwise) must be one of its 'options', written exactly (in any case unless the row says 'case': 'sensitive'), or a two-character option that takes a value written with its value attached (-f1); 'flag' takes no value, a number takes that many following arguments, and any other kind takes one value that must fit it, written as the next argument or after '=' (--format=x). Every other argument is an operand and must fit 'operands'; a row without 'operands' takes none. A computed argument counts as a possible option, so it matches only where 'operands' is 'any'. 'literal': n requires the first n arguments to be literal and not to start with '-'. Kinds: 'any' (computed allowed), 'literal' (any literal), 'plain' (a literal with no * ? [ or `), 'name' (an identifier that is not PSDefaultParameterValues in any case, or PATH, PATHEXT, BASH_ENV or ENV), or a list of literal values.",
-  "4. PowerShell cmdlets ('approved' 'powershell'). A row given as text allows the cmdlet in every form, so only cmdlets that take no file path and load no code get one. Otherwise a line matches only if every parameter is written by its exact full name (in any case) from 'params' or the common parameters, and its value fits the kind there ('switch' needs no value; 'block' needs a script block literal); arguments without a parameter name bind in order to 'positional' (the 'remaining' one takes the rest); a splat matches nothing; a cmdlet that is not the first element of a pipeline matches only a row with 'pipeline'; a row with 'bound' matches only when one of those parameters is bound on the line. The aliases in 'powershell aliases' match their cmdlet's row, except those in 'powershell platform aliases', which name programs on Linux and macOS and so match no cmdlet row.",
-  "5. Calls. A .NET, Python, native or workflow row names the exact resolved call; a method called on a value whose type the reader cannot tell is matched by its name alone ('python methods', 'powershell methods'), so a name that some known type implements unsafely is never on those two lists. Every condition in a row's 'args' must hold: 'in' (the argument is a literal in the list), 'absent' (the argument may be left out), 'one folder' (a literal with no wildcard in any folder part), 'literal not in' (a literal not in the list), 'type' (an argument of another static type holds only when it is made in the call, so the calls that set it up are matched by their own rows).",
-  "6. Functions. A PowerShell or bash call runs a repo function, and needs nothing, only when an unconditional definition of that name is in effect at the call: a direct statement of its file that comes before the call or before any code of that file runs, a direct statement of the function body that holds the call and comes before it, or a direct statement of a script dot-sourced before the call. A name that Set-Alias or the function: or alias: drive may rename in scope resolves to no function. Every other call is matched as the cmdlet or program of that name. A repo function (PowerShell, Python, C# or bash) that starts a program named by one of its parameters, or gives a parameter to one of the 'runners' (programs that run a program or code from their arguments), is a launcher: every call to it is refused too, and so is every call that passes its own parameters on to a launcher.",
-  "7. Refused because the parser cannot resolve them, so only a reasoned exception clears them: dynamic invocation (reflection, a delegate built at run time, getattr, a method group's Invoke, Invoke-Expression, Add-Type, text parsed into code); a shell or interpreter given text; a program, subcommand or parameter name the reader cannot read as a literal; a splat; a definition made conditionally or at run time where no unconditional one is in effect; a dot-source of a script from a folder the reader cannot read (the script it names is still read); and every syntax node kind a reader has no rule for (Python ast node types, C# operation kinds, PowerShell AST types, bash syntax node types, workflow keys; cmd and MSBuild refuse what they cannot read)."
+  "1. Outcomes. Every program launch and every call a reader finds in a scanned file is approved, known or refused. Approved: a row in 'approved' allows it in the form written, and it needs no list entry. Known: a row in 'programs' allows it in the form written, and it needs an exact-line entry in the known list that names that row. Refused: no row allows it, and it needs an exact-line reasoned exception whose reason is true of that line. A line that has a refused call needs a reason even if its other calls are approved or known. A file a reader cannot parse, a code file of a type no reader reads, a cmd file that is not ASCII or holds a carriage return that does not end a line, and a workflow step in a shell no reader reads fail the check, and no entry clears them.",
+  "2. What a row may allow. A row names one program, cmdlet or fully resolved call, and the subcommands, options and argument shapes under which, in every form the row permits, it cannot walk a tree, enter a link while walking, make a link, mount a volume, map a drive, make a share or a virtual disk, change a permission or an owner, start a program, run text as code, load or run code from a path, or change what a later name runs (an environment variable off the 'environment' list, a registry key off the 'registry keys' list, an alias, a function, or PowerShell's default parameter values). Walking a tree means listing or acting on what lies below the entries of a folder it is given, or matching a wildcard against folder names. Opening, reading, writing, renaming or deleting one named file or empty folder, and listing the entries of one named folder, is not a walk. When in doubt the row is left out and the lines carry reasons.",
+  "3. What a reader reads. Each reader works from a positive list of the syntax it understands and refuses the rest: Python ast node types, C# operation kinds, PowerShell AST types and the types a PowerShell value may be converted to ('powershell types', plus enums), bash syntax node types, the cmd line forms of clause 8, MSBuild elements, properties, items, metadata and tasks ('msbuild'), and workflow keys. A launch or call is matched only on what is written where it is made; no reader follows a value through a variable, property, element, parameter or return value. A variable, property, element or expression where a program, a subcommand, an option or a required literal goes is unreadable. A path is read in place only from literals joined with $PSScriptRoot or $PSCommandPath (PowerShell, which refuses any change to those two), __file__ (Python) or constants (C#), and a PowerShell parameter declared [scriptblock] that its function never assigns holds only a script block, whose code the reader reads where it is written.",
+  "4. How a program is found, and program rows ('programs'). bash looks up functions and builtins, then each folder on PATH; PowerShell looks up aliases (Windows PowerShell 5.1 has more, such as cat, sc, sort and sleep), functions and cmdlets, then each folder on PATH, also for .ps1 scripts; cmd looks in the current folder first, then on PATH, with each PATHEXT extension; a program Python or .NET starts on Windows is found by CreateProcess, which looks in the starting program's own folder and the current folder before System32 and PATH. A folder on PATH or the current folder can hold a file another line wrote, and writing one file is not a walk, so in no language can a bare name be tied to one program: a program row matches only a literal absolute path (a drive letter or /), .exe or .com may follow the name, and a bare name always needs a reason. If the row has 'subcommands', the first argument must be one of them, written literally, and the rest is matched against that subcommand's row. Every argument that starts with the row's switch characters ('-' unless 'switch' says otherwise) must be one of its 'options', written exactly (in any case unless the row says 'case': 'sensitive'), or a two-character option that takes a value written with its value attached (-f1); 'flag' takes no value, a number takes that many following arguments, and any other kind takes one value that must fit it, written as the next argument or after '=' (--format=x). Every other argument is an operand and must fit 'operands'; a row without 'operands' takes none. A computed argument could be an option, so it fits only where no option can stand: after a literal '--' in a row whose 'end' is '--', or after the first operand in a row whose 'end' is 'operand' (a builtin that reads no option after its first operand). 'literal': n requires the first n arguments to be literal and not to start with a switch character. Kinds: 'any' (computed allowed where no option can stand), 'literal' (any literal), 'plain' (a literal with no * ? [ or `), 'shell name' (a lower-case identifier or a name on 'environment'), 'environment' (a name on 'environment'), or a list of literal values.",
+  "5. PowerShell cmdlets ('approved' 'powershell'). A row given as text allows the cmdlet in every form, so only cmdlets that take no path and load no code get one. Otherwise a line matches only if every parameter is written by its exact full name (in any case) from 'params' or the common parameters -ErrorAction, -WarningAction, -InformationAction, -OutBuffer, -Verbose, -Debug, -WhatIf and -Confirm, and its value fits the kind there ('switch' needs no value; 'block' needs a script block literal); arguments without a parameter name bind in order to 'positional' (the 'remaining' one takes the rest); a splat matches nothing; a cmdlet that is not the first element of a pipeline matches only a row with 'pipeline'; a row with 'bound' matches only when one of those parameters is bound on the line. A cmdlet that works through any PowerShell provider takes a path only as 'file path' (a literal, or one read in place from $PSScriptRoot, with no provider prefix such as Function:, Alias:, Variable:, Env:, HKCU: or a provider-qualified ::), 'plain file path' (the same with no wildcard), 'read path' (a plain file path or a literal registry key), 'owned key' (a literal registry key under 'registry keys') or 'owned item' (a plain file path or an owned key): the Function:, Alias:, Variable: and Env: providers would let it define a command, hand back the default parameter values, or set the environment. A cmdlet that works only on files (Test-Path, Resolve-Path, Get-FileHash, Get-Acl, Select-String, Import-Csv, Export-Csv, Import-Clixml, Export-Clixml, Tee-Object, Start-Transcript, Get-ItemProperty) refuses other providers itself or only returns text, so its row may take any path. The aliases in 'powershell aliases' match their cmdlet's row; a name in 'powershell platform aliases' is an alias on Windows and a program elsewhere, so it matches no row at all. Start-Process and New-ScheduledTaskAction are read as launches and take only the parameters the reader lists.",
+  "6. PowerShell state that changes meaning. The PowerShell reader refuses: any use of the function:, alias: and variable: drives and of any drive-qualified variable but $env:; $PSDefaultParameterValues and $ExecutionContext in any scope or spelling; a member named like PowerShell's session state (SessionState, SessionStateProxy, InvokeCommand, InvokeProvider, Runspace, PSVariable, PreCommandLookupAction, PostCommandLookupAction, CommandNotFoundAction, LocationChangedAction, PSObject) on any value; a member named by an expression; [ref] and every conversion (a cast, a type constraint or -as) to a type that is not on 'powershell types' and is not an enum; a change to $PSScriptRoot or $PSCommandPath; a read of $env:GITHUB_ENV or $env:GITHUB_PATH; a command named through a module other than Microsoft.PowerShell.Core, .Utility, .Management or .Security; and a static member called on a value. Set-Alias, New-Alias, Set-Variable, New-Variable and Get-Variable have no row, and the common parameters -OutVariable, -ErrorVariable, -WarningVariable, -InformationVariable and -PipelineVariable match no row.",
+  "7. Calls. A .NET, Python, native or workflow row names the exact resolved call; a method called on a value whose type the reader cannot tell is matched by its name alone ('python methods', 'powershell methods'). A name is on those two lists only when every type that implements it unsafely is one a scanned file can obtain only on a refused line (PowerShell's session state and default parameter values, WMI and ADSI objects, COM objects, start settings held in a value, a registry key opened for writing, a web browser controller), and a Python method called on an untyped value is refused when a repo function of that name is a launcher (clause 10). Every condition in a row's 'args' must hold: 'in' (the argument is a literal in the list), 'absent' (the argument may be left out), 'one folder' (a literal with no wildcard in any folder part), 'listed in' (a literal on the table list it names), 'under' (a registry key, read in place from Registry.CurrentUser or LocalMachine and a literal subkey, under the table list it names), 'callable' (a function the reader resolves: a table row, a repo function or a lambda), 'type' (an argument of another static type holds only when it is made in the call itself, so the calls that set it up are matched by their own rows).",
+  "8. Environment, registry and shells. An environment variable may be set (PowerShell $env:, .NET SetEnvironmentVariable or start settings, Python os.environ or a launch env, bash assignment, cmd set, workflow env) only under a literal name on 'environment', each listed with what the repo's readers of it do; Python os.environ may otherwise only be read by name, spread into a launch environment, or have a method called on it that a row allows. A registry key or value is written (New-Item, Remove-Item, Set-ItemProperty, New-ItemProperty, Remove-ItemProperty, RegistryKey.CreateSubKey, DeleteSubKey) only under a literal key on 'registry keys'; a value set through a key held in a value, and a key opened for writing, need a reason. bash: an assignment is approved only to a lower-case name or a name on 'environment'; set, local and read only in the forms their rows list; an unquoted expansion or command substitution in a command's arguments or a for list, a read of GITHUB_ENV or GITHUB_PATH, and a function named like an approved builtin need a reason. cmd: a line is read only as commands joined by &, &&, || or |, each optionally behind if exist, if defined, if errorlevel, a single-token a==b or a three-token comparison, with redirections only to or from a plain word or &1/&2; %, !, ^, `, parentheses, , and ; and any other label or comment form need a reason. Workflows: shell is exactly bash, sh, pwsh, powershell, python or cmd.",
+  "9. MSBuild ('msbuild'). A project may hold only the elements, properties, item types, metadata and tasks listed there, each attribute and value in the listed shape: 'literal' (no $(, @(, %( or wildcard), 'text' (read only as text), 'file' (no wildcard, and no property but those in 'msbuild path properties', which the project itself may set only as literals), 'project' (a repo project the check reads), 'properties' (each name=value pair a listed property), a list of values. A property function $([Type]::Member(...)) anywhere is matched as a call. An import, a package reference, the SDK's default items, an item pattern and anything not listed need a reason; a project file line that needs one stops the check before any project is evaluated.",
+  "10. Repo definitions and launchers. A call runs a repo function, and needs nothing, only when the reader resolves it to an unconditional, undecorated definition bound once: in PowerShell and bash, a direct statement of its file that comes before the call or before any code of that file runs, a direct statement of the function body that holds the call and comes before it, or a direct statement of a script dot-sourced before the call by a path read in place; in Python, a top-level def or class of the file or of a repo module that sits in the same folder and is imported by name, a function or lambda bound once in an enclosing function, or a method of the enclosing class called through self or cls; in C#, a method the compiler binds. A name that Set-Alias or the function: or alias: drive may rename in scope resolves to no function, and a repo function named like an approved cmdlet, alias or builtin needs a reason. Every other call is matched as the cmdlet or program of that name. Python also refuses a call through any value, dictionary or parameter, __dict__ and other internals, a class reached through type(), a method reached through its class, an attribute store named like a method of a repo class, and an import of a repo module from another folder. A repo function, or a PowerShell script with parameters, that starts a program named by a parameter or by a name it assigns, or gives such a value to one of the 'runners', is a launcher: every call to it is refused too, and so is every call that passes its own parameters on to a launcher.",
+  "11. Refused because the parser cannot resolve them, so only a reasoned exception clears them: dynamic invocation (reflection, a delegate built at run time, getattr, a method group's Invoke, Invoke-Expression, Add-Type, text parsed into code); a shell or interpreter given text; a definition made conditionally or at run time where no unconditional one is in effect; a dot-source of a script by a path the reader cannot read in place (the script it names is still read, but its functions and renames are not in scope, so the dot-source line's reason must say what it loads, and a line that defines or renames a command at run time must say which names); and every syntax node kind a reader has no rule for."
  ],
  "approved": {
   "dotnet": {
@@ -229,8 +233,15 @@
    "Microsoft.Win32.RegistryHive.CurrentUser": "inert",
    "Microsoft.Win32.RegistryHive.LocalMachine": "inert",
    "Microsoft.Win32.RegistryHive.Users": "inert",
-   "Microsoft.Win32.RegistryKey.DeleteSubKey": "inert",
-   "Microsoft.Win32.RegistryKey.DeleteValue": "inert",
+   "Microsoft.Win32.RegistryKey.DeleteSubKey": {
+    "does": "deletes one of this repo's own keys, named by a literal under Registry.CurrentUser or LocalMachine; a key with subkeys is refused by Windows",
+    "args": [
+     {
+      "arg": "key",
+      "under": "registry keys"
+     }
+    ]
+   },
    "Microsoft.Win32.RegistryKey.Dispose": "inert",
    "Microsoft.Win32.RegistryKey.Flush": "inert",
    "Microsoft.Win32.RegistryKey.GetAccessControl": "inert",
@@ -239,8 +250,31 @@
    "Microsoft.Win32.RegistryKey.GetValueKind": "inert",
    "Microsoft.Win32.RegistryKey.GetValueNames": "inert",
    "Microsoft.Win32.RegistryKey.OpenBaseKey": "inert",
-   "Microsoft.Win32.RegistryKey.OpenSubKey": "inert",
-   "Microsoft.Win32.RegistryKey.SetValue": "inert",
+   "Microsoft.Win32.RegistryKey.OpenSubKey": {
+    "does": "opens a key for reading; opening for writing is approved only for this repo's own keys, named by a literal under Registry.CurrentUser or LocalMachine",
+    "args": [
+     {
+      "arg": "writable",
+      "absent": true,
+      "in": [
+       false
+      ]
+     },
+     {
+      "arg": "permissionCheck",
+      "absent": true,
+      "in": [
+       "Default",
+       "ReadSubTree"
+      ]
+     },
+     {
+      "arg": "rights",
+      "absent": true,
+      "in": []
+     }
+    ]
+   },
    "Microsoft.Win32.RegistryKey.get_Handle": "inert",
    "Microsoft.Win32.RegistryKey.get_Name": "inert",
    "Microsoft.Win32.RegistryKey.get_SubKeyCount": "inert",
@@ -1406,7 +1440,27 @@
    "System.Security.Cryptography.SHA256.Create": "inert",
    "System.Security.Cryptography.SHA256.HashData": "inert",
    "System.Security.Cryptography.X509Certificates.OpenFlags.ReadOnly": "inert",
-   "System.Security.Cryptography.X509Certificates.X509Store..ctor": "inert",
+   "System.Security.Cryptography.X509Certificates.X509Store..ctor": {
+    "does": "names a certificate store; it opens nothing for writing",
+    "args": [
+     {
+      "arg": "flags",
+      "absent": true,
+      "in": [
+       "ReadOnly",
+       "OpenExistingOnly"
+      ]
+     },
+     {
+      "arg": 2,
+      "absent": true,
+      "in": [
+       "ReadOnly",
+       "OpenExistingOnly"
+      ]
+     }
+    ]
+   },
    "System.Security.Principal.IdentityReference.get_Value": "inert",
    "System.Security.Principal.NTAccount..ctor": "inert",
    "System.Security.Principal.SecurityIdentifier..ctor": "inert",
@@ -2106,7 +2160,6 @@
    "System.Diagnostics.FileVersionInfo.get_CompanyName": "inert",
    "System.Diagnostics.FileVersionInfo.get_FileVersion": "inert",
    "System.Diagnostics.Process..ctor": "inert",
-   "System.Diagnostics.Process.EnterDebugMode": "inert",
    "System.Diagnostics.Process.GetProcesses": "inert",
    "System.Diagnostics.Process.add_Exited": "inert",
    "System.Diagnostics.Process.get_StartInfo": "inert",
@@ -2496,7 +2549,6 @@
    "System.Xml.Linq.XNamespace.op_Addition": "inert",
    "System.Xml.Linq.XNode.Remove": "inert",
    "System.Xml.Linq.XNode.ToString": "inert",
-   "Vortice.D3DCompiler.Compiler.Compile": "inert",
    "Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs.get_Arguments": "inert",
    "Windows.Foundation.Rect..ctor": "inert",
    "Windows.Foundation.Size..ctor": "inert",
@@ -2504,23 +2556,28 @@
    "Windows.Foundation.Size.get_Width": "inert",
    "Windows.UI.Color.FromArgb": "inert",
    "System.Environment.SetEnvironmentVariable": {
-    "does": "sets an environment variable named by a literal that is not a program search path",
+    "does": "sets one environment variable of this process, named by a literal on the environment list",
     "args": [
      {
       "arg": 0,
-      "literal not in": [
-       "PATH",
-       "PATHEXT",
-       "PSModulePath",
-       "ComSpec",
-       "PYTHONPATH"
+      "listed in": "environment"
+     },
+     {
+      "arg": 2,
+      "absent": true,
+      "in": [
+       "Process"
       ]
      }
     ]
    },
    "Microsoft.Win32.RegistryKey.CreateSubKey": {
-    "does": "creates or opens a registry key; without a RegistrySecurity it sets no permission",
+    "does": "creates or opens one of this repo's own keys, named by a literal under Registry.CurrentUser or LocalMachine, without a security descriptor",
     "args": [
+     {
+      "arg": "key",
+      "under": "registry keys"
+     },
      {
       "arg": "registrySecurity",
       "absent": true,
@@ -2551,7 +2608,10 @@
    "System.Text.Json.Nodes.JsonNode.op_Implicit": "inert",
    "System.Xml.Linq.XName.op_Implicit": "inert",
    "System.Xml.Linq.XNamespace.op_Implicit": "inert",
-   "Vortice.Luid.op_Implicit": "inert"
+   "Vortice.Luid.op_Implicit": "inert",
+   "Microsoft.CodeAnalysis.Operations.IMemberReferenceOperation.get_Member": "reads a property of a compiler symbol or operation in memory",
+   "Microsoft.CodeAnalysis.ISymbol.get_IsStatic": "reads a property of a compiler symbol or operation in memory",
+   "Microsoft.CodeAnalysis.Operations.IPropertyReferenceOperation.get_Arguments": "reads a property of a compiler symbol or operation in memory"
   },
   "python": {
    "PIL.Image.new": "inert",
@@ -2648,9 +2708,35 @@
    "builtins.iter": "inert",
    "builtins.len": "inert",
    "builtins.list": "inert",
-   "builtins.map": "inert",
-   "builtins.max": "inert",
-   "builtins.min": "inert",
+   "builtins.map": {
+    "does": "calls the function it is given on each item; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": 0,
+      "callable": true
+     }
+    ]
+   },
+   "builtins.max": {
+    "does": "finds the largest item, calling the key function it is given; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": "key",
+      "callable": true,
+      "absent": true
+     }
+    ]
+   },
+   "builtins.min": {
+    "does": "finds the smallest item, calling the key function it is given; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": "key",
+      "callable": true,
+      "absent": true
+     }
+    ]
+   },
    "builtins.next": "inert",
    "builtins.object": "inert",
    "builtins.open": "inert",
@@ -2660,7 +2746,16 @@
    "builtins.reversed": "inert",
    "builtins.round": "inert",
    "builtins.set": "inert",
-   "builtins.sorted": "inert",
+   "builtins.sorted": {
+    "does": "sorts in memory, calling the key function it is given; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": "key",
+      "callable": true,
+      "absent": true
+     }
+    ]
+   },
    "builtins.staticmethod": "inert",
    "builtins.str": "inert",
    "builtins.sum": "inert",
@@ -2701,7 +2796,15 @@
    "datetime.timezone.utc": "inert",
    "fnmatch.fnmatch": "inert",
    "fnmatch.fnmatchcase": "inert",
-   "functools.partial": "inert",
+   "functools.partial": {
+    "does": "binds arguments to the function it is given; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": 0,
+      "callable": true
+     }
+    ]
+   },
    "glob.glob": {
     "does": "walks every folder a wildcard folder in its pattern matches, entering links",
     "args": [
@@ -2752,10 +2855,10 @@
    "math.log": "inert",
    "os.SEEK_END": "inert",
    "os.close": "inert",
-   "os.environ": "inert",
+   "os.environ": {
+    "does": "the environment of this process; the reader allows it only read by name, changed under a literal name on the environment list, or copied into a launch environment"
+   },
    "os.environ.get": "inert",
-   "os.environ.pop": "inert",
-   "os.environ.update": "inert",
    "os.fspath": "inert",
    "os.getpid": "inert",
    "os.kill": "inert",
@@ -2831,14 +2934,56 @@
    "tarfile.TarFile.addfile": "inert",
    "tempfile.gettempdir": "inert",
    "tempfile.mkdtemp": "inert",
-   "threading.Thread": "inert",
+   "threading.Thread": {
+    "does": "runs the function it is given in a thread; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": "target",
+      "callable": true
+     }
+    ]
+   },
    "time.monotonic": "inert",
    "time.sleep": "inert",
    "time.time": "inert",
    "tokenize.detect_encoding": "inert",
    "types.SimpleNamespace": "inert",
    "unittest.TestCase": "inert",
-   "unittest.main": "inert",
+   "unittest.main": {
+    "does": "runs the tests of this module; with no argv or module it reads only this script's own command line",
+    "args": [
+     {
+      "arg": "argv",
+      "absent": true,
+      "in": []
+     },
+     {
+      "arg": "module",
+      "absent": true,
+      "in": []
+     },
+     {
+      "arg": "defaultTest",
+      "absent": true,
+      "in": []
+     },
+     {
+      "arg": "testLoader",
+      "absent": true,
+      "in": []
+     },
+     {
+      "arg": 0,
+      "absent": true,
+      "in": []
+     },
+     {
+      "arg": 1,
+      "absent": true,
+      "in": []
+     }
+    ]
+   },
    "urllib.parse.urljoin": "inert",
    "urllib.parse.urlparse": "inert",
    "urllib.parse.urlsplit": "inert",
@@ -2881,7 +3026,13 @@
    "os.path.normpath": "inert",
    "os.sep": "inert",
    "tarfile.TarInfo": "inert",
-   "tarfile.open": "inert"
+   "tarfile.open": "inert",
+   "ast.Delete": "a Python syntax node class, used here to test what kind a node is",
+   "ast.comprehension": "a Python syntax node class, used here to test what kind a node is",
+   "ast.Dict": "a Python syntax node class, used here to test what kind a node is",
+   "ast.stmt": "a Python syntax node class, used here to test what kind a node is",
+   "ast.expr": "a Python syntax node class, used here to test what kind a node is",
+   "builtins.zip": "pairs the items of lists in memory"
   },
   "python methods": {
    ".__init__": "inert",
@@ -3032,7 +3183,15 @@
    ".strip": "inert",
    ".sub": "inert",
    ".subject_name": "inert",
-   ".submit": "inert",
+   ".submit": {
+    "does": "runs the function it is given on an executor; the function must be one the reader resolves (a table row, a repo function or a lambda)",
+    "args": [
+     {
+      "arg": 0,
+      "callable": true
+     }
+    ]
+   },
    ".subtest": "inert",
    ".summarize": "inert",
    ".terminate": "inert",
@@ -3099,9 +3258,7 @@
    ".copyto": "inert",
    ".createfolder": "inert",
    ".dangerousgethandle": "inert",
-   ".deletesubkey": "inert",
    ".deletetask": "inert",
-   ".deletevalue": "inert",
    ".dequeue": "inert",
    ".descendants": "inert",
    ".deserializeobject": "inert",
@@ -3218,7 +3375,6 @@
    ".matches": "inert",
    ".name": "inert",
    ".newtask": "inert",
-   ".opensubkey": "inert",
    ".operationid": "inert",
    ".padright": "inert",
    ".path": "inert",
@@ -3258,7 +3414,6 @@
    ".selectnodes": "inert",
    ".selectsinglenode": "inert",
    ".serialize": "inert",
-   ".set": "inert",
    ".setaccessruleprotection": "inert",
    ".setflags": "inert",
    ".setfocus": "inert",
@@ -3308,9 +3463,18 @@
    ".getaddressbytes": "inert",
    ".getrange": "inert",
    ".getmethod": "inert",
-   ".createsubkey": {
-    "does": "creates or opens a registry key; with fewer than three arguments it sets no permission",
+   ".opensubkey": {
+    "does": "opens a registry key for reading; a second argument that asks for write access, or rights, is refused",
     "args": [
+     {
+      "arg": 1,
+      "absent": true,
+      "in": [
+       false,
+       "Default",
+       "ReadSubTree"
+      ]
+     },
      {
       "arg": 2,
       "absent": true,
@@ -3352,7 +3516,6 @@
    "advapi32!regopenkeyexw": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "advapi32!regqueryinfokey": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "advapi32!regqueryvalueex": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "advapi32!regdeletevalue": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "advapi32!registerservicectrlhandler": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "advapi32!setservicestatus": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "advapi32!startservicectrldispatcher": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
@@ -3444,7 +3607,6 @@
    "kernel32!updateprocthreadattribute": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "kernel32!virtualqueryex": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "kernel32!waitforsingleobject": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "kernel32!writeprivateprofilestringw": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ktmw32!committransaction": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ktmw32!createtransaction": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ktmw32!rollbacktransaction": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
@@ -3457,7 +3619,17 @@
    "ntdll!ntquerysysteminformation": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ntdll!ntquerytimerresolution": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ntdll!ntresumeprocess": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "ntdll!ntsetinformationprocess": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
+   "ntdll!ntsetinformationprocess": {
+    "does": "sets the I/O priority of a process (information class 33); no other class",
+    "args": [
+     {
+      "arg": 1,
+      "in": [
+       33
+      ]
+     }
+    ]
+   },
    "ntdll!ntsettimerresolution": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ntdll!ntsuspendprocess": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "ntdll!rtlntstatustodoserror": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
@@ -3495,9 +3667,6 @@
    "user32!messageboxw": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "user32!msgwaitformultipleobjects": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "user32!peekmessagew": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "user32!sendinput": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "user32!sendmessagetimeoutw": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
-   "user32!sendmessagew": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "user32!setforegroundwindow": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "user32!setwindowpos": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
    "user32!showwindow": "a Windows call that reads state or handles, or tunes a process, window, timer or power read; it walks no folder, makes no link or mount and changes no permission or owner",
@@ -3529,31 +3698,6 @@
     },
     "positional": [
      "ScriptBlock"
-    ]
-   },
-   "start-job": {
-    "does": "runs a script block it is given in a background PowerShell; the block is read in place as code of this file",
-    "params": {
-     "ScriptBlock": "block",
-     "ArgumentList": "any",
-     "Name": "any"
-    },
-    "positional": [
-     "ScriptBlock"
-    ]
-   },
-   "set-variable": {
-    "does": "sets a variable named by a literal",
-    "params": {
-     "Name": "name",
-     "Value": "any",
-     "Scope": "any",
-     "Option": "any",
-     "PassThru": "switch"
-    },
-    "positional": [
-     "Name",
-     "Value"
     ]
    },
    "join-path": {
@@ -3619,10 +3763,10 @@
     ]
    },
    "get-item": {
-    "does": "reads one item",
+    "does": "reads one item named by a literal file path or registry key; a registry key it returns is opened for reading only",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "read path",
+     "Path": "read path",
      "Force": "switch",
      "Stream": "any"
     },
@@ -3635,10 +3779,10 @@
     ]
    },
    "get-childitem": {
-    "does": "lists the items of one folder; without -Recurse or -Depth it enters no folder below it",
+    "does": "lists the items of one folder or registry key named by a literal path; without -Recurse or -Depth it enters no folder below it",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "read path",
+     "Path": "read path",
      "Filter": "any",
      "File": "switch",
      "Directory": "switch",
@@ -3659,10 +3803,10 @@
     ]
    },
    "get-content": {
-    "does": "reads one file",
+    "does": "reads one file named by a literal file path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
      "Raw": "switch",
      "Encoding": "any",
      "Tail": "any",
@@ -3681,10 +3825,10 @@
     ]
    },
    "set-content": {
-    "does": "writes one file",
+    "does": "writes one file named by a literal file path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
      "Value": "any",
      "Encoding": "any",
      "NoNewline": "switch",
@@ -3703,10 +3847,10 @@
     ]
    },
    "add-content": {
-    "does": "appends to one file",
+    "does": "appends to one file named by a literal file path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
      "Value": "any",
      "Encoding": "any",
      "NoNewline": "switch",
@@ -3801,10 +3945,10 @@
     ]
    },
    "set-itemproperty": {
-    "does": "sets one property of one item",
+    "does": "sets one value of one of this repo's own registry keys, named by a literal path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "owned key",
+     "Path": "owned key",
      "Name": "any",
      "Value": "any",
      "Type": "any",
@@ -3822,10 +3966,10 @@
     ]
    },
    "new-itemproperty": {
-    "does": "adds one property to one item",
+    "does": "adds one value to one of this repo's own registry keys, named by a literal path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "owned key",
+     "Path": "owned key",
      "Name": "any",
      "Value": "any",
      "PropertyType": "any",
@@ -3842,10 +3986,10 @@
     ]
    },
    "remove-itemproperty": {
-    "does": "removes one property of one item",
+    "does": "removes one value of one of this repo's own registry keys, named by a literal path",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "owned key",
+     "Path": "owned key",
      "Name": "any",
      "Force": "switch"
     },
@@ -3859,10 +4003,10 @@
     ]
    },
    "remove-item": {
-    "does": "deletes one file or empty folder; without -Recurse it deletes nothing below a folder",
+    "does": "deletes one file or empty folder named by a literal file path, or one of this repo's own registry keys; without -Recurse it deletes nothing below a folder",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "owned item",
+     "Path": "owned item",
      "Force": "switch"
     },
     "positional": [
@@ -3874,11 +4018,11 @@
     ]
    },
    "copy-item": {
-    "does": "copies one file, or one folder without its contents; without -Recurse it copies nothing below a folder",
+    "does": "copies one file, or one folder without its contents, between literal file paths; without -Recurse it copies nothing below a folder",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
-     "Destination": "any",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
+     "Destination": "file path",
      "Force": "switch",
      "PassThru": "switch"
     },
@@ -3892,10 +4036,10 @@
     ]
    },
    "new-item": {
-    "does": "makes one file or folder; it interprets no wildcard in -Path",
+    "does": "makes one file or folder at a literal file path, or one of this repo's own registry keys; it interprets no wildcard in -Path",
     "params": {
-     "Path": "any",
-     "Name": "any",
+     "Path": "owned item",
+     "Name": "plain",
      "ItemType": [
       "Directory",
       "File"
@@ -3908,10 +4052,10 @@
     ]
    },
    "push-location": {
-    "does": "changes the current location",
+    "does": "changes the current location to a folder named by a literal file path, so no later relative path can reach another provider",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
      "PassThru": "switch"
     },
     "positional": [
@@ -3919,10 +4063,10 @@
     ]
    },
    "set-location": {
-    "does": "changes the current location",
+    "does": "changes the current location to a folder named by a literal file path, so no later relative path can reach another provider",
     "params": {
-     "LiteralPath": "any",
-     "Path": "plain",
+     "LiteralPath": "file path",
+     "Path": "plain file path",
      "PassThru": "switch"
     },
     "positional": [
@@ -4023,11 +4167,10 @@
     ]
    },
    "tee-object": {
-    "does": "passes objects on and writes them to one file or variable",
+    "does": "copies objects to one file; Tee-Object writes only to the file system",
     "params": {
      "FilePath": "plain",
      "LiteralPath": "any",
-     "Variable": "name",
      "Append": "switch"
     },
     "positional": [
@@ -4036,8 +4179,7 @@
     "pipeline": true,
     "bound": [
      "FilePath",
-     "LiteralPath",
-     "Variable"
+     "LiteralPath"
     ]
    },
    "start-transcript": {
@@ -4106,7 +4248,6 @@
    "get-date": "reads the clock",
    "new-timespan": "makes a time span in memory",
    "start-sleep": "waits",
-   "get-variable": "reads a variable",
    "remove-variable": "removes a variable",
    "set-strictmode": "sets the script strictness",
    "get-pscallstack": "reads the call stack",
@@ -4156,21 +4297,57 @@
    "true": "a bash builtin that succeeds",
    "pwd": "a bash builtin that prints the current folder",
    "return": "a bash builtin that returns from a function",
-   "set": "a bash builtin that sets shell options or the positional words",
+   "set": {
+    "does": "turns on exiting on an error, on an unset variable or on a failed pipeline step, or sets the positional words after --; it sets no other shell option",
+    "switch": "-+",
+    "options": {
+     "-e": "flag",
+     "-u": "flag",
+     "+e": "flag",
+     "+u": "flag",
+     "-o": [
+      "pipefail",
+      "errexit",
+      "nounset"
+     ],
+     "+o": [
+      "pipefail",
+      "errexit",
+      "nounset"
+     ],
+     "-eu": "flag",
+     "-euo": [
+      "pipefail"
+     ]
+    },
+    "operands": "any",
+    "end": "--",
+    "case": "sensitive"
+   },
    "shift": "a bash builtin that drops positional words",
    "wait": "a bash builtin that waits for child processes",
    "printf": {
-    "does": "a bash builtin that prints a literal format; without -v it assigns no variable",
+    "does": "prints a literal format; without -v it assigns no variable, and bash reads no option after the format",
     "operands": "any",
-    "literal": 1
+    "literal": 1,
+    "end": "operand"
    },
    "read": {
-    "does": "a bash builtin that reads a line into variables named by literals",
+    "does": "reads a line into variables named by lower-case literals or names on the environment list",
     "options": {
      "-r": "flag",
      "-d": "literal"
     },
-    "operands": "name",
+    "operands": "shell name",
+    "case": "sensitive"
+   },
+   "local": {
+    "does": "declares variables local to a function; the reader checks each name is lower case or on the environment list",
+    "options": {
+     "-r": "flag",
+     "-a": "flag",
+     "-A": "flag"
+    },
     "case": "sensitive"
    }
   },
@@ -4188,18 +4365,17 @@
    "pause": "a cmd builtin that runs no other program and touches no file tree",
    "popd": "a cmd builtin that runs no other program and touches no file tree",
    "rem": "a cmd builtin that runs no other program and touches no file tree",
-   "set": "a cmd builtin that runs no other program and touches no file tree",
+   "set": {
+    "does": "sets one environment variable of this cmd session, named on the environment list",
+    "switch": "/",
+    "operands": "cmd assignment"
+   },
    "setlocal": "a cmd builtin that runs no other program and touches no file tree",
    "shift": "a cmd builtin that runs no other program and touches no file tree",
    "title": "a cmd builtin that runs no other program and touches no file tree",
    "ver": "a cmd builtin that runs no other program and touches no file tree"
   },
-  "workflow": {
-   "msbuild:Error": "inert",
-   "msbuild:MakeDir": "inert",
-   "msbuild:Message": "inert",
-   "msbuild:WriteLinesToFile": "inert"
-  }
+  "workflow": {}
  },
  "programs": {
   "whoami": {
@@ -4222,18 +4398,20 @@
    "does": "prints the computer name"
   },
   "ping": {
-   "does": "sends echo requests to a host; scripts use it to wait",
+   "does": "sends echo requests to a host; scripts use it to wait. Windows ping reads options after - or /, so both are switches",
    "options": {
     "-n": "any",
     "-w": "any",
     "-4": "flag",
     "-6": "flag"
    },
-   "operands": "any"
+   "operands": "any",
+   "switch": "-/"
   },
   "sleep": {
    "does": "waits for a number of seconds",
-   "operands": "any"
+   "operands": "any",
+   "end": "--"
   },
   "jq": {
    "does": "reads JSON from its input or the files it names and prints what its filter selects; it runs no program",
@@ -4250,7 +4428,8 @@
     "--argjson": 2
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "mkdir": {
    "does": "makes folders",
@@ -4258,7 +4437,8 @@
     "-p": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "mktemp": {
    "does": "makes one temporary file or folder",
@@ -4267,15 +4447,18 @@
     "-t": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "dirname": {
    "does": "prints the folder part of a path",
-   "operands": "any"
+   "operands": "any",
+   "end": "--"
   },
   "basename": {
    "does": "prints the last part of a path",
-   "operands": "any"
+   "operands": "any",
+   "end": "--"
   },
   "realpath": {
    "does": "prints the resolved form of a path",
@@ -4285,11 +4468,13 @@
     "-s": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "cat": {
    "does": "prints the files it names",
-   "operands": "any"
+   "operands": "any",
+   "end": "--"
   },
   "head": {
    "does": "prints the start of its input or the files it names",
@@ -4299,7 +4484,8 @@
     "-1": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "tail": {
    "does": "prints the end of its input or the files it names",
@@ -4309,10 +4495,11 @@
     "-1": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "sort": {
-   "does": "sorts lines",
+   "does": "sorts lines; only -u, -z, -r and -n, so no option names a helper program or output file",
    "options": {
     "-u": "flag",
     "-z": "flag",
@@ -4320,7 +4507,8 @@
     "-n": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "cut": {
    "does": "prints fields of lines",
@@ -4330,7 +4518,8 @@
     "-c": "any"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "tr": {
    "does": "translates characters of its input",
@@ -4339,7 +4528,8 @@
     "-s": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "wc": {
    "does": "counts lines, words or bytes",
@@ -4349,7 +4539,8 @@
     "-w": "flag"
    },
    "operands": "any",
-   "case": "sensitive"
+   "case": "sensitive",
+   "end": "--"
   },
   "date": {
    "does": "prints the date in a literal format",
@@ -4357,37 +4548,8 @@
     "-u": "flag"
    },
    "operands": "literal",
-   "case": "sensitive"
-  },
-  "git": {
-   "does": "reads this repository",
    "case": "sensitive",
-   "subcommands": {
-    "rev-parse": {
-     "options": {
-      "--show-toplevel": "flag",
-      "--verify": "flag",
-      "-q": "flag",
-      "--short": "flag"
-     },
-     "operands": "literal"
-    },
-    "cat-file": {
-     "options": {
-      "-p": "flag",
-      "-e": "flag",
-      "-t": "flag",
-      "-s": "flag"
-     },
-     "operands": "any"
-    },
-    "merge-base": {
-     "options": {
-      "--is-ancestor": "flag"
-     },
-     "operands": "any"
-    }
-   }
+   "end": "--"
   },
   "reg": {
    "does": "reads one registry key",
@@ -4439,18 +4601,10 @@
     }
    }
   },
-  "dotnet": {
-   "does": "prints the installed .NET runtimes, SDKs or version",
-   "options": {
-    "--list-runtimes": "flag",
-    "--list-sdks": "flag",
-    "--info": "flag",
-    "--version": "flag"
-   }
-  },
   "touch": {
    "does": "creates empty files or updates their times",
-   "operands": "any"
+   "operands": "any",
+   "end": "--"
   }
  },
  "runners": [
@@ -4643,13 +4797,6 @@
   "wget",
   "write"
  ],
- "powershell path functions": {
-  "get-harnesstoolpath": "returns the plain form of the path it is given (tools/validation/Update/Harness.Common.ps1 and Check-UpgradeRehearsal.ps1)",
-  "get-releasetoolpath": "returns the plain form of the path it is given (tools/scripts/Release.Checks.ps1)"
- },
- "powershell argument joiners": {
-  "join-rooindustrieswindowsarguments": "quotes each array item as one Windows argument and joins them with spaces (backend/scripts/ProcessProfile.Common.ps1)"
- },
  "msbuild path properties": [
   "BaseIntermediateOutputPath",
   "BaseOutputPath",
@@ -4675,5 +4822,398 @@
   "txt": "a package list pip reads; it names packages and runs nothing",
   "xaml": "WinUI markup; WinUI has no inline code, so its code is the .xaml.cs file beside it",
   "ttf": "a font file"
+ },
+ "environment": {
+  "ROO_HARNESS_NONCE": "a nonce the memory and update harness builds compare; no reader uses it as a path or a command",
+  "ROO_INDUSTRIES_APPLY_FIXTURE": "names a JSON fixture file a test reads as data",
+  "ROO_INDUSTRIES_APPLY_WRITES": "names a text file a test appends its own log lines to",
+  "ROO_INDUSTRIES_BUG_WEBHOOK": "the bug report address a build embeds as text; the app only sends reports to it",
+  "ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT": "names the fixture folder the cleanup capability uses as its data root in a test",
+  "ROO_INDUSTRIES_FIXTURE_DEFENDER": "names a JSON fixture file the Defender control reads and writes as data",
+  "ROO_INDUSTRIES_INITIAL_NAV": "names the page a test build of the app opens first",
+  "ROO_INDUSTRIES_SIGN_ALLOW_UNTRUSTED": "a 1 or empty flag that lets a release build accept a local test certificate",
+  "ROO_INDUSTRIES_SIGN_SUBJECT": "the certificate subject a release build compares a signature with",
+  "ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS": "a number of milliseconds a test build waits during an apply",
+  "ROO_INDUSTRIES_TEST_FEATURE_HANG": "names a flag file whose presence makes a test build wait",
+  "ROO_INDUSTRIES_TEST_FEATURE_STATES": "names a data file the test build reads Windows feature states from instead of DISM",
+  "ROO_INDUSTRIES_TEST_FIRMWARE_ROOT": "names the data folder the firmware page of a test build reads and writes",
+  "ROO_INDUSTRIES_TEST_HOLD_CHANGE": "names a flag file whose presence makes a test build hold a change open",
+  "ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS": "a number of milliseconds a test build waits during a restore",
+  "ROO_INDUSTRIES_TEST_RESTORE_RUN_DELAY_MS": "a number of milliseconds a test build waits before a restore run",
+  "ROO_INDUSTRIES_TEST_THEME_KEYS": "names a text file a test build appends theme keys to",
+  "ROO_INDUSTRIES_TEST_TWEAK_RECOVERY": "names the HKCU key a test build keeps its tweak recovery state in",
+  "ROO_INDUSTRIES_TEST_UPDATE_READY": "a version string a test build shows as a ready update instead of reading a feed",
+  "ROO_INDUSTRIES_TOOL_LAUNCHER_EVIDENCE": "names the evidence file the tool launcher check writes",
+  "ROO_INDUSTRIES_TOOL_LAUNCHER_SCENARIO": "a scenario word the tool launcher check reads",
+  "DOTNET_CLI_TELEMETRY_OPTOUT": "turns off the .NET command line telemetry; it changes no program, folder or code the CLI loads",
+  "COMPUTERNAME": "the computer name a test shows; Windows and these tools do not look programs or code up by it",
+  "BASE_SHA": "a commit id the comment check workflow reads as text",
+  "HEAD_SHA": "a commit id the comment check workflow reads as text",
+  "PR_TITLE": "pull request text the comment check workflow reads as data",
+  "PR_BODY": "pull request text the comment check workflow reads as data",
+  "ROO_INDUSTRIES_ACTION_FIXTURE_ROOT": "names the fixture folder the action runner checks pass to the backend scripts as their data root",
+  "ROO_INDUSTRIES_ACTION_NVIDIA_MODE": "a mode word (NoImport, MissingProof) a fixture NVIDIA script compares",
+  "ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE": "a 1 or empty flag a fixture process script compares",
+  "ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY": "names the folder fixture scripts write their recovery pointer JSON into",
+  "ROO_INDUSTRIES_ACTION_SABOTAGE_NVIDIA_POINTER": "a 1 or empty flag a fixture NVIDIA script compares",
+  "ROO_INDUSTRIES_ACTION_SABOTAGE_PROCESS_POINTER": "a 1 or empty flag a fixture process script compares",
+  "ROO_INDUSTRIES_ACTION_SLOW_NVIDIA_RESTORE": "a 1 or empty flag a fixture NVIDIA script compares before it waits",
+  "ROO_INDUSTRIES_ACTION_SLOW_PROCESS_RESTORE": "a 1 or empty flag a fixture process script compares before it waits",
+  "ROO_INDUSTRIES_TEST_BOUNDS_DIR": "names the state folder of the client bounds fixture",
+  "ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT": "a step name at which a test build of the data folder migration waits",
+  "ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS": "a number of milliseconds a test build of the data folder migration waits",
+  "ROO_INDUSTRIES_TEST_REPLACE_FAULT": "an error number a test build compares to simulate a failed file replace",
+  "ROO_INDUSTRIES_TEST_SPLIT_TOKEN": "a 0 or 1 flag a test build reads instead of asking Windows whether the token is split",
+  "ROO_INDUSTRIES_TEST_TIMER_CONTROL": "names the control folder a test build of the sign-in timer reads its settings from",
+  "ROO_INDUSTRIES_TEST_TIMER_STATE": "names the state folder a test build of the sign-in timer writes to",
+  "ROO_INDUSTRIES_CONTRACT_INPUT": "names a JSON file the restore contract check validates as data",
+  "ROO_INDUSTRIES_CONTRACT_SCHEMA": "names the JSON schema file the restore contract check validates against"
+ },
+ "registry keys": [
+  "HKEY_LOCAL_MACHINE\\SOFTWARE\\RooIndustriesOptimizationSuite",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesOptimizationSuite",
+  "HKEY_LOCAL_MACHINE\\SOFTWARE\\RooIndustries",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesTweakTests",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesUiModelFixture",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesDiscoveryTests",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesCleanupTests",
+  "HKEY_CURRENT_USER\\Software\\RooIndustriesExampleTests"
+ ],
+ "powershell types": {
+  "system.string": "its conversion parses or copies a value and runs no code",
+  "system.boolean": "its conversion parses or copies a value and runs no code",
+  "system.byte": "its conversion parses or copies a value and runs no code",
+  "system.char": "its conversion parses or copies a value and runs no code",
+  "system.int16": "its conversion parses or copies a value and runs no code",
+  "system.int32": "its conversion parses or copies a value and runs no code",
+  "system.int64": "its conversion parses or copies a value and runs no code",
+  "system.uint16": "its conversion parses or copies a value and runs no code",
+  "system.uint32": "its conversion parses or copies a value and runs no code",
+  "system.uint64": "its conversion parses or copies a value and runs no code",
+  "system.double": "its conversion parses or copies a value and runs no code",
+  "system.single": "its conversion parses or copies a value and runs no code",
+  "system.decimal": "its conversion parses or copies a value and runs no code",
+  "system.intptr": "a pointer-sized number; converting to it reads or writes no memory",
+  "system.datetime": "its conversion parses or copies a value and runs no code",
+  "system.datetimeoffset": "its conversion parses or copies a value and runs no code",
+  "system.timespan": "its conversion parses or copies a value and runs no code",
+  "system.guid": "its conversion parses or copies a value and runs no code",
+  "system.version": "its conversion parses or copies a value and runs no code",
+  "system.uri": "its conversion parses or copies a value and runs no code",
+  "system.text.regularexpressions.regex": "compiles a pattern for matching text in memory",
+  "system.xml.xmldocument": "parses XML text in memory; it loads no code",
+  "system.collections.hashtable": "its conversion parses or copies a value and runs no code",
+  "system.collections.specialized.ordereddictionary": "its conversion parses or copies a value and runs no code",
+  "system.management.automation.psobject": "wraps a value or builds an object from a hashtable in memory",
+  "system.object": "its conversion parses or copies a value and runs no code",
+  "system.void": "discards a value",
+  "system.management.automation.switchparameter": "its conversion parses or copies a value and runs no code",
+  "system.collections.idictionary": "an interface; the value is already a dictionary or the conversion fails",
+  "nullable": "a nullable form of a type on this list",
+  "system.collections.generic.list": "a list of a type on this list",
+  "system.idisposable": "an interface; the value already implements it or the conversion fails",
+  "system.exception": "an exception type; the value already is one or one is made from a message",
+  "system.argumentexception": "an exception type; the value already is one or one is made from a message",
+  "system.badimageformatexception": "an exception type; the value already is one or one is made from a message",
+  "system.io.ioexception": "an exception type; the value already is one or one is made from a message",
+  "system.io.directorynotfoundexception": "an exception type; the value already is one or one is made from a message",
+  "system.io.filenotfoundexception": "an exception type; the value already is one or one is made from a message",
+  "microsoft.powershell.commands.processcommandexception": "an exception type; the value already is one or one is made from a message",
+  "system.management.automation.itemnotfoundexception": "an exception type; the value already is one or one is made from a message",
+  "system.management.automation.psinvalidcastexception": "an exception type; the value already is one or one is made from a message",
+  "system.threading.abandonedmutexexception": "an exception type; the value already is one or one is made from a message",
+  "system.threading.waithandlecannotbeopenedexception": "an exception type; the value already is one or one is made from a message",
+  "windows.automation.elementnotavailableexception": "an exception type; the value already is one or one is made from a message",
+  "system.diagnostics.process": "the value is already a process object or the conversion fails; nothing starts",
+  "system.diagnostics.stopwatch": "a timer object in memory",
+  "system.diagnostics.processstartinfo": "start settings in memory, made from a hashtable; nothing starts until a call starts them, and every start of a start info held in a value is refused",
+  "system.threading.mutex": "the value is already a mutex or the conversion fails",
+  "system.threading.tasks.task": "the value is already a task or the conversion fails",
+  "microsoft.win32.registrykey": "the value is already an open registry key or the conversion fails; nothing is opened",
+  "system.security.principal.windowsprincipal": "made from a Windows identity; it only reads that identity's groups",
+  "system.security.principal.ntaccount": "an account name in memory; nothing is looked up until it is translated",
+  "system.action": "a delegate made from a script block, which is code of this file the check reads; a script block made from text is refused",
+  "system.text.regularexpressions.matchevaluator": "a delegate made from a script block, which is code of this file the check reads; a script block made from text is refused",
+  "system.management.automation.scriptblock": "a parameter or variable of this type holds only a script block, since PowerShell converts no text to one; its code is a script block literal the reader reads where it is written, and a cast of text to [scriptblock] is refused"
+ },
+ "msbuild": {
+  "elements": {
+   "Project": {
+    "parents": [],
+    "attributes": {
+     "Sdk": "sdk"
+    }
+   },
+   "PropertyGroup": {
+    "parents": [
+     "Project",
+     "Target"
+    ],
+    "attributes": {}
+   },
+   "ItemGroup": {
+    "parents": [
+     "Project",
+     "Target"
+    ],
+    "attributes": {}
+   },
+   "Target": {
+    "parents": [
+     "Project"
+    ],
+    "attributes": {
+     "Name": "literal",
+     "BeforeTargets": "literal",
+     "AfterTargets": "literal",
+     "Inputs": "file",
+     "Outputs": "file"
+    }
+   }
+  },
+  "properties": {
+   "ApplicationManifest": {
+    "shape": "literal",
+    "does": "names the manifest file the build embeds; a manifest is settings, not code"
+   },
+   "AssemblyName": {
+    "shape": "literal",
+    "does": "the name of the built file"
+   },
+   "BugReportWebhookFile": {
+    "shape": "text",
+    "does": "the path of the text file a target of this project writes the bug report address into"
+   },
+   "Company": {
+    "shape": "text",
+    "does": "text the build writes into file metadata"
+   },
+   "ConcurrentGarbageCollection": {
+    "shape": "literal",
+    "does": "a runtime setting for the garbage collector"
+   },
+   "DebugType": {
+    "shape": "literal",
+    "does": "the kind of debug symbols the compiler writes"
+   },
+   "DefaultLanguage": {
+    "shape": "literal",
+    "does": "the app package language"
+   },
+   "DefineConstants": {
+    "shape": "text",
+    "does": "compiler symbols for #if; text the compiler reads"
+   },
+   "Deterministic": {
+    "shape": "literal",
+    "does": "a compiler switch for repeatable output"
+   },
+   "EnableDefaultCompileItems": {
+    "shape": "literal",
+    "does": "turns the SDK's default source list on or off"
+   },
+   "EnableMsixTooling": {
+    "shape": "literal",
+    "does": "turns the Windows App SDK packaging steps on or off"
+   },
+   "EnableWindowsTargeting": {
+    "shape": "literal",
+    "does": "lets a non-Windows machine build a Windows target"
+   },
+   "ImplicitUsings": {
+    "shape": "literal",
+    "does": "a compiler switch"
+   },
+   "IncludeSourceRevisionInInformationalVersion": {
+    "shape": "literal",
+    "does": "a version text switch"
+   },
+   "LangVersion": {
+    "shape": "literal",
+    "does": "the C# language version"
+   },
+   "NoWarn": {
+    "shape": "text",
+    "does": "warning numbers the compiler hides"
+   },
+   "Nullable": {
+    "shape": "literal",
+    "does": "a compiler switch"
+   },
+   "OutputType": {
+    "shape": [
+     "Exe",
+     "WinExe",
+     "Library"
+    ],
+    "does": "the kind of file the build makes"
+   },
+   "Platform": {
+    "shape": "literal",
+    "does": "the target platform name; a literal, so a path that expands it holds no wildcard"
+   },
+   "PlatformTarget": {
+    "shape": "literal",
+    "does": "the target processor"
+   },
+   "Platforms": {
+    "shape": "literal",
+    "does": "the platform names the project offers"
+   },
+   "Product": {
+    "shape": "text",
+    "does": "text the build writes into file metadata"
+   },
+   "RootNamespace": {
+    "shape": "literal",
+    "does": "the default namespace"
+   },
+   "RuntimeIdentifier": {
+    "shape": "literal",
+    "does": "the target runtime"
+   },
+   "RuntimeIdentifiers": {
+    "shape": "literal",
+    "does": "the target runtimes"
+   },
+   "SelfContained": {
+    "shape": "literal",
+    "does": "whether the build carries its own .NET runtime"
+   },
+   "StartupHookSupport": {
+    "shape": [
+     "false"
+    ],
+    "does": "turns off .NET startup hooks, so DOTNET_STARTUP_HOOKS loads nothing into the app"
+   },
+   "TargetFramework": {
+    "shape": "literal",
+    "does": "the target framework"
+   },
+   "TargetPlatformMinVersion": {
+    "shape": "literal",
+    "does": "the lowest Windows version"
+   },
+   "Title": {
+    "shape": "text",
+    "does": "text the build writes into file metadata"
+   },
+   "TreatWarningsAsErrors": {
+    "shape": "literal",
+    "does": "a compiler switch"
+   },
+   "UpdateFeedFile": {
+    "shape": "text",
+    "does": "the path of the text file a target of this project writes the update feed address into"
+   },
+   "UseAppHost": {
+    "shape": "literal",
+    "does": "whether the build makes a launcher executable"
+   },
+   "UseWinUI": {
+    "shape": "literal",
+    "does": "turns on the WinUI build steps"
+   },
+   "Version": {
+    "shape": "literal",
+    "does": "the version number"
+   },
+   "WindowsPackageType": {
+    "shape": "literal",
+    "does": "the Windows App SDK packaging mode"
+   },
+   "RooIndustriesRelease": {
+    "shape": [
+     "true",
+     "false"
+    ],
+    "does": "turns on this repo's release compile symbol in Optimizer.Core.csproj; it chooses which repo code is compiled, and the check reads all of it"
+   },
+   "GovernorTestHooks": {
+    "shape": [
+     "true",
+     "false"
+    ],
+    "does": "turns on this repo's governor test hook compile symbol in Optimizer.Core.csproj; it chooses which repo code is compiled, and the check reads all of it"
+   },
+   "RooIndustriesTestHooks": {
+    "shape": [
+     "true",
+     "false"
+    ],
+    "does": "turns on this repo's test hook compile symbol and property group in its own projects; it chooses which repo code is compiled, and the check reads all of it"
+   }
+  },
+  "items": {
+   "AssemblyAttribute": {
+    "Include": "literal"
+   },
+   "Compile": {
+    "Include": "file",
+    "Link": "text",
+    "Remove": "file"
+   },
+   "Content": {
+    "Include": "file",
+    "Link": "text",
+    "CopyToOutputDirectory": "literal"
+   },
+   "EmbeddedResource": {
+    "Include": "file",
+    "LogicalName": "text"
+   },
+   "InternalsVisibleTo": {
+    "Include": "literal"
+   },
+   "None": {
+    "Include": "file",
+    "Update": "file",
+    "Link": "text",
+    "CopyToOutputDirectory": "literal"
+   },
+   "PackageReference": {
+    "Include": "package",
+    "Version": "literal",
+    "ExcludeAssets": "literal",
+    "GeneratePathProperty": [
+     "false"
+    ],
+    "NoWarn": "text"
+   },
+   "Page": {
+    "Include": "file",
+    "Link": "text"
+   },
+   "ProjectReference": {
+    "Include": "project",
+    "AdditionalProperties": "properties"
+   },
+   "RuntimeHostConfigurationOption": {
+    "Include": "literal",
+    "Value": "literal"
+   }
+  },
+  "metadata": {
+   "_Parameter1": "an attribute argument the compiler writes into the assembly",
+   "_Parameter2": "an attribute argument the compiler writes into the assembly"
+  },
+  "tasks": {
+   "Error": {
+    "Text": "text"
+   },
+   "Message": {
+    "Text": "text",
+    "Importance": "literal"
+   },
+   "MakeDir": {
+    "Directories": "text"
+   },
+   "WriteLinesToFile": {
+    "File": "text",
+    "Lines": "text",
+    "Overwrite": "literal",
+    "WriteOnlyWhenDifferent": "literal"
+   }
+  }
  }
 }

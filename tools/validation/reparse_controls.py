@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+TABLE = json.loads((HERE / 'reparse-walk-calls.json').read_text(encoding='utf-8'))
 local_tree = runpy.run_path(str(HERE / 'local_tree.py'))['entries']
 ALLOWLIST = 'tools/validation/reparse-walk-allowlist.json'
 SHARP = 'using System; using System.Diagnostics; using System.Runtime.InteropServices; {0}\nstatic class Control {{\n  [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();\n  [DllImport("kernel32.dll")] static extern void Zqvx();\n  static async System.Threading.Tasks.Task M(string dir, object x, string zq) {{ {1} }}\n}}'
@@ -42,12 +43,13 @@ def option_values(spec):
     return ['zq'] * spec if isinstance(spec, int) else [] if spec == 'flag' else [spec[0]] if isinstance(spec, list) else ['zq']
 
 
-def program_lines(name, tokens):
-    sh = ' '.join([name] + ['"$zq"' if t is None else t for t in tokens])
-    ps1 = ' '.join([f"& '{name}'"] + ['$zq' if t is None else t for t in tokens])
-    py = 'import subprocess\nsubprocess.run([' + ', '.join([repr(name)] + ['zq' if t is None else repr(t) for t in tokens]) + '])'
-    sharp = cs('Process.Start("' + name + '", "' + ' '.join('" + zq + "' if t is None else t.replace('"', '\\"') for t in tokens) + '");')
-    return {'sh': (sh, name), 'ps1': (ps1, name), 'py': (py, 'subprocess.run('), 'cs': (sharp, 'Process.Start(')}
+def program_lines(name, tokens, bare=False):
+    posix, windows = (name, name) if bare else ('/usr/bin/' + name, 'C:\\Windows\\System32\\' + name + '.exe')
+    sh = ' '.join([posix] + ['"$zq"' if t is None else t for t in tokens])
+    ps1 = ' '.join([f"& '{windows}'"] + ['$zq' if t is None else t for t in tokens])
+    py = 'import subprocess\nsubprocess.run([' + ', '.join([repr(posix)] + ['zq' if t is None else repr(t) for t in tokens]) + '])'
+    sharp = cs('Process.Start(@"' + windows + '", "' + ' '.join('" + zq + "' if t is None else t.replace('"', '\\"') for t in tokens) + '");')
+    return {'sh': (sh, posix), 'ps1': (ps1, windows), 'py': (py, 'subprocess.run('), 'cs': (sharp, 'Process.Start(')}
 
 
 def sample(row):
@@ -56,7 +58,7 @@ def sample(row):
         tokens.append(option)
         tokens += ['zq'] * spec if isinstance(spec, int) else [spec[0]] if isinstance(spec, list) else [] if spec == 'flag' else ['zq']
     if row.get('operands'):
-        tokens.append(row['operands'][0] if isinstance(row['operands'], list) else 'zq')
+        tokens.append(row['operands'][0] if isinstance(row['operands'], list) else next(iter(TABLE['environment'])) + '=zq' if row['operands'] == 'cmd assignment' else 'zq')
     return tokens
 
 
@@ -73,7 +75,9 @@ def program_cases(cases, table):
             if inner.get('operands') and inner['operands'] != 'any':
                 variants.append(('with a computed operand is refused', lead + [t for t in sample(inner)[:-1]] + [None], True, label))
             if inner.get('operands') == 'any':
-                variants.append(('with a computed operand passes', lead + sample(inner)[:-1] + [None], False, label))
+                variants.append(('with a computed operand where an option can stand is refused', lead + sample(inner)[:-1] + [None], True, label))
+                if inner.get('end') == '--':
+                    variants.append(('with a computed operand after -- passes', lead + sample(inner)[:-1] + ['--', None], False, label))
             if not inner.get('operands'):
                 variants.append(('with an operand is refused', good + ['zq'], True, label))
             cased = next((o for o in inner.get('options', {}) if o != o.swapcase() and o.swapcase() not in inner['options']), None)
@@ -97,8 +101,9 @@ def program_cases(cases, table):
                 variants.append(('with a computed first argument is refused', lead + [None] + sample(inner)[1:], True, label))
             if sub:
                 variants += [('with an unlisted subcommand is refused', ['zqvx'] + good[1:], True, f'{name} zqvx'), ('with a computed subcommand is refused', [None] + good[1:], True, label)]
+            variants.append(('by its bare name is refused even with a known entry', good, True, label))
             for what, tokens, refused, known in variants:
-                for extension, (source, line) in program_lines(name, tokens).items():
+                for extension, (source, line) in program_lines(name, tokens, what.startswith('by its bare name')).items():
                     if extension == 'cs' and what != 'matching its row with a known entry passes':
                         continue
                     if extension == 'sh' and switch == '/' or extension == 'py' and None in tokens[:1]:
@@ -107,8 +112,15 @@ def program_cases(cases, table):
         cases.add(f'program row {name} in a computed folder is refused', 'ps1', f"& \"$zq\\{name}.exe\" " + ' '.join(t for t in sample(next(iter(subs.values()))) if t), True, known=name)
 
 
+PATHS = {'file path': "'C:\\zq\\a.txt'", 'plain file path': "'C:\\zq\\a.txt'", 'read path': "'C:\\zq\\a.txt'", 'owned item': "'C:\\zq\\a.txt'"}
+
+
 def ps_value(kind):
-    return None if kind == 'switch' else '{ }' if kind == 'block' else '$zq' if kind == 'any' else 'zq' if kind == 'name' else "'zq'" if kind in ('plain', 'literal') else kind[0]
+    if isinstance(kind, list):
+        return kind[0]
+    if kind == 'owned key':
+        return "'" + TABLE['registry keys'][0].replace('HKEY_LOCAL_MACHINE', 'HKLM:').replace('HKEY_CURRENT_USER', 'HKCU:') + "\\zq'"
+    return None if kind == 'switch' else '{ }' if kind == 'block' else '$zq' if kind == 'any' else PATHS[kind] if kind in PATHS else "'zq'" if kind in ('plain', 'literal') else kind[0]
 
 
 def cmdlet_cases(cases, table):
@@ -130,10 +142,13 @@ def cmdlet_cases(cases, table):
         if cased:
             cases.add(f'cmdlet row {name} with -{cased} in another case passes', 'ps1', good.replace(f'-{cased}', f'-{cased.swapcase()}', 1), False)
         for p, kind in params.items():
-            if kind == 'plain':
-                cases.add(f'cmdlet row {name} with a wildcard in -{p} is refused', 'ps1', good.replace(f"-{p} 'zq'", f"-{p} 'zq*'", 1), True)
-            if kind == 'name':
-                cases.add(f'cmdlet row {name} with -{p} naming PATH is refused', 'ps1', good.replace(f'-{p} zq', f'-{p} PATH', 1), True)
+            if isinstance(kind, str) and kind in ('plain', 'plain file path', 'read path', 'owned item'):
+                cases.add(f'cmdlet row {name} with a wildcard in -{p} is refused', 'ps1', good.replace(f"-{p} {ps_value(kind)}", f"-{p} {ps_value(kind)[:-1]}*'", 1), True)
+            if isinstance(kind, str) and (kind in PATHS or kind == 'owned key'):
+                for provider in ('Function:\\zq', 'Microsoft.PowerShell.Core\\Variable::zq', 'Env:\\zq'):
+                    cases.add(f'cmdlet row {name} with the provider path {provider} in -{p} is refused', 'ps1', good.replace(f"-{p} {ps_value(kind)}", f"-{p} '{provider}'", 1), True)
+            if kind == 'owned key':
+                cases.add(f'cmdlet row {name} with a registry key off the list in -{p} is refused', 'ps1', good.replace(f"-{p} {ps_value(kind)}", f"-{p} 'HKCU:\\Software\\Zqvx'", 1), True)
         long = next((p for p in params if len(p) > 3 and not any(q != p and q.lower().startswith(p[:3].lower()) for q in params)), None)
         if long:
             cases.add(f'cmdlet row {name} with -{long} shortened is refused', 'ps1', good.replace(f'-{long}', f'-{long[:3]}', 1), True)
@@ -166,13 +181,18 @@ def builtin_cases(cases, table):
                 continue
             good = sample(row)
             cases.add(f'{shell} builtin {name} matching its row passes', extension, ' '.join([name] + good), False)
-            cases.add(f'{shell} builtin {name} with an unlisted option is refused', extension, ' '.join([name] + good + ['-zqvx']), True)
+            cases.add(f'{shell} builtin {name} with an unlisted option is refused', extension, ' '.join([name] + (['-zqvx'] + good if row.get('end') == 'operand' else good + ['-zqvx'])), True)
             if row.get('literal'):
                 cases.add(f'{shell} builtin {name} with a computed first argument is refused', extension, ' '.join([name, '"$zq"'] + good[1:]), True)
             if row.get('operands') not in (None, 'any'):
                 cases.add(f'{shell} builtin {name} with a computed operand is refused', extension, ' '.join([name] + good[:-1] + ['"$zq"']), True)
-            if row.get('operands') == 'name':
-                cases.add(f'{shell} builtin {name} with an operand that is not a plain name is refused', extension, ' '.join([name] + good[:-1] + ["'a[x]'"]), True)
+            if row.get('operands') == 'shell name':
+                for bad in ("'a[x]'", 'PATH', 'PS4'):
+                    cases.add(f'{shell} builtin {name} with the operand {bad}, not a lower-case name, is refused', extension, ' '.join([name] + good[:-1] + [bad]), True)
+            if row.get('operands') == 'cmd assignment':
+                cases.add(f'{shell} builtin {name} setting a name off the environment list is refused', extension, ' '.join([name] + good[:-1] + ['PATH=zq']), True)
+            if row.get('end') == '--':
+                cases.add(f'{shell} builtin {name} with an expansion after -- passes', extension, ' '.join([name] + good[:-1] + ['--', '"$zq"']), False)
             for option, spec in row.get('options', {}).items():
                 if spec not in ('flag', 'any') and not isinstance(spec, int):
                     cases.add(f'{shell} builtin {name} with a computed value for {option} is refused', extension, ' '.join([name, option, '"$zq"']), True)
@@ -203,17 +223,28 @@ def name_cases(cases, table):
 
 def reader_cases(cases, table):
     title = lambda name: '-'.join(part.capitalize() for part in name.split('-'))
-    for name in list(table['powershell path functions']) + ['zqvx-path']:
-        call = f"& ({title(name)} 'C:\\T\\whoami.exe') /user"
-        listed = name in table['powershell path functions']
-        cases.add(f'path function {name} {"passes the path on" if listed else "is not listed, so its program is refused"}', 'ps1', f'function {title(name)}($p) {{ $p }}\n{call}', not listed, line=call, known='whoami')
-    for name in list(table['powershell argument joiners']) + ['zqvx-join']:
-        call = '[System.Diagnostics.Process]::Start($i)'
-        source = f"function {title(name)}($a) {{ $a -join ' ' }}\n$i = [System.Diagnostics.ProcessStartInfo]::new('C:\\T\\whoami.exe')\n$i.Arguments = {title(name)} @('/user', '/priv')\n{call}"
-        listed = name in table['powershell argument joiners']
-        cases.add(f'argument joiner {name} {"passes its items on" if listed else "is not listed, so its arguments are refused"}', 'ps1', source, not listed, line=call, known='whoami')
     for name in table['msbuild path properties']:
-        cases.add(f'msbuild path property {name} reads as a plain folder', 'targets', f'<Project><ItemGroup><I Include="$({name})zq.cs" /></ItemGroup></Project>', False)
+        cases.add(f'msbuild path property {name} reads as a plain folder', 'targets', f'<Project><ItemGroup><Compile Include="$({name})zq.cs" /></ItemGroup></Project>', False)
+    rules = table['msbuild']
+    for name, spec in rules['properties'].items():
+        shape = spec['shape']
+        value = shape[0] if isinstance(shape, list) else 'zq'
+        cases.add(f'msbuild property {name} in its shape passes', 'targets', f'<Project><PropertyGroup><{name}>{value}</{name}></PropertyGroup></Project>', False)
+        if shape != 'text':
+            cases.add(f'msbuild property {name} with a wildcard or another value is refused', 'targets', f'<Project><PropertyGroup><{name}>zq\\**\\Zqvx</{name}></PropertyGroup></Project>', True)
+    for item, attributes in rules['items'].items():
+        cases.add(f'msbuild item {item} with an unlisted attribute is refused', 'targets', f'<Project><ItemGroup><{item} Zqvx="zq" /></ItemGroup></Project>', True)
+        if attributes.get('Include') == 'file':
+            cases.add(f'msbuild item {item} with a literal file passes', 'targets', f'<Project><ItemGroup><{item} Include="zq.cs" /></ItemGroup></Project>', False)
+            cases.add(f'msbuild item {item} with a wildcard is refused', 'targets', f'<Project><ItemGroup><{item} Include="zq\\**\\*.cs" /></ItemGroup></Project>', True)
+            cases.add(f'msbuild item {item} with a property of its own project is refused', 'targets', f'<Project><ItemGroup><{item} Include="$(Zqvx)zq.cs" /></ItemGroup></Project>', True)
+    for task, attributes in rules['tasks'].items():
+        cases.add(f'msbuild task {task} with its listed attributes passes', 'targets', '<Project><Target Name="T"><' + task + ' ' + ' '.join(f'{a}="zq"' for a in attributes) + ' /></Target></Project>', False)
+        cases.add(f'msbuild task {task} with an unlisted attribute is refused', 'targets', f'<Project><Target Name="T"><{task} Zqvx="zq" /></Target></Project>', True)
+    cases.add('msbuild an unlisted property is refused', 'targets', '<Project><PropertyGroup><Zqvx>zq</Zqvx></PropertyGroup></Project>', True)
+    cases.add('msbuild an unlisted item type is refused', 'targets', '<Project><ItemGroup><Zqvx Include="zq.cs" /></ItemGroup></Project>', True)
+    cases.add('msbuild an unlisted task is refused', 'targets', '<Project><Target Name="T"><Zqvx /></Target></Project>', True)
+    cases.add('msbuild an unlisted element is refused', 'targets', '<Project><Zqvx /></Project>', True)
     for extension in table['data']:
         cases.add(f'data file type {extension} is not read', extension, 'zqvx a', False)
 
@@ -226,15 +257,19 @@ def call_results(rows, table):
     def good(condition):
         if condition.get('absent') and condition.get('in') == []:
             return None
-        value = 'zq/x.txt' if 'one folder' in condition else 'Zqvx' if 'literal not in' in condition else condition['in'][0]
+        if 'callable' in condition:
+            return {'i': condition['arg'], 'name': condition['arg'], 'callable': True}
+        value = 'zq/x.txt' if 'one folder' in condition else next(iter(table[condition['listed in']])) if 'listed in' in condition else table[condition['under']][0] + '\\zq' if 'under' in condition else condition['in'][0]
         return {'i': condition['arg'], 'name': condition['arg'], 'value': value}
 
     def bad(condition):
         if 'one folder' in condition:
             return [{'i': condition['arg'], 'name': condition['arg'], 'value': '*/x'}, {'i': condition['arg'], 'name': condition['arg']}]
-        if 'literal not in' in condition:
-            return [{'i': condition['arg'], 'name': condition['arg'], 'value': condition['literal not in'][0]}, {'i': condition['arg'], 'name': condition['arg']}]
-        return [{'i': condition['arg'], 'name': condition['arg'], 'value': 'zqvx'}, {'i': condition['arg'], 'name': condition['arg']}]
+        if 'callable' in condition:
+            return [{'i': condition['arg'], 'name': condition['arg']}]
+        if 'under' in condition:
+            return [{'i': condition['arg'], 'name': condition['arg'], 'value': 'HKEY_CURRENT_USER\\Software\\Zqvx'}, {'i': condition['arg'], 'name': condition['arg'], 'value': table[condition['under']][0] + '\\..\\Zqvx'}, {'i': condition['arg'], 'name': condition['arg']}]
+        return [{'i': condition['arg'], 'name': condition['arg'], 'value': 'Zqvx' if 'listed in' in condition else 'zqvx'}, {'i': condition['arg'], 'name': condition['arg']}]
     for section, (kind, language) in kinds.items():
         for name, entry in table['approved'][section].items():
             fact = lambda args: {'file': 'x', 'line': 1, 'text': '', 'kind': kind, 'name': name, 'args': args, 'language': language}
@@ -267,9 +302,9 @@ def fixed_cases(cases):
     language = {
         'ps1': {'command': ('Zqvx-Item $a', 'Write-Host $a'), 'pipeline': ('$a | Zqvx-Item', '$a | Write-Host'), 'alias': ('Set-Alias q zqvx; q $a', 'function r { Write-Host $args }; r $a'),
                 'continuation': ('Zqvx-Item `\n  $a', 'Write-Host `\n  $a'), 'static .NET call': ('[System.Data.DataTable]::new()', '[System.Math]::Abs(1)'),
-                'static member on a type variable': ('$t = [System.Data.DataTable]; $t::new()', '$t = [System.Math]; $t::Abs(1)'), 'instance method': ('$x.zqvx()', '$x.ToString()'),
+                'static member on a type variable': ('$t = [System.Math]; $t::Abs(1)', '[System.Math]::Abs(1)'), 'instance method': ('$x.zqvx()', '$x.ToString()'),
                 'ForEach-Object member': ('$x | ForEach-Object zqvx', '$x | ForEach-Object ToString'), 'command named by a string': ("& 'Zqvx-Item' $a", "& 'Write-Host' $a"),
-                'parameter default': ('function f { param($c = "Zqvx-Item") & $c }; f', 'function f { param($c = "Write-Host") & $c hi }; f'), 'alias of an approved cmdlet': ('$x | zqvx -First 1', '$x | select -First 1')},
+                'parameter default': ('function f { param($c = "Zqvx-Item") & $c }; f', 'function f { param([scriptblock]$c = { Write-Host hi }) & $c }; f'), 'alias of an approved cmdlet': ('$x | zqvx -First 1', '$x | select -First 1')},
         'py': {'imported module member': ('import os\nos.zqvx(a)', 'import os\nos.getpid()'), 'from-import alias': ('from os import zqvx as w\nw(a)', 'from os import getpid as w\nw()'),
                'method on an unknown value': ('x.zqvx()', 'x = []\nx.append(1)'), 'reference passed as a value': ('import os\nlist(map(os.zqvx, a))', 'import os\nlist(map(os.fspath, a))'),
                'name bound nowhere': ('zqvx(a)', 'print(a)'), 'glob folder wildcard': ("import glob\nglob.glob('*/zqvx')", "import glob\nglob.glob('zqvx/*.txt')"),
@@ -293,7 +328,7 @@ def fixed_cases(cases):
                'function unset': ('zqvx() { :; }\nunset -f zqvx\nzqvx', 'zqvx() { :; }\nzqvx'), 'glob with a wildcard folder': ('for f in "$a"/*/*; do echo "$f"; done', 'for f in "$a"/*; do echo "$f"; done'),
                'a pattern that only trims text': ('for f in "$a"/*/*; do echo "${f##*/}"; done', 'echo "${f##*/}"'), 'a pattern that only compares text': ('ls "$a"/x*/y', '[[ $a == */x ]]')},
         'targets': {'task': ('<Project><Target Name="T"><Zqvx /></Target></Project>', '<Project><Target Name="T"><Message Text="hi" /></Target></Project>'),
-                    'item pattern': ('<Project><ItemGroup><I Include="zq\\*.cs" /></ItemGroup></Project>', '<Project><ItemGroup><I Include="zq.cs" /></ItemGroup></Project>'),
+                    'item pattern': ('<Project><ItemGroup><Compile Include="zq\\*.cs" /></ItemGroup></Project>', '<Project><ItemGroup><Compile Include="zq.cs" /></ItemGroup></Project>'),
                     'target inputs': ('<Project><Target Name="T" Inputs="zq\\*.cs" Outputs="zq.txt" /></Project>', '<Project><Target Name="T" Inputs="zq.cs" Outputs="zq.txt" /></Project>'),
                     'SDK default items': ('<Project Sdk="Microsoft.NET.Sdk" />', '<Project />')},
         'yml': {'action': ('jobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: zq/zqvx@v1', 'jobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo a'),
@@ -313,7 +348,7 @@ def fixed_cases(cases):
                  'a function defined in a branch, called in that branch': ('if ($x) { function Zqvx-Item { }\n  Zqvx-Item }', True, 'Zqvx-Item }'),
                  'a function renamed by Set-Alias': ('function Zqvx-Item { }\nSet-Alias Zqvx-Item zqvx\nZqvx-Item', True, 'Zqvx-Item'),
                  'a function renamed through a computed function: path': ('function Zqvx-Item { }\nSet-Item -LiteralPath ("function:" + $n) -Value { }\nZqvx-Item', True, 'Zqvx-Item'),
-                 'a cmdlet shadowed by a nested definition still matches its row': ('function A { function Get-Date { } }\nA\nGet-Date', False, None),
+                 'a cmdlet shadowed by a nested definition still matches its row': ('function A { function Get-Date { } }\nA\nGet-Date', False, 'Get-Date'),
                  'a module-qualified cmdlet': ('Microsoft.PowerShell.Utility\\Zqvx-Item', True, None),
                  'a platform alias names a program': ('ls $zq', True, None),
                  'a class that derives from another type': ('class A : System.Object { A() : base() { } }', True, None),
@@ -335,7 +370,7 @@ def fixed_cases(cases):
         for order, (first, second) in (('', (launcher, passer)), (', defined after it', (passer, launcher))):
             cases.add(f'{extension} a call to a repo function that passes its parameters on to a launcher{order}: refused', extension, f'{head}{first}\n{second}\n{call}', True, line=call)
     cases.add('a program in a relative folder is refused', 'ps1', "& '.\\T\\whoami.exe' /user", True, known='whoami')
-    cases.add('a known entry cannot clear a line that also has a refused call', 'ps1', "& 'whoami' /user; Copy-Item -Recurse $a $b", True, known='whoami')
+    cases.add('a known entry cannot clear a line that also has a refused call', 'ps1', "& 'C:\\Windows\\System32\\whoami.exe' /user; Copy-Item -Recurse $a $b", True, known='whoami')
     unreadable = cases.add('a reasoned exception cannot clear a file a reader cannot read', 'py', 'def (', True)
     cases.reasoned.append({'file': unreadable, 'line': '', 'reason': 'control'})
     unreadable = cases.add('a reasoned exception cannot clear a cmd file that is not ASCII', 'cmd', 'echo \u00e9', True)
@@ -357,7 +392,7 @@ def fixed_cases(cases):
     cases.add('ps1 a function of a script dot-sourced earlier passes', 'ps1', f". (Join-Path $PSScriptRoot '{common.rpartition('/')[2]}')\nZqvx-Helper", False, line='Zqvx-Helper')
     cases.add('ps1 a function of a script dot-sourced later is refused', 'ps1', f"Write-Host 1\nZqvx-Helper\n. (Join-Path $PSScriptRoot '{common.rpartition('/')[2]}')", True, line='Zqvx-Helper')
     cases.add('ps1 a script dot-sourced from a folder the check cannot read is refused', 'ps1', f". (Join-Path $zq '{common}')\nZqvx-Helper", True, line='. (Join-Path')
-    cases.add('ps1 its functions still resolve', 'ps1', f". (Join-Path $zq '{common}')\nZqvx-Helper", False, line='Zqvx-Helper')
+    cases.add('ps1 the functions of a script dot-sourced from a folder the check cannot read do not resolve', 'ps1', f". (Join-Path $zq '{common}')\nZqvx-Helper", True, line='Zqvx-Helper')
     always = {'ps1': {'Add-Type': "Add-Type -TypeDefinition 'public class Q {}'", 'Invoke-Expression': "Invoke-Expression 'Write-Host hi'", 'script block from text': "& ([scriptblock]::Create('Write-Host hi'))",
                       'default parameter values': "$PSDefaultParameterValues['Copy-Item:Recurse'] = $true", 'method group invoke': "[System.IO.Directory]::GetFiles.Invoke('a')",
                       'program named by a value': '& $zq a', 'COM object': 'New-Object -ComObject Shell.Application', 'Set-Variable of the default parameter values': "Set-Variable -Name PSDefaultParameterValues -Value $zq"},
@@ -387,7 +422,7 @@ def fixed_cases(cases):
     cases.add('a script outside the read scope passes', 'ps1', 'Zqvx-Item $a', False, folder='')
     cases.add('a reasoned exception clears a refused line', 'ps1', 'Copy-Item -Recurse $a $b', False, reasoned='control')
     cases.add('a known entry cannot clear a refused line', 'ps1', 'Copy-Item -Recurse $a $b', True, known='copy-item')
-    cases.add('a known entry that names the wrong row is refused', 'ps1', "& 'whoami' /user", True, known='hostname')
+    cases.add('a known entry that names the wrong row is refused', 'ps1', "& 'C:\\Windows\\System32\\whoami.exe' /user", True, known='hostname')
     cases.add('a known entry on an approved line is stale', 'ps1', 'Write-Host a', True, known='whoami')
     cases.add('an entry without a reason is refused', 'ps1', 'Copy-Item -Recurse $a $b', True, reasoned=' ')
     twice = cases.add('a listed line is listed once', 'ps1', 'Copy-Item -Recurse $a $b\nCopy-Item -Recurse $a $b', True)
@@ -401,6 +436,8 @@ def controls():
     table = rows['TABLE']
     cases = Cases()
     fixed_cases(cases)
+    for label, extension, source, refused in runpy.run_path(str(HERE / 'reparse_fixed.py'))['fixed']():
+        cases.add(label, extension, source, refused)
     program_cases(cases, table)
     cmdlet_cases(cases, table)
     builtin_cases(cases, table)
