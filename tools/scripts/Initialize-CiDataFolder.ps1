@@ -1,11 +1,10 @@
+using module ..\validation\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
-    throw 'This script protects the app data folder only on disposable GitHub-hosted runners.'
-}
+if (-not (Test-ThrowawayWindows)) { throw 'This script protects the app data folder only on a disposable GitHub-hosted runner or inside the validation VM.' }
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$hostRoot = Join-Path $env:RUNNER_TEMP ('optimizer-host-' + [Guid]::NewGuid().ToString('N'))
+$hostRoot = Join-Path ([IO.Path]::GetTempPath()) ('optimizer-host-' + [Guid]::NewGuid().ToString('N'))
 & (Join-Path $repoRoot 'backend\scripts\Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $hostRoot
 if ($LASTEXITCODE -ne 0) { throw 'The optimizer host build failed.' }
 $request = @{ schemaVersion = 1; repoRoot = $repoRoot; confirm = $true } | ConvertTo-Json -Compress

@@ -1,0 +1,156 @@
+param(
+    [Parameter(Mandatory)][string[]]$Command,
+    [string]$Source = '',
+    [string]$CacheRoot = '',
+    [string]$OutRoot = '',
+    [ValidateRange(1, 1440)][int]$Minutes = 240
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+if (-not $Source) { $Source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
+if (-not $CacheRoot) { $CacheRoot = Join-Path $env:ProgramData 'RooIndustriesValidationVm' }
+$base = & (Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1') -CacheRoot $CacheRoot | Select-Object -Last 1
+$runs = Join-Path $CacheRoot 'runs'
+New-OwnedFolder $runs
+
+foreach ($old in Get-ChildItem -LiteralPath $runs -Directory -Force) {
+    $mark = Join-Path $old.FullName 'mark.json'
+    if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { continue }
+    try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
+    try {
+        $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
+        foreach ($vm in @(Get-VM | Where-Object { $token -and $_.Notes -ceq $token -and $_.Path.StartsWith($old.FullName, [StringComparison]::OrdinalIgnoreCase) })) {
+            Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
+            Stop-VM -VM $vm -TurnOff -Force
+            Remove-VM -VM $vm -Force
+        }
+    } finally { $held.Dispose() }
+    Remove-OwnedTree $old.FullName
+}
+
+$id = [Guid]::NewGuid().ToString('N')
+$run = Join-Path $runs $id
+New-OwnedFolder $run
+$lock = [IO.File]::Open((Join-Path $run 'lock'), 'CreateNew', 'ReadWrite', 'None')
+$token = [Guid]::NewGuid().ToString('N')
+@{ token = $token } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'mark.json')
+if (-not $OutRoot) { $OutRoot = Join-Path $Source ('artifacts\vm-' + $id) }
+$vm = $null
+$session = $null
+$job = $null
+$exitCode = 1
+try {
+    $revision = (& git.exe -C $Source stash create)
+    if (-not $revision) { $revision = 'HEAD' }
+    & git.exe -C $Source archive --format=zip -o (Join-Path $run 'source.zip') $revision
+    if ($LASTEXITCODE -ne 0) { throw "Could not snapshot $Source; it must be a git checkout." }
+
+    $packages = @{}
+    $identifiers = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($relative in @(& git.exe -C $Source ls-files '*.csproj')) {
+        $project = [xml][IO.File]::ReadAllText((Join-Path $Source $relative))
+        $frameworks = @($project.SelectNodes('//TargetFramework | //TargetFrameworks') | ForEach-Object { $_.InnerText -split ';' } | Where-Object { $_ })
+        foreach ($rid in @($project.SelectNodes('//RuntimeIdentifiers | //RuntimeIdentifier') | ForEach-Object { $_.InnerText -split ';' } | Where-Object { $_ })) {
+            if ($rid -notmatch '^[a-z0-9-]+$') { throw "Unexpected runtime identifier in ${relative}: $rid" }
+            [void]$identifiers.Add($rid)
+        }
+        foreach ($reference in @($project.SelectNodes('//PackageReference[@Include and @Version]'))) {
+            $name = $reference.GetAttribute('Include'); $version = $reference.GetAttribute('Version')
+            if ($name -notmatch '^[A-Za-z0-9_.-]+$' -or $version -notmatch '^[A-Za-z0-9_.+-]+$') { throw "Unexpected package reference in ${relative}: $name $version" }
+            foreach ($framework in $frameworks) {
+                if ($framework -notmatch '^net[0-9.]+(-windows[0-9.]*)?$') { throw "Unexpected target framework in ${relative}: $framework" }
+                if (-not $packages[$framework]) { $packages[$framework] = @{} }
+                $packages[$framework]["$name|$version"] = $true
+            }
+        }
+    }
+    if ($packages.Count) {
+        $restore = Join-Path $run 'restore'
+        New-Item -ItemType Directory -Path $restore | Out-Null
+        $groups = foreach ($framework in $packages.Keys) {
+            "<ItemGroup Condition=`"'`$(TargetFramework)' == '$framework'`">" + (($packages[$framework].Keys | ForEach-Object { $p = $_ -split '\|'; "<PackageReference Include=`"$($p[0])`" Version=`"$($p[1])`" />" }) -join '') + '</ItemGroup>'
+        }
+        Set-Content -LiteralPath (Join-Path $restore 'restore.csproj') -Value ('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFrameworks>' + ($packages.Keys -join ';') + '</TargetFrameworks><RuntimeIdentifiers>' + (@($identifiers) -join ';') + '</RuntimeIdentifiers></PropertyGroup>' + ($groups -join '') + '</Project>')
+        Set-Content -LiteralPath (Join-Path $restore 'nuget.config') -Value '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
+        & dotnet.exe restore (Join-Path $restore 'restore.csproj') --packages (Join-Path $run 'packages') --configfile (Join-Path $restore 'nuget.config') -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false -p:ImportDirectoryPackagesProps=false -nologo | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Fetching the NuGet packages the repository references failed.' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $run 'packages'), (Join-Path $run 'packages.zip'), [IO.Compression.CompressionLevel]::Fastest, $false)
+        Remove-OwnedTree (Join-Path $run 'packages')
+    }
+
+    $disk = Join-Path $run 'run.vhdx'
+    New-VHD -Path $disk -ParentPath (Join-Path $base 'base.vhdx') -Differencing | Out-Null
+    $memory = [long][math]::Min(16GB, [math]::Max(4GB, [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 2GB) * 1GB))
+    $vm = New-VM -Name ('RooIndustriesValidation-' + $id) -Generation 2 -MemoryStartupBytes $memory -VHDPath $disk -Path $run
+    Set-VM -VM $vm -Notes $token -StaticMemory -ProcessorCount ([Environment]::ProcessorCount) -AutomaticCheckpointsEnabled $false -CheckpointType Disabled
+    Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
+    Set-VMFirmware -VM $vm -EnableSecureBoot Off
+    $kept = '84EAAE65-2F2E-45F5-9BB5-0E857DC8EB47', '9F8233AC-BE49-4C79-8EE3-E7E1985B2077', '2497F4DE-E9FA-4204-80E4-4B75C46419C0'
+    Get-VMIntegrationService -VM $vm | Where-Object { $_.Id.Split('\')[-1] -notin $kept } | Disable-VMIntegrationService
+    $drives = @(Get-VMHardDiskDrive -VM $vm)
+    $enabled = @(Get-VMIntegrationService -VM $vm | Where-Object { $_.Enabled -and $_.Id.Split('\')[-1] -notin $kept })
+    if (@(Get-VMNetworkAdapter -VM $vm).Count -or $drives.Count -ne 1 -or $drives[0].Path -ne $disk -or @(Get-VMDvdDrive -VM $vm).Count -or $enabled.Count -or @(Get-VMComPort -VM $vm | Where-Object Path).Count) {
+        throw 'The validation VM is not isolated; refusing to start it.'
+    }
+    Write-Host 'Validation VM: no network adapter, one disk (this run''s differencing disk), no DVD, no serial pipe, no file copy or data exchange service; PowerShell Direct only.'
+
+    Add-Type -AssemblyName System.Security
+    $secret = New-Object Security.SecureString
+    foreach ($character in [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes((Join-Path $base 'guest.key')), $null, 'LocalMachine')).ToCharArray()) { $secret.AppendChar($character) }
+    $credential = New-Object Management.Automation.PSCredential('ValidationGuest', $secret)
+    Start-VM -VM $vm
+    $deadline = (Get-Date).AddMinutes(10)
+    while (-not $session) {
+        try { $session = New-PSSession -VMId $vm.Id -Credential $credential -ErrorAction Stop }
+        catch { if ((Get-Date) -gt $deadline) { throw 'The validation VM did not answer within 10 minutes.' }; Start-Sleep -Seconds 5 }
+    }
+    Copy-Item -ToSession $session -LiteralPath (Join-Path $run 'source.zip') -Destination 'C:\source.zip'
+    if ($packages.Count) { Copy-Item -ToSession $session -LiteralPath (Join-Path $run 'packages.zip') -Destination 'C:\packages.zip' }
+    $job = Invoke-Command -Session $session -AsJob -ArgumentList (, $Command) -ScriptBlock {
+        param([string[]]$Command)
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory('C:\source.zip', 'C:\repo')
+        if (Test-Path -LiteralPath 'C:\packages.zip') { [IO.Compression.ZipFile]::ExtractToDirectory('C:\packages.zip', 'C:\packages'); $env:NUGET_PACKAGES = 'C:\packages' }
+        $env:PATH = 'C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;' + $env:PATH
+        $env:DOTNET_ROOT = 'C:\Program Files\dotnet'
+        $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        $env:DOTNET_NOLOGO = '1'
+        Set-Location -LiteralPath 'C:\repo'
+        $deadline = (Get-Date).AddMinutes(3)
+        while (-not (Get-Process -Name explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like '*\ValidationGuest' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+        $ErrorActionPreference = 'Continue'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\repo\tools\scripts\Initialize-CiDataFolder.ps1' 2>&1 | Out-Host
+        $code = 70
+        if ($LASTEXITCODE -eq 0) {
+            $program = $Command[0]
+            $arguments = @($Command | Select-Object -Skip 1)
+            & $program @arguments 2>&1 | Out-Host
+            $code = $LASTEXITCODE
+        }
+        if (Test-Path -LiteralPath 'C:\repo\artifacts') { [IO.Compression.ZipFile]::CreateFromDirectory('C:\repo\artifacts', 'C:\results.zip') }
+        $code
+    }
+    $stop = (Get-Date).AddMinutes($Minutes)
+    $results = @()
+    while ($job.State -eq 'Running' -and (Get-Date) -lt $stop) { $results += @(Receive-Job -Job $job); [void](Wait-Job -Job $job -Timeout 5) }
+    $results += @(Receive-Job -Job $job)
+    if ($job.State -eq 'Running') { throw "The validation run did not finish within $Minutes minutes." }
+    if ($job.State -ne 'Completed') { throw "The validation run ended in state $($job.State)." }
+    $exitCode = [int]($results | Select-Object -Last 1)
+    if (Invoke-Command -Session $session -ScriptBlock { Test-Path -LiteralPath 'C:\results.zip' }) {
+        Copy-Item -FromSession $session -LiteralPath 'C:\results.zip' -Destination (Join-Path $run 'results.zip')
+        Expand-PlainArchive (Join-Path $run 'results.zip') $OutRoot
+        Write-Host "Results: $OutRoot"
+    }
+    Write-Host "Validation VM exit code: $exitCode"
+} finally {
+    if ($job) { Stop-Job -Job $job -ErrorAction SilentlyContinue; Remove-Job -Job $job -Force -ErrorAction SilentlyContinue }
+    if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
+    if ($vm) { Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -VM $vm -Force }
+    $lock.Dispose()
+    Remove-OwnedTree $run
+}
+exit $exitCode
