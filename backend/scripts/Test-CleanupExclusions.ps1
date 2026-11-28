@@ -7,7 +7,8 @@ $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-host-'+[Guid]::NewGuid().ToString('N'))
 $source=Join-Path $root 'source\backend'
 $scripts=Join-Path $source 'scripts'
-$policy=Join-Path $root 'cleanup-exclusions.json'
+$dataFolder=Join-Path $root 'data'
+$policy=Join-Path $dataFolder 'cleanup-exclusions.json'
 $command=Join-Path $scripts 'Invoke-CleanupExclusions.ps1'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 try {
@@ -21,7 +22,7 @@ try {
     $hostOutput=Join-Path $source 'bin\optimizer'
     & $DotNetPath publish $project -c Release --self-contained false -p:GovernorTestHooks=true -o $hostOutput|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Cleanup host build failed'}
-    $env:ROO_INDUSTRIES_TEST_CLEANUP_EXCLUSIONS=$policy
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $original=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json
     $target=Join-Path $root 'sample\keep'
     [IO.Directory]::CreateDirectory($target)|Out-Null
@@ -64,7 +65,7 @@ try {
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $arguments.RollbackManifestPath)) 'Legacy execution cannot bypass the current exclusion list'
 } finally {
-    Remove-Item Env:\ROO_INDUSTRIES_TEST_CLEANUP_EXCLUSIONS -ErrorAction SilentlyContinue
+    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT -ErrorAction SilentlyContinue
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path $root)) 'Exclusion validation removes its fixture and its exclusion list'

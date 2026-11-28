@@ -34,8 +34,25 @@ function Get-RooIndustriesDataRootMarkerName([string]$Path) {
     return [IO.Path]::GetFullPath($(if($rest.Length -eq 0){$long}else{[IO.Path]::Combine($long,$rest)})).TrimEnd('\').ToUpperInvariant()
 }
 
+function Get-RooIndustriesMarkerKey {
+    $test=$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
+    if(-not $test){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
+    $owned=$test -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
+    if(-not $owned){throw 'Test registry data must stay inside the run''s own fixture key.'}
+    return 'HKLM:\'+$test
+}
+
+function Get-RooIndustriesTestDataRoot {
+    if(-not $env:ROO_INDUSTRIES_TEST_DATA_ROOT){return ''}
+    $full=[IO.Path]::GetFullPath($env:ROO_INDUSTRIES_TEST_DATA_ROOT)
+    $isolated=[IO.Path]::Combine([IO.Path]::GetTempPath(),'roo-industries-')
+    $inside=$full.StartsWith($isolated,[StringComparison]::OrdinalIgnoreCase)
+    if(-not $inside){throw 'The test data folder must stay inside an isolated temporary folder.'}
+    return $full
+}
+
 function Test-RooIndustriesDataRootMarked([string]$Root) {
-    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
@@ -58,7 +75,7 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
 }
 
 function Test-RooIndustriesWrittenAfterProtection([string]$Path) {
-    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
     if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
     $full=[IO.Path]::GetFullPath($Path)
     $latest=$null
@@ -144,7 +161,7 @@ function Get-RooIndustriesLocalDataRoot {
     param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected)
     if(-not $PSBoundParameters.ContainsKey('LocalData')){
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})
         foreach($leaf in @('RooOptimizationSuite','RooIndustriesOptimizationSuite')){
             $owner=if($key){$key.GetValue((Get-RooIndustriesDataRootMarkerName (Join-Path $LocalData $leaf)),$null,'DoNotExpandEnvironmentNames')}else{$null}

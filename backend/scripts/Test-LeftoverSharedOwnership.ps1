@@ -37,6 +37,9 @@ function Read-OwnershipScan {
 
 $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-shared-' + [guid]::NewGuid().ToString('N'))
+$peerKeyPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + [guid]::NewGuid().ToString('N')
+Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerKeyPath) -Folders @($tempRoot)
+$env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $tempRoot 'data'
 try {
     $shared = Join-Path $tempRoot 'shared'
     $plugin = Join-Path $shared 'plugin'
@@ -306,9 +309,7 @@ try {
     }
 
     $peerName = 'App B shared ownership fixture ' + [guid]::NewGuid().ToString('N')
-    $peerKeyPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + [guid]::NewGuid().ToString('N')
     $peerRegistered = $false
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerKeyPath) -Folders @($tempRoot)
     try {
         $peerKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($peerKeyPath)
         $peerRegistered = $true
@@ -339,6 +340,7 @@ try {
 } catch {
     Add-Failure "Leftover shared ownership validation failed: $($_.Exception.Message)"
 } finally {
+    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
 
