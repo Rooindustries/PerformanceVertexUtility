@@ -16,7 +16,11 @@ public static class BrandCompatibility
     public const string LegacyGameTaskPrefix = "Roo Protected Session ";
     public const string LegacyEnvironmentPrefix = "ROO_";
 
-    private static readonly Lazy<string> Local = new(() => DefaultDataRoot(RuntimeEnvironment.LocalAppData));
+    private static readonly Lazy<string> Local = new(() =>
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.DataRoot ??
+#endif
+        DefaultDataRoot(RuntimeEnvironment.LocalAppData));
     public static string LocalDataRoot => Local.Value;
 
     private static string DefaultDataRoot(string localAppData)

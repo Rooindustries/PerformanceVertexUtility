@@ -142,7 +142,13 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupPart? registry = null, files = null;
         if (registryTargets.Length != 0)
         {
-            var receipt = new RegistryAddress("CurrentUser", "Registry64", "Software\\RooIndustriesOptimizationSuite.Receipt." + operationId, "key", null);
+            var receiptRoot =
+#if GOVERNOR_TEST_HOOKS
+                TestStorage.RegistryRoot ??
+#endif
+                "Software";
+            var receipt = new RegistryAddress("CurrentUser", "Registry64",
+                receiptRoot + "\\RooIndustriesOptimizationSuite.Receipt." + operationId, "key", null);
             var preview = new RegistryCleanupEngine(Authority).Preview(context.Application.AppId, context.Authority.ProviderIdentityHash, registryTargets,
                 receipt, ownershipReviewed, acceptKeyRecreation);
             registry = SavePart("registry", preview);

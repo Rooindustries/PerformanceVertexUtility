@@ -22,12 +22,10 @@ function Set-RooIndustriesValidationNormalPriority {
 }
 
 function Start-RooIndustriesFixtureGuard {
-    param([string[]]$CurrentUserKeys=@(),[string]$MachineKey='',[string[]]$MachineValues=@(),[string[]]$Files=@(),
-        [string[]]$Folders=@(),[string[]]$EmptyFolders=@(),[string]$ReceiptFolder='')
+    param([string[]]$CurrentUserKeys=@(),[string[]]$MachineKeys=@(),[string[]]$Folders=@())
     $current=[Diagnostics.Process]::GetCurrentProcess()
-    $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks;receipts=$ReceiptFolder}
-    $plan+=@{keys=@($CurrentUserKeys);machineKey=$MachineKey;values=@($MachineValues)}
-    $plan+=@{files=@($Files);folders=@($Folders);emptyFolders=@($EmptyFolders)}
+    $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks}
+    $plan+=@{keys=@($CurrentUserKeys);machineKeys=@($MachineKeys);folders=@($Folders)}
     $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($plan|ConvertTo-Json -Compress)))
     $guard=@'
 $plan=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('PLAN'))|ConvertFrom-Json
@@ -44,28 +42,10 @@ while($parents.Count){
         try {[Diagnostics.Process]::GetProcessById([int]$child.ProcessId).WaitForExit()} catch [ArgumentException] {}
     }
 }
-$keys=@($plan.keys)
-if($plan.receipts -and [IO.Directory]::Exists($plan.receipts)){
-    foreach($preview in [IO.Directory]::GetFiles($plan.receipts,'*-registry-preview.json')){
-        $receipt=[string]([IO.File]::ReadAllText($preview)|ConvertFrom-Json).receipt.keyPath
-        if($receipt -match '^Software\\RooIndustriesOptimizationSuite\.Receipt\.[0-9a-f]{32}$'){$keys+=$receipt}
-    }
-}
-foreach($key in $keys){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
-if($plan.machineKey){
-    $machine=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($plan.machineKey,$true)
-    if($machine){
-        try {foreach($value in @($plan.values)){$machine.DeleteValue($value,$false)}}
-        finally {$machine.Dispose()}
-    }
-}
-foreach($file in @($plan.files)){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}}
+foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
+foreach($key in @($plan.machineKeys)){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)}
 foreach($folder in @($plan.folders)){
     if([IO.Directory]::Exists($folder)){Remove-Item -LiteralPath $folder -Recurse -Force}
-}
-foreach($folder in @($plan.emptyFolders)){
-    if(-not [IO.Directory]::Exists($folder)){continue}
-    if([IO.Directory]::GetFileSystemEntries($folder).Length -eq 0){[IO.Directory]::Delete($folder)}
 }
 '@
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($guard.Replace('PLAN',$payload)))

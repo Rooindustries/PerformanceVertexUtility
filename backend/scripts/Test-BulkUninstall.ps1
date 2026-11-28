@@ -4,6 +4,9 @@ $ErrorActionPreference='Stop'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
 function Read-Result($Lines){return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
+$markerKey='Software\RooIndustriesBulkFixture-'+[guid]::NewGuid().ToString('N')
+$env:ROO_INDUSTRIES_TEST_DATA_ROOT=Join-Path $root 'data'
+$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
 $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
 $runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
 $liveFixtures=New-Object System.Collections.Generic.List[object]
@@ -85,24 +88,16 @@ public static class RooIndustriesBulkAccessFixture {
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
 }
 '@
-$markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots';$fixtureMarker=$null
 function Set-FixtureProtection([string]$Root){
     if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.'}
     $script:fixtureMarker=Get-RooIndustriesDataRootMarkerName $Root
     $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($markerKey,$true)
     try{$key.SetValue($script:fixtureMarker+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord);$key.SetValue($script:fixtureMarker,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
 }
-function Remove-FixtureProtection{
-    if(-not $script:fixtureMarker){return}
-    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
-    if($key){try{$key.DeleteValue($script:fixtureMarker,$false);$key.DeleteValue($script:fixtureMarker+'|protected-at',$false)}finally{$key.Dispose()}}
-}
+function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
-    $guardMarker=Get-RooIndustriesDataRootMarkerName $root
-    $guardValues=@($guardMarker,($guardMarker+'|protected-at'))
-    $guard=@{CurrentUserKeys=@($msiKeyPath);MachineKey=$markerKey;MachineValues=$guardValues}
-    Start-RooIndustriesFixtureGuard @guard -Files @($msiClaim) -Folders @($root)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($msiKeyPath) -MachineKeys @($markerKey) -Folders @($root)
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'
@@ -159,6 +154,7 @@ public class RooIndustriesBulkFixture {
     $msiJournal=Join-Path $msiDirectory 'journal.json'
     $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved)
     Assert ($null -ne $msiRun.data.entries[0].outcome -and $msiRun.data.entries[0].outcome.exitCode -eq 1605) 'msiexec parses the executed MSI command and reports the unknown ProductCode instead of showing its usage window'
+    Assert (Test-Path -LiteralPath $msiClaim) 'The MSI queue holds its claim in this run''s data folder until it reconciles'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply)
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
@@ -491,7 +487,6 @@ function global:Get-FileHash {
         try {$liveFixtures.Add([Diagnostics.Process]::GetProcessById([int]$process.ProcessId))|Out-Null} catch {}
     }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath,$false)
-    if(Test-Path -LiteralPath $msiClaim){Remove-Item -LiteralPath $msiClaim -Force}
     $cleanupErrors=@()
     foreach($process in $liveFixtures){
         try {if(-not $process.HasExited){$process.Kill()};if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process '+$process.Id+' did not exit'}}
@@ -499,9 +494,8 @@ function global:Get-FileHash {
         finally {$process.Dispose()}
     }
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
+    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT,Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue
 }
 if($cleanupErrors.Count){throw ($cleanupErrors -join '; ')}
 Assert (-not(Test-Path $root) -and -not(Test-Path -LiteralPath ('HKCU:\'+$msiKeyPath)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
-$markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
-Assert (-not $markers -or @($markers.GetValueNames()|Where-Object{$fixtureMarker -and ($_ -replace '\|protected-at$','') -eq $fixtureMarker}).Count -eq 0) 'Bulk tests remove the fixture folder protection marker'
-if($markers){$markers.Dispose()}
+Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'
