@@ -374,8 +374,18 @@ $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 
+function Save-SetupFile([string]$Path,[string]$Text){
+    $temporary=$Path+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+    try {
+        $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
+        Move-RooIndustriesReplacement $temporary $Path
+    } finally {if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
+}
+
 function Save-Records($Records){
-    if($StatePath){[IO.File]::WriteAllText($StatePath,(ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5),[Text.UTF8Encoding]::new($false))}
+    if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5)}
 }
 
 function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
@@ -511,10 +521,7 @@ function Stop-Governor($Task){
         $state=if(Test-Path -LiteralPath $statePath){Get-Content -LiteralPath $statePath -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
-        $target=Join-Path $Task.policyRoot 'stop.request'
-        $temporary=$target+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
-        [IO.File]::WriteAllText($temporary,($request|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-        Move-Item -LiteralPath $temporary -Destination $target -Force
+        Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
         if(Test-Alive $state.host $Task.userSid){
@@ -540,9 +547,7 @@ function Stop-Governor($Task){
 function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
-    $temporary=$request+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
-    [IO.File]::WriteAllText($temporary,(@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $temporary -Destination $request -Force
+    Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')

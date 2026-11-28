@@ -208,7 +208,7 @@ try {
     if ($canExecute -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
         $resolvedRollbackManifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
-        ($rollbackManifest | ConvertTo-Json -Depth 32) | Set-Content -LiteralPath $resolvedRollbackManifestPath -Encoding UTF8
+        Write-RooIndustriesOperationJson $rollbackManifest $resolvedRollbackManifestPath
     }
 
     $result = [pscustomobject]@{

@@ -31,7 +31,7 @@ public static class DataFolder
             ? "The earlier data folder was gone, so the app started fresh. Its saved rules and undo history are no longer available."
             : "The earlier data folder was damaged, so the app started fresh. Its saved rules and undo history were not loaded. The old folder was kept at: " + keptAt;
         using var lease = PolicyRootLease.Acquire(root, Kind, deep: false);
-        File.WriteAllBytes(Path.Combine(root, "data-root-recovery.json"), JsonSerializer.SerializeToUtf8Bytes(new Recovery(message), Json));
+        OperationFiles.Write(Path.Combine(root, "data-root-recovery.json"), new Recovery(message));
         if (lease.Moved) throw new UnauthorizedAccessException("The data folder moved while the app wrote its recovery notice.");
     }
 
