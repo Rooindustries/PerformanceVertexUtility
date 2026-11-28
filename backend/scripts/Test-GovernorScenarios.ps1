@@ -1,4 +1,4 @@
-param([string[]]$Scenario=@('all'),[string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$EvidencePath='',[string]$HostDirectory='',[switch]$List,[switch]$ContinueAfterFailure)
+param([string[]]$Scenario=@('all'),[string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$EvidencePath='',[string]$HostDirectory='',[switch]$List,[switch]$ContinueAfterFailure,[ValidateRange(1,64)][int]$ShardCount=1,[ValidateRange(0,63)][int]$ShardIndex=0)
 $ErrorActionPreference='Stop'
 $script:continueAfterFailure=[bool]$ContinueAfterFailure
 $ProgressPreference='SilentlyContinue'
@@ -6,9 +6,26 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'GovernorScenarios\Scenario.Common.ps1')
 foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'GovernorScenarios') -Filter '*.ps1' -File|Where-Object {$_.Name -ne 'Scenario.Common.ps1'}|Sort-Object Name)){. $file.FullName}
 $available=@(Get-Command -CommandType Function -Name 'Test-Scenario*'|ForEach-Object {$_.Name.Substring(13)}|Sort-Object)
-if($List){$available;return}
 $selected=if($Scenario -contains 'all'){$available}else{@($Scenario|ForEach-Object {$_ -split ','}|Where-Object {$_})}
 foreach($name in $selected){if($available -notcontains $name){throw ('Unknown scenario '+$name+'. Known: '+($available -join ', '))}}
+if($ShardIndex -ge $ShardCount){throw 'ShardIndex must be lower than ShardCount.'}
+$allSelected=@($selected)
+if($ShardCount -gt 1){
+    $seconds=@{PerFieldRetry=436;PidReuse=164;RestoreRace=68;ConfigErrorRestoreBackoff=62;DeniedLookups=55;SleepGap=52}
+    $seconds+=@{ConflictHoldsField=51;SaveLockWaitBounded=49;RetryRestore=45;RuleFileUnreadable=44}
+    $weight=@{}
+    foreach($name in $allSelected){$weight[$name]=if($seconds.ContainsKey($name)){$seconds[$name]}else{12}}
+    $load=@(0)*$ShardCount
+    $mine=New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach($name in @($allSelected|Sort-Object @{Expression={$weight[$_]};Descending=$true},@{Expression={$_}})){
+        $index=0
+        for($i=1;$i -lt $ShardCount;$i++){if($load[$i] -lt $load[$index]){$index=$i}}
+        $load[$index]+=$weight[$name]
+        if($index -eq $ShardIndex){[void]$mine.Add($name)}
+    }
+    $selected=@($allSelected|Where-Object {$mine.Contains($_)})
+}
+if($List){$selected;return}
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $scriptsRoot=$PSScriptRoot
