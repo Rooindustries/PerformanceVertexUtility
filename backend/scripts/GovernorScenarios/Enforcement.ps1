@@ -455,13 +455,22 @@ function Test-ScenarioIdleExit {
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'The app gets its original value back'
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
+    $watch='RooIndustriesIdleRestartExit'
+    $stops="SELECT * FROM Win32_ProcessStopTrace WHERE ProcessName='"+(Split-Path $DotNetPath -Leaf)+"'"
+    Register-CimIndicationEvent -Query $stops -SourceIdentifier $watch|Out-Null
+    $seen={@(Get-Event|Where-Object {$_.SourceIdentifier -eq $watch})}.GetNewClosure()
+    $script:cleanups.Add({Unregister-Event -SourceIdentifier $watch;& $seen|Remove-Event}.GetNewClosure())
     $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
     $restart=Wait-ScenarioTaskFinished $task 90
     $info=Get-ScheduledTaskInfo -TaskName $task
+    $null=Wait-Until {(& $seen).Count -gt 0} 10 250
+    $exits=@(& $seen|ForEach-Object {$_.SourceEventArgs.NewEvent.ExitStatus})
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
-    Note 'restart' ([ordered]@{seconds=$restart;ran=$info.LastRunTime.ToString('o');result=$info.LastTaskResult;state=$writes})
-    Assert ($null -ne $restart -and $info.LastTaskResult -eq 0) 'With no rule on, the one-minute trigger restarts the governor and that run succeeds'
+    $ran=[ordered]@{at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult;exits=$exits}
+    Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;state=$writes})
+    $clean=$null -ne $restart -and $exits.Count -gt 0 -and @($exits|Where-Object {$_ -ne 0}).Count -eq 0
+    Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
 
