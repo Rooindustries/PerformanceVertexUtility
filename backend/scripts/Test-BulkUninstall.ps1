@@ -100,7 +100,8 @@ function Remove-FixtureProtection{
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $guardMarker=Get-RooIndustriesDataRootMarkerName $root
-    $guard=@{CurrentUserKeys=@($msiKeyPath);MachineKey=$markerKey;MachineValues=@($guardMarker,($guardMarker+'|protected-at'))}
+    $guardValues=@($guardMarker,($guardMarker+'|protected-at'))
+    $guard=@{CurrentUserKeys=@($msiKeyPath);MachineKey=$markerKey;MachineValues=$guardValues}
     Start-RooIndustriesFixtureGuard @guard -Files @($msiClaim) -Folders @($root)
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
