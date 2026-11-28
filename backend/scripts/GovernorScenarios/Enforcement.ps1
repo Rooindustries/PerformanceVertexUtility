@@ -124,14 +124,16 @@ function Test-ScenarioRuleEditOrphan {
     $before=$open[0].ruleHash
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     $rule.enabled=$false
-    Save-Rule $rule|Out-Null
-    Start-Sleep -Milliseconds 300
+    $off=Use-Rule $rule
+    $open=@(Get-OrphanOpen $probe)
+    Note 'afterOff' ([ordered]@{running=$off.worker.hostRunning;open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
+    Assert ($off.worker.hostRunning -ne $true -and $open.Count -eq 0) 'Turning the rule off stops the governor and closes its record'
     $rule.enabled=$true
     Use-Rule $rule|Out-Null
     $settled=Wait-OrphanSettled $probe $before
     $open=@(Get-OrphanOpen $probe)
     Note 'afterOffOn' ([ordered]@{seconds=$settled;value=(Read-Field $probe 'cpuPriority');open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
-    Assert ($null -ne $settled) 'The record from before off and on closes and the rule owns the field again'
+    Assert ($null -ne $settled) 'The rule turned back on owns the field with a new record'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'After turning the rule off and on the app has the rule''s value'
     Assert ($open.Count -eq 1) 'Only one unfinished record controls the field after off and on'
 }
@@ -448,16 +450,18 @@ function Test-ScenarioIdleExit {
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
     $rule.enabled=$false
     Save-Rule $rule|Out-Null
-    Assert ($null -ne (Wait-Until {(Core 'policy-status').hostRunning -ne $true} 15 500)) 'The governor exits when no rule is on'
+    $ended={(Core 'policy-status').hostRunning -ne $true -and (Get-ScheduledTask -TaskName $task).State -eq 'Ready'}
+    Assert ($null -ne (Wait-Until $ended 15 500)) 'The governor exits when no rule is on'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'The app gets its original value back'
-    Start-Sleep -Seconds 2
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
-    Start-ScheduledTask -TaskName $task
-    Assert ($null -ne (Wait-ScenarioTaskFinished $task)) 'The one-minute restart task ran to its end'
+    $restart=Wait-ScenarioTaskFinished $task 90
+    $info=Get-ScheduledTaskInfo -TaskName $task
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
-    Note 'stateWrites' ([ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')})
+    $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
+    Note 'restart' ([ordered]@{seconds=$restart;ran=$info.LastRunTime.ToString('o');result=$info.LastTaskResult;state=$writes})
+    Assert ($null -ne $restart -and $info.LastTaskResult -eq 0) 'With no rule on, the one-minute trigger restarts the governor and that run succeeds'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
 
