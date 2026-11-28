@@ -102,10 +102,11 @@ public static class OperationFiles
         using var file = CreateFile(temporary, DeleteAccess, share, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
         if (file.IsInvalid) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         var name = Encoding.Unicode.GetBytes(path);
-        var rename = new byte[24 + name.Length];
+        var offset = IntPtr.Size == 8 ? 20 : 12;
+        var rename = new byte[offset + 4 + name.Length];
         rename[0] = ReplacePosix;
-        BitConverter.TryWriteBytes(rename.AsSpan(16), name.Length);
-        name.CopyTo(rename, 20);
+        BitConverter.TryWriteBytes(rename.AsSpan(offset - 4), name.Length);
+        name.CopyTo(rename, offset);
         if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
         if (Marshal.GetLastWin32Error() != UnsupportedHere) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         return false;

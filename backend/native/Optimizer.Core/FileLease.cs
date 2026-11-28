@@ -254,14 +254,15 @@ public sealed class FileLease : IDisposable
         if (!_writable) throw new InvalidOperationException("A detection handle cannot rename a file.");
         RequireComponent(name);
         var bytes = Encoding.Unicode.GetBytes(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, name));
-        var buffer = Marshal.AllocHGlobal(24 + bytes.Length);
+        var offset = IntPtr.Size == 8 ? 20 : 12;
+        var size = offset + 4 + bytes.Length;
+        var buffer = Marshal.AllocHGlobal(size);
         try
         {
-            Marshal.Copy(new byte[24 + bytes.Length], 0, buffer, 24 + bytes.Length);
-            Marshal.WriteIntPtr(buffer, 8, IntPtr.Zero);
-            Marshal.WriteInt32(buffer, 16, bytes.Length);
-            Marshal.Copy(bytes, 0, buffer + 20, bytes.Length);
-            if (!SetRenameInformation(_handle, 3, buffer, 24 + bytes.Length)) Fail("SetFileInformationByHandle(FileRenameInfo)");
+            Marshal.Copy(new byte[size], 0, buffer, size);
+            Marshal.WriteInt32(buffer, offset - 4, bytes.Length);
+            Marshal.Copy(bytes, 0, buffer + offset, bytes.Length);
+            if (!SetRenameInformation(_handle, 3, buffer, size)) Fail("SetFileInformationByHandle(FileRenameInfo)");
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
