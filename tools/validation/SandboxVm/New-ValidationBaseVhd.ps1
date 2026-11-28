@@ -151,7 +151,8 @@ try {
         '\ProgramData\Microsoft\Diagnosis\*', '\ProgramData\Microsoft\Windows Defender\*', '\ProgramData\Microsoft\Search\*', '\ProgramData\Microsoft\VisualStudio\*',
         '\ProgramData\Microsoft\Windows\Containers\*', '\ProgramData\Microsoft\Windows\Hyper-V\*'
     ))
-    Set-Content -LiteralPath (Join-Path $work 'wimscript.ini') -Value (@('[ExclusionList]') + $exclude.ToArray()) -Encoding Unicode
+    $config = Join-Path $work 'wimscript.ini'
+    Set-Content -LiteralPath $config -Value (@('[ExclusionList]') + $exclude.ToArray()) -Encoding Unicode
 
     Step "Taking a shadow copy of $env:SystemDrive"
     $shadow = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }
@@ -162,7 +163,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the shadow copy.' }
 
     Step 'Capturing the operating system image'
-    & dism.exe /Capture-Image /ImageFile:$wim /CaptureDir:$snap /Name:RooIndustriesValidation /Compress:none /ConfigFile:(Join-Path $work 'wimscript.ini') | Out-Host
+    & dism.exe /Capture-Image /ImageFile:$wim /CaptureDir:$snap /Name:RooIndustriesValidation /Compress:none /ConfigFile:$config | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The image capture failed: $LASTEXITCODE" }
     & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
     if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
@@ -180,7 +181,8 @@ try {
     Format-Volume -Partition $os -FileSystem NTFS -NewFileSystemLabel ValidationGuest -Confirm:$false | Out-Null
     $s = (Get-Partition -DiskNumber $disk.Number -PartitionNumber $efi.PartitionNumber).DriveLetter + ':'
     $v = (Get-Partition -DiskNumber $disk.Number -PartitionNumber $os.PartitionNumber).DriveLetter + ':'
-    & dism.exe /Apply-Image /ImageFile:$wim /Index:1 /ApplyDir:($v + '\') | Out-Host
+    $apply = $v + '\'
+    & dism.exe /Apply-Image /ImageFile:$wim /Index:1 /ApplyDir:$apply | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Applying the image failed: $LASTEXITCODE" }
     Remove-OwnedTree $wim
     foreach ($folder in 'Windows\Temp', 'Windows\Logs', 'Windows\Installer', 'Windows\System32\winevt\Logs', 'Windows\System32\config\systemprofile\AppData\Local\Temp', 'Windows\System32\config\systemprofile\AppData\Roaming', 'Windows\ServiceProfiles\LocalService\AppData\Local\Temp', 'Windows\ServiceProfiles\NetworkService\AppData\Local\Temp') {

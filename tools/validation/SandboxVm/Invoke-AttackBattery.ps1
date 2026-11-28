@@ -28,9 +28,9 @@ function Reset-Canary {
         Remove-Item -LiteralPath $canary -Recurse -Force
     }
     New-Item -ItemType Directory -Path $canary | Out-Null
+    & icacls.exe $canary /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
     [IO.File]::WriteAllText($file, 'canary-original')
     & icacls.exe $canary /setowner '*S-1-5-18' /T /Q | Out-Null
-    & icacls.exe $canary /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null
     New-Item -Path ('Registry::' + $registry) -Force | Out-Null
     Set-ItemProperty -LiteralPath ('Registry::' + $registry) -Name Canary -Value 'canary-original'
     if (-not (Test-Path -LiteralPath $work)) { New-Item -ItemType Directory -Path $work | Out-Null }
