@@ -95,16 +95,14 @@ jobs:
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: windows-validation-governor-*
+          path: shards
       - name: Every governor scenario ran in exactly one shard
         run: |
           shopt -s globstar
-          logs=(windows-validation-governor-*/**/Test-GovernorScenarios.stdout.log)
-          cat "${logs[@]}" | tr -d '\r' > all.log
-          grep '^SHARD ' all.log | sed 's/^SHARD [0-9]* of [0-9]* from //' | sort -u > planned
-          if [ "$(wc -l < planned)" -ne 1 ]; then echo 'The shards split different scenario lists.'; exit 1; fi
-          tr ' ' '\n' < planned | sort > expected
-          grep '^RESULT ' all.log | cut -d' ' -f2 | sort > ran
-          diff expected ran || { echo '< ran in no shard, > ran more than once'; exit 1; }
+          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
+          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
+          diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }

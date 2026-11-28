@@ -26,7 +26,6 @@ if($ShardCount -gt 1){
     $selected=@($allSelected|Where-Object {$mine.Contains($_)})
 }
 if($List){$selected;return}
-if($ShardCount -gt 1){Write-Output ('SHARD '+$ShardIndex+' of '+$ShardCount+' from '+($allSelected -join ' '))}
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $scriptsRoot=$PSScriptRoot
