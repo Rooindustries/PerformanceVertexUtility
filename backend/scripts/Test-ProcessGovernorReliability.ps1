@@ -296,12 +296,14 @@ try {
     New-Item -ItemType Directory -Path $relaunchRoot -Force | Out-Null
     $probeName = 'RooIndustriesGovernorRelaunchProbe.exe'
     $probeExe = Join-Path $relaunchRoot $probeName
-    Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $probeExe -Force
+    $workerPath = Join-Path $relaunchRoot 'RooIndustriesProcessGovernor.exe'
+    & (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $workerPath -Force | Out-Null
+    Copy-Item -LiteralPath $workerPath -Destination $probeExe -Force
     $profilePath = Join-Path $relaunchRoot 'governor-relaunch-profile.json'
     $stateRoot = Join-Path $relaunchRoot 'state'
     Write-ReliabilityGovernorProfile -Path $profilePath -CandidateName $probeName
 
-    $relaunchFirst = Start-Process -FilePath $probeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command','while ($true) { [Math]::Sqrt(144) | Out-Null }')) -WindowStyle Hidden -PassThru
+    $relaunchFirst = Start-Process -FilePath $probeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','busy','120','0')) -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 800
     $beforeFirst = Get-RooIndustriesProcessControlState $relaunchFirst.Id $null
     $sessionOutput = Join-Path $relaunchRoot 'governor-relaunch-session-output.json'
@@ -334,10 +336,8 @@ try {
 
     Stop-ReliabilityProbe -Process $relaunchFirst
     $relaunchFirst = $null
-    Start-Sleep -Milliseconds 700
 
-    $relaunchSecond = Start-Process -FilePath $probeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 120')) -WindowStyle Hidden -PassThru
-    Start-Sleep -Milliseconds 800
+    $relaunchSecond = Start-Process -FilePath $probeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $beforeSecond = Get-RooIndustriesProcessControlState $relaunchSecond.Id $null
 
     Wait-RooIndustriesValidationProcess $relaunchSessionProc 35
