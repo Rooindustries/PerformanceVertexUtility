@@ -1320,8 +1320,12 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    Require (@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $external.ToString()}).Count -eq 1) 'Verified kept record missing.'
   }elseif($mode -in @('pending-drift','pending-target','pending-ended')){
    $kept=if($mode -eq 'pending-target'){$desired}else{$external}
-   Require ($readback.ToString() -eq $kept.ToString() -and -not (Is-Pending $context $first) -and $meter.setterAttempts -eq $baselineAttempts) 'A control the apply never started was written or kept its recovery.'
-   Require (@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $kept.ToString() -and $_.reason -ceq 'Left as another program set it.'}).Count -eq 1 -and [string]$first.result.summary -like '*Left as another program set it: *') 'A control the apply never started was not named as left as another program set it.'
+   $closed=$readback.ToString() -eq $kept.ToString() -and -not (Is-Pending $context $first)
+   Require ($closed -and $meter.setterAttempts -eq $baselineAttempts) 'A control the apply never started was written or kept its recovery.'
+   $named=@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $kept.ToString()})
+   $named=$named.Count -eq 1 -and $named[0].reason -ceq 'Left as another program set it.'
+   $said=[string]$first.result.summary -like '*Left as another program set it: *'
+   Require ($named -and $said) 'A never-started control was not named as kept.'
    Require ($meter.peerSetterAttempts -eq $baselinePeer+1) 'Independent peer setter attempts were not exactly one.'
   }elseif($uncertain){
    Require (Is-Pending $context $first) 'Failure/uncertainty lost recovery.'

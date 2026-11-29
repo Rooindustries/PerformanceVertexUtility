@@ -266,7 +266,10 @@ try {
    [IO.File]::WriteAllText($commonPath,$commonText,$utf8)
    $inspect=Offered $settings 'unwritten-relaunch';Save 'unwritten-backup' (Get-Content -Raw -LiteralPath $inspect.recovery.Path|ConvertFrom-Json)
    $results.unwritten=RestoreAll $fixtures $before $settings 'unwritten-restore' @{$target.Id='Idle'}
-   if(@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass' -and [string]$_.currentValue -eq 'Idle' -and $_.reason -ceq 'Left as another program set it.'}).Count -ne 1 -or [string]$script:firstRestore.result.summary -notlike '*Left as another program set it: *'){throw 'Restore did not name the priority another program set'}
+   $named=@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass'})
+   $named=$named.Count -eq 1 -and [string]$named[0].currentValue -eq 'Idle' -and $named[0].reason -ceq 'Left as another program set it.'
+   $said=[string]$script:firstRestore.result.summary -like '*Left as another program set it: *'
+   if(-not($named -and $said)){throw 'Restore did not name the kept priority'}
   }finally{if($app){Stop-OwnedProcess $app};if($script){Stop-OwnedProcess $script};[IO.File]::WriteAllText($commonPath,$commonText,$utf8);StopFixtures $fixtures}
  }
  if($Cases -contains 'other-program'){

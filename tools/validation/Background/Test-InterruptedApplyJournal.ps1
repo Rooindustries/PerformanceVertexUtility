@@ -100,7 +100,10 @@ function Invoke-CutApply {
                 Check ($applied.verified -and @($split.changes | Where-Object { -not $_.blocked }).Count -eq 1) "$Name lets Restore undo $($process.processName) $control the apply wrote"
             } else {
                 $saved = [string]@($snapshot.controlChanges | Where-Object control -eq $control)[0].outcome
-                Check ($saved -ceq $(if ($attempt -eq $CutAt) { 'applyIntent' } else { 'pending' }) -and @($split.alreadyOriginal).Count -eq 1 -and @($split.changes).Count -eq 0 -and @($split.leftAsSet).Count -eq 0) "$Name keeps $($process.processName) $control the apply never wrote at its original without a write"
+                $expected = if ($attempt -eq $CutAt) { 'applyIntent' } else { 'pending' }
+                $kept = @($split.alreadyOriginal).Count -eq 1 -and @($split.changes).Count -eq 0 -and @($split.leftAsSet).Count -eq 0
+                $name = $process.processName
+                Check ($saved -ceq $expected -and $kept) "$Name keeps $name $control the apply never wrote at its original without a write"
             }
         }
     }

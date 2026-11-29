@@ -1208,7 +1208,7 @@ function Get-RooIndustriesAppliedControlValue {
     $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
     if ($outcome -ceq 'pending') {
         $original = Get-RooIndustriesPropertyValue $Snapshot ('original' + $field) $null
-        $known = $null -ne $field -and -not [string]::IsNullOrWhiteSpace([string]$original)
+        $known = -not [string]::IsNullOrWhiteSpace([string]$original)
         return [pscustomobject]@{ known = $known; value = $original; verified = $known }
     }
     if ($recorded.Count -gt 0) {
