@@ -26,6 +26,33 @@ function Write-Log([string]$Text){
     Write-Host $line
 }
 
+function Save-SetupFile([string]$Path,[string]$Text){
+    if(-not (Get-Command Move-RooIndustriesReplacement -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
+    $temporary=New-RooIndustriesTemporaryPath $Path
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+    try {
+        $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
+        Move-RooIndustriesReplacement $temporary $Path
+    } finally {if([IO.File]::Exists($Path) -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
+}
+
+function Save-SetupFileByMove([string]$Path,[string]$Text){
+    $ErrorActionPreference='Continue'
+    $temporary=Join-Path (Split-Path $Path -Parent) ([string](Get-Random)+'.tmp')
+    Set-Content -LiteralPath $temporary -Value $Text -Encoding UTF8 -ErrorAction Stop
+    $output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /c move /y $temporary $Path 2>&1)
+    if($LASTEXITCODE -eq 0){return}
+    if(Test-Path -LiteralPath $Path){Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue}
+    throw ('Setup could not save '+$Path+': '+($output -join ' '))
+}
+
+function Read-SetupJson([string]$Path){
+    $text=Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if(-not "$text".Trim()){throw ('The saved setup file is empty: '+$Path)}
+    return ,($text|ConvertFrom-Json)
+}
+
 function Invoke-Schtasks {
     $ErrorActionPreference='Continue'
     $output=@(& $schtasks @args 2>$null)
@@ -262,7 +289,7 @@ function Get-GovernorTasks {
             $enabled=-not $task.disabled
             if($problem){Write-Log ('Ignoring a task that is not a governor registered by an administrator: '+$task.taskName+' ('+$problem+')')}
             else {
-                $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Get-Content -LiteralPath (Join-Path $root 'governor.json') -Raw -Encoding UTF8|ConvertFrom-Json).paused} catch {$paused=$true}
+                $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
                 $enabled=$enabled -or (-not $paused -and $hasRules)
             }
@@ -330,7 +357,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
     $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
     if($Action -eq 'Suspend'){
         $records=@($tasks|ForEach-Object {@{taskName=$_.taskName;taskPath=$_.taskPath;description=$_.description;userSid=$_.userSid;policyRoot=$_.policyRoot;enabled=$_.enabled;wasRunning=$false}})
-        if($StatePath){ConvertTo-Json -InputObject @($records) -Depth 3|Set-Content -LiteralPath $StatePath -Encoding UTF8}
+        if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($records) -Depth 3)}
         if($tasks.Count -gt 0 -and -not (Test-WatchdogRegistered $tasks)){
             Write-Log 'Setup recovery could not be registered, so the governor tasks were left running and setup must not replace files'
             exit 4
@@ -343,7 +370,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         Write-Log ('Suspended '+$tasks.Count+' governor tasks')
     } elseif($Action -eq 'Resume'){
         $saved=@()
-        if($StatePath -and (Test-Path -LiteralPath $StatePath)){$saved=@((Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8|ConvertFrom-Json))}
+        if($StatePath -and (Test-Path -LiteralPath $StatePath)){$saved=@((Read-SetupJson $StatePath))}
         $failures=0;$resumed=0
         foreach($task in $tasks){
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
@@ -373,16 +400,6 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
-
-function Save-SetupFile([string]$Path,[string]$Text){
-    $temporary=$Path+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
-    $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
-    try {
-        $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-        try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
-        Move-RooIndustriesReplacement $temporary $Path
-    } finally {if([IO.File]::Exists($Path) -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
-}
 
 function Save-Records($Records){
     if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5)}
@@ -518,7 +535,7 @@ function Stop-Governor($Task){
         $statePath=Join-Path $Task.policyRoot 'host.json'
         $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {}
         if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return [pscustomobject]@{wasRunning=$false;state=$null}}
-        $state=if(Test-Path -LiteralPath $statePath){Get-Content -LiteralPath $statePath -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}
+        $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
         Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
@@ -549,7 +566,7 @@ function Register-OtherGovernor($Record){
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
-    $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8|ConvertFrom-Json).paused
+    $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
@@ -591,7 +608,7 @@ switch($Action){
         $live=@(Get-GovernorTasks|Where-Object {$_.trusted})
         $records=New-Object System.Collections.Generic.List[object]
         if($StatePath -and (Test-Path -LiteralPath $StatePath)){
-            foreach($item in @((Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8|ConvertFrom-Json))){
+            foreach($item in @((Read-SetupJson $StatePath))){
                 if($null -eq $item){continue}
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})
                 if($match.Count -ne 1){Write-Log ('Ignoring a setup record that does not match a trusted governor task: '+$item.taskName);continue}
