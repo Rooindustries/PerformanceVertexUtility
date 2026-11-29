@@ -7,6 +7,7 @@
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
+if($StatePath -and -not (Split-Path $StatePath -IsAbsolute)){$StatePath=Join-Path (Get-Location).ProviderPath $StatePath}
 $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
@@ -28,11 +29,11 @@ function Write-Log([string]$Text){
 
 function Save-SetupFile([string]$Path,[string]$Text){
     if(-not (Get-Command Move-RooIndustriesReplacement -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
-    $temporary=New-RooIndustriesTemporaryPath $Path
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+    $stream=New-RooIndustriesTemporaryFile $Path
+    $temporary=$stream.Name
     $publishing=$false
     try {
-        $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
         $publishing=$true
         Move-RooIndustriesReplacement $temporary $Path
@@ -41,8 +42,15 @@ function Save-SetupFile([string]$Path,[string]$Text){
 
 function Save-SetupFileByMove([string]$Path,[string]$Text){
     $ErrorActionPreference='Continue'
-    $temporary=Join-Path (Split-Path $Path -Parent) ([string](Get-Random)+'.tmp')
-    Set-Content -LiteralPath $temporary -Value $Text -Encoding UTF8 -ErrorAction Stop
+    $temporary=$null
+    for($attempt=0;$attempt -lt 16 -and -not $temporary;$attempt++){
+        $candidate=Join-Path (Split-Path $Path -Parent) ([string](Get-Random)+'.tmp')
+        try {New-Item -ItemType File -Path $candidate -ErrorAction Stop|Out-Null;$temporary=$candidate}
+        catch {if(-not (Test-Path -LiteralPath $candidate)){throw}}
+    }
+    if(-not $temporary){throw ('Setup could not reserve a temporary file next to '+$Path)}
+    try {Set-Content -LiteralPath $temporary -Value $Text -Encoding UTF8 -ErrorAction Stop}
+    catch {Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue;throw}
     $output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /c move /y $temporary $Path 2>&1)
     if($LASTEXITCODE -eq 0){return}
     if(Test-Path -LiteralPath $Path){Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue}
