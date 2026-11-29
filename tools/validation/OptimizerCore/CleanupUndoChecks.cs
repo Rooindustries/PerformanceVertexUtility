@@ -5,9 +5,10 @@ using RooIndustries.Optimizer;
 static class CleanupUndoChecks
 {
     private sealed record Point(string Name, int Call, string Mode, string? Moved = null, bool Young = false,
-        bool Resume = false);
+        bool Resume = false, bool Lost = false, bool Again = false);
 
     private const string OneApp = "One app";
+    private const string OnlyOfOne = "Only app of a batch";
     private const string SecondOfTwo = "Second app of two";
     private const string FirstOfTwo = "First app of two";
     private const string Stranger = "another program's file";
@@ -15,6 +16,16 @@ static class CleanupUndoChecks
         "Undo that cannot read the file journal yet says it needs reconciliation and keeps Restore available";
     private const string Undone =
         "Undo puts back everything that was removed, keeps another program's file and reports restored";
+    private const string Unstarted =
+        "An app that could not start leaves nothing to undo: Undo is not offered and the app shows as not started";
+    private const string Unknown =
+        "Undo that finds a changed app's record missing says it needs reconciliation and keeps Restore available";
+    private const string Partial =
+        "Undo of the first app alone leaves the batch partly restored while the app applied on its own is still changed";
+    private const string Again =
+        "Undo after the app is cleaned on its own a second time puts it back again instead of trusting the restored entry";
+    private const string Foreign =
+        "Undo leaves a cleanup made under another review to that review's own Undo, which still puts it back";
 
     private static readonly Point[] Points =
     [
@@ -25,6 +36,7 @@ static class CleanupUndoChecks
         new("refused at the registry commit", 3, "refuse"),
         new("stopped before the registry commit", 3, "stop"),
         new("refused after the registry commit", 4, "refuse"),
+        new("refused after the registry commit, its record lost afterwards", 4, "refuse", Lost: true),
         new("stopped after the registry commit", 4, "stop"),
         new("stopped after the registry commit, its journal left under a temporary name", 4, "stop", "registry"),
         new("stopped after the registry commit, the app journal left under a temporary name", 4, "stop", "app"),
@@ -37,6 +49,10 @@ static class CleanupUndoChecks
         new("stopped after some deletions, the file journal left under a temporary name, then resumed", 5, "insert-stop",
             "files", Resume: true),
         new("stopped before its app journal", 0, "stop"),
+        new("stopped before its app journal, undone, then applied on its own", 0, "stop", Again: true),
+        new("refused before its app journal", 0, "refuse"),
+        new("stopped after the first app, then applied on its own", 0, "direct"),
+        new("stopped after the first app, then applied on its own under another review", 0, "foreign"),
     ];
 
     public static void Run(Action<bool, string> check)
@@ -50,8 +66,9 @@ static class CleanupUndoChecks
         {
             owned = OwnedRegistryKey.Create(hive, registryRoot);
             var index = 0;
-            foreach (var layout in new[] { OneApp, SecondOfTwo, FirstOfTwo })
-                foreach (var point in Points.Where(point => point.Call > 0 || layout == SecondOfTwo))
+            foreach (var layout in new[] { OneApp, OnlyOfOne, SecondOfTwo, FirstOfTwo })
+                foreach (var point in Points.Where(point => layout == OneApp ? point.Call > 0
+                    : point.Mode is not ("direct" or "foreign") || layout == SecondOfTwo))
                     foreach (var (passed, message) in Scenario(layout, point, ++index))
                         check(passed, layout + ", " + point.Name + ": " + message);
         }
@@ -74,16 +91,18 @@ static class CleanupUndoChecks
             var runRoot = Path.Combine(root, index.ToString());
             var keys = registryRoot + "\\" + index;
             var operations = Path.Combine(runRoot, "operations");
-            string[] labels = layout == OneApp ? ["One"] : ["One", "Two"];
+            string[] labels = layout == OneApp || layout == OnlyOfOne ? ["One"] : ["One", "Two"];
             var failingLabel = layout == SecondOfTwo ? "Two" : "One";
             var failing = "fixture:undo-" + failingLabel;
             var unreviewed = Path.Combine(runRoot, "Roo Industries Undo " + failingLabel, "unreviewed.txt");
             var contexts = new Dictionary<string, CleanupContext>();
             var parts = new Dictionary<string, CleanupPart>();
+            var batchPath = Path.Combine(operations, "batch-review.json");
+            var batchJournal = Path.Combine(operations, "batch-journal.json");
             var calls = 0;
             var armed = false;
             Dictionary<string, byte[]>? snapshot = null;
-            string State() => string.Join("|", labels.Select(label =>
+            string Of(string label)
             {
                 var folder = Path.Combine(runRoot, "Roo Industries Undo " + label);
                 string Text(string file) => File.Exists(Path.Combine(folder, file))
@@ -91,7 +110,9 @@ static class CleanupUndoChecks
                     : "missing";
                 using var key = hive.OpenSubKey(keys + "\\Roo Industries Undo " + label);
                 return (key?.GetValue("Original") as string ?? "missing") + "," + Text("data.txt") + "," + Text("notes.txt");
-            }));
+            }
+            string State() => string.Join("|", labels.Select(Of));
+            string Others() => string.Join("|", labels.Where(label => label != failingLabel).Select(Of));
             void Inject(string appId)
             {
                 if (point.Mode == "refuse")
@@ -114,11 +135,14 @@ static class CleanupUndoChecks
             }, [runRoot], [new("CurrentUser", "Registry64", keys, "key", null)]);
             var batch = new CleanupBatch((_, appId) =>
             {
-                if (armed && appId == failing && point.Call == 0) Inject(appId);
+                if (armed && point.Mode is ("direct" or "foreign") && appId != failing) CleanupBatch.Cancel(batchJournal);
+                if (armed && appId == failing && point.Call == 0)
+                {
+                    Inject(appId);
+                    throw new IOException("The app could not start its cleanup.");
+                }
                 return App(appId);
             });
-            var batchPath = Path.Combine(operations, "batch-review.json");
-            var batchJournal = Path.Combine(operations, "batch-journal.json");
             void Apply()
             {
                 var part = parts[failing];
@@ -164,6 +188,7 @@ static class CleanupUndoChecks
                     contexts[app.AppId] = new(Path.Combine(runRoot, "queue.json"), authority, app, apps.ToArray(), true);
                 }
                 var before = State();
+                var othersBefore = Others();
                 ApplicationCleanupPreview? plan = null;
                 foreach (var label in labels)
                 {
@@ -199,7 +224,40 @@ static class CleanupUndoChecks
                     "app" => Orphan(parts[failing].JournalPath, false),
                     _ => null,
                 };
+                if (point.Mode is "direct" or "foreign")
+                {
+                    var own = parts[failing];
+                    var reviewPath = own.PreviewPath;
+                    if (point.Mode == "foreign")
+                    {
+                        var engine = App(failing);
+                        reviewPath = Path.Combine(operations, failingLabel, "review-again.json");
+                        var selected = engine.Scan(CancellationToken.None).Candidates.Select(item => item.ItemId).ToArray();
+                        previews.Add(engine.Preview(reviewPath, selected, true, true));
+                    }
+                    App(failing).Apply(reviewPath, OperationFiles.HashFile(reviewPath), own.JournalPath);
+                }
+                if (point.Mode == "direct")
+                {
+                    var first = batch.Restore(batchJournal, ["fixture:undo-One"]);
+                    var partial = first.Status == "partiallyRestored" && CleanupBatch.HasRestorableEntries(first);
+                    results.Add((partial, Partial + (partial ? "" : " (got " + first.Status + ")")));
+                }
+                if (point.Lost) File.Delete(layout == OneApp ? plan.Registry!.JournalPath : parts[failing].JournalPath);
                 if (point.Resume) Apply();
+                if (point.Mode == "refuse" && point.Call == 0 && layout != SecondOfTwo)
+                {
+                    var saved = CleanupBatch.ReadJournal(batchJournal);
+                    var refused = false;
+                    try { batch.Restore(batchJournal); }
+                    catch (InvalidDataException error)
+                    {
+                        refused = error.Message.Contains("no attempted cleanup", StringComparison.Ordinal);
+                    }
+                    var unstarted = saved.Entries[0].Status == "pending" && !CleanupBatch.HasRestorableEntries(saved);
+                    results.Add((unstarted && refused && State() == before, Unstarted));
+                    return results;
+                }
                 if (point.Young)
                 {
                     var unread = Undo();
@@ -209,12 +267,40 @@ static class CleanupUndoChecks
                     File.SetLastWriteTimeUtc(moved!, DateTime.UtcNow.AddSeconds(-30));
                 }
                 var undone = Undo();
+                var got = " (got " + undone.Status + ", offered " + undone.Offered + ", " + State() + ": " + undone.Errors;
+                got += ")";
+                if (point.Lost)
+                {
+                    var unknown = undone.Status == "needsReconciliation" && undone.Offered && Others() == othersBefore
+                        && Of(failingLabel).StartsWith("missing,", StringComparison.Ordinal);
+                    results.Add((unknown, Unknown + (unknown ? "" : got)));
+                    return results;
+                }
+                if (point.Mode == "foreign")
+                {
+                    var left = undone.Status == "restored" && !undone.Offered && Others() == othersBefore
+                        && Of(failingLabel) == "missing,missing,missing";
+                    var own = App(failing).Restore(parts[failing].JournalPath);
+                    var back = own.Status == "restored" && State() == before;
+                    var detail = left && back ? "" : got + " then " + own.Status + ", " + State();
+                    results.Add((left && back, Foreign + detail));
+                    return results;
+                }
+                if (point.Again && undone.Status == "restored")
+                {
+                    var own = parts[failing];
+                    App(failing).Apply(own.PreviewPath, own.ReviewHash, own.JournalPath);
+                    var cleaned = State() != before;
+                    var second = Undo();
+                    var back = cleaned && second.Status == "restored" && !second.Offered && State() == before;
+                    var seen = " (got " + second.Status + ", cleaned " + cleaned + ", " + State() + ")";
+                    results.Add((back, Again + (back ? "" : seen)));
+                }
                 var after = State();
                 var inserted = point.Mode.StartsWith("insert", StringComparison.Ordinal);
                 var kept = !inserted || File.ReadAllText(unreviewed) == Stranger;
                 var passed = undone.Status == "restored" && !undone.Offered && after == before && kept;
-                var got = " (got " + undone.Status + ", " + after + ", kept " + kept + ": " + undone.Errors + ")";
-                results.Add((passed, Undone + (passed ? "" : got)));
+                results.Add((passed, Undone + (passed ? "" : got + " kept " + kept)));
             }
             catch (Exception error)
             {

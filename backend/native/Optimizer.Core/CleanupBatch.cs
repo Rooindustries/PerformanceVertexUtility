@@ -88,7 +88,11 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
                 entry.Status = result.Status;
                 if (result.Status != "applied") entry.Error = string.Join(Environment.NewLine, result.Errors);
             }
-            catch (Exception error) { entry.Status = "needsReconciliation"; entry.Error = error.Message; }
+            catch (Exception error)
+            {
+                entry.Status = OwnStatus(part.Operation) is null ? "pending" : "needsReconciliation";
+                entry.Error = error.Message;
+            }
             if (entry.Status != "applied") { journal.Status = "needsReconciliation"; Save(journalPath, journal); return journal; }
             Save(journalPath, journal);
         }
@@ -115,27 +119,29 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             throw new InvalidDataException("Select distinct application IDs from this cleanup batch.");
         var selected = journal.Preview.Parts.Where(part => appIds is null || appIds.Contains(part.Preview.AppId, StringComparer.Ordinal))
             .Select(part => part.Preview.OperationId).ToHashSet(StringComparer.Ordinal);
-        if (appIds is not null && journal.Entries.Any(entry => selected.Contains(entry.OperationId) && entry.Status == "pending"))
-            throw new InvalidDataException("A selected application has no attempted cleanup to restore.");
         var selectedEntries = journal.Entries.Where(entry => selected.Contains(entry.OperationId)).ToArray();
-        if (selectedEntries.Length > 0 && selectedEntries.All(entry => entry.Status == "restored")) return journal;
-        if (!HasRestorableEntries(journal, appIds))
+        if (appIds is not null && selectedEntries.Any(entry => entry.Status == "pending" && Settled(journal, entry)))
+            throw new InvalidDataException("A selected application has no attempted cleanup to restore.");
+        var restorable = HasRestorableEntries(journal, appIds);
+        if (!restorable && selectedEntries.Length > 0 && selectedEntries.All(entry => entry.Status == "restored"))
+            return journal;
+        if (!restorable)
             throw new InvalidDataException("This cleanup batch has no attempted cleanup with recovery data.");
         journal.RestoreStarted = true;
         journal.Status = "restoring";
         Save(journalPath, journal);
-        foreach (var entry in journal.Entries.AsEnumerable().Reverse().Where(entry => selected.Contains(entry.OperationId) && entry.Status is not ("pending" or "restored")))
+        foreach (var entry in selectedEntries.AsEnumerable().Reverse().Where(entry => !Settled(journal, entry)).ToArray())
         {
             var part = journal.Preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId);
             try
             {
-                if (OperationFiles.WriteStarted(part.Operation.JournalPath))
+                if (OwnStatus(part.Operation) is not null)
                 {
                     var restored = application(part.Preview.Source, part.Preview.AppId).Restore(part.Operation.JournalPath);
                     entry.Status = restored.Status;
                     entry.Error = restored.Errors.Count == 0 ? null : string.Join(Environment.NewLine, restored.Errors);
                 }
-                else if (entry.Status == "applied")
+                else if (entry.Status != "applying")
                     throw new InvalidDataException("The application recovery journal is missing.");
                 else
                 {
@@ -146,7 +152,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             catch (Exception error) { entry.Status = "needsReconciliation"; entry.Error = error.Message; }
             Save(journalPath, journal);
         }
-        journal.Status = journal.Entries.All(entry => entry.Status is "pending" or "restored") ? "restored"
+        journal.Status = journal.Entries.All(entry => Settled(journal, entry)) ? "restored"
             : journal.Entries.Any(entry => entry.Status is "needsReconciliation" or "applying" or "restoring") ? "needsReconciliation" : "partiallyRestored";
         Save(journalPath, journal);
         return journal;
@@ -156,10 +162,29 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
     {
         var selected = journal.Preview.Parts
             .Where(part => appIds is null || appIds.Contains(part.Preview.AppId, StringComparer.Ordinal))
-            .ToDictionary(part => part.Preview.OperationId, part => part.Operation.JournalPath, StringComparer.Ordinal);
-        return journal.Entries.Any(entry => selected.TryGetValue(entry.OperationId, out var recoveryPath)
-            && entry.Status is ("applying" or "applied" or "needsReconciliation" or "restoring")
-            && OperationFiles.WriteStarted(recoveryPath));
+            .Select(part => part.Preview.OperationId).ToHashSet(StringComparer.Ordinal);
+        return journal.Entries.Any(entry => selected.Contains(entry.OperationId) && !Settled(journal, entry));
+    }
+
+    private static bool Settled(CleanupBatchJournal journal, CleanupBatchEntry entry)
+    {
+        var part = journal.Preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId);
+        return entry.Status is ("pending" or "restored") && OwnStatus(part.Operation) is null or "restored";
+    }
+
+    private static string? OwnStatus(CleanupPart operation)
+    {
+        if (!OperationFiles.WriteStarted(operation.JournalPath)) return null;
+        try
+        {
+            var saved = OperationFiles.Read<ApplicationCleanupJournal>(operation.JournalPath);
+            return saved.ReviewHash == operation.ReviewHash ? saved.Status : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+            or InvalidDataException)
+        {
+            return "unreadable";
+        }
     }
 
     private static CleanupBatchCancellation? Cancellation(string path, string batchId)
