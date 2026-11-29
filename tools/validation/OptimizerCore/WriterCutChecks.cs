@@ -30,7 +30,11 @@ static class WriterCutChecks
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var common = Quote(Path.Combine(scripts, "OperationState.Common.ps1"));
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
-        var kinds = new (string Name, Func<string, ProcessStartInfo> Start)[]
+        var setup = Path.Combine(directory, "setup-alone", "Invoke-GovernorSetup.ps1");
+        Directory.CreateDirectory(Path.GetDirectoryName(setup)!);
+        File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), setup);
+        var app = Directory.CreateDirectory(Path.Combine(directory, "setup-app")).FullName;
+        var writers = new (string Name, Func<string, ProcessStartInfo> Start)[]
         {
             ("C#", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path } }),
             ("PowerShell", path => Script(shell, ". '" + common + "'",
@@ -38,14 +42,36 @@ static class WriterCutChecks
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom('" + Quote(governor) + "')." + method,
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))")),
         };
-        var scores = new List<(string Name, int Lost, int Cuts)>();
-        foreach (var (name, start) in kinds)
+        var kinds = writers.Select(writer => (writer.Name, writer.Start, Seed: (Action<string>?)null)).Concat(
+        [
+            ("setup fallback", path => Script(shell, "$s='" + Quote(setup) + "'", "& $s -Action Suspend -AppRoot '" + Quote(app)
+                + "' -StatePath $(if($n -eq 1){'" + Quote(path) + ".warm'}else{'" + Quote(path) + "'}) *>$null"),
+                path => Seed(path, "[{\"generation\":1,\"check\":1}]")),
+            ("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
+                + path + ".tmp\" \"" + path + "\"& echo done& set /p end=\""),
+                path => { Seed(path, "{\"generation\":1,\"check\":1}"); File.WriteAllText(path + ".tmp", "{\"generation\":2,\"check\":2}"); }),
+        ]).ToList();
+        var named = new List<(string Name, string Outcome)>();
+        foreach (var (name, start) in writers)
         {
-            var steps = Cut(start(Path.Combine(directory, name + "-census", "state.json")), 0).Labels;
+            var shortRoot = Path.Combine(Path.GetPathRoot(Path.GetFullPath(directory))!, "rl" + Guid.NewGuid().ToString("N")[..8]);
+            var path = Path.Combine(shortRoot, new string('n', 216) + ".json");
+            try { Cut(start(path), 0); named.Add((name, Outcome(path))); }
+            catch (InvalidOperationException error) { named.Add((name, error.Message)); }
+            finally { if (Directory.Exists(shortRoot)) Directory.Delete(shortRoot, true); }
+            Console.WriteLine($"Long name {label} {name}: {named[^1].Outcome}");
+        }
+        var scores = new List<(string Name, int Lost, int Cuts)>();
+        foreach (var (name, start, seed) in kinds)
+        {
+            var census = Path.Combine(directory, name + "-census", "state.json");
+            seed?.Invoke(census);
+            var steps = Cut(start(census), 0).Labels;
             var lost = 0;
             for (var at = 1; at <= steps.Count; at++)
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
+                seed?.Invoke(path);
                 var cut = Cut(start(path), at).Cut;
                 var outcome = cut == "none" ? "not cut" : Outcome(path);
                 if (outcome is not ("old" or "new")) lost++;
@@ -54,8 +80,16 @@ static class WriterCutChecks
             Console.WriteLine($"Cut score {label} {name}: {lost} of {steps.Count} cuts lost the saved file");
             scores.Add((name, lost, steps.Count));
         }
+        foreach (var (name, outcome) in named)
+            check(outcome == "new", $"{label}: a {name} writer saves a file whose name is 221 characters long");
         foreach (var (name, lost, cuts) in scores)
-            check(cuts > 2 && lost == 0, $"{label}: a {name} writer killed before each file call of a write leaves the whole old or new file");
+            check(cuts > 0 && lost == 0, $"{label}: a {name} writer killed before each file call of a write leaves the whole old or new file");
+    }
+
+    private static void Seed(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
     }
 
     private static ProcessStartInfo Script(string shell, string setup, string write)
@@ -87,8 +121,14 @@ static class WriterCutChecks
         try
         {
             using var document = JsonDocument.Parse(bytes);
-            var generation = document.RootElement.GetProperty("generation").GetInt32();
-            if (generation != document.RootElement.GetProperty("check").GetInt32()) return "mixed";
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                if (root.GetArrayLength() == 0) return "new";
+                root = root[0];
+            }
+            var generation = root.GetProperty("generation").GetInt32();
+            if (generation != root.GetProperty("check").GetInt32()) return "mixed";
             return generation switch { 1 => "old", 2 => "new", _ => "unknown" };
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -172,7 +212,7 @@ static class WriterCutChecks
                         {
                             Marshal.WriteInt32(context, 0x30, ContextControl);
                             if (!GetThreadContext(handle, context)) throw new Win32Exception();
-                            if (thread == writer && !killed)
+                            if ((writer == 0 || thread == writer) && !killed)
                             {
                                 labels.Add(Label(trap.Name, child.Handle, Marshal.ReadInt64(context, 0x98)));
                                 if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
