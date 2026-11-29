@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $previousFixtureRoot = $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT
 $script:FixtureBase = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-capability-router-cleanup-' + [guid]::NewGuid().ToString('N'))
 $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT = $script:FixtureBase
-$env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $script:FixtureBase 'data'
+$script:FixtureData = Join-Path $script:FixtureBase 'data'
 
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
@@ -493,7 +493,9 @@ exit 0
     }
 
     foreach ($capabilityId in $previewScripts.Keys) {
-        $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
+        $routeArgs = @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
+        if ($capabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan') { $routeArgs += @('-FixtureRoot', $script:FixtureData) }
+        $result = Invoke-Router $routeArgs
         $label = "$capabilityId preview"
         Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
         Test-CompleteEnvelope $result.json $label
@@ -651,7 +653,6 @@ exit 0
     Add-Failure "Cleanup router validation threw: $($_.Exception.Message)"
 } finally {
     $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT = $previousFixtureRoot
-    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT -ErrorAction SilentlyContinue
     if (-not [string]::IsNullOrWhiteSpace($tempBase)) {
         try {
             Remove-TempTree $tempBase

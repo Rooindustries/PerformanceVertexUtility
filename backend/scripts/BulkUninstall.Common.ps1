@@ -4,16 +4,6 @@
 . (Join-Path $PSScriptRoot 'UninstallOutcome.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 
-function Assert-RooIndustriesBulkFixtureRoot {
-    param([string]$Root)
-    $full=[IO.Path]::GetFullPath($Root)
-    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
-    if (-not $full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -or (Test-RooIndustriesCleanupReparsePath $full -Recurse)) {
-        throw 'Fixture execution requires an isolated directory beneath the current user temp folder, without reparse paths.'
-    }
-    return $full
-}
-
 function Assert-RooIndustriesBulkIdentity {
     param($Identity,[string]$FixtureRoot='')
     if ($null -eq $Identity) {throw 'App identity is incomplete. Refresh inventory before preview.'}
@@ -126,9 +116,7 @@ function Get-RooIndustriesBulkCommandLine {
 
 function Get-RooIndustriesBulkClaimPath {
     param($Entry,[string]$FixtureRoot='')
-    $test=Get-RooIndustriesTestDataRoot
-    $root=if($FixtureRoot){Join-Path $FixtureRoot '.removal-claims'}elseif($test){Join-Path $test 'uninstall-claims'}
-    else{Join-Path (Get-RooIndustriesLocalDataRoot -Protected) 'uninstall-claims'}
+    $root=if($FixtureRoot){Join-Path $FixtureRoot '.removal-claims'}else{Join-Path (Get-RooIndustriesLocalDataRoot -Protected) 'uninstall-claims'}
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$id=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$Entry.appId)))).Replace('-','').ToLowerInvariant()}
     finally {$sha.Dispose()}
@@ -293,11 +281,11 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
 }
 
 function Invoke-RooIndustriesBulkEntry {
-    param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='')
+    param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='',[string]$ClaimRoot=$FixtureRoot)
     $process=$null; $executableLease=$null; $claimLease=$null; $capture=$null; $tree=$null
     try {
         Import-RooIndustriesBulkProcessTypes
-        $claimPath=Get-RooIndustriesBulkClaimPath $Entry $FixtureRoot
+        $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
         try {$claimLease=Lock-RooIndustriesOperation $claimPath} catch [IO.IOException] {throw 'Another removal of this app is running right now. Let it finish, then try again.'}
         if(Test-Path -LiteralPath $claimPath) {
             $claim=(Read-RooIndustriesOperationJson $claimPath).data

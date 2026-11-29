@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$AppId,
     [string[]]$ItemId=@(),
     [string]$ReviewPath='', [string]$ReviewSha256='',
-    [string]$OutputPath='', [switch]$ConfirmApply, [switch]$ManualReviewApproved
+    [string]$OutputPath='', [switch]$ConfirmApply, [switch]$ManualReviewApproved,
+    [string]$FixtureDataRoot='', [string]$FixtureMarkerKey=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -12,6 +13,8 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Act
 $scratch=$null
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
+    $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
+    $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
@@ -41,7 +44,8 @@ try {
             $directory=Join-Path (Split-Path ([IO.Path]::GetFullPath($OutputPath)) -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
-            $manifest=(& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $scanPath -ItemId $ItemId -OutputPath $manifestPath)|ConvertFrom-Json
+            $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
+            $manifest=(& $manifestScript -ScanPath $scanPath -ItemId $ItemId -OutputPath $manifestPath -FixtureDataRoot $dataRoot)|ConvertFrom-Json
             if(@($manifest.errors).Count -gt 0){throw 'The selected cleanup manifest could not be built.'}
             $official=@{schemaVersion=1;status='preview';commands=@(@{appId=$AppId;displayName=$entry.displayName;executable=$null;blocked=$false;protected=$false;reviewRequired=[bool]$entry.reviewRequired});errors=@()}
             Write-RooIndustriesOperationJson $official $officialPath
@@ -60,11 +64,11 @@ try {
                 OfficialPreviewSha256=$data.officialSha256;CleanupManifestSha256=$data.manifestSha256;ExactTargetAllowlist=@($data.items|ForEach-Object {$_.target});
                 BackupRoot=$data.backupRoot;RollbackManifestPath=$data.rollbackPath;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;
                 ManualReviewApproved=[bool]$ManualReviewApproved;ConfirmApply=[bool]$ConfirmApply;UserApproved=[bool]$ConfirmApply;AllowRealSystemExecution=[bool]$ConfirmApply;
-                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'}}
+                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
-            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath))){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
-            $applied=(& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $data.rollbackPath -ConfirmApply:$ConfirmApply -AllowRealSystemExecution:$ConfirmApply -UserApproved:$ConfirmApply)|ConvertFrom-Json
+            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
+            $applied=(& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $data.rollbackPath -ConfirmApply:$ConfirmApply -AllowRealSystemExecution:$ConfirmApply -UserApproved:$ConfirmApply -FixtureMarkerKey $FixtureMarkerKey)|ConvertFrom-Json
         }
         $result.status=$applied.status;$result.dryRun=$applied.dryRun;$result.data=$applied
         $result.errors=@($applied.errors)

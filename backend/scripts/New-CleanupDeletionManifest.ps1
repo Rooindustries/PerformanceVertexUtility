@@ -5,7 +5,8 @@ param(
     [string[]]$ItemId = @(),
     [switch]$IncludeNonDefault,
     [string]$PolicyPath = '',
-    [string]$OutputPath = ''
+    [string]$OutputPath = '',
+    [string]$FixtureDataRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,7 +77,9 @@ try {
         }
     }
 
-    Assert-RooIndustriesCleanupExclusions @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
+    $dataRoot = if ($FixtureDataRoot) { Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot } else { '' }
+    $fileTargets = @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
+    Assert-RooIndustriesCleanupExclusions $fileTargets -DataRoot $dataRoot
     $fileBackups = New-Object System.Collections.Generic.List[object]
     $registryExports = New-Object System.Collections.Generic.List[object]
     $serviceBackups = New-Object System.Collections.Generic.List[object]

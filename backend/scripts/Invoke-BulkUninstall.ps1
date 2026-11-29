@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$JournalPath,
     [ValidateRange(1,86400)][int]$TimeoutSeconds=600,
     [string]$OutputPath='',
-    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution
+    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution, [string]$FixtureClaimRoot=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -31,6 +31,11 @@ try {
     Assert-RooIndustriesOperationOwner $plan.owner
     $fixtureRoot=[string]$plan.fixtureRoot
     if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot;if($Action -in @('Apply','Reconcile') -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}}
+    $claimRoot=$fixtureRoot
+    if($FixtureClaimRoot){
+        if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
+        $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
+    }
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
@@ -51,7 +56,7 @@ try {
                 }
                 if(-not $restarted){throw 'Restart Windows to finish this removal, then start over.'}
             }
-            foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+            foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
             $journal.status='dismissed'
             $journal|Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue (Get-RooIndustriesUtcStamp) -Force
             Write-RooIndustriesOperationJson $journal $JournalPath
@@ -92,7 +97,7 @@ try {
                     if(-not(Test-RooIndustriesBulkRestartAfterInvocation $state.invocation)){continue}
                 }
                 if((Test-RooIndustriesBulkInvocationLive $state.invocation)){$state.state='needs-reconciliation';$state.error='The remover is still running or can''t be checked. Let it finish, then check again.';continue}
-                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
                 else {$state.state='needs-reconciliation'}
                 continue
             }
@@ -102,11 +107,11 @@ try {
                 $state.state='already-absent';$state.registrationAbsent=$true;Write-RooIndustriesOperationJson $journal $JournalPath;continue
             }
             $journal.status='running';Write-RooIndustriesOperationJson $journal $JournalPath
-            Invoke-RooIndustriesBulkEntry $entry $state $journal $JournalPath $TimeoutSeconds $fixtureRoot
+            Invoke-RooIndustriesBulkEntry $entry $state $journal $JournalPath $TimeoutSeconds $fixtureRoot $claimRoot
             if($null -ne $state.outcome -and $state.outcome.success) {
                 $state.registrationAbsent=-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)
                 if(-not $state.registrationAbsent -and -not $state.outcome.rebootRequired){$state.state='needs-reconciliation';$state.error='The remover reported success but the exact registration is still present.'}
-                if($state.registrationAbsent){Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+                if($state.registrationAbsent){Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
             }
             Write-RooIndustriesOperationJson $journal $JournalPath
             if($state.state -notin @('removed','already-absent') -or ($null -ne $state.outcome -and $state.outcome.stopQueue)) {
