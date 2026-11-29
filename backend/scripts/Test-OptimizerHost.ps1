@@ -123,7 +123,7 @@ function Get-HelperEnvironment {
     return @([IO.File]::ReadAllLines($helperLog))[-1]
 }
 try {
-    [IO.Directory]::CreateDirectory($root)|Out-Null
+    New-RooIndustriesFixtureFolder $root
     Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root)
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot

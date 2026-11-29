@@ -1,7 +1,9 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-policy-'+[Guid]::NewGuid().ToString('N'))
 try {
+    New-RooIndustriesFixtureFolder $root
     $scripts=Join-Path $root 'scripts'
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}

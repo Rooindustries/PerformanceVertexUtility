@@ -14,11 +14,11 @@ try {
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
-    $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($fixtureRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $fixtureRoot))
+    $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture restore allowed' $true ([bool]$AllowDisposableFixtureApply) 'Restore is allowed only for disposable temp fixtures.' $null),
-        (New-RooIndustriesStutterGate 'fixture-root-temp' 'Fixture root is inside temp' $true $rootIsTemp 'Fixture restore root must be under the OS temp path.' ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
+        (New-RooIndustriesStutterGate 'fixture-root-temp' 'Fixture root is a test fixture folder' $true $rootIsTemp 'The restore root must be a marked test fixture folder, without links.' ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
@@ -28,6 +28,8 @@ try {
             $source = [string](Get-RooIndustriesPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesPropertyValue $backup 'source' '')
             if (-not (Test-RooIndustriesStutterPathInsideRoot $target $fixtureRoot)) { throw "Restore target escaped fixture root: $target" }
+            $linked = (Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)
+            if ($linked) { throw "Restore encountered a link: $target" }
             Ensure-RooIndustriesDirectory (Split-Path $target -Parent)
             Copy-Item -LiteralPath $source -Destination $target -Force
             $restored.Add([pscustomobject]@{

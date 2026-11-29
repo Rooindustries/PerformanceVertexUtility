@@ -11,6 +11,8 @@ function Get-Refusal([scriptblock]$Call){
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
 $artifacts=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'artifacts\validation'
 $outside=Join-Path $artifacts ('bulk-uninstall-outside-'+[guid]::NewGuid().ToString('N'))
+$ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+[guid]::NewGuid().ToString('N'))
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-'+[guid]::NewGuid().ToString('N'))
 $markerKey='Software\RooIndustriesBulkFixture-'+[guid]::NewGuid().ToString('N')
 $dataRoot=Join-Path $root 'data'
 $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
@@ -103,8 +105,9 @@ function Set-FixtureProtection([string]$Root){
 }
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
-    [IO.Directory]::CreateDirectory($root)|Out-Null
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders @($root,$outside)
+    New-RooIndustriesFixtureFolder $root
+    $guarded=@($root,$outside,$ordinary,$unmarked)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders $guarded
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'
@@ -568,6 +571,10 @@ function global:Get-FileHash {
     $outsideApply=@{Action='Apply';InputPath=$outsidePlan;ReviewSha256=$outsideReview;JournalPath=$outsideJournal}
     $authorityScript=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
     $stutterScript=Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1'
+    foreach($folder in $ordinary,$unmarked){
+        [IO.Directory]::CreateDirectory($folder)|Out-Null
+        Copy-Item -LiteralPath $msiJournal -Destination (Join-Path $folder 'journal.json')
+    }
     $linked=Join-Path $root 'linked-queue'
     New-Item -ItemType Junction -Path $linked -Target $msiDirectory|Out-Null
     $placed='A saved file that names test fixture storage must stay in a test fixture folder.'
@@ -591,7 +598,11 @@ function global:Get-FileHash {
         @('Restore-UninstallCleanupExecution.ps1 reading a fixture manifest outside the fixture folders',
             {& $restoreScript -RollbackManifestPath $cleanupRollback -ConfirmApply -AllowDisposableFixtureApply}),
         @('Restore-StutterOptimization.ps1 reading a fixture manifest outside the fixture folders',
-            {& $stutterScript -RollbackManifestPath $stutterRollback -ConfirmApply -AllowDisposableFixtureApply})
+            {& $stutterScript -RollbackManifestPath $stutterRollback -ConfirmApply -AllowDisposableFixtureApply}),
+        @('Get-CleanupAuthority.ps1 reading a fixture journal in an ordinary temp folder',
+            {& $authorityScript -QueueJournalPath (Join-Path $ordinary 'journal.json') -AppId $msiAppId}),
+        @('Get-CleanupAuthority.ps1 reading a fixture journal in an unmarked test-named temp folder',
+            {& $authorityScript -QueueJournalPath (Join-Path $unmarked 'journal.json') -AppId $msiAppId})
     )
     try {
         foreach($placement in $placements){
@@ -599,6 +610,35 @@ function global:Get-FileHash {
             Assert $refused ('A saved fixture file outside the fixture folders is refused: '+$placement[0])
         }
     } finally {[IO.Directory]::Delete($linked)}
+    $ordinaryPlan=@{schemaVersion=1;kind='bulk-uninstall-plan';queueId=[guid]::NewGuid().ToString('N')}
+    $ordinaryPlan+=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot='';entries=@()}
+    $planFile=Join-Path $outside 'ordinary-plan.json'
+    Write-RooIndustriesOperationJson @{status='preview';data=$ordinaryPlan} $planFile
+    $planHash=(Get-FileHash -LiteralPath $planFile).Hash
+    $taggedPlan=$ordinaryPlan.Clone()
+    $taggedPlan.fixtureRoot=$root
+    $taggedPlan.fixtureUninstallKey=$uninstallRoot
+    $resumed=Join-Path $outside 'resumed-journal.json'
+    $taggedJournal=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$planHash}
+    $taggedJournal+=@{plan=$taggedPlan;entries=@()}
+    Write-RooIndustriesOperationJson $taggedJournal $resumed
+    $mismatched=Join-Path $case.directory 'mismatched-journal.json'
+    $caseJournal=Get-Content -LiteralPath $a.JournalPath -Raw|ConvertFrom-Json
+    $caseJournal.plan|Add-Member -NotePropertyName fixtureUninstallKey -NotePropertyValue $uninstallRoot -Force
+    Write-RooIndustriesOperationJson $caseJournal $mismatched
+    $mismatchApply=@{Action='Apply';InputPath=$case.planPath;ReviewSha256=$a.ReviewSha256;JournalPath=$mismatched}
+    $differentQueue='Journal belongs to a different reviewed queue.'
+    $resumes=@(
+        @('a journal outside the fixture folders',$placed,$resumed,
+            {& $runScript -Action Apply -InputPath $planFile -ReviewSha256 $planHash -JournalPath $resumed -ConfirmApply}),
+        @('a journal whose fixture storage differs from its review',$differentQueue,$mismatched,
+            {& $runScript @mismatchApply -AllowFixtureExecution -ConfirmApply -ManualReviewApproved})
+    )
+    foreach($resume in $resumes){
+        $before=(Get-FileHash -LiteralPath $resume[2]).Hash
+        $refused=(Get-Refusal $resume[3]) -ceq $resume[1] -and (Get-FileHash -LiteralPath $resume[2]).Hash -eq $before
+        Assert $refused ('Confirmed Apply refuses to resume '+$resume[0]+' and leaves it unchanged')
+    }
 
 } finally {
     try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
@@ -617,7 +657,9 @@ function global:Get-FileHash {
     }
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
     if(Test-Path $outside){Remove-Item -LiteralPath $outside -Recurse -Force}
+    foreach($folder in $ordinary,$unmarked){if(Test-Path $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
 }
 if($cleanupErrors.Count){throw ($cleanupErrors -join '; ')}
-Assert (-not(Test-Path $root) -and -not(Test-Path $outside) -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
+$temporary=@($root,$outside,$ordinary,$unmarked|Where-Object {Test-Path -LiteralPath $_})
+Assert ($temporary.Count -eq 0 -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
 Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'

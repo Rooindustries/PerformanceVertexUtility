@@ -40,6 +40,7 @@ $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-share
 $peerRoot = 'Software\RooIndustriesLeftoverUninstallFixture-' + [guid]::NewGuid().ToString('N')
 $peerKeyPath = $peerRoot + '\' + [guid]::NewGuid().ToString('N')
 Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerRoot) -Folders @($tempRoot)
+New-RooIndustriesFixtureFolder $tempRoot
 $fixtureData = Join-Path $tempRoot 'data'
 try {
     $shared = Join-Path $tempRoot 'shared'

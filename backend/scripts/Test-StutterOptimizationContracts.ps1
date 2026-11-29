@@ -1,6 +1,7 @@
 param([string]$EvidencePath = '')
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -51,6 +52,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-contract-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    New-RooIndustriesFixtureFolder $tempRoot
     $shaderRoot = Join-Path $tempRoot 'shader-cache'
     New-Item -ItemType Directory -Path (Join-Path $shaderRoot 'NVIDIA\DXCache') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $shaderRoot 'DirectX') -Force | Out-Null
@@ -179,6 +181,49 @@ try {
         Add-Pass 'An occupied shader backup folder is blocked before copying or deleting files'
     } else {
         Add-Failure "An occupied shader backup folder must be blocked without deletion: remaining $($remaining -join ', '); reported deleted $($partial.summary.deletedCount)"
+    }
+
+    $outsideBase = Join-Path $repoRoot ('artifacts\validation\stutter-outside-' + [guid]::NewGuid().ToString('N'))
+    $links = New-Object System.Collections.Generic.List[string]
+    try {
+        $linkCases = foreach ($name in 'linked-root', 'nested-link', 'linked-restore') {
+            $outside = Join-Path $outsideBase $name
+            [IO.Directory]::CreateDirectory($outside) | Out-Null
+            [IO.File]::WriteAllText((Join-Path $outside 'sentinel.bin'), 'outside sentinel')
+            $root = Join-Path $tempRoot $name
+            $link = if ($name -eq 'nested-link') { Join-Path $root 'cache' } else { $root }
+            [IO.Directory]::CreateDirectory((Split-Path $link -Parent)) | Out-Null
+            New-Item -ItemType Junction -Path $link -Target $outside | Out-Null
+            $links.Add($link) | Out-Null
+            [pscustomobject]@{ name = $name; root = $root; sentinel = (Join-Path $outside 'sentinel.bin'); result = $null }
+        }
+        $applyScript = Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1'
+        foreach ($case in @($linkCases[0], $linkCases[1])) {
+            $fixtureApply = @{ OptimizationId = 'shader-cache-cleanup'; ShaderCacheRoot = $case.root }
+            $case.result = ConvertFrom-ScriptJson (& $applyScript @fixtureApply -ConfirmApply -AllowDisposableFixtureApply)
+        }
+        $restoreCase = $linkCases[2]
+        $replacement = Join-Path $tempRoot 'linked-restore-backup.bin'
+        [IO.File]::WriteAllText($replacement, 'replacement')
+        $linkedManifest = Join-Path $tempRoot 'linked-restore-manifest.json'
+        $backup = @{ itemId = 'sentinel'; source = (Join-Path $restoreCase.root 'sentinel.bin'); backupPath = $replacement }
+        $manifest = @{ optimizationId = 'shader-cache-cleanup'; fixtureRoot = $restoreCase.root; fileBackups = @($backup) }
+        $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $linkedManifest -Encoding UTF8
+        $restoreArgs = @{ RollbackManifestPath = $linkedManifest; ConfirmApply = $true; AllowDisposableFixtureApply = $true }
+        $restoreCase.result = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') @restoreArgs)
+        $labels = @{ 'linked-root' = 'apply through a linked cache root'; 'nested-link' = 'apply with a link inside the cache root' }
+        $labels['linked-restore'] = 'restore into a linked cache root'
+        foreach ($case in $linkCases) {
+            $gate = @($case.result.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' -and $_.blocking })
+            $outsideFiles = @(Get-ChildItem -LiteralPath (Split-Path $case.sentinel -Parent) -Force)
+            $intact = $outsideFiles.Count -eq 1 -and [IO.File]::ReadAllText($case.sentinel) -eq 'outside sentinel'
+            if ($case.result.status -eq 'blocked' -and $gate.Count -eq 1 -and $intact) {
+                Add-Pass ('Shader cache ' + $labels[$case.name] + ' is refused and the outside file is untouched')
+            } else { Add-Failure ('Shader cache ' + $labels[$case.name] + ' must be refused without touching the outside file') }
+        }
+    } finally {
+        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        if (Test-Path -LiteralPath $outsideBase) { Remove-Item -LiteralPath $outsideBase -Recurse -Force }
     }
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force

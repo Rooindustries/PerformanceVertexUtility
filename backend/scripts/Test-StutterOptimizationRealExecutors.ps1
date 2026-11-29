@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -69,7 +70,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-real-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
-    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    New-RooIndustriesFixtureFolder $tempRoot
 
     $timer = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId timer-resolution -ConfirmApply -AllowRealSystemExecution -UserApproved -TimerDurationMilliseconds 50 -TimeoutSeconds 10)
     $timerStep = @($timer.executionSequence | Where-Object { $_.step -eq 'timer-resolution-bounded-session' }) | Select-Object -First 1

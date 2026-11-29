@@ -1,3 +1,4 @@
+$script:RooIndustriesFixtureMarker = 'roo-industries-fixture.marker'
 $script:RooIndustriesLegacyIdentity = @{
     policyTask = 'RooOptimizationSuite.ProcessRules.'
     policyDescription = 'Roo process rules | '
@@ -40,24 +41,47 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
-function Test-RooIndustriesUserTempPath([string]$Path) {
+function Test-RooIndustriesCleanupReparsePath {
+    param([string]$Path, [switch]$Recurse)
+    $current = [System.IO.Path]::GetFullPath($Path)
+    while (-not [string]::IsNullOrWhiteSpace($current)) {
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
+        $parent = Split-Path $current -Parent
+        if ($parent -eq $current) { break }
+        $current = $parent
+    }
+    if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
+        $pending = New-Object System.Collections.Generic.Stack[string]
+        $pending.Push($Path)
+        while ($pending.Count -gt 0) {
+            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+            }
+        }
+    }
+    return $false
+}
+
+function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
+    if([string]::IsNullOrWhiteSpace($Path)){return $false}
     $full=[IO.Path]::GetFullPath($Path)
     $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'))
-    $under=@($roots|Where-Object {
-        $full.StartsWith([IO.Path]::GetFullPath($_).TrimEnd('\','/')+'\',[StringComparison]::OrdinalIgnoreCase)
+    $marked=@(foreach($root in $roots){
+        $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\','/')+'\'
+        if(-not $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
+        $folder=$prefix+$full.Substring($prefix.Length).Split('\')[0]
+        $named=(Split-Path $folder -Leaf) -like 'roo-industries-*'
+        if($named -and [IO.File]::Exists((Join-Path $folder $script:RooIndustriesFixtureMarker))){$folder}
     })
-    return $under.Count -gt 0
+    return $marked.Count -gt 0 -and -not (Test-RooIndustriesCleanupReparsePath $full -Recurse:$Recurse)
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
     if(-not @($Fields|Where-Object {$_}).Count){return}
-    $current=[IO.Path]::GetFullPath($Path)
-    $inside=Test-RooIndustriesUserTempPath $current
-    for(;$inside -and $current;$current=[IO.Path]::GetDirectoryName($current)){
-        $item=Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){$inside=$false}
-    }
-    if(-not $inside){throw 'A saved file that names test fixture storage must stay in a test fixture folder.'}
+    if(Test-RooIndustriesFixturePath $Path){return}
+    throw 'A saved file that names test fixture storage must stay in a test fixture folder.'
 }
 
 function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {

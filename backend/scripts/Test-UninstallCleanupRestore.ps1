@@ -1,6 +1,7 @@
 param([string]$EvidencePath = '')
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -94,6 +95,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-restore-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    New-RooIndustriesFixtureFolder $tempRoot
     $folderTarget = Join-Path $tempRoot 'FakeAppCache'
     $folderFile = Join-Path $folderTarget 'cache.txt'
     $fileTarget = Join-Path $tempRoot 'loose.txt'
@@ -258,6 +260,56 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $target 'early.txt')) -and @($result.restoredItems).Count -eq 0) {
         Add-Pass 'A file replacing a nested backup directory blocks the whole tree restore'
     } else { Add-Failure 'A file replacing a nested backup directory must block the whole tree restore' }
+
+    $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
+    $links = New-Object System.Collections.Generic.List[string]
+    try {
+        $linkCases = foreach ($name in 'linked-apply', 'linked-restore') {
+            $outside = Join-Path $outsideBase $name
+            [IO.Directory]::CreateDirectory($outside) | Out-Null
+            [IO.File]::WriteAllText((Join-Path $outside 'sentinel.txt'), 'outside sentinel')
+            $root = Join-Path $tempRoot $name
+            New-Item -ItemType Junction -Path $root -Target $outside | Out-Null
+            $links.Add($root) | Out-Null
+            [pscustomobject]@{ name = $name; root = $root; sentinel = (Join-Path $outside 'sentinel.txt'); result = $null }
+        }
+        $applyCase = $linkCases[0]
+        $linkedManifest = Join-Path $tempRoot 'linked-cleanup-manifest.json'
+        $item = [pscustomobject]@{ itemId = 'sentinel'; type = 'file'; target = (Join-Path $applyCase.root 'sentinel.txt') }
+        $item | Add-Member -NotePropertyName protected -NotePropertyValue $false
+        $item | Add-Member -NotePropertyName defaultSelected -NotePropertyValue $true
+        $cleanup = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $cleanup.items = @($item)
+        $cleanup | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $linkedManifest -Encoding UTF8
+        $approvals = @{ ConfirmApply = $true; AllowDisposableFixtureApply = $true }
+        $approvals += @{ OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true }
+        $approvals += @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $linkedManifest; FixtureRoot = $applyCase.root }
+        $executor = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1'
+        $applyCase.result = ConvertFrom-ScriptJson (& $executor @approvals)
+        $restoreCase = $linkCases[1]
+        $replacement = Join-Path $tempRoot 'linked-restore-backup.txt'
+        [IO.File]::WriteAllText($replacement, 'replacement')
+        $backup = @{ itemId = 'sentinel'; type = 'file'; source = (Join-Path $restoreCase.root 'restored.txt') }
+        $backup += @{ backupPath = $replacement; copied = $true }
+        $rollback = @{ manifestId = 'linked-restore'; fixtureRoot = $restoreCase.root; realSystemRollback = $false }
+        $rollback += @{ fileBackups = @($backup) }
+        $rollbackPath = Join-Path $tempRoot 'linked-rollback.json'
+        $rollback | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rollbackPath -Encoding UTF8
+        $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+        $restoreCase.result = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $rollbackPath -ConfirmApply -AllowDisposableFixtureApply)
+        $labels = @{ 'linked-apply' = 'apply through a linked fixture root'; 'linked-restore' = 'restore into a linked fixture root' }
+        foreach ($case in $linkCases) {
+            $gate = @($case.result.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' -and $_.blocking })
+            $outsideFiles = @(Get-ChildItem -LiteralPath (Split-Path $case.sentinel -Parent) -Force)
+            $intact = $outsideFiles.Count -eq 1 -and [IO.File]::ReadAllText($case.sentinel) -eq 'outside sentinel'
+            if ($case.result.status -eq 'blocked' -and $gate.Count -eq 1 -and $intact) {
+                Add-Pass ('Cleanup fixture ' + $labels[$case.name] + ' is refused and the outside file is untouched')
+            } else { Add-Failure ('Cleanup fixture ' + $labels[$case.name] + ' must be refused without touching the outside file') }
+        }
+    } finally {
+        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        if (Test-Path -LiteralPath $outsideBase) { Remove-Item -LiteralPath $outsideBase -Recurse -Force }
+    }
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true

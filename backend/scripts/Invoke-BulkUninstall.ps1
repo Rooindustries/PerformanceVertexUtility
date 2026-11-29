@@ -8,6 +8,15 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
+    $root=[string]$Plan.fixtureRoot
+    $key=[string]$Plan.fixtureUninstallKey
+    foreach($source in $Sources){Assert-RooIndustriesFixtureSource $source @($root,$key)}
+    if(($root -or $key) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    if($root){$root=Assert-RooIndustriesBulkFixtureRoot $root}
+    if($key){$key=Assert-RooIndustriesFixtureKey $key}
+    return @($root,$key)
+}
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@()}
 $lease=$null;$journal=$null
 $attemptsBefore=$null
@@ -29,15 +38,8 @@ try {
         $plan=$journal.plan
     }
     Assert-RooIndustriesOperationOwner $plan.owner
-    $fixtureRoot=[string]$plan.fixtureRoot
-    $uninstallKey=[string]$plan.fixtureUninstallKey
-    Assert-RooIndustriesFixtureSource $JournalPath @($fixtureRoot,$uninstallKey)
-    if($Action -eq 'Apply'){Assert-RooIndustriesFixtureSource $InputPath @($fixtureRoot,$uninstallKey)}
-    if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){
-        throw 'Disposable plans require AllowFixtureExecution.'
-    }
-    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
-    if($uninstallKey){$uninstallKey=Assert-RooIndustriesFixtureKey $uninstallKey}
+    $sources=@($JournalPath)+@(if($Action -eq 'Apply'){$InputPath})
+    $fixtureRoot,$uninstallKey=Get-BulkFixtureStorage $plan $sources
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
@@ -53,6 +55,9 @@ try {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
             $journal=(Read-RooIndustriesOperationJson $JournalPath).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
+            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             foreach($state in @($journal.entries)) {
                 if(Test-RooIndustriesBulkInvocationLive $state.invocation){throw 'An app remover from this list is still running or can''t be checked. Let it finish, then start over.'}
                 if($state.state -notin @('reboot-required','restart-initiated')){continue}
@@ -77,6 +82,9 @@ try {
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
+            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
         } elseif($Action -eq 'Apply') {
             $states=@($plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})

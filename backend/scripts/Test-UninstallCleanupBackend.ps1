@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -305,6 +306,7 @@ try {
 }
 
 try {
+    New-RooIndustriesFixtureFolder $fixtureData
     $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
@@ -320,6 +322,8 @@ try {
     }
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $fixtureData) { Remove-Item -LiteralPath $fixtureData -Recurse -Force }
 }
 
 try {
@@ -350,6 +354,7 @@ try {
 $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-cleanup-fixture-$([guid]::NewGuid().ToString('N'))"
 $fixtureCleanupDone = $false
 try {
+    New-RooIndustriesFixtureFolder $fixtureRoot
     $appFolder = Join-Path $fixtureRoot 'FakeApp'
     $cacheFolder = Join-Path $fixtureRoot 'FakeAppCache'
     $looseFile = Join-Path $fixtureRoot 'loose-cache.bin'

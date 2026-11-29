@@ -1,11 +1,12 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
 function Read-Authority {(& (Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1') -QueueJournalPath $script:journalPath -AppId 'fixture:authority')|ConvertFrom-Json}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-authority-'+[guid]::NewGuid().ToString('N'))
 $probe=$null
 try {
-    [IO.Directory]::CreateDirectory($root)|Out-Null
+    New-RooIndustriesFixtureFolder $root
     $marker=Join-Path $root 'registration.txt'
     $script:journalPath=Join-Path $root 'journal.json'
     $exitGate=Join-Path $root 'finish.txt'

@@ -13,6 +13,7 @@ $command=Join-Path $scripts 'Invoke-CleanupExclusions.ps1'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 try {
     Start-RooIndustriesFixtureGuard -Folders @($root)
+    New-RooIndustriesFixtureFolder $root
     [IO.Directory]::CreateDirectory($source)|Out-Null
     $backend=Split-Path $PSScriptRoot -Parent
     foreach($folder in 'scripts','profiles','uninstall'){

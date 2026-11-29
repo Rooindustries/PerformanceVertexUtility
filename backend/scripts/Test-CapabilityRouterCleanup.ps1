@@ -1,5 +1,6 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $previousFixtureRoot = $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT
 $script:FixtureBase = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-capability-router-cleanup-' + [guid]::NewGuid().ToString('N'))
 $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT = $script:FixtureBase
@@ -436,6 +437,7 @@ try {
     Add-Check ((Get-PropertyValue $cleanupApplySection 'fixtureRootParam' '') -eq '-FixtureRoot') 'Cleanup apply declares fixtureRootParam -FixtureRoot' 'Cleanup apply fixtureRootParam mismatch'
 
     Remove-TempTree $tempBase
+    New-RooIndustriesFixtureFolder $tempBase
     New-Item -ItemType Directory -Path $runnerRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $cleanupRoot -Force | Out-Null
 

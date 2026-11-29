@@ -309,6 +309,7 @@ function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
+    New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
     $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot)

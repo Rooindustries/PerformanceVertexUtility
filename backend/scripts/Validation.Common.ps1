@@ -1,5 +1,10 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
+function New-RooIndustriesFixtureFolder([string]$Path) {
+    [IO.Directory]::CreateDirectory($Path)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
+}
+
 function Wait-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 5)
     if ($null -eq $Process) { return }
