@@ -209,9 +209,10 @@ try {
     if ($job) { Stop-Job -Job $job -ErrorAction SilentlyContinue; Remove-Job -Job $job -Force -ErrorAction SilentlyContinue }
     if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
     if (-not $ready) {
-        if ($vm) { Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -VM $vm -Force }
+        $kept = $null
+        if ($vm) { Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue; try { Remove-VM -VM $vm -Force } catch { $kept = $_ } }
         if ($lock) { $lock.Dispose() }
-        Remove-OwnedTree $run
+        if ($kept) { Write-Warning "This run's VM could not be removed yet ($kept). Its marked folder stays for the next launcher run to sweep: $run" } else { Remove-OwnedTree $run }
     }
 }
 exit $exitCode
