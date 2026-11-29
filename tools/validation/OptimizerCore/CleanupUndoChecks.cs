@@ -327,7 +327,7 @@ static class CleanupUndoChecks
 
     private static string Orphan(string path, bool young)
     {
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = OperationFiles.TemporaryPath(path);
         File.Move(path, temporary);
         File.SetLastWriteTimeUtc(temporary, young ? DateTime.UtcNow.AddMinutes(10) : DateTime.UtcNow.AddSeconds(-30));
         return temporary;
