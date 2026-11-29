@@ -36,3 +36,20 @@ If a publish stops after the installer upload, the immutable installer path can'
 If publish stops after the feed upload, download the live feed (`curl -o live.json "$(cat tools/release/update-feed.txt)"`), check it with `verify --manifest live.json --feed-url "$(cat tools/release/update-feed.txt)"`, and if it shows the new version, add that version to `released-versions.txt`.
 
 Before publication, run the [release upgrade rehearsal](../validation/Update/README.md#release-upgrade-rehearsal) with the signed manifest and matching installer as inputs. Run its read-only preflight first. Use an exclusive test window for `-MoveAsideExistingState`, and require `restore-verification` with `restored: true`, an empty `cleanupErrors` list and a passing invocation. Retain its ownership ledger and data archives. After publication, repeat with `-LiveFeed` to prove the real old app downloads and installs the live release.
+
+## Removing old installers
+
+List every file in the store with its path, size and upload time. The live feed and the installer it points at are marked. If the live feed points at an installer that is missing from the listing and the URL the feed names answers 404, it says so and prints the `set-feed` command that repairs the feed. If that URL answers 200, nothing is wrong (a publish landed while it listed); any other answer is reported with a pointer back to `list-store`:
+
+```sh
+python3 tools/release/publish_update.py list-store
+```
+
+Then dry run, and delete with `--yes-delete`, naming each installer path from the list:
+
+```sh
+python3 tools/release/publish_update.py delete-installers --path b/<random>/RooIndustries-OptimizationSuite-<version>-setup.exe --path ...
+python3 tools/release/publish_update.py delete-installers --path ... --yes-delete
+```
+
+Both commands need `BLOB_READ_WRITE_TOKEN` set, as for `publish`, and send it only to the store's own API. `--path` takes a pathname exactly as `list-store` prints it. The feed's own URL and the installer URL in it are compared after decoding, so another spelling of either still counts as that file. `delete-installers` reads the live feed first and refuses, before deleting anything, if the feed doesn't verify, if it points at an installer that is missing and answers 404 (with the same repair command), if a path is the feed or the installer it points at, if a path is not a `b/<random>/RooIndustries-OptimizationSuite-<version>-setup.exe` installer of a version in `released-versions.txt`, or if the token opens a different store than the committed feed. The dry run names what it would delete and any path already gone from the store. Right before deleting it reads the feed again and refuses if it now points at one of the paths. After deleting, it downloads every URL at once and keeps retrying the ones that don't answer 404 for 90 seconds (the last try can take 20 seconds more), even when the store's answer to the delete was lost; run the same command again to finish one that stopped. Whatever those checks find, even if the run stops early (an error, or Ctrl+C while it waits for the store's answer or for the checks), it then reads the feed once more; if that read fails or is interrupted too, it says to run `list-store`. A run killed outright can't do that: run `list-store` afterwards. It fails naming each URL not confirmed gone. If a publish or rollback that ran at the same time left the feed pointing at an installer confirmed gone, it prints the `set-feed` command that repairs the feed. If the feed points at one that wasn't confirmed gone, it says what the check saw and asks you to run `list-store` before changing the feed. A deleted installer is gone for good: `set-feed` can't roll back to a manifest whose installer was deleted, so keep the installer of any version you may roll back to.

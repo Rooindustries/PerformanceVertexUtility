@@ -8,13 +8,17 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import shutil
+import signal
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import urlparse
+import time
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography import x509
@@ -35,6 +39,7 @@ feed = (root / 'tools/release/update-feed.txt').read_text().strip()
 work = Path(tempfile.mkdtemp(prefix='publish-guard-', dir=os.environ.get('TMPDIR')))
 rows = []
 server = None
+proxy = None
 try:
     key = ec.generate_private_key(ec.SECP256R1())
     key_id = 'test' + secrets.token_hex(6)
@@ -70,12 +75,25 @@ try:
     def fixture_url(version, origin):
         return origin + '/b/' + secrets.token_urlsafe(24) + '/RooIndustries-OptimizationSuite-' + version + '-setup.exe'
 
-    def run(name, tool, arguments, code, text, after=lambda: None, run_env=env, uploads=False):
-        result = subprocess.run([sys.executable, '-I', str(tool)] + arguments, capture_output=True, text=True, env=run_env, cwd=work, timeout=600)
+    def run(name, tool, arguments, code, text, after=lambda: None, run_env=env, uploads=False, absent=None,
+            interrupt=None):
+        command = [sys.executable, '-I', str(tool)] + arguments
+        if interrupt:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       env=run_env, cwd=work)
+            if interrupt.wait(60):
+                process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=600)
+            result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        else:
+            result = subprocess.run(command, capture_output=True, text=True, env=run_env, cwd=work, timeout=600)
         output = result.stdout + result.stderr
-        problem = None if result.returncode == code and text in output else 'unexpected exit code or output'
+        expected = [text] if isinstance(text, str) else text
+        matched = result.returncode == code and all(part in output for part in expected)
+        problem = None if matched and not (absent and absent in output) else 'unexpected exit code or output'
         problem = problem or ('a refused command printed an upload command' if code and not uploads and 'vercel blob put' in output else None)
         problem = problem or ('the tool stopped with a traceback' if 'Traceback (most recent call last)' in output else None)
+        problem = problem or ('the upload token reached the output' if env['BLOB_READ_WRITE_TOKEN'] in output else None)
         problem = problem or after()
         rows.append({'case': name, 'passed': problem is None, 'problem': problem, 'exitCode': result.returncode, 'expectedExitCode': code, 'expectedText': text, 'output': output})
         print(('PASS ' if problem is None else 'FAIL ') + name + ('' if problem is None else ': ' + problem))
@@ -138,9 +156,10 @@ try:
     tls = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'publish-guard-fixture')])
     now = datetime.now(timezone.utc)
+    alt_names = [x509.IPAddress(ipaddress.ip_address('127.0.0.1')), x509.DNSName('blob.vercel-storage.com')]
     certificate = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(tls.public_key()).serial_number(x509.random_serial_number())
                    .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(hours=1))
-                   .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address('127.0.0.1'))]), critical=False)
+                   .add_extension(x509.SubjectAlternativeName(alt_names), critical=False)
                    .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
                    .add_extension(x509.SubjectKeyIdentifier.from_public_key(tls.public_key()), critical=False)
                    .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(tls.public_key()), critical=False)
@@ -152,9 +171,99 @@ try:
     served = {}
     failures = {}
     lagging = {}
+    store = {}
+    lingering = {}
+    deletes = []
+    redirects = []
+    stray_tokens = []
+    during_delete = []
+    dropped_answers = []
+    rejected_deletes = []
+    held_deletes = []
+    arrived = threading.Event()
+    release = threading.Event()
+    hanging = set()
+    gets = {}
+    stalls = {}
+    after_listing = []
     class Fixture(http.server.BaseHTTPRequestHandler):
+        def api(self):
+            if self.headers.get('Host') == 'blob.vercel-storage.com':
+                return True
+            if 'Authorization' in self.headers:
+                stray_tokens.append(self.headers.get('Host', '') + self.path)
+            return False
+        def authorized(self):
+            if self.headers.get('Authorization') == 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
+                return True
+            self.send_error(403)
+            return False
+        def send_body(self, body):
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+        def do_POST(self):
+            if not self.api() or urlparse(self.path).path != '/delete':
+                self.send_error(404)
+                return
+            if not self.authorized():
+                return
+            urls = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['urls']
+            deletes.append(urls)
+            served.update(during_delete)
+            during_delete.clear()
+            if rejected_deletes:
+                rejected_deletes.pop()
+                self.send_error(503)
+                return
+            for url in urls:
+                store.pop(urlparse(url).path[1:], None)
+                served.pop(urlparse(url).path, None)
+            if dropped_answers:
+                dropped_answers.pop()
+                return
+            if held_deletes:
+                held_deletes.pop()
+                arrived.set()
+                release.wait(30)
+            self.send_body(b'{}')
         def do_GET(self):
             path = urlparse(self.path).path
+            if self.api():
+                if not self.authorized():
+                    return
+                if redirects:
+                    self.send_response(307)
+                    self.send_header('Location', redirects.pop())
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                start = int(parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0])
+                names = sorted(store)
+                page = [store[name] for name in names[start:start + 2]]
+                more = start + 2 < len(names)
+                body = json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode()
+                if not more and after_listing:
+                    after_listing.pop()()
+                self.send_body(body)
+                return
+            gets[path] = gets.get(path, 0) + 1
+            if stalls.get(path) == gets[path]:
+                arrived.set()
+                release.wait(30)
+                return
+            if path in hanging:
+                arrived.set()
+                time.sleep(25)
+                return
+            if lingering.get(path):
+                lingering[path] -= 1
+                self.send_body(b'cached installer')
+                return
             if lagging.get(path) and lagging[path][1]:
                 lagging[path][1] -= 1
                 self.send_response(200)
@@ -181,7 +290,10 @@ try:
             self.send_response(200)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
         def log_message(self, *unused):
             pass
     fixture = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
@@ -189,6 +301,28 @@ try:
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
     server = fixture
     origin = 'https://127.0.0.1:' + str(server.server_address[1])
+    class Tunnel(http.server.BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            if self.path != 'blob.vercel-storage.com:443':
+                self.send_error(403)
+                return
+            upstream = socket.create_connection(server.server_address)
+            self.send_response(200)
+            self.end_headers()
+            try:
+                while True:
+                    ready = select.select([self.connection, upstream], [], [], 30)[0]
+                    chunks = [(end, end.recv(65536)) for end in ready]
+                    if not chunks or not all(chunk for _, chunk in chunks):
+                        return
+                    for end, chunk in chunks:
+                        (upstream if end is self.connection else self.connection).sendall(chunk)
+            finally:
+                upstream.close()
+        def log_message(self, *unused):
+            pass
+    proxy = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Tunnel)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
     local_env = {name: value for name, value in env.items() if not name.lower().endswith('_proxy')}
     local_env['SSL_CERT_FILE'] = str(work / 'fixture-cert.pem')
     for state, live_version, listed in [
@@ -331,10 +465,282 @@ try:
     lag_list = tool.parent / 'released-versions.txt'
     run('publish-refused-when-the-feed-never-updates', tool, ['publish', '--installer', str(dummy), '--manifest', str(lag_newer), '--installer-path', urlparse(lag_newer_url).path[1:], '--feed-path', lag_path, '--yes-publish'], 1, 'Published feed did not serve the signed bytes 90 seconds after the upload: it still serves other bytes', lambda: '0.11.3-beta was listed though the feed never served it' if '0.11.3-beta' in lag_list.read_text() else None, upload_env, uploads=True)
     lagging.clear()
+    store_feed_path = 'u/store/beta.json'
+    feed_key = '/' + store_feed_path
+    tool = tool_tree('store-tree', origin + '/' + store_feed_path + '\n', b'0.10.0-beta\n0.11.0-beta\n0.11.1-beta\n')
+    proxy_url = 'http://127.0.0.1:' + str(proxy.server_address[1])
+    store_env = dict(local_env, HTTPS_PROXY=proxy_url, NO_PROXY='127.0.0.1', VERCEL_BLOB_API_URL=origin + '/api')
+    def put(path, body, when, host=origin):
+        served['/' + path] = body
+        url = host + '/' + path
+        store[path] = {'url': url, 'downloadUrl': url + '?download=1', 'pathname': path,
+                       'size': len(body), 'uploadedAt': when}
+    old = [urlparse(fixture_url(version, origin)).path[1:] for version in ('0.10.0-beta', '0.11.0-beta')]
+    old_urls = [origin + '/' + path for path in old]
+    live_path = urlparse(fixture_url('0.11.1-beta', origin)).path[1:]
+    put(old[0], dummy.read_bytes(), '2026-09-01T10:00:00.000Z')
+    put(old[1], dummy.read_bytes(), '2026-10-01T10:00:00.000Z')
+    other = 'u/store/0.11.0-beta-feed.json'
+    other_feed = signed('store-other', '0.11.0-beta', {'url': origin + '/' + old[1], **dummy_identity})
+    put(other, other_feed.read_bytes(), '2026-10-01T10:05:00.000Z')
+    put(live_path, dummy.read_bytes(), '2026-11-01T10:00:00.000Z')
+    live_manifest = signed('store-feed', '0.11.1-beta', {'url': origin + '/' + live_path, **dummy_identity})
+    put(store_feed_path, live_manifest.read_bytes(), '2026-11-01T10:05:00.000Z')
+    everything = set(store)
+    initial = dict(store)
+    initial_served = {'/' + path: served['/' + path] for path in store}
+    store_feed = served[feed_key]
+    rollback = signed('store-rollback', '0.11.0-beta', {'url': old_urls[1], **dummy_identity}).read_bytes()
+    def reset():
+        store.clear()
+        store.update(initial)
+        served.update(initial_served)
+        for pending in (deletes, during_delete, dropped_answers, rejected_deletes, held_deletes):
+            pending.clear()
+        arrived.clear()
+        release.clear()
+        for path in initial:
+            failures.pop('/' + path, None)
+        lagging.clear()
+        lingering.clear()
+        hanging.clear()
+        gets.clear()
+        stalls.clear()
+        after_listing.clear()
+    def line(path):
+        return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
+    def store_kept(expected=everything, deleted=(), feed=store_feed):
+        def check():
+            if stray_tokens:
+                return 'the upload token was sent to ' + ', '.join(stray_tokens)
+            if set(store) != set(expected):
+                return 'the store holds ' + ', '.join(sorted(store))
+            if deletes != ([list(deleted)] if deleted else []):
+                return 'the store was asked to delete ' + json.dumps(deletes)
+            if served.get(feed_key) != feed:
+                return 'the live feed changed'
+        return check
+    listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer',
+                         line(store_feed_path) + '  <- live feed', '5 files in the store.'])
+    run('store-list-shows-every-file', tool, ['list-store'], 0, listing, store_kept(), store_env)
+    redirects.append(origin + '/elsewhere')
+    redirected = lambda: 'the redirect was not served' if redirects else store_kept()()
+    run('store-token-not-sent-to-a-redirect', tool, ['list-store'], 1, 'HTTP Error 404', redirected, store_env)
+    plan = ''.join('Delete ' + line(path) + '\n' for path in old)
+    both = ['delete-installers', '--path', old[0], '--path', old[1], '--yes-delete']
+    dry_text = plan + 'Dry run: nothing deleted.'
+    run('store-delete-dry-run-changes-nothing', tool, both[:-1], 0, dry_text, store_kept(), store_env)
+    for name, paths, text in [
+        ('store-delete-live-installer-refused', [old[0], live_path],
+         live_path + ' is the installer the live feed points at'),
+        ('store-delete-feed-refused', [old[0], store_feed_path],
+         store_feed_path + ' is the live feed, which is never deleted'),
+        ('store-delete-other-file-refused', [old[0], other], other + ' is not an installer the release tool uploaded'),
+    ]:
+        arguments = ['delete-installers', '--yes-delete'] + [part for path in paths for part in ('--path', path)]
+        run(name, tool, arguments, 1, text, store_kept(), store_env)
+    run('store-delete-dry-run-live-installer-refused', tool, ['delete-installers', '--path', live_path], 1,
+        live_path + ' is the installer the live feed points at', store_kept(), store_env)
+    hand = 'b/manual/RooIndustries-OptimizationSuite-0.10.4-beta-setup.exe'
+    put(hand, b'hand-uploaded text', '2026-11-03T10:00:00.000Z')
+    hand_text = hand + ' is not an installer the release tool uploaded: 0.10.4-beta is not in released-versions.txt'
+    hand_delete = ['delete-installers', '--path', hand, '--yes-delete']
+    run('store-delete-hand-upload-refused', tool, hand_delete, 1, hand_text, store_kept(everything | {hand}), store_env)
+    reset()
+    literal = old[0].replace('/RooIndustries-', '/%52ooIndustries-')
+    put(literal, b'literal percent name', '2026-11-04T10:00:00.000Z')
+    store[literal]['url'] = origin + '/' + quote(literal)
+    run('store-delete-literal-percent-path-refused', tool, ['delete-installers', '--path', literal, '--yes-delete'],
+        1, literal + ' is not an installer the release tool uploaded', store_kept(everything | {literal}), store_env)
+    reset()
+    delete_old = ['delete-installers', '--path', old[0], '--yes-delete']
+    failures[feed_key] = [503]
+    unreadable = lambda: 'the feed failure was not served' if failures[feed_key] else store_kept()()
+    run('store-delete-unreadable-feed-refused', tool, delete_old, 1, 'HTTP Error 503', unreadable, store_env)
+    put('elsewhere.txt', b'other store', '2026-11-02T10:00:00.000Z', 'https://elsewhere.invalid')
+    other_store = 'BLOB_READ_WRITE_TOKEN opens a different store than the committed feed'
+    with_other = store_kept(everything | {'elsewhere.txt'})
+    run('store-delete-other-store-refused', tool, delete_old, 1, other_store, with_other, store_env)
+    reset()
+    spelled = live_path.replace('/RooIndustries-', '/%52ooIndustries-')
+    respelled = signed('store-spelled', '0.11.1-beta', {'url': origin + '/' + spelled, **dummy_identity}).read_bytes()
+    served[feed_key] = respelled
+    run('store-list-marks-live-installer-under-another-spelling', tool, ['list-store'], 0, listing,
+        store_kept(feed=respelled), store_env)
+    run('store-delete-live-installer-under-another-spelling-refused', tool,
+        ['delete-installers', '--path', live_path, '--yes-delete'], 1,
+        live_path + ' is the installer the live feed points at', store_kept(feed=respelled), store_env)
+    reset()
+    served[feed_key] = rollback
+    lagging[feed_key] = [store_feed, 1]
+    rolled = store_kept(feed=rollback)
+    def rolled_back_first():
+        return 'the rollback was not served before the delete' if lagging[feed_key][1] else rolled()
+    run('store-delete-rollback-before-delete-refused', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
+        1, old[1] + ' is the installer the live feed points at', rolled_back_first, store_env)
+    reset()
+    during_delete.append((feed_key, rollback))
+    repair = (old[1] + ', which this run deleted: a publish or rollback ran at the same time. Repair the feed now: '
+              'python3 tools/release/publish_update.py set-feed --manifest')
+    run('store-delete-rollback-during-delete-reported', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
+        1, repair, store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env)
+    reset()
+    slow = [urlparse(fixture_url('0.10.0-beta', origin)).path[1:] for _ in range(5)]
+    for path in slow:
+        put(path, dummy.read_bytes(), '2026-09-02T10:00:00.000Z')
+        hanging.add('/' + path)
+    during_delete.append((feed_key, rollback))
+    slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow + [old[1]] for part in ('--path', path)]
+    slow_text = [repair, 'These URLs were not confirmed gone: '] + [origin + '/' + path + ': ' for path in slow]
+    started = time.monotonic()
+    def all_checked():
+        unchecked = [path for path in slow + [old[1]] if not gets.get('/' + path)]
+        if unchecked:
+            return 'never checked ' + ', '.join(unchecked)
+        if time.monotonic() - started > 120:
+            return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
+        return store_kept(everything - {old[1]}, [origin + '/' + path for path in slow + [old[1]]], rollback)()
+    run('store-delete-slow-checks-and-rollback-both-reported', tool, slow_args, 1, slow_text, all_checked, store_env)
+    clock = work / 'clock.py'
+    clock.write_text('''import runpy
+import signal
+import sys
+import threading
+import time
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+mode, value, tool = sys.argv[1:4]
+sys.argv = sys.argv[3:]
+real = time.monotonic
+calls = []
+offset = [0.0]
+def monotonic():
+    if sys._getframe(1).f_globals.get('__file__') == tool:
+        calls.append(None)
+        if mode == 'jump' and len(calls) == int(value):
+            offset[0] = 200.0
+    return real() + offset[0]
+def stop(seconds):
+    raise RuntimeError(value)
+time.monotonic = monotonic
+if mode == 'stop':
+    time.sleep = stop
+runpy.run_path(tool, run_name='__main__')
+''')
+    def clocked(mode, value, arguments):
+        return [mode, str(value), str(tool)] + arguments
+    stopped = 'The run stopped early'
+    reset()
+    during_delete.append((feed_key, rollback))
+    rejected_deletes.append(True)
+    unconfirmed_live = (old[1] + ', which this run tried to delete but did not confirm gone (it still answers HTTP 200)'
+                        ': a publish or rollback ran at the same time. Run list-store before changing the feed.')
+    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', 4, both[:1] + both[3:]), 1,
+        [unconfirmed_live, 'These URLs were not confirmed gone: ' + old_urls[1] + ': it still answers HTTP 200'],
+        store_kept(everything, [old_urls[1]], rollback), store_env, absent='Repair the feed now')
+    reset()
+    during_delete.append((feed_key, rollback))
+    failures['/' + old[0]] = [503] * 50
+    first_503 = 'These URLs were not confirmed gone: ' + old_urls[0] + ': it answers HTTP 503'
+    run('store-delete-checks-stopped-still-recheck-feed', clock, clocked('stop', 'forced stop', both), 1,
+        [stopped + ' (forced stop).', repair, first_503], store_kept(everything - set(old), old_urls, rollback),
+        store_env)
+    reset()
+    during_delete.append((feed_key, rollback))
+    failures['/' + old[0]] = [503] * 50
+    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', 6, both), 1,
+        [repair, first_503], store_kept(everything - set(old), old_urls, rollback), store_env, absent=stopped)
+    reset()
+    served[feed_key] = rollback
+    del store[old[1]], served['/' + old[1]]
+    missing = (old[1] + ', which is not in the store. Repair the feed now: python3 tools/release/publish_update.py '
+               'set-feed --manifest')
+    gone_live = store_kept(everything - {old[1]}, (), rollback)
+    run('store-list-names-feed-whose-installer-is-gone', tool, ['list-store'], 0, missing, gone_live, store_env)
+    run('store-delete-retry-names-feed-whose-installer-is-gone', tool,
+        ['delete-installers', '--path', old[1], '--yes-delete'], 1, missing, gone_live, store_env,
+        absent='is the installer the live feed points at')
+    interrupted = [stopped + ' (KeyboardInterrupt).', 'Run list-store',
+                   old[1] + ', which this run tried to delete but did not confirm gone (it was not checked)']
+    reset()
+    during_delete.append((feed_key, rollback))
+    held_deletes.append(True)
+    run('store-delete-interrupted-awaiting-reply-rechecks-feed', clock, clocked('plain', 0, both), 1, interrupted,
+        store_kept(everything - set(old), old_urls, rollback), store_env, interrupt=arrived)
+    release.set()
+    reset()
+    during_delete.append((feed_key, rollback))
+    hanging.add('/' + old[0])
+    run('store-delete-interrupted-during-checks-rechecks-feed', clock, clocked('plain', 0, both), 1, interrupted,
+        store_kept(everything - set(old), old_urls, rollback), store_env, interrupt=arrived)
+    reset()
+    newer = urlparse(fixture_url('0.11.2-beta', origin)).path[1:]
+    newer_feed = signed('store-newer', '0.11.2-beta', {'url': origin + '/' + newer, **dummy_identity}).read_bytes()
+    def publish_newer():
+        put(newer, dummy.read_bytes(), '2026-11-05T10:00:00.000Z')
+        served[feed_key] = newer_feed
+    after_listing.append(publish_newer)
+    run('store-list-publish-during-listing-asks-no-repair', tool, ['list-store'], 0, '5 files in the store.',
+        store_kept(everything | {newer}, (), newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    after_listing.append(publish_newer)
+    run('store-delete-publish-during-listing-still-deletes', tool, delete_old, 0,
+        'Deleted 1 installers; their URLs no longer serve them.',
+        store_kept(everything - {old[0]} | {newer}, [old_urls[0]], newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    plus = urlparse(fixture_url('0.11.2-beta+build', origin)).path[1:]
+    plus_feed = signed('store-plus', '0.11.2-beta+build', {'url': origin + '/' + plus, **dummy_identity}).read_bytes()
+    def publish_plus():
+        put(plus, dummy.read_bytes(), '2026-11-06T10:00:00.000Z')
+        served[feed_key] = plus_feed
+    after_listing.append(publish_plus)
+    plus_checked = store_kept(everything | {plus}, (), plus_feed)
+    run('store-list-publish-with-plus-in-name-asks-no-repair', tool, ['list-store'], 0, '5 files in the store.',
+        lambda: plus_checked() if gets.get('/' + plus) else 'the signed installer URL was not checked',
+        store_env, absent='Repair the feed now')
+    reset()
+    def publish_no_content():
+        publish_newer()
+        failures['/' + newer] = [204]
+    after_listing.append(publish_no_content)
+    no_content = "Couldn't confirm the live installer " + newer + ' is still there (it still answers HTTP 204).'
+    run('store-list-live-installer-answering-204-not-confirmed', tool, ['list-store'], 0, no_content,
+        store_kept(everything | {newer}, (), newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    during_delete.append((feed_key, rollback))
+    stalls[feed_key] = 3
+    run('store-delete-interrupted-during-final-feed-read-points-to-list-store', clock,
+        clocked('plain', 0, ['delete-installers', '--path', old[1], '--yes-delete']), 1,
+        ["Couldn't read the live feed again (KeyboardInterrupt)", 'Run list-store now.'],
+        store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env, interrupt=arrived)
+    release.set()
+    reset()
+    lingering['/' + old[0]] = 2
+    def deleted():
+        if lingering['/' + old[0]]:
+            return 'the tool stopped before the deleted URL stopped serving'
+        return store_kept(everything - set(old), old_urls)()
+    confirmed = ['delete-installers', '--path', old[0]] + both[1:]
+    run('store-delete-confirmed-removes-only-named', tool, confirmed, 0,
+        plan + 'Deleted 2 installers; their URLs no longer serve them.', deleted, store_env)
+    reset()
+    dropped_answers.append(True)
+    lingering['/' + old[0]] = 1
+    lost = 'checking each URL anyway.\nDeleted 2 installers; their URLs no longer serve them.'
+    run('store-delete-lost-answer-still-verified', tool, both, 0, lost, deleted, store_env)
+    lingering['/' + old[0]] = 1
+    gone = ''.join('Already gone from the store: ' + path + '\n' for path in old)
+    run('store-delete-retry-after-lost-answer-verified', tool, both, 0,
+        gone + 'Deleted 2 installers; their URLs no longer serve them.', deleted, store_env)
     uploads = (work / 'vercel-calls.txt').read_text().splitlines() if (work / 'vercel-calls.txt').exists() else []
     rows.append({'case': 'no-upload-attempted', 'passed': not uploads, 'calls': uploads})
     print(('PASS ' if not uploads else 'FAIL ') + 'no-upload-attempted')
+    rows.append({'case': 'upload-token-sent-only-to-the-store-api', 'passed': not stray_tokens, 'hosts': stray_tokens})
+    print(('PASS ' if not stray_tokens else 'FAIL ') + 'upload-token-sent-only-to-the-store-api')
 finally:
+    if proxy:
+        proxy.shutdown()
+        proxy.server_close()
     if server:
         server.shutdown()
         server.server_close()
