@@ -118,10 +118,18 @@ try {
         $env:DOTNET_NOLOGO = '1'
         $env:NuGetAudit = 'false'
         Set-Location -LiteralPath 'C:\repo'
-        $command = @(Get-Content -LiteralPath 'C:\run\command.json' -Raw | ConvertFrom-Json)
+        $command = [string[]](Get-Content -LiteralPath 'C:\run\command.json' -Raw | ConvertFrom-Json)
+        $global:LASTEXITCODE = 70
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\repo\tools\scripts\Initialize-CiDataFolder.ps1' 2>&1 | Write-Log
-        $code = 70
-        if ($LASTEXITCODE -eq 0) { & $command[0] @($command | Select-Object -Skip 1) 2>&1 | Write-Log; $code = $LASTEXITCODE }
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            try {
+                $program = (Get-Command -Name $command[0] -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+                $global:LASTEXITCODE = 71
+                & $program @($command | Select-Object -Skip 1) 2>&1 | Write-Log
+                $code = $LASTEXITCODE
+            } catch { $_ | Write-Log; $code = 71 }
+        }
         Set-Content -LiteralPath 'C:\run\exit.txt' -Value $code
     }
     $job = Invoke-Command -Session $session -AsJob -ArgumentList $wrapper.ToString(), $Command -ScriptBlock {
