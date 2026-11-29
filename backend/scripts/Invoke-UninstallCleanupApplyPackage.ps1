@@ -150,6 +150,7 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    if ([string]::IsNullOrWhiteSpace($DataRoot)) { $DataRoot = Get-RooIndustriesTestDataRoot }
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data
