@@ -29,19 +29,41 @@ function Mount-Volume([string]$FileSystem) {
     Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
     return [string]$letter + ':\state'
 }
+function Test-FolderPermissions([string]$Parent) {
+    $folder = Join-Path $Parent 'ps-permissions'
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $own = New-Object Security.AccessControl.DirectorySecurity
+    $own.SetAccessRuleProtection($true, $false)
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', $inherit, 'None', 'Allow'))
+    $readers = [Security.Principal.SecurityIdentifier]::new('S-1-5-11')
+    $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readers, 'ReadAndExecute', $inherit, 'None', 'Allow'))
+    Set-Acl -LiteralPath $folder -AclObject $own
+    $path = Join-Path $folder 'ps-state.json'
+    Write-RooIndustriesOperationJson @{ number = 1 } $path
+    $stale = Get-Acl -LiteralPath $path
+    $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    $stale.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Read', 'Allow'))
+    Set-Acl -LiteralPath $path -AclObject $stale
+    Write-RooIndustriesOperationJson @{ number = 2 } $path
+    [IO.File]::WriteAllText((Join-Path $folder 'reference.json'), '{}')
+    [IO.File]::WriteAllText((Join-Path $Parent 'reference.json'), '{}')
+    $expected = Security (Join-Path $folder 'reference.json')
+    return (Security $path) -eq $expected -and $expected -ne (Security (Join-Path $Parent 'reference.json'))
+}
 function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermissions) {
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     $path = Join-Path $Directory 'ps-state.json'
     Write-RooIndustriesOperationJson @{ number = 1 } $path
     $created = [IO.File]::GetCreationTimeUtc($path)
-    $security = Security $path
     Start-Sleep -Milliseconds 1100
     Write-RooIndustriesOperationJson @{ number = 2 } $path
     $kept = [IO.File]::GetCreationTimeUtc($path) -eq $created
     $replaced = (Read-RooIndustriesOperationJson $path).data.number -eq 2
     Check ($replaced -and $kept) "${Label}: the PowerShell writer replaces a saved file and keeps its creation time"
     if ($KeepsPermissions) {
-        Check ((Security $path) -eq $security) "${Label}: the PowerShell rewrite keeps the file's owner and permissions"
+        Check (Test-FolderPermissions $Directory) "${Label}: a PowerShell rewrite takes its folder's permissions, not a per-file or its parent's"
     }
     $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
     $reader = [IO.FileStream]::new($path, 'Open', 'Read', $sharing)
@@ -63,8 +85,14 @@ try {
     $governor = Join-Path $root 'governor\RooIndustriesProcessGovernor.exe'
     $build = & (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $governor -Force | ConvertFrom-Json
     Check ($build.status -eq 'built') 'The governor builds for the cut checks'
-    $tasks = @(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue).Count
-    $setups = if ($tasks -eq 0) { 'setups' } else { 'no-setups' }
+    $setups = 'no-setups'
+    try {
+        $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' }).Count
+        $listed = @(schtasks.exe /Query /FO CSV /NH 2>$null)
+        if ($LASTEXITCODE) { throw ('schtasks could not list the scheduled tasks (exit ' + $LASTEXITCODE + ')') }
+        $tasks += @($listed | Where-Object { $_ -match 'OptimizationSuite\.ProcessRules\.' }).Count
+        if ($tasks -eq 0) { $setups = 'setups' }
+    } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
     Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
     Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
@@ -75,9 +103,15 @@ try {
     New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
     Test-Writers 'Network share' ("\\localhost\$share\state") $false
 } finally {
-    if ($share) { Remove-SmbShare -Name $share -Force }
-    foreach ($vhd in $disks) { Invoke-DiskPart @(('select vdisk file="' + $vhd + '"'), 'detach vdisk') }
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+    if ($share) {
+        try { Remove-SmbShare -Name $share -Force } catch { Check $false ('Fixture cleanup removes the share ' + $share + ': ' + $_.Exception.Message) }
+    }
+    foreach ($vhd in $disks) {
+        try { Invoke-DiskPart @(('select vdisk file="' + $vhd + '"'), 'detach vdisk') }
+        catch { Check $false ('Fixture cleanup detaches ' + $vhd + ': ' + $_.Exception.Message) }
+    }
+    try { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+    catch { Check $false ('Fixture cleanup removes ' + $root + ': ' + $_.Exception.Message) }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'
 if ($failures) { exit 1 }
