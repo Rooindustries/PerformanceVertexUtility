@@ -548,7 +548,8 @@ public sealed partial class ProcessPolicyHost
         public List<long> Reasserts { get; } = [];
     }
 
-    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity, long Check);
+    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity,
+        long Check, long Scheduled);
     private sealed record Gate(string? Kind, string? Message, RunningProcess? Identity, string? Topology);
 
     private static long Now => Monotonic();
@@ -1185,8 +1186,9 @@ public sealed partial class ProcessPolicyHost
     private void Fail(string key, string kind, string message, string? field, string identity, bool starting = false)
     {
         var attempt = _retries.TryGetValue(key, out var earlier) ? earlier.Attempt + 1 : 0;
-        var retryAt = attempt == 0 && starting ? Now : Now + Delay(attempt);
-        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _check);
+        var now = Now;
+        var retryAt = attempt == 0 && starting ? now : now + Delay(attempt);
+        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _check, now);
     }
 
     private bool Due(string key, string identity)

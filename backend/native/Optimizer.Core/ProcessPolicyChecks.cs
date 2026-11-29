@@ -13,7 +13,7 @@ public sealed partial class ProcessPolicyHost
     private TimeSpan _checkProcessor;
 
     private sealed record Launch(long Check, long Started, long PreviousStarted, TimeSpan Processor);
-    private sealed record Refusal(int Attempt, long Due);
+    private sealed record Refusal(int Attempt, long Scheduled, long Due);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
@@ -51,7 +51,8 @@ public sealed partial class ProcessPolicyHost
     {
         var refused = new Dictionary<string, Refusal>(StringComparer.Ordinal);
         foreach (var (field, key) in fields)
-            if (_retries.TryGetValue(key, out var retry) && retry.Check == _check) refused[field] = new(retry.Attempt + 1, retry.RetryAt);
+            if (_retries.TryGetValue(key, out var retry) && retry.Check == _check)
+                refused[field] = new(retry.Attempt + 1, retry.Scheduled, retry.RetryAt);
         var launch = _launches[Key(identity)];
         var check = new
         {
