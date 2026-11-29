@@ -40,11 +40,19 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
+function Test-RooIndustriesUserTempPath([string]$Path) {
+    $full=[IO.Path]::GetFullPath($Path)
+    $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'))
+    $under=@($roots|Where-Object {
+        $full.StartsWith([IO.Path]::GetFullPath($_).TrimEnd('\','/')+'\',[StringComparison]::OrdinalIgnoreCase)
+    })
+    return $under.Count -gt 0
+}
+
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
     if(-not @($Fields|Where-Object {$_}).Count){return}
     $current=[IO.Path]::GetFullPath($Path)
-    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
-    $inside=$current.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)
+    $inside=Test-RooIndustriesUserTempPath $current
     for(;$inside -and $current;$current=[IO.Path]::GetDirectoryName($current)){
         $item=Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
         if($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){$inside=$false}

@@ -719,8 +719,7 @@ function New-RooIndustriesLeftoverItem {
 function Assert-RooIndustriesBulkFixtureRoot {
     param([string]$Root)
     $full=[IO.Path]::GetFullPath($Root)
-    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
-    if (-not $full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -or (Test-RooIndustriesCleanupReparsePath $full -Recurse)) {
+    if (-not (Test-RooIndustriesUserTempPath $full) -or (Test-RooIndustriesCleanupReparsePath $full -Recurse)) {
         throw 'Fixture execution requires an isolated directory beneath the current user temp folder, without reparse paths.'
     }
     return $full
