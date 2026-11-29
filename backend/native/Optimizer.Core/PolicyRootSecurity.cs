@@ -205,13 +205,8 @@ public static class PolicyRootSecurity
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static void WriteManifest(string folder, string file, Manifest manifest)
-    {
-        var path = Path.Combine(folder, file);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
-        File.Move(temporary, path, true);
-    }
+    private static void WriteManifest(string folder, string file, Manifest manifest) =>
+        OperationFiles.WriteBytes(Path.Combine(folder, file), JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
 
     private static bool SamePath(string left, string right) => string.Equals(Canonical(left), Canonical(right), StringComparison.OrdinalIgnoreCase);
 
@@ -524,8 +519,11 @@ public static class PolicyRootSecurity
 
     private static bool OnlyCopy(FileSystemInfo entry)
     {
+        var folder = Path.GetDirectoryName(entry.FullName)!;
         var match = System.Text.RegularExpressions.Regex.Match(entry.Name, @"^(?<target>.+)\.[0-9a-fA-F]{32}\.tmp$");
-        return match.Success && !Path.Exists(Path.Combine(Path.GetDirectoryName(entry.FullName)!, match.Groups["target"].Value));
+        if (match.Success) return !Path.Exists(Path.Combine(folder, match.Groups["target"].Value));
+        if (!System.Text.RegularExpressions.Regex.IsMatch(entry.Name, @"^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$")) return false;
+        return !Directory.EnumerateFileSystemEntries(folder).Any(sibling => entry.Name.StartsWith(OperationFiles.TemporaryPrefix(sibling), StringComparison.Ordinal));
     }
 
     private static bool CarryFolder(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, Action<string, string> skip)

@@ -21,9 +21,18 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     public string? ValidationError()
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
+        try { return ValidationError(File.ReadAllText(Path)); }
+        catch (FileNotFoundException) { return "The process backup is missing."; }
+        catch (DirectoryNotFoundException) { return "The process backup is missing."; }
+        catch (ArgumentException) { return "The process backup path is invalid."; }
+    }
+
+    private string? ValidationError(string json)
+    {
+        if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(Path));
+            using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             return Text(root, "actionId") == "performance.applyProfile"
                 && Text(root, "backupId") == Id
@@ -31,10 +40,7 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
                 && Boolean(root, "dryRun") == false
                 && Count(root, "snapshots") is > 0 ? null : "The process backup does not match its recovery reference.";
         }
-        catch (FileNotFoundException) { return "The process backup is missing."; }
-        catch (DirectoryNotFoundException) { return "The process backup is missing."; }
         catch (JsonException) { return "The process backup contains invalid JSON."; }
-        catch (ArgumentException) { return "The process backup path is invalid."; }
     }
 
     public bool RestoreCompleted(string? json)
@@ -73,10 +79,19 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
         catch { return null; }
     }
 
-    public static ProcessProfileRecovery FromBackup(string path, string generation)
+    public static ProcessProfileRecovery FromBackup(string path, string generation) => FromBackup(path, generation, File.ReadAllText(path));
+
+    private static ProcessProfileRecovery FromBackup(string path, string generation, string json)
     {
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var document = JsonDocument.Parse(json);
         return new(path, Text(document.RootElement, "backupId") ?? "", generation);
+    }
+
+    public static bool CompleteBackup(string path, string generation, byte[] bytes)
+    {
+        var json = System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        try { return FromBackup(path, generation, json).ValidationError(json) is null; }
+        catch (JsonException) { return false; }
     }
 
     private static string? Text(JsonElement root, params string[] path)

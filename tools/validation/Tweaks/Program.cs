@@ -373,7 +373,7 @@ try
     {
         try { return !apply().Replayed; }
         catch (IOException) { return false; }
-        catch (InvalidDataException error) when (error.Message is "The fixture changed after review." or "The reviewed settings or their current values changed. Review again.") { return false; }
+        catch (InvalidDataException error) when (error.Message is "The fixture changed after review." or "The reviewed settings or their current values changed. Review again." or "A setting changed while preparing the plan.") { return false; }
     }
     store = Fresh("parallel"); engine = new(catalog, store);
     var parallel = Preview(engine, "one", Show());

@@ -12,6 +12,7 @@ static class CleanupUndoChecks
     private const string SecondOfTwo = "Second app of two";
     private const string FirstOfTwo = "First app of two";
     private const string Stranger = "another program's file";
+    private const string Torn = "{\"schemaVersion\":";
     private const string Waiting =
         "Undo that cannot read the file journal yet says it needs reconciliation and keeps Restore available";
     private const string Undone =
@@ -40,6 +41,7 @@ static class CleanupUndoChecks
         new("stopped after the registry commit", 4, "stop"),
         new("stopped after the registry commit, its journal left under a temporary name", 4, "stop", "registry"),
         new("stopped after the registry commit, the app journal left under a temporary name", 4, "stop", "app"),
+        new("stopped after the registry commit, a torn file journal left under an earlier version's temporary name", 4, "stop", "torn"),
         new("refused after the file backup", 5, "refuse"),
         new("stopped after the file backup", 5, "stop"),
         new("refused after some deletions", 5, "insert"),
@@ -222,6 +224,7 @@ static class CleanupUndoChecks
                     "files" => Orphan(fileJournal, point.Young),
                     "registry" => Orphan(plan.Registry!.JournalPath, false),
                     "app" => Orphan(parts[failing].JournalPath, false),
+                    "torn" => TornWrite(fileJournal),
                     _ => null,
                 };
                 if (point.Mode is "direct" or "foreign")
@@ -298,7 +301,7 @@ static class CleanupUndoChecks
                 }
                 var after = State();
                 var inserted = point.Mode.StartsWith("insert", StringComparison.Ordinal);
-                var kept = !inserted || File.ReadAllText(unreviewed) == Stranger;
+                var kept = (!inserted || File.ReadAllText(unreviewed) == Stranger) && (point.Moved != "torn" || File.ReadAllText(moved!) == Torn);
                 var passed = undone.Status == "restored" && !undone.Offered && after == before && kept;
                 results.Add((passed, Undone + (passed ? "" : got + " kept " + kept)));
             }
@@ -325,9 +328,17 @@ static class CleanupUndoChecks
             if (!Kept(path)) File.WriteAllBytes(path, bytes);
     }
 
-    private static string Orphan(string path, bool young)
+    private static string TornWrite(string path)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temporary, Torn);
+        File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+        return temporary;
+    }
+
+    private static string Orphan(string path, bool young)
+    {
+        var temporary = OperationFiles.TemporaryPath(path);
         File.Move(path, temporary);
         File.SetLastWriteTimeUtc(temporary, young ? DateTime.UtcNow.AddMinutes(10) : DateTime.UtcNow.AddSeconds(-30));
         return temporary;

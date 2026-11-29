@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 $script:RooIndustriesUninstallProductName = 'Roo Industries Optimization Suite'
 
 function Get-RooIndustriesUninstallUtcStamp {
@@ -91,22 +92,14 @@ function Read-RooIndustriesUninstallJsonFile {
     if (-not (Test-Path -LiteralPath $Path)) {
         throw "JSON file not found: $Path"
     }
-    return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
+    return $text | ConvertFrom-Json
 }
 
 function Write-RooIndustriesCleanupJournal {
     param([object]$Value, [string]$Path)
-    Ensure-RooIndustriesUninstallDirectory (Split-Path $Path -Parent)
-    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 32))
-        $stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-        if (Test-Path -LiteralPath $Path) { [System.IO.File]::Replace($temporary, $Path, [System.Management.Automation.Language.NullString]::Value) }
-        else { [System.IO.File]::Move($temporary, $Path) }
-    } finally {
-        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
-    }
+    Write-RooIndustriesOperationJson $Value $Path
 }
 
 function Test-RooIndustriesCleanupPathWithin {

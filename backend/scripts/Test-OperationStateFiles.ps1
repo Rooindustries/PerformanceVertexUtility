@@ -1,5 +1,7 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+. (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
 $writer=$null
@@ -26,9 +28,65 @@ try {
     $writes=[int](Receive-Job -Job $writer -Wait)
     Write-Output ('Operation-state race: writes='+$writes+' reads='+$reads+' failures='+$failures+' '+$failure)
     Assert ($writes -gt 50 -and $reads -gt 50 -and $failures -eq 0) 'PowerShell readers never fail while a writer atomically replaces the same file'
+    $killed=Join-Path $root 'killed.json'
+    Write-RooIndustriesOperationJson @{generation=0;check=0} $killed
+    $common=(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")
+    $target=$killed.Replace("'","''")
+    $write="Write-RooIndustriesOperationJson @{generation=`$n;check=`$n} '$target'"
+    $loop=". '$common'; for(`$n=1;;`$n++){$write; if(`$n -eq 1){[Console]::Out.WriteLine('ready')}}"
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($loop))
+    $samples=0;$absent=0;$kills=0;$unreadable=0;$lost=''
+    for($attempt=0;$attempt -lt 60;$attempt++){
+        $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
+        $start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.CreateNoWindow=$true
+        $child=[Diagnostics.Process]::Start($start)
+        try {
+            if($child.StandardOutput.ReadLine() -ne 'ready'){throw 'The killed writer never reached its loop'}
+            $until=[DateTime]::UtcNow.AddMilliseconds((Get-Random -Minimum 1 -Maximum 200))
+            while([DateTime]::UtcNow -lt $until){$samples++;if(-not [IO.File]::Exists($killed)){$absent++}}
+        } finally {if(-not $child.HasExited){$child.Kill()};$child.WaitForExit();$child.Dispose()}
+        $kills++
+        try {
+            $text=[IO.File]::ReadAllText($killed)
+            if([string]::IsNullOrWhiteSpace($text)){throw 'The saved file is empty'}
+            $saved=$text|ConvertFrom-Json
+            if($null -eq $saved.generation -or [int]$saved.check -ne [int]$saved.generation){throw 'The saved generation is mixed'}
+        } catch {$unreadable++;$lost=$_.Exception.Message}
+    }
+    Write-Output ('Killed writer: samples='+$samples+' absent='+$absent+' kills='+$kills+' unreadable='+$unreadable+' '+$lost)
+    Assert ($samples -gt 1000 -and $absent -eq 0) 'A file being replaced by another process is never missing, even for an instant'
+    Assert ($kills -eq 60 -and $unreadable -eq 0) 'A writer killed at any point of a replace leaves a whole readable generation'
     $missing=$false
     try{Read-RooIndustriesOperationJson (Join-Path $root 'absent.json')|Out-Null}catch{$missing=$true}
     Assert $missing 'A missing operation file still fails after its bounded wait'
+    $empty=Join-Path $root 'empty.json'
+    [IO.File]::WriteAllText($empty,'')
+    foreach($reader in 'Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile','Read-RooIndustriesUninstallJsonFile'){
+        $refused=$false
+        try{& $reader $empty|Out-Null}catch{$refused=$true}
+        Assert $refused ($reader+' refuses an empty file instead of reading it as no data')
+    }
+    $late=Join-Path $root 'late.json'
+    [IO.File]::WriteAllText($late+'.'+[guid]::NewGuid().ToString('N')+'.tmp','{}')
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++; if($script:waits -eq 3){[IO.File]::WriteAllText($late,'{"generation":2}')} }
+    $generation=$null
+    try{$generation=(Read-RooIndustriesOperationJson $late).data.generation}catch{}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    Assert ($generation -eq 2) 'A reader keeps waiting while an earlier version still writes the file under its old temporary name'
+    $cased=Join-Path $root 'Journal.json'
+    [IO.File]::WriteAllText((Join-Path $root ((Get-RooIndustriesTemporaryPrefix $cased)+'0000beef.tmp')),'{}')
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++; if($script:waits -eq 3){[IO.File]::WriteAllText($cased,'{"generation":3}')} }
+    $generation=$null
+    try{$generation=(Read-RooIndustriesOperationJson (Join-Path $root 'journal.json')).data.generation}catch{}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    Assert ($generation -eq 3) 'A reader of journal.json keeps waiting while Journal.json, the same file on Windows, is still being written'
+    $name='Zo'+[char]0xEB
+    $named=Join-Path $root 'named.json'
+    Write-RooIndustriesOperationJson @{name=$name} $named
+    Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
 } finally {
     if($writer){Remove-Job -Job $writer -Force}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
