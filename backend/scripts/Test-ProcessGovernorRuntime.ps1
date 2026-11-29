@@ -522,6 +522,7 @@ try {
         $noForegroundPriority = [string]$busy.process.PriorityClass
         Exit-RooIndustriesValidationEmptyDesktop $emptyDesktop
         $emptyDesktop = $null
+        [void](Set-RooIndustriesValidationForeground $busy)
         $stage = 'done'
     } catch {
         Add-Failure "Governor foreground scenario stopped at $stage`: $($_.Exception.Message)"
@@ -555,10 +556,10 @@ try {
         } else {
             Add-Failure "Governor release in front did not keep another program's priority: in front $otherKept, next restraint from $($overOther.originalPriorityClass)"
         }
-        $inFront = @($changed | Where-Object {
-            $changedAt = & $utc $_.changedAtUtc
-            ($changedAt -ge $at.front -and $changedAt -lt $at.back) -or ($changedAt -ge $at.otherFront -and $changedAt -lt $at.otherBack) -or $changedAt -ge $at.lastFront
-        })
+        $frontPolls = @(Get-RooIndustriesValidationPollsWithin $polls $at.front $at.back)
+        $frontPolls += @(Get-RooIndustriesValidationPollsWithin $polls $at.otherFront $at.otherBack)
+        $frontPolls += @(Get-RooIndustriesValidationPollsWithin $polls $at.lastFront ([DateTime]::MaxValue))
+        $inFront = @($changed | Where-Object { $frontPolls -contains [int]$_.pollIndex })
         if ($inFront.Count -eq 0 -and $noForegroundPriority -eq 'AboveNormal') {
             Add-Pass 'Governor never restrained the probe while it was in front, nor while Windows reported no foreground window'
         } else {

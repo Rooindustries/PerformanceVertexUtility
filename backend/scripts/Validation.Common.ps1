@@ -223,6 +223,17 @@ function Wait-RooIndustriesValidationPriority {
     }
 }
 
+function Get-RooIndustriesValidationPollsWithin {
+    param([object[]]$Polls, [datetime]$FromUtc, [datetime]$ToUtc)
+    $inside = New-Object System.Collections.Generic.List[int]
+    for ($index = 0; $index -lt $Polls.Count; $index++) {
+        $startedAt = [DateTimeOffset]::Parse([string]$Polls[$index].capturedAtUtc).UtcDateTime
+        $endedBy = if ($index + 1 -lt $Polls.Count) { [DateTimeOffset]::Parse([string]$Polls[$index + 1].capturedAtUtc).UtcDateTime } else { $startedAt }
+        if ($startedAt -ge $FromUtc -and $endedBy -le $ToUtc) { $inside.Add([int]$Polls[$index].pollIndex) | Out-Null }
+    }
+    return @($inside.ToArray())
+}
+
 function Get-RooIndustriesValidationFirstPollAfter {
     param([object[]]$Polls, [datetime]$AtUtc)
     $poll = @($Polls | Where-Object { [DateTimeOffset]::Parse([string]$_.capturedAtUtc).UtcDateTime -ge $AtUtc }) | Select-Object -First 1

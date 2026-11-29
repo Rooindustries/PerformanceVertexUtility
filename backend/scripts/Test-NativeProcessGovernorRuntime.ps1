@@ -560,6 +560,7 @@ try {
         $frontNoForeground = [string]$frontProbe.process.PriorityClass
         Exit-RooIndustriesValidationEmptyDesktop $frontDesktop
         $frontDesktop = $null
+        [void](Set-RooIndustriesValidationForeground $frontProbe)
         $frontStage = 'done'
     } catch {
         Add-Failure "Native foreground scenario stopped at $frontStage`: $($_.Exception.Message)"
@@ -586,7 +587,8 @@ try {
         } else {
             Add-Failure "Native governor did not treat the probe as background again after it left the front: limit $againLimit, restraints at polls $(@($frontChanged | ForEach-Object { $_.pollIndex }) -join ',')"
         }
-        $frontLate = @($frontChanged | Where-Object { [DateTimeOffset]::Parse([string]$_.changedAtUtc).UtcDateTime -ge $frontAt.lastFront })
+        $lastFrontPolls = @(Get-RooIndustriesValidationPollsWithin $frontPolls $frontAt.lastFront ([DateTime]::MaxValue))
+        $frontLate = @($frontChanged | Where-Object { $lastFrontPolls -contains [int]$_.pollIndex })
         if ($frontLate.Count -eq 0 -and $frontNoForeground -eq $frontOriginal -and [string]$frontProbe.process.PriorityClass -eq $frontOriginal) {
             Add-Pass 'Native governor left the probe alone in front and while Windows reported no foreground window'
         } else {
