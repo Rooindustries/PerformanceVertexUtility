@@ -16,14 +16,20 @@ static class WriterCutChecks
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
-    public static void Child(string path)
+    public static void Child(string path, bool bytes)
     {
-        OperationFiles.Write(path, new State(1, 1));
+        Write(path, 1, bytes);
         Console.WriteLine("ready " + GetCurrentThreadId());
         Console.ReadLine();
-        OperationFiles.Write(path, new State(2, 2));
+        Write(path, 2, bytes);
         Console.WriteLine("done");
         Console.ReadLine();
+    }
+
+    private static void Write(string path, int generation, bool bytes)
+    {
+        if (bytes) OperationFiles.WriteBytes(path, Encoding.UTF8.GetBytes("{\"generation\":" + generation + ",\"check\":" + generation + "}"));
+        else OperationFiles.Write(path, new State(generation, generation));
     }
 
     public static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups)
@@ -37,6 +43,9 @@ static class WriterCutChecks
     {
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var common = Quote(Path.Combine(scripts, "OperationState.Common.ps1"));
+        var harness = Quote(Path.GetFullPath(Path.Combine(scripts, "..", "..", "LeanClientOptimizer.ps1")));
+        var extract = "[Management.Automation.Language.Parser]::ParseFile('" + harness + "',[ref]$null,[ref]$null).Find({param($a) "
+            + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Write-JsonFile'},$true).Extent.Text";
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
         var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
         var full = Path.Combine(local, "full", "Invoke-GovernorSetup.ps1");
@@ -57,6 +66,9 @@ static class WriterCutChecks
                 "Write-RooIndustriesOperationJson @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom('" + Quote(governor) + "')." + method,
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))"), null),
+            ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, null),
+            ("harness", path => Script(shell, ". '" + common + "'; . ([scriptblock]::Create(" + extract + "))",
+                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
@@ -81,7 +93,7 @@ static class WriterCutChecks
         {
             var path = Path.Combine(directory, name + "-collision", "state.json");
             seed?.Invoke(path);
-            var planted = Cut(start(path), 0, plant: true).Planted;
+            var planted = Cut(start(path), 0, "plant").Planted;
             var kept = planted is not null && File.Exists(planted) && File.ReadAllBytes(planted).SequenceEqual(Planted);
             var outcome = Outcome(path);
             collisions.Add((name, kept && outcome == "new"));
@@ -107,6 +119,19 @@ static class WriterCutChecks
             Console.WriteLine($"Cut score {label} {name}: {lost} of {steps.Count} cuts lost the saved file");
             scores.Add((name, lost, steps.Count));
         }
+        var races = new List<(string Name, string Order, bool Held)>();
+        foreach (var (name, start, seed) in writers)
+            foreach (var order in name == "setup fallback" ? new[] { "before" } : new[] { "after", "before", "without the rename" })
+            {
+                var path = Path.Combine(directory, name + "-" + order, "state.json");
+                seed?.Invoke(path);
+                var traced = Cut(start(path), 0, order);
+                var kept = traced.Planted is null || File.Exists(traced.Planted) && File.ReadAllBytes(traced.Planted).SequenceEqual(Planted);
+                var outcome = Outcome(path);
+                races.Add((name, order, order == "after" ? traced.Planted is not null && kept && outcome == "new" : kept && outcome is "old" or "new"));
+                Console.WriteLine($"Race {label} {name} {order}: {traced.Cut}, file at the temporary name "
+                    + $"{(traced.Planted is null ? "not planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
+            }
         var bare = new List<(string Name, bool Saved)>();
         if (setups && label == "NTFS")
             foreach (var (name, setup) in new[] { ("setup fallback", alone), ("setup full", full) })
@@ -127,6 +152,11 @@ static class WriterCutChecks
             check(kept, $"{label}: a {name} writer leaves a file already at its temporary name untouched and still saves");
         foreach (var (name, lost, cuts) in scores)
             check(cuts > 0 && lost == 0, $"{label}: a {name} writer killed before each file call of a write leaves the whole old or new file");
+        foreach (var (name, order, held) in races)
+            check(held, order == "after"
+                ? $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched"
+                : $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name "
+                    + (order == "before" ? "before the publish" : "when the volume refuses the rename by handle"));
         foreach (var (name, saved) in bare)
             check(saved, $"{label}: {name} saves its record when given a bare file name");
     }
@@ -182,7 +212,7 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Cut(ProcessStartInfo start, int at, bool plant = false)
+    private static (List<string> Labels, string Cut, string? Planted) Cut(ProcessStartInfo start, int at, string mode = "")
     {
         start.UseShellExecute = false;
         start.RedirectStandardInput = true;
@@ -203,7 +233,7 @@ static class WriterCutChecks
             }) { IsBackground = true }.Start();
             if (!DebugActiveProcess(child.Id)) throw new Win32Exception();
             attached = true;
-            return Trace(child, writer, done, at, plant);
+            return Trace(child, writer, done, at, mode);
         }
         finally
         {
@@ -216,12 +246,25 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Trace(Process child, int writer, ManualResetEventSlim done, int at, bool plant)
+    private static (List<string> Labels, string Cut, string? Planted) Trace(Process child, int writer, ManualResetEventSlim done, int at, string mode)
     {
         var ntdll = NativeLibrary.Load("ntdll.dll");
-        var calls = plant ? Calls.Append("NtCreateFile") : Calls;
+        var calls = mode == "" ? Calls : mode == "plant" ? Calls.Append("NtCreateFile")
+            : Calls.Concat(["NtCreateFile", "NtOpenFile"]).Concat(mode == "before" ? ["NtCreateUserProcess"] : []);
+        var (refused, swapping, skip) = (false, true, false);
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
-        string? planted = null;
+        string? planted = null, temporary = null;
+        var (wrote, raced, returning, returnOriginal) = (false, "never raced", 0L, (byte)0);
+        void Swap()
+        {
+            if (!swapping) return;
+            swapping = false;
+            var prefix = refused ? "rename refused, " : "";
+            try { File.Move(temporary!, temporary + ".aside"); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { raced = prefix + "swap refused: " + error.Message.Trim(); return; }
+            File.WriteAllBytes(temporary!, Planted);
+            (planted, raced) = (temporary, prefix + "swapped in another file");
+        }
         var rearm = new Dictionary<int, long>();
         var labels = new List<string>();
         var debugEvent = new byte[256];
@@ -248,36 +291,77 @@ static class WriterCutChecks
                 if (code == ExitProcessEvent)
                 {
                     ContinueDebugEvent(process, thread, Continue);
-                    return (labels, cut, planted);
+                    return (labels, mode is "" or "plant" ? cut : raced, planted);
                 }
                 if (code == ExceptionEvent)
                 {
                     var exception = BitConverter.ToUInt32(debugEvent, 16);
                     var address = BitConverter.ToInt64(debugEvent, 32);
-                    if (exception == Breakpoint && armed && traps.TryGetValue(address, out var trap))
+                    if (exception == Breakpoint && returning != 0 && address == returning)
                     {
                         var handle = OpenThread(0x58, false, thread);
                         try
                         {
                             Marshal.WriteInt32(context, 0x30, ContextControl);
                             if (!GetThreadContext(handle, context)) throw new Win32Exception();
-                            if (trap.Name == "NtCreateFile")
+                            Marshal.WriteInt64(context, 0xF8, address);
+                            if (!SetThreadContext(handle, context)) throw new Win32Exception();
+                            Poke(child.Handle, address, returnOriginal);
+                            returning = 0;
+                            if (!File.Exists(temporary)) { File.WriteAllBytes(temporary!, Planted); (planted, raced) = (temporary, "planted after the rename"); }
+                        }
+                        finally { CloseHandle(handle); }
+                    }
+                    else if (exception == Breakpoint && armed && traps.TryGetValue(address, out var trap))
+                    {
+                        var handle = OpenThread(0x58, false, thread);
+                        try
+                        {
+                            Marshal.WriteInt32(context, 0x30, ContextControl);
+                            if (!GetThreadContext(handle, context)) throw new Win32Exception();
+                            var mine = writer == 0 || thread == writer;
+                            if (trap.Name is "NtCreateFile" or "NtOpenFile")
                             {
-                                if ((writer == 0 || thread == writer) && planted is null && CreatePath(child.Handle, Marshal.ReadInt64(context, 0xB8)) is { } created
-                                    && created.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                                var created = mine ? CreatePath(child.Handle, Marshal.ReadInt64(context, 0xB8)) : null;
+                                if (temporary is null && created is not null && created.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    File.WriteAllBytes(created, Planted);
-                                    planted = created;
+                                    temporary = created;
+                                    if (mode == "plant") { File.WriteAllBytes(created, Planted); planted = created; }
                                 }
+                                else if ((mode == "before" && wrote || refused) && created == temporary) Swap();
                             }
-                            else if ((writer == 0 || thread == writer) && !killed && !finished)
+                            else if (trap.Name == "NtCreateUserProcess") { if (mine && wrote) Swap(); }
+                            else if (mine && !killed && !finished)
                             {
                                 var stack = Marshal.ReadInt64(context, 0x98);
                                 labels.Add(Label(trap.Name, child.Handle, stack));
-                                if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
+                                wrote |= temporary is not null && labels[^1] == "write";
+                                if (mode == "before" && wrote && labels[^1] is not ("write" or "flush")) Swap();
+                                if (mode == "after" && labels[^1] == "rename" && returning == 0 && raced == "never raced")
+                                {
+                                    var back = new byte[8];
+                                    if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
+                                    returning = BitConverter.ToInt64(back);
+                                    var original = new byte[1];
+                                    if (!ReadProcessMemory(child.Handle, (IntPtr)returning, original, 1, out _)) throw new Win32Exception();
+                                    returnOriginal = original[0];
+                                    Poke(child.Handle, returning, 0xCC);
+                                }
+                                if (mode == "without the rename" && labels[^1] == "rename" && swapping)
+                                {
+                                    var back = new byte[8];
+                                    if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
+                                    Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
+                                    Marshal.WriteInt64(context, 0x98, stack + 8);
+                                    Marshal.WriteInt64(context, 0x78, 0xC000000D);
+                                    if (!SetThreadContext(handle, context)) throw new Win32Exception();
+                                    (refused, raced, skip) = (true, "rename refused", true);
+                                }
+                                else if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
                                 else if (labels[^1] == "write" && WritesDone(child.Handle, stack)) finished = true;
                             }
-                            if (!killed)
+                            if (skip) skip = false;
+                            else if (!killed)
                             {
                                 Marshal.WriteInt64(context, 0xF8, address);
                                 Marshal.WriteInt32(context, 0x44, Marshal.ReadInt32(context, 0x44) | 0x100);

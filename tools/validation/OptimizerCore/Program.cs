@@ -37,7 +37,7 @@ if (args is ["--control-reads"]) { ControlReadFaultChecks.Run(Check); MissingCom
 if (args is ["--mitigation-rows", var mitigationRepo, var mitigationEvidence]) { MitigationCommandChecks.RunReal(Check, mitigationRepo, mitigationEvidence); return; }
 if (args is ["--security-rows", var securityRepo, var securityEvidence]) { MissingCommandChecks.RunReal(Check, securityRepo, securityEvidence); return; }
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
-if (args is ["--cut-writer-child", var cutPath]) { WriterCutChecks.Child(cutPath); return; }
+if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
