@@ -150,7 +150,7 @@ try {
         '\Windows\System32\Sysprep\Panther\*', '\Windows\debug\*', '\Windows\CSC\*', '\Windows\System32\spool\PRINTERS\*', '\Windows\System32\sru\*',
         '\Windows\System32\LogFiles\*', '\Windows\System32\winevt\Logs\*', '\Windows\WinSxS\Temp\*', '\Windows\WinSxS\Backup\*', '\Windows\assembly\NativeImages_*',
         '\ProgramData\Microsoft\Crypto\*', '\ProgramData\Microsoft\Vault\*', '\ProgramData\Microsoft\Wlansvc\*', '\ProgramData\Microsoft\Windows\WER\*',
-        '\ProgramData\Microsoft\Diagnosis\*', '\ProgramData\Microsoft\Windows Defender\*', '\ProgramData\Microsoft\Search\*', '\ProgramData\Microsoft\VisualStudio\*',
+        '\ProgramData\Microsoft\Diagnosis\*', '\ProgramData\Microsoft\Windows Defender\Scans\*', '\ProgramData\Microsoft\Windows Defender\Support\*', '\ProgramData\Microsoft\Windows Defender\Quarantine\*', '\ProgramData\Microsoft\Search\*', '\ProgramData\Microsoft\VisualStudio\*',
         '\ProgramData\Microsoft\Windows\Containers\*', '\ProgramData\Microsoft\Windows\Hyper-V\*'
     ))
     $config = Join-Path $work 'wimscript.ini'
