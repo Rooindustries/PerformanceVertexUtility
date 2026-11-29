@@ -442,39 +442,88 @@ function Test-ScenarioTickError {
     Assert ($null -ne $applied) 'The new app gets its rules once the state file can be written again'
 }
 
+function Remove-StaleTaskTrace {
+    $stale=@(Get-EtwTraceSession|Where-Object {$_.Name -like 'RooIndustriesIdleExitTrace*'}|ForEach-Object {$_.Name})
+    foreach($name in $stale){Remove-EtwTraceSession $name|Out-Null}
+    return $stale
+}
+
 function Start-TaskTrace([string]$Name,[string]$File){
-    New-EtwTraceSession -Name $Name -LocalFilePath $File|Out-Null
+    New-EtwTraceSession -Name $Name -LocalFilePath $File -LogFileMode 0x02000001|Out-Null
     $stop={if(Get-EtwTraceSession -Name $Name -ErrorAction SilentlyContinue){Remove-EtwTraceSession $Name|Out-Null}}
     $script:cleanups.Add($stop.GetNewClosure())
-    $scheduler='{DE7B24EA-73C8-4A09-985D-5BDADCFA9017}'
-    $processes='{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}'
-    Add-EtwTraceProvider -SessionName $Name -Guid $scheduler|Out-Null
-    Add-EtwTraceProvider -SessionName $Name -Guid $processes -MatchAnyKeyword 0x10|Out-Null
+    Add-EtwTraceProvider -SessionName $Name -Guid '{151F55DC-467D-471F-83B5-5F889D46FF66}' -MatchAnyKeyword 0x1|Out-Null
+    Add-EtwTraceProvider -SessionName $Name -Guid '{DE7B24EA-73C8-4A09-985D-5BDADCFA9017}'|Out-Null
+}
+
+function ConvertFrom-TraceNumber([string]$Text){
+    if($Text -like '0x*'){return [Convert]::ToInt64($Text.Substring(2),16)}
+    return [int64]$Text
 }
 
 function Read-TaskTrace([string]$Name,[string]$File){
-    Remove-EtwTraceSession -Name $Name|Out-Null
-    return @(Get-WinEvent -Path $File -Oldest -ErrorAction SilentlyContinue|ForEach-Object {
-        $data=[ordered]@{provider=$_.ProviderName;id=$_.Id}
-        foreach($field in @(([xml]$_.ToXml()).Event.EventData.Data)){if($field){$data[$field.Name]=$field.InnerText}}
-        [pscustomobject]$data
+    Remove-EtwTraceSession $Name|Out-Null
+    $xml=[IO.Path]::ChangeExtension($File,'xml')
+    tracerpt $File -o $xml -of XML -y|Out-Null
+    $document=New-Object xml
+    $document.Load($xml)
+    $index=0
+    return @(foreach($item in @($document.Events.Event)){
+        $index++
+        $stamp=$item.System.TimeCreated.SystemTime -replace '(\.\d{7})\d+','$1'
+        $time=[DateTime]::Parse($stamp,$null,'RoundtripKind').ToUniversalTime()
+        $data=@{}
+        foreach($field in @($item.EventData.Data)){if($field){$data[$field.Name]=$field.InnerText.Trim()}}
+        if($item.System.Provider.Name -eq 'Microsoft-Windows-TaskScheduler' -and $item.System.EventID -eq '129'){
+            $launched=ConvertFrom-TraceNumber $data.ProcessID
+            [pscustomobject]@{index=$index;time=$time;kind='launch';task=$data.TaskName;pid=$launched}
+        }
+        elseif($item.ExtendedTracingInfo.EventGuid -eq '{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}' -and $data.ProcessId){
+            $kind=@{'1'='start';'2'='stop'}[[string]$item.System.Opcode]
+            if(-not $kind){continue}
+            $record=[pscustomobject]@{index=$index;time=$time;kind=$kind;pid=(ConvertFrom-TraceNumber $data.ProcessId)}
+            $record|Add-Member parent (ConvertFrom-TraceNumber $data.ParentId)
+            $record|Add-Member command $data.CommandLine
+            $record|Add-Member exit (ConvertFrom-TraceNumber $data.ExitStatus)
+            $record
+        }
     })
 }
 
-function Get-TaskLaunch($Trace,[string]$Task,[string]$Leaf){
-    $kernel=@($Trace|Where-Object {$_.provider -eq 'Microsoft-Windows-Kernel-Process'})
-    $scheduler=@($Trace|Where-Object {$_.provider -eq 'Microsoft-Windows-TaskScheduler' -and $_.id -eq 129})
-    $consoles=@($scheduler|Where-Object {$_.TaskName -eq '\'+$Task}|ForEach-Object {$_.ProcessID})
-    $starts=@($kernel|Where-Object {$_.id -eq 1})
-    $shells=@($starts|Where-Object {$consoles -contains $_.ParentProcessID -and $_.ImageName -like '*\cmd.exe'})
-    $ids=@($shells|ForEach-Object {$_.ProcessID})
-    $governors=@($starts|Where-Object {$ids -contains $_.ParentProcessID -and $_.ImageName -like ('*\'+$Leaf)})
-    $pids=@($governors|ForEach-Object {$_.ProcessID})
-    $exits=@($kernel|Where-Object {$_.id -eq 2 -and $pids -contains $_.ProcessID}|ForEach-Object {$_.ExitCode})
-    return [ordered]@{launched=$consoles;shells=$ids;governors=$pids;exits=$exits}
+function Get-TaskLaunch($Trace,[string]$Task,[datetime]$After,[string]$Request){
+    $live=@{}
+    $lives=New-Object System.Collections.Generic.List[object]
+    $consoles=New-Object System.Collections.Generic.List[object]
+    foreach($record in @($Trace|Sort-Object time,index)){
+        if($record.kind -eq 'start'){
+            $life=[pscustomobject]@{pid=$record.pid;parent=$live[$record.parent];command=$record.command;exit=$null}
+            $life|Add-Member ended $null
+            $live[$record.pid]=$life
+            $lives.Add($life)
+        }
+        elseif($record.kind -eq 'stop' -and $live.ContainsKey($record.pid)){
+            $live[$record.pid].exit=$record.exit
+            $live[$record.pid].ended=$record.time.ToString('o')
+            $live.Remove($record.pid)
+        }
+        elseif($record.kind -eq 'launch' -and $record.task -eq '\'+$Task -and $record.time -gt $After){
+            $consoles.Add([pscustomobject]@{at=$record.time.ToString('o');life=$live[$record.pid]})
+        }
+    }
+    $roots=@($consoles|ForEach-Object {$_.life}|Where-Object {$_})
+    $own=@($lives|Where-Object {$_.parent -and $_.parent.parent -and $roots -contains $_.parent.parent})
+    $governors=@($own|Where-Object {
+        $line=[string]$_.command
+        $line.Contains('policy-run') -and $line.IndexOf($Request,[StringComparison]::OrdinalIgnoreCase) -ge 0
+    })
+    $shown={[ordered]@{pid=$_.pid;command=$_.command;exit=$_.exit;ended=$_.ended}}
+    $launches=@($consoles|ForEach-Object {$_.at})
+    $processes=@($own|ForEach-Object $shown)
+    return [ordered]@{launches=$launches;processes=$processes;governors=@($governors|ForEach-Object $shown)}
 }
 
 function Test-ScenarioIdleExit {
+    Note 'staleTraces' @(Remove-StaleTaskTrace)
     $path=Copy-Probe
     $probe=Start-Probe $path
     $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Idle exit'
@@ -488,18 +537,20 @@ function Test-ScenarioIdleExit {
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $trace=Join-Path $script:scenarioRoot 'restart.etl'
-    $session='RooIndustriesIdleRestart'+[Guid]::NewGuid().ToString('N').Substring(0,8)
+    $session='RooIndustriesIdleExitTrace'+[Guid]::NewGuid().ToString('N').Substring(0,8)
     Start-TaskTrace $session $trace
+    $sampled=[DateTime]::UtcNow
     $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
     $restart=Wait-ScenarioTaskFinished $task 90
     $info=Get-ScheduledTaskInfo -TaskName $task
-    $launch=Get-TaskLaunch (Read-TaskTrace $session $trace) $task (Split-Path $DotNetPath -Leaf)
+    $request=Join-Path $script:policyRoot 'worker-request.json'
+    $launch=Get-TaskLaunch (Read-TaskTrace $session $trace) $task $sampled $request
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
-    $ran=[ordered]@{at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult}
+    $ran=[ordered]@{sampled=$sampled.ToString('o');at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult}
     Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;launch=$launch;state=$writes})
-    $one=$launch.launched.Count -eq 1 -and $launch.governors.Count -eq 1 -and $launch.exits.Count -eq 1
-    $clean=$null -ne $restart -and $one -and $launch.exits[0] -eq '0'
+    $one=$launch.launches.Count -eq 1 -and $launch.governors.Count -eq 1 -and $launch.governors[0].ended
+    $clean=$null -ne $restart -and $one -and $launch.governors[0].exit -eq 0
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
