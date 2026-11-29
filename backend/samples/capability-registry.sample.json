@@ -3435,7 +3435,7 @@
                              "capabilityId":  "process-controls.lightweight-governor-budget",
                              "family":  "process-controls",
                              "displayName":  "Lightweight Governor Budget",
-                             "technicalName":  "Measure-RooIndustriesBackendFootprint.ps1 + lightweight-governor-budget.profile.json",
+                             "technicalName":  "Optimizer.Host policy-run measured by Measure-RooIndustriesBackendFootprint.ps1 + lightweight-governor-budget.profile.json",
                              "source":  "roo-industries-native",
                              "implementedBy":  "roo-industries-script",
                              "frontendLabel":  "Governor Budget (read-only)",
@@ -3453,7 +3453,7 @@
                                                                         "target":  "backend/scripts/Measure-RooIndustriesBackendFootprint.ps1"
                                                                     }
                                                                 ],
-                                                  "notes":  "Budget profile constrains resident/backend CPU, memory, state growth, frontend dependency, and session duration."
+                                                  "notes":  "Budget profile holds the resident saved-rules governor (Optimizer.Host policy-run) to its idle CPU and memory limits, with no frontend dependency and no backend state growth."
                                               },
                              "preview":  {
                                              "status":  "implemented",
@@ -3479,7 +3479,7 @@
                              "testEvidence":  [
                                                   {
                                                       "test":  "backend/scripts/Test-RooIndustriesResidentBackendRuntime.ps1",
-                                                      "proves":  "footprint measurement and bounded resident host stay within lightweight budget and leave backend/state empty"
+                                                      "proves":  "the saved-rules governor, started the way the app starts it, stays within the lightweight budget over a 30 s idle window; the bounded PowerShell host exits cleanly and backend/state stays empty"
                                                   }
                                               ],
                              "resolvedAvailability":  {

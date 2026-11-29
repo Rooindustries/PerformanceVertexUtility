@@ -5,21 +5,21 @@
   "name": "Lightweight Governor Budget",
   "profileKind": "lightweight-governor-budget",
   "risk": "low",
+  "residentProcess": {
+    "executable": "backend\\bin\\optimizer\\Optimizer.Host.exe",
+    "action": "policy-run",
+    "startedBy": "backend\\scripts\\Invoke-ProcessPolicyWorker.ps1",
+    "launch": "scheduled task at sign-in and every minute while an enabled process rule is saved"
+  },
   "budgets": {
-    "idleBackendCpuAveragePercentMax": 0.5,
-    "backendPowerShellPrivateBytesMax": 78643200,
-    "backendPowerShellPrivateMegabytesMax": 75,
+    "idleGovernorCpuAveragePercentMax": 0.5,
+    "governorPrivateBytesMax": 78643200,
+    "governorPrivateMegabytesMax": 75,
     "backendStateEntryCountMaxAfterValidation": 0,
-    "pollIntervalMillisecondsMin": 500,
-    "defaultResidentMaxDurationSeconds": 5,
-    "maxResidentMaxDurationSeconds": 300,
     "persistentUiProcessRequired": false,
     "unboundedStateGrowthAllowed": false
   },
   "runtimeRequirements": {
-    "boundedForegroundCliSession": true,
-    "serviceReady": true,
-    "serviceInstallAllowedInThisPass": false,
     "registryChangesAllowed": false,
     "serviceChangesAllowed": false,
     "driverChangesAllowed": false,
@@ -30,8 +30,7 @@
   },
   "measurement": {
     "script": "backend\\scripts\\Measure-RooIndustriesBackendFootprint.ps1",
-    "residentHostScript": "backend\\scripts\\Start-RooIndustriesResidentSessionHost.ps1",
-    "defaultSampleDurationSeconds": 3,
+    "idleSampleDurationSeconds": 30,
     "defaultPollIntervalMilliseconds": 1000,
     "requiresElevation": false,
     "writesState": false

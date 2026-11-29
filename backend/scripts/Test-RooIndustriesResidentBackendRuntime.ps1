@@ -1,5 +1,7 @@
+param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+if (-not $DotNetPath) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
@@ -72,6 +74,24 @@ function Test-BudgetEvaluation {
     }
 }
 
+function Invoke-GovernorWorker {
+    param([string]$Action)
+    $worker = Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1'
+    $text = @(& $worker -Action $Action -PolicyRoot $policyRoot -DotNetPath $DotNetPath `
+        -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
+    return $text | ConvertFrom-Json
+}
+
+function Remove-GovernorMarker {
+    $markerKey = 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $markers = Get-Item -LiteralPath $markerKey -ErrorAction SilentlyContinue
+    if (-not $markers) { return }
+    $leaf = '*\' + (Split-Path $tempRoot -Leaf).ToUpperInvariant() + '\*'
+    foreach ($name in @($markers.GetValueNames() | Where-Object { $_ -like $leaf })) {
+        Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name
+    }
+}
+
 $requiredFiles = @(
     'backend\profiles\lightweight-governor-budget.profile.json',
     'backend\scripts\ResidentSessionHost.Common.ps1',
@@ -104,10 +124,56 @@ $backendBefore = @(Get-BackendScriptHostProcesses)
 $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
+$governorStarted = $false
+$probe = $null
 
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
+    $hostDirectory = Join-Path $tempRoot 'host'
+    $policyRoot = Join-Path $tempRoot 'process-rules'
+    $hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+    & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -o $hostDirectory | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Governor host publish failed.' }
+    $probeExe = Join-Path $tempRoot 'RooIndustriesFootprintProbe.exe'
+    $probeSource = 'public static class P { public static void Main() { System.Threading.Thread.Sleep(-1); } }'
+    Add-Type -TypeDefinition $probeSource -OutputAssembly $probeExe -OutputType ConsoleApplication
+    $probe = Start-Process -FilePath $probeExe -WindowStyle Hidden -PassThru
+    $rule = @{
+        schemaVersion = 1; ruleId = [guid]::NewGuid().ToString('N'); owner = (Get-RooIndustriesOperationOwner)
+        name = 'Footprint probe'; enabled = $true; matchMode = 'path'; executablePath = $probe.MainModule.FileName
+        executableHash = $null; affinityTopologyHash = $null; cpuSelection = $null
+        controls = @{ cpuPriority = 'BelowNormal' }
+    }
+    $saveRequest = @{ schemaVersion = 1; repoRoot = $repoRoot.Path; policyRoot = $policyRoot; confirm = $true }
+    $saveRequest.rule = $rule
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $saveJson = $saveRequest | ConvertTo-Json -Depth 16 -Compress
+    $saved = $saveJson | & (Join-Path $hostDirectory 'Optimizer.Host.exe') rule-save '-'
+    if ($LASTEXITCODE -ne 0) { throw "Saving the probe rule failed: $saved" }
+
+    $governorStarted = $true
+    $sync = Invoke-GovernorWorker 'Sync'
+    $governorId = [int]$sync.data.worker.state.host.processId
+    if ($sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true) {
+        Add-Pass "Saving a rule started the resident governor the way the app does: pid=$governorId"
+    } else {
+        Add-Failure "The resident governor did not start: $(@($sync.errors | ForEach-Object { $_.message }) -join '; ')"
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $probe.Refresh()
+        $applied = [string]$probe.PriorityClass -eq 'BelowNormal'
+        if (-not $applied) { Start-Sleep -Milliseconds 100 }
+    } while (-not $applied -and [DateTime]::UtcNow -lt $deadline)
+    if ($applied) {
+        Add-Pass 'The governor applied its rule and is idle with nothing left to change'
+    } else {
+        Add-Failure 'The governor did not apply its rule within 30 seconds'
+    }
+
+    $budgetProfilePath = Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json'
+    $window = [int](Read-RooIndustriesJsonFile $budgetProfilePath).measurement.idleSampleDurationSeconds
     $footprintOut = Join-Path $tempRoot 'footprint-output.json'
     $footprintErr = Join-Path $tempRoot 'footprint-error.txt'
     $footprintArgs = @(
@@ -117,29 +183,42 @@ try {
         '-File',
         (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1'),
         '-SampleDurationSeconds',
-        '3',
+        [string]$window,
         '-PollIntervalMilliseconds',
         '1000',
         '-BudgetProfilePath',
-        (Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json')
+        $budgetProfilePath
     )
-    $footprintProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $footprintArgs) -WindowStyle Hidden -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -Wait -PassThru
+    $footprintArgs = Join-RooIndustriesWindowsArguments $footprintArgs
+    $footprintProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $footprintArgs -WindowStyle Hidden `
+        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -Wait -PassThru
     if ($null -ne $footprintProc.ExitCode -and $footprintProc.ExitCode -ne 0) {
         $footprintErrorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
         Add-Failure "Footprint measurement host exited with code $($footprintProc.ExitCode): $footprintErrorText"
     }
     $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
-    if ($footprint.actionId -eq 'backend.measureFootprint' -and $footprint.status -eq 'completed' -and $footprint.currentProcessCount -gt 0 -and $footprint.backendScriptProcess.cpuTimeDeltaSeconds -ge 0 -and $footprint.elapsedRuntimeSeconds -gt 0) {
-        Add-Pass "Footprint measurement returned process count $($footprint.currentProcessCount), private bytes $($footprint.backendScriptProcess.privateBytes), CPU delta $($footprint.backendScriptProcess.cpuTimeDeltaSeconds)s"
+    $measured = $footprint.residentProcess
+    $governor = Get-Process -Id $governorId -ErrorAction SilentlyContinue
+    $elapsed = $footprint.elapsedRuntimeSeconds
+    $covered = $footprint.status -eq 'completed' -and $measured.processId -eq $governorId -and $elapsed -ge $window
+    if ($footprint.actionId -eq 'backend.measureFootprint' -and $covered -and $governor) {
+        $cpu = "$($measured.cpuTimeDeltaSeconds)s ($($measured.averageCpuPercent)%)"
+        Add-Pass "Measured governor $($measured.processName) for ${elapsed}s: private $($measured.privateBytes), CPU $cpu"
     } else {
-        Add-Failure 'Footprint measurement returned an unexpected contract shape'
+        $seen = "measured=$($measured.processId) governor=$governorId running=$([bool]$governor) elapsed=$elapsed"
+        Add-Failure "Footprint measurement did not cover the running governor for the whole window: $seen"
     }
-    if ($footprint.backendScriptProcess.handleCountAvailable -eq $true -and $footprint.backendScriptProcess.handleCount -ge 0) {
-        Add-Pass "Footprint measurement reported handle count $($footprint.backendScriptProcess.handleCount)"
+    Test-BudgetEvaluation $footprint.budgetEvaluation 'Resident governor'
+
+    $removed = Invoke-GovernorWorker 'Remove'
+    $governorStarted = $false
+    $stopped = $removed.status -eq 'completed' -and -not $removed.data.registered
+    if ($stopped -and $removed.data.worker.hostRunning -eq $false) {
+        Add-Pass 'Removing the rules task stopped the governor'
     } else {
-        Add-Pass 'Footprint measurement reported handle count as unavailable without failing'
+        Add-Failure 'The governor or its task remained after removal'
     }
-    Test-BudgetEvaluation $footprint.budgetEvaluation 'Footprint measurement'
+    Stop-RooIndustriesValidationProcess $probe
 
     $residentOut = Join-Path $tempRoot 'resident-output.json'
     $residentErr = Join-Path $tempRoot 'resident-error.txt'
@@ -152,9 +231,7 @@ try {
         '-MaxDurationSeconds',
         '4',
         '-PollIntervalMilliseconds',
-        '1000',
-        '-BudgetProfilePath',
-        (Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json')
+        '1000'
     )
     $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -Wait -PassThru
     if ($null -eq $residentProc.ExitCode -or $residentProc.ExitCode -eq 0) {
@@ -184,7 +261,6 @@ try {
     } else {
         Add-Failure 'Resident host dependency proof was not clean'
     }
-    Test-BudgetEvaluation $resident.footprint.budgetEvaluation 'Resident host idle monitor'
 
     $status = & (Join-Path $PSScriptRoot 'Get-RooIndustriesResidentHostStatus.ps1') -ProcessId $PID | ConvertFrom-Json
     if ($status.actionId -eq 'backend.residentHost.status' -and $status.status -eq 'active' -and $status.host.executionMode -eq 'foregroundCli') {
@@ -220,6 +296,7 @@ try {
         Add-Failure "backend/state is not empty or changed during resident validation: before=$stateBefore after=$stateAfter"
     }
 
+    Remove-GovernorMarker
     $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
     $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
@@ -234,7 +311,12 @@ try {
 } catch {
     Add-Failure "Resident backend runtime validation failed: $($_.Exception.Message)"
 } finally {
+    if ($governorStarted) {
+        try { Invoke-GovernorWorker 'Remove' | Out-Null } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
+    }
+    if ($probe) { try { Stop-RooIndustriesValidationProcess $probe } catch { } }
     if (-not $cleanupDone) {
+        try { Remove-GovernorMarker } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
         $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
         $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
         if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {

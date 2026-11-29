@@ -87,8 +87,8 @@ function New-RooIndustriesBackendBudgetEvaluation {
     )
     if ($null -eq $BudgetProfile) { return $null }
     $budgets = Get-RooIndustriesPropertyValue $BudgetProfile 'budgets' $null
-    $cpuMax = [double](Get-RooIndustriesPropertyValue $budgets 'idleBackendCpuAveragePercentMax' 0.5)
-    $privateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'backendPowerShellPrivateBytesMax' 78643200)
+    $cpuMax = [double](Get-RooIndustriesPropertyValue $budgets 'idleGovernorCpuAveragePercentMax' 0.5)
+    $privateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'governorPrivateBytesMax' 78643200)
     $stateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'backendStateEntryCountMaxAfterValidation' 0)
     $idleWithinBudget = ($AverageCpuPercent -le $cpuMax)
     $privateWithinBudget = ($PrivateBytes -le $privateMax)
@@ -96,8 +96,8 @@ function New-RooIndustriesBackendBudgetEvaluation {
     $uiWithinBudget = (-not $PersistentUiProcessRequired)
     return [pscustomobject]@{
         profileId = [string](Get-RooIndustriesPropertyValue $BudgetProfile 'profileId' 'lightweight-governor-budget')
-        idleBackendCpuAveragePercentMax = $cpuMax
-        backendPowerShellPrivateBytesMax = $privateMax
+        idleGovernorCpuAveragePercentMax = $cpuMax
+        governorPrivateBytesMax = $privateMax
         backendStateEntryCountMaxAfterValidation = $stateMax
         persistentUiProcessRequired = $PersistentUiProcessRequired
         withinBudget = ($idleWithinBudget -and $privateWithinBudget -and $stateWithinBudget -and $uiWithinBudget)
@@ -106,6 +106,17 @@ function New-RooIndustriesBackendBudgetEvaluation {
         stateEntryCountWithinBudget = $stateWithinBudget
         persistentUiRequirementWithinBudget = $uiWithinBudget
     }
+}
+
+function Get-RooIndustriesResidentGovernorProcess {
+    $names = @('Optimizer.Host.exe', 'dotnet.exe')
+    foreach ($item in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        if ($names -notcontains [string]$item.Name) { continue }
+        if ([string]$item.CommandLine -notmatch '\spolicy-run\s.*worker-request\.json') { continue }
+        $live = Get-Process -Id ([int]$item.ProcessId) -ErrorAction SilentlyContinue
+        if ($live) { return $live }
+    }
+    return $null
 }
 
 function Get-RooIndustriesBackendStateEntryCount {
