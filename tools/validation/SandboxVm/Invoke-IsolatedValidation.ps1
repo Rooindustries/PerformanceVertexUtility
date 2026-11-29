@@ -108,31 +108,53 @@ try {
     }
     Copy-Item -ToSession $session -LiteralPath (Join-Path $run 'source.zip') -Destination 'C:\source.zip'
     if ($packages.Count) { Copy-Item -ToSession $session -LiteralPath (Join-Path $run 'packages.zip') -Destination 'C:\packages.zip' }
-    $job = Invoke-Command -Session $session -AsJob -ArgumentList (, $Command) -ScriptBlock {
-        param([string[]]$Command)
-        $ErrorActionPreference = 'Stop'
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory('C:\source.zip', 'C:\repo')
-        if (Test-Path -LiteralPath 'C:\packages.zip') { [IO.Compression.ZipFile]::ExtractToDirectory('C:\packages.zip', 'C:\packages'); $env:NUGET_PACKAGES = 'C:\packages' }
+    $wrapper = {
+        $log = 'C:\run\output.log'
+        filter Write-Log { [IO.File]::AppendAllText($log, [string]$_ + [Environment]::NewLine) }
+        if (Test-Path -LiteralPath 'C:\packages') { $env:NUGET_PACKAGES = 'C:\packages' }
         $env:PATH = 'C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;' + $env:PATH
         $env:DOTNET_ROOT = 'C:\Program Files\dotnet'
         $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         $env:DOTNET_NOLOGO = '1'
         $env:NuGetAudit = 'false'
         Set-Location -LiteralPath 'C:\repo'
-        $deadline = (Get-Date).AddMinutes(3)
-        while (-not (Get-Process -Name explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like '*\ValidationGuest' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-        $ErrorActionPreference = 'Continue'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\repo\tools\scripts\Initialize-CiDataFolder.ps1' 2>&1 | Out-Host
+        $command = @(Get-Content -LiteralPath 'C:\run\command.json' -Raw | ConvertFrom-Json)
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\repo\tools\scripts\Initialize-CiDataFolder.ps1' 2>&1 | Write-Log
         $code = 70
-        if ($LASTEXITCODE -eq 0) {
-            $program = $Command[0]
-            $arguments = @($Command | Select-Object -Skip 1)
-            & $program @arguments 2>&1 | Out-Host
-            $code = $LASTEXITCODE
+        if ($LASTEXITCODE -eq 0) { & $command[0] @($command | Select-Object -Skip 1) 2>&1 | Write-Log; $code = $LASTEXITCODE }
+        Set-Content -LiteralPath 'C:\run\exit.txt' -Value $code
+    }
+    $job = Invoke-Command -Session $session -AsJob -ArgumentList $wrapper.ToString(), $Command -ScriptBlock {
+        param([string]$Wrapper, [string[]]$Command)
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory('C:\source.zip', 'C:\repo')
+        if (Test-Path -LiteralPath 'C:\packages.zip') { [IO.Compression.ZipFile]::ExtractToDirectory('C:\packages.zip', 'C:\packages') }
+        $deadline = (Get-Date).AddMinutes(5)
+        while (-not (Get-Process -Name explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like '*\ValidationGuest' })) {
+            if ((Get-Date) -gt $deadline) { throw 'The guest administrator did not reach its desktop.' }
+            Start-Sleep -Seconds 2
         }
+        New-Item -ItemType Directory -Path 'C:\run' | Out-Null
+        Set-Content -LiteralPath 'C:\run\run.ps1' -Value $Wrapper
+        ConvertTo-Json -InputObject $Command | Set-Content -LiteralPath 'C:\run\command.json'
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\run\run.ps1' -WorkingDirectory 'C:\repo'
+        $principal = New-ScheduledTaskPrincipal -UserId 'ValidationGuest' -LogonType Interactive -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName 'RooIndustriesValidationRun' -Action $action -Principal $principal -Settings $settings | Out-Null
+        Start-ScheduledTask -TaskName 'RooIndustriesValidationRun'
+        $position = 0
+        do {
+            $finished = Test-Path -LiteralPath 'C:\run\exit.txt'
+            if (Test-Path -LiteralPath 'C:\run\output.log') {
+                $stream = [IO.File]::Open('C:\run\output.log', 'Open', 'Read', 'ReadWrite')
+                try { [void]$stream.Seek($position, 'Begin'); $text = (New-Object IO.StreamReader($stream)).ReadToEnd(); $position = $stream.Position } finally { $stream.Dispose() }
+                if ($text) { Write-Host -NoNewline $text }
+            }
+            if (-not $finished) { Start-Sleep -Seconds 2 }
+        } until ($finished)
         if (Test-Path -LiteralPath 'C:\repo\artifacts') { [IO.Compression.ZipFile]::CreateFromDirectory('C:\repo\artifacts', 'C:\results.zip') }
-        $code
+        [int](Get-Content -LiteralPath 'C:\run\exit.txt')
     }
     $stop = (Get-Date).AddMinutes($Minutes)
     $results = @()
