@@ -125,7 +125,8 @@ function Invoke-Viewed([string]$CoreAction,[object]$Fields){
     $before=@(if(Test-Path -LiteralPath $viewLog){[IO.File]::ReadAllLines($viewLog)}).Count
     $failure=$null;$data=$null
     try {$data=Core $CoreAction $Fields} catch {$failure=$_.Exception.Message}
-    $views=@(if(Test-Path -LiteralPath $viewLog){[IO.File]::ReadAllLines($viewLog)|Select-Object -Skip $before})
+    $lines=@(if(Test-Path -LiteralPath $viewLog){[IO.File]::ReadAllLines($viewLog)|Select-Object -Skip $before})
+    $views=@($lines|ForEach-Object {$app,$view=$_ -split ' ',2;[pscustomobject]@{app=$app;view=$view}})
     return @{data=$data;failure=$failure;views=$views}
 }
 function Get-Review($App){
@@ -135,7 +136,7 @@ function Get-Review($App){
         $fields=@{queueJournalPath=$queue;appId=$App.appId;itemIds=$App.itemIds;outputPath=$reviewPath}
         $fields+=@{ownershipReviewed=$true;acceptKeyRecreation=$true}
         $call=Invoke-Viewed 'cleanup-preview' $fields
-        $seen=@($call.views|Select-Object -Unique)
+        $seen=@($call.views|Where-Object {$_.app -eq $App.appId}|ForEach-Object {$_.view}|Select-Object -Unique)
         if($call.failure -like '*Installed app ownership changed after review*'){
             $message='The review of '+$App.label+' is refused only after the Host saw installed apps change while it ran'
             Assert ($seen.Count -gt 1) $message|Out-Host
@@ -172,7 +173,8 @@ function Test-FixturesIntact {
         $preferences=Join-Path $app.install 'preferences.txt'
         if(-not(Test-Path -LiteralPath $preferences)){return $false}
         if([IO.File]::ReadAllText($preferences) -ne ($app.label+' original preferences')){return $false}
-        if(-not(Test-Path -LiteralPath (Join-Path $app.install 'vendor-created.txt'))){return $false}
+        $vendor=Join-Path $app.install 'vendor-created.txt'
+        if(-not(Test-Path -LiteralPath $vendor) -or [IO.File]::ReadAllText($vendor) -ne 'created by fixture vendor'){return $false}
     }
     return $true
 }
@@ -184,22 +186,33 @@ function Restore-RefusedBatch {
     }
     Assert (Test-FixturesIntact) 'A refused batch leaves nothing of the applications changed'|Out-Host
 }
+function Invoke-BatchApply {
+    $hash=(Get-FileHash -LiteralPath $script:batchPath -Algorithm SHA256).Hash
+    $fields=@{previewPath=$script:batchPath;reviewHash=$hash;journalPath=$script:batchJournal;confirm=$true}
+    $call=Invoke-Viewed 'cleanup-batch-apply' $fields
+    if($call.failure){throw $call.failure}
+    foreach($review in $script:current){
+        $entry=@($call.data.entries|Where-Object {$_.operationId -eq $review.preview.operationId})[0]
+        if($entry.status -eq 'pending'){continue}
+        $seen=@($call.views|Where-Object {$_.app -eq $review.app.appId}|ForEach-Object {$_.view})
+        $changed=@($seen|Where-Object {$_ -cne $review.view}).Count
+        if($entry.error -like '*Installed app ownership changed after review*'){
+            $message='The apply of '+$review.app.label+' is refused only after the Host saw its installed apps change'
+            Assert ($seen.Count -gt 0 -and $changed -gt 0) $message|Out-Host
+        } elseif($entry.status -eq 'applied'){
+            $message='The apply of '+$review.app.label+' completes only when every Host check saw its reviewed installed apps'
+            Assert ($seen.Count -gt 0 -and $changed -eq 0) $message|Out-Host
+        } else {throw ('The batch stopped for a reason other than installed apps: '+$entry.error)}
+    }
+    return $call.data
+}
 function Invoke-ReviewedApply {
     while($true){
-        $hash=(Get-FileHash -LiteralPath $script:batchPath -Algorithm SHA256).Hash
-        $fields=@{previewPath=$script:batchPath;reviewHash=$hash;journalPath=$script:batchJournal;confirm=$true}
-        $call=Invoke-Viewed 'cleanup-batch-apply' $fields
-        if($call.failure){throw $call.failure}
-        $refused=@($call.data.entries|Where-Object {$_.error -like '*Installed app ownership changed after review*'})
-        if($refused.Count -eq 0){
-            $seen=@(@($script:current|ForEach-Object {$_.view})+$call.views|Select-Object -Unique)
-            Assert ($seen.Count -eq 1) 'A batch applies only when every Host check saw the reviewed installed apps'|Out-Host
+        $result=Invoke-BatchApply
+        if($result.status -eq 'applied'){
             Write-Host 'BRANCH unchanged: the batch applied against its review'
-            return $call.data
+            return $result
         }
-        $review=@($script:current|Where-Object {$_.preview.operationId -eq $refused[0].operationId})[0]
-        $changed=@($call.views|Where-Object {$_ -cne $review.view}).Count
-        Assert ($changed -gt 0) 'A batch is refused only after the Host saw installed apps change since its review'|Out-Host
         Restore-RefusedBatch
         New-Batch
         Write-Host 'BRANCH changed: the batch was refused after an installed-app change; reviewed again'
@@ -248,9 +261,11 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
     $seen[$name]=[Environment]::GetEnvironmentVariable($name)
 }
 [IO.File]::AppendAllText('@LOG@',($seen|ConvertTo-Json -Compress)+[Environment]::NewLine)
+[IO.File]::WriteAllText('@APP@',$AppId)
 & '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId
 '@
-    $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
+    $checkedApp=Join-Path $root 'checked-app.txt'
+    $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''")).Replace('@APP@',$checkedApp.Replace("'","''"))
     $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
     $viewLog=Join-Path $root 'inventory-views.log'
@@ -276,10 +291,12 @@ $set=[Collections.Generic.SortedSet[string]]::new([string[]]$rows,[StringCompare
 $sha=[Security.Cryptography.SHA256]::Create()
 try {$view=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]::Join("`n",$set))))}
 finally {$sha.Dispose()}
-[IO.File]::AppendAllText('@VIEWS@',$view.Replace('-','')+[Environment]::NewLine)
+$app=[IO.File]::ReadAllText('@APP@')
+[IO.File]::AppendAllText('@VIEWS@',$app+' '+$view.Replace('-','')+[Environment]::NewLine)
 $output
 '@
     $inventory=$inventory.Replace('@FORCE@',$forcePath.Replace("'","''")).Replace('@VIEWS@',$viewLog.Replace("'","''"))
+    $inventory=$inventory.Replace('@APP@',$checkedApp.Replace("'","''"))
     $inventory=$inventory.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-InstalledAppInventory.ps1'),$inventory)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
@@ -403,9 +420,7 @@ public class RooIndustriesHostRemover {
             $late.SetValue('DisplayName','Disposable inventory change '+$caseId)
             $late.SetValue('InstallLocation',(Join-Path $root 'late'))
         } finally {$late.Dispose()}
-        $hash=(Get-FileHash -LiteralPath $batchPath).Hash
-        $fields=@{previewPath=$batchPath;reviewHash=$hash;journalPath=$batchJournal;confirm=$true}
-        $forced=Core 'cleanup-batch-apply' $fields
+        $forced=Invoke-BatchApply
         $ownership=$forced.entries[0].error -like '*Installed app ownership changed after review*'
         $stopped=$forced.status -eq 'needsReconciliation' -and $ownership -and (Test-FixturesIntact)
         Assert $stopped 'An app installed between review and apply stops the batch before any deletion'
@@ -415,10 +430,7 @@ public class RooIndustriesHostRemover {
             $later=@{journal=$first.operation.journalPath;key=($fixturePrefix+'Later');install=(Join-Path $root 'later')}
             $later.name='Disposable inventory change after the registry part '+$caseId
             Write-RooIndustriesOperationJson $later $forcePath
-            $hash=(Get-FileHash -LiteralPath $batchPath).Hash
-            $fields=@{previewPath=$batchPath;reviewHash=$hash;journalPath=$batchJournal;confirm=$true}
-            $forced=Core 'cleanup-batch-apply' $fields
-            Remove-Item -LiteralPath $forcePath
+            try {$forced=Invoke-BatchApply} finally {Remove-Item -LiteralPath $forcePath}
             $fired=Test-Path -LiteralPath ('HKCU:\'+$later.key)
             if($fired){continue}
             if($forced.status -eq 'applied'){throw 'The forced install never ran before the file part.'}
@@ -428,6 +440,7 @@ public class RooIndustriesHostRemover {
         $partial=Get-Content -LiteralPath $first.operation.journalPath -Raw|ConvertFrom-Json
         $ownership=$forced.entries[0].error -like '*Installed app ownership changed after review*'
         $split=$forced.status -eq 'needsReconciliation' -and $ownership -and $partial.registryStatus -eq 'applied'
+        $split=$split -and -not(Test-Path -LiteralPath $first.preview.files.journalPath)
         $message='An app installed after the registry part commits stops the batch before its file part'
         Assert $split $message
         Restore-RefusedBatch
