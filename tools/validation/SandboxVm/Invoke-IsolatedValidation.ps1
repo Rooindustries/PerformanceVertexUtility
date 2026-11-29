@@ -99,8 +99,10 @@ try {
         }
         Set-Content -LiteralPath (Join-Path $restore 'restore.csproj') -Value ('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFrameworks>' + ($packages.Keys -join ';') + '</TargetFrameworks><RuntimeIdentifiers>' + (@($identifiers) -join ';') + '</RuntimeIdentifiers></PropertyGroup>' + ($groups -join '') + '</Project>')
         Set-Content -LiteralPath (Join-Path $restore 'nuget.config') -Value '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
-        & dotnet.exe restore (Join-Path $restore 'restore.csproj') --packages (Join-Path $run 'packages') --configfile (Join-Path $restore 'nuget.config') -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false -p:ImportDirectoryPackagesProps=false -nologo | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'Fetching the NuGet packages the repository references failed.' }
+        foreach ($sdk in @('dotnet.exe') + @(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' | Where-Object { Test-Path -LiteralPath $_ })) {
+            & $sdk restore (Join-Path $restore 'restore.csproj') --packages (Join-Path $run 'packages') --configfile (Join-Path $restore 'nuget.config') -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false -p:ImportDirectoryPackagesProps=false -nologo | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Fetching the NuGet packages the repository references failed with $sdk." }
+        }
         [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $run 'packages'), (Join-Path $run 'packages.zip'), [IO.Compression.CompressionLevel]::Fastest, $false)
         Remove-OwnedTree (Join-Path $run 'packages')
     }
