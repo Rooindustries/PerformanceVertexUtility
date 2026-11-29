@@ -25,85 +25,104 @@ public static class RooIndustriesFixtureProcesses {
     public static string[] Stop(string root, int budget) {
         string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
         Stopwatch watch = Stopwatch.StartNew();
-        bool late = false;
-        while (true) {
-            bool found;
-            List<string> left = Pass(root, folder, watch, budget, out found);
-            if (!found) return new string[0];
-            if (left.Count > 0) return left.ToArray();
-            if (late) return new[] { "fixture processes kept starting until the " + budget / 1000 + " s deadline" };
-            late = watch.ElapsedMilliseconds >= budget;
+        List<string> alive;
+        while (watch.ElapsedMilliseconds < budget) {
+            if (Pass(root, folder, watch, budget, out alive)) return new string[0];
         }
+        Pass(root, folder, watch, watch.ElapsedMilliseconds + 10000, out alive);
+        return alive.ToArray();
     }
-    private static List<string> Pass(string root, string folder, Stopwatch watch, int budget, out bool found) {
-        found = false;
-        List<string> left = new List<string>();
+    private static bool Pass(string root, string folder, Stopwatch watch, long until, out List<string> alive) {
+        alive = new List<string>();
+        bool clean = true;
+        List<string> unopened = new List<string>();
         List<KeyValuePair<string, IntPtr>> ending = new List<KeyValuePair<string, IntPtr>>();
-        List<Entry> snapshot = Snapshot();
-        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (Directory.Exists(root)) {
-            foreach (string file in Directory.GetFiles(root, "*.exe", SearchOption.AllDirectories)) {
-                names.Add(Path.GetFileName(file));
+        List<KeyValuePair<string, IntPtr>> stuck = new List<KeyValuePair<string, IntPtr>>();
+        try {
+            List<Entry> snapshot = Snapshot();
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (Directory.Exists(root)) {
+                foreach (string file in Directory.GetFiles(root, "*.exe", SearchOption.AllDirectories)) {
+                    names.Add(Path.GetFileName(file));
+                }
             }
-        }
-        int self = Process.GetCurrentProcess().Id;
-        foreach (Entry entry in snapshot) {
-            if (entry.Id == self) continue;
-            string label = entry.Id + " " + entry.Name + ": ";
-            string denied = null;
-            IntPtr process = OpenProcess(0x101001, false, entry.Id);
-            if (process == IntPtr.Zero) {
-                int error = Marshal.GetLastWin32Error();
-                if (error == 87) continue;
-                denied = new Win32Exception(error).Message;
-                process = OpenProcess(0x101000, false, entry.Id);
-            }
-            if (process == IntPtr.Zero) {
-                int error = Marshal.GetLastWin32Error();
-                if (error == 87 || !names.Contains(entry.Name)) continue;
-                found = true;
-                left.Add(label + "could not be opened: " + new Win32Exception(error).Message);
-                continue;
-            }
-            bool kept = false;
-            try {
-                StringBuilder image = new StringBuilder(32768);
-                int size = image.Capacity;
-                if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
-                    int error = Marshal.GetLastWin32Error();
-                    if (WaitForSingleObject(process, 0) == 0 || !names.Contains(entry.Name)) continue;
-                    found = true;
-                    left.Add(label + "its path could not be read: " + new Win32Exception(error).Message);
+            int self = Process.GetCurrentProcess().Id;
+            foreach (Entry entry in snapshot) {
+                if (entry.Id == self) continue;
+                string label = entry.Id + " " + entry.Name + ": ";
+                bool named = names.Contains(entry.Name);
+                string denied = null;
+                IntPtr process = OpenProcess(0x101001, false, entry.Id);
+                int error = process == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+                if (process == IntPtr.Zero && error != 87) {
+                    denied = new Win32Exception(error).Message;
+                    process = OpenProcess(0x101000, false, entry.Id);
+                    error = process == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+                }
+                if (process == IntPtr.Zero) {
+                    if (!named) continue;
+                    clean = false;
+                    if (error != 87) unopened.Add(label + "could not be opened: " + new Win32Exception(error).Message);
                     continue;
                 }
-                if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
-                if (WaitForSingleObject(process, 0) == 0) continue;
-                found = true;
-                if (denied != null) {
-                    left.Add(label + "could not be ended: " + denied);
-                    continue;
-                }
-                if (!TerminateProcess(process, 1)) {
-                    int error = Marshal.GetLastWin32Error();
-                    if (WaitForSingleObject(process, 0) != 0) {
-                        left.Add(label + "could not be ended: " + new Win32Exception(error).Message);
+                bool kept = false;
+                try {
+                    if (WaitForSingleObject(process, 0) == 0) {
+                        if (named) clean = false;
                         continue;
                     }
+                    StringBuilder image = new StringBuilder(32768);
+                    int size = image.Capacity;
+                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+                        error = Marshal.GetLastWin32Error();
+                        if (!named) continue;
+                        clean = false;
+                        if (WaitForSingleObject(process, 0) == 0) continue;
+                        string unread = label + "its path could not be read: " + new Win32Exception(error).Message;
+                        stuck.Add(new KeyValuePair<string, IntPtr>(unread, process));
+                        kept = true;
+                        continue;
+                    }
+                    if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                    clean = false;
+                    if (denied != null) {
+                        stuck.Add(new KeyValuePair<string, IntPtr>(label + "could not be ended: " + denied, process));
+                        kept = true;
+                        continue;
+                    }
+                    if (!TerminateProcess(process, 1)) {
+                        error = Marshal.GetLastWin32Error();
+                        if (WaitForSingleObject(process, 0) != 0) {
+                            string refused = label + "could not be ended: " + new Win32Exception(error).Message;
+                            stuck.Add(new KeyValuePair<string, IntPtr>(refused, process));
+                            kept = true;
+                            continue;
+                        }
+                    }
+                    ending.Add(new KeyValuePair<string, IntPtr>(label + "did not exit after it was ended", process));
+                    kept = true;
                 }
-                ending.Add(new KeyValuePair<string, IntPtr>(label, process));
-                kept = true;
+                finally { if (!kept) CloseHandle(process); }
             }
-            finally { if (!kept) CloseHandle(process); }
+            foreach (KeyValuePair<string, IntPtr> item in ending) {
+                WaitForSingleObject(item.Value, (uint)Math.Max(0, until - watch.ElapsedMilliseconds));
+            }
+            foreach (KeyValuePair<string, IntPtr> item in stuck) {
+                WaitForSingleObject(item.Value, (uint)Math.Max(0, until - watch.ElapsedMilliseconds));
+            }
+            foreach (KeyValuePair<string, IntPtr> item in ending) {
+                if (WaitForSingleObject(item.Value, 0) != 0) alive.Add(item.Key);
+            }
+            foreach (KeyValuePair<string, IntPtr> item in stuck) {
+                if (WaitForSingleObject(item.Value, 0) != 0) alive.Add(item.Key);
+            }
+            alive.AddRange(unopened);
+            return clean;
         }
-        foreach (KeyValuePair<string, IntPtr> item in ending) {
-            WaitForSingleObject(item.Value, (uint)Math.Max(0, budget - watch.ElapsedMilliseconds));
+        finally {
+            foreach (KeyValuePair<string, IntPtr> item in ending) CloseHandle(item.Value);
+            foreach (KeyValuePair<string, IntPtr> item in stuck) CloseHandle(item.Value);
         }
-        foreach (KeyValuePair<string, IntPtr> item in ending) {
-            bool running = WaitForSingleObject(item.Value, 0) != 0;
-            if (running) left.Add(item.Key + "still running after " + budget / 1000 + " s");
-            CloseHandle(item.Value);
-        }
-        return left;
     }
     private static string LongPath(string path) {
         StringBuilder full = new StringBuilder(32768);
