@@ -311,14 +311,14 @@ static class CleanupUndoChecks
     }
 
     private static Dictionary<string, byte[]> Snapshot(string directory)
-        => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+        => LocalTree.Entries(directory).OfType<FileInfo>().Select(file => file.FullName)
             .Where(path => !path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
 
     private static void Rewind(string directory, Dictionary<string, byte[]> snapshot, string? kept)
     {
         bool Kept(string path) => string.Equals(path, kept, StringComparison.OrdinalIgnoreCase);
-        foreach (var path in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
+        foreach (var path in LocalTree.Entries(directory).OfType<FileInfo>().Select(file => file.FullName).ToArray())
             if (!path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) && !Kept(path) && !snapshot.ContainsKey(path))
                 File.Delete(path);
         foreach (var (path, bytes) in snapshot)
