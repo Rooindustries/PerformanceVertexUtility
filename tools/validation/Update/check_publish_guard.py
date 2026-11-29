@@ -74,10 +74,12 @@ try:
     def fixture_url(version, origin):
         return origin + '/b/' + secrets.token_urlsafe(24) + '/RooIndustries-OptimizationSuite-' + version + '-setup.exe'
 
-    def run(name, tool, arguments, code, text, after=lambda: None, run_env=env, uploads=False):
+    def run(name, tool, arguments, code, text, after=lambda: None, run_env=env, uploads=False, absent=None):
         result = subprocess.run([sys.executable, '-I', str(tool)] + arguments, capture_output=True, text=True, env=run_env, cwd=work, timeout=600)
         output = result.stdout + result.stderr
-        problem = None if result.returncode == code and text in output else 'unexpected exit code or output'
+        expected = [text] if isinstance(text, str) else text
+        matched = result.returncode == code and all(part in output for part in expected)
+        problem = None if matched and not (absent and absent in output) else 'unexpected exit code or output'
         problem = problem or ('a refused command printed an upload command' if code and not uploads and 'vercel blob put' in output else None)
         problem = problem or ('the tool stopped with a traceback' if 'Traceback (most recent call last)' in output else None)
         problem = problem or ('the upload token reached the output' if env['BLOB_READ_WRITE_TOKEN'] in output else None)
@@ -165,6 +167,7 @@ try:
     stray_tokens = []
     during_delete = []
     dropped_answers = []
+    rejected_deletes = []
     hanging = set()
     gets = {}
     class Fixture(http.server.BaseHTTPRequestHandler):
@@ -194,6 +197,10 @@ try:
             deletes.append(urls)
             served.update(during_delete)
             during_delete.clear()
+            if rejected_deletes:
+                rejected_deletes.pop()
+                self.send_error(503)
+                return
             for url in urls:
                 store.pop(urlparse(url).path[1:], None)
                 served.pop(urlparse(url).path, None)
@@ -252,7 +259,10 @@ try:
             self.send_response(200)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except ConnectionResetError:
+                pass
         def log_message(self, *unused):
             pass
     fixture = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
@@ -454,8 +464,10 @@ try:
         store.clear()
         store.update(initial)
         served.update(initial_served)
-        for pending in (deletes, during_delete, dropped_answers):
+        for pending in (deletes, during_delete, dropped_answers, rejected_deletes):
             pending.clear()
+        for path in initial:
+            failures.pop('/' + path, None)
         lagging.clear()
         lingering.clear()
         hanging.clear()
@@ -544,9 +556,7 @@ try:
         hanging.add('/' + path)
     during_delete.append((feed_key, rollback))
     slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow + [old[1]] for part in ('--path', path)]
-    unconfirmed = '; '.join(origin + '/' + path + ': it gave no answer within 20 seconds' for path in slow)
-    slow_text = ('--feed-path ' + store_feed_path + ' --yes-publish, or publish a new build. '
-                 'These URLs were not confirmed gone: ' + unconfirmed)
+    slow_text = [repair, 'These URLs were not confirmed gone: '] + [origin + '/' + path + ': ' for path in slow]
     started = time.monotonic()
     def all_checked():
         unchecked = [path for path in slow + [old[1]] if not gets.get('/' + path)]
@@ -556,6 +566,53 @@ try:
             return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
         return store_kept(everything - {old[1]}, [origin + '/' + path for path in slow + [old[1]]], rollback)()
     run('store-delete-slow-checks-and-rollback-both-reported', tool, slow_args, 1, slow_text, all_checked, store_env)
+    clock = work / 'clock.py'
+    clock.write_text('''import runpy
+import sys
+import threading
+import time
+
+mode, value, tool = sys.argv[1:4]
+sys.argv = sys.argv[3:]
+real = time.monotonic
+calls = []
+offset = [0.0]
+def monotonic():
+    if sys._getframe(1).f_globals.get('__file__') == tool:
+        calls.append(None)
+        if mode == 'jump' and len(calls) == int(value):
+            offset[0] = 200.0
+    return real() + offset[0]
+def stop(seconds):
+    raise RuntimeError(value)
+time.monotonic = monotonic
+if mode == 'stop':
+    time.sleep = stop
+runpy.run_path(tool, run_name='__main__')
+''')
+    def clocked(mode, value, arguments):
+        return [mode, str(value), str(tool)] + arguments
+    stopped = 'The URL checks stopped early'
+    reset()
+    during_delete.append((feed_key, rollback))
+    rejected_deletes.append(True)
+    unconfirmed_live = (old[1] + ', which this run tried to delete but did not confirm gone (it still answers HTTP 200)'
+                        ': a publish or rollback ran at the same time. Run list-store before changing the feed.')
+    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', 4, both[:1] + both[3:]), 1,
+        [unconfirmed_live, 'These URLs were not confirmed gone: ' + old_urls[1] + ': it still answers HTTP 200'],
+        store_kept(everything, [old_urls[1]], rollback), store_env, absent='Repair the feed now')
+    reset()
+    during_delete.append((feed_key, rollback))
+    failures['/' + old[0]] = [503] * 50
+    first_503 = 'These URLs were not confirmed gone: ' + old_urls[0] + ': it answers HTTP 503'
+    run('store-delete-checks-stopped-still-recheck-feed', clock, clocked('stop', 'forced stop', both), 1,
+        [stopped + ' (forced stop).', repair, first_503], store_kept(everything - set(old), old_urls, rollback),
+        store_env)
+    reset()
+    during_delete.append((feed_key, rollback))
+    failures['/' + old[0]] = [503] * 50
+    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', 6, both), 1,
+        [repair, first_503], store_kept(everything - set(old), old_urls, rollback), store_env, absent=stopped)
     reset()
     lingering['/' + old[0]] = 2
     def deleted():

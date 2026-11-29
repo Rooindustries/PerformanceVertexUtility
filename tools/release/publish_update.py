@@ -464,9 +464,8 @@ def check_deleted(url, results):
         results[url] = "the last check failed (" + str(error) + ")"
 
 
-def wait_until_deleted(urls):
+def wait_until_deleted(pending):
     deadline = time.monotonic() + FEED_PROPAGATION_SECONDS
-    pending = dict.fromkeys(urls)
     while True:
         results = {}
         checks = [threading.Thread(target=check_deleted, args=(url, results), daemon=True) for url in pending]
@@ -475,11 +474,14 @@ def wait_until_deleted(urls):
         answered_by = time.monotonic() + 20
         for check in checks:
             check.join(max(0, answered_by - time.monotonic()))
-        pending = {url: results.get(url, "it gave no answer within 20 seconds") for url in pending}
-        pending = {url: problem for url, problem in pending.items() if problem}
-        if not pending or time.monotonic() >= deadline:
-            return pending
-        time.sleep(min(3, deadline - time.monotonic()))
+        for url in list(pending):
+            pending[url] = results.get(url, "it gave no answer within 20 seconds")
+            if not pending[url]:
+                del pending[url]
+        now = time.monotonic()
+        if not pending or now >= deadline:
+            return
+        time.sleep(min(3, deadline - now))
 
 
 def delete_installers(args):
@@ -518,24 +520,35 @@ def delete_installers(args):
             store_api("/delete", {"urls": present})
         except (OSError, HTTPException) as error:
             print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
-    unconfirmed = wait_until_deleted([item["url"] if item else origin + path for path, item in targets.items()])
+    urls = {path: item["url"] if item else origin + path for path, item in targets.items()}
+    unconfirmed = dict.fromkeys(urls.values(), "it was not checked")
     problems = []
     try:
-        live = live_installer(feed)
-    except FEED_ERRORS as error:
-        problems.append("Couldn't read the live feed again (" + feed_error(error)
-                        + ") to check it names no deleted installer. Run list-store now.")
-    else:
-        if live in targets:
-            problems.append("The live feed now points at " + live + ", which this run deleted: a publish or rollback "
-                            "ran at the same time. Repair the feed now: python3 tools/release/publish_update.py "
-                            "set-feed --manifest <manifest whose installer list-store shows> --feed-path "
-                            + blob_path(feed) + " --yes-publish, or publish a new build.")
-    if unconfirmed:
-        problems.append("These URLs were not confirmed gone: "
-                        + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
-    if problems:
-        raise ValueError(" ".join(problems))
+        wait_until_deleted(unconfirmed)
+    except Exception as error:
+        problems.append("The URL checks stopped early (" + str(error) + ").")
+    finally:
+        try:
+            live = live_installer(feed)
+        except FEED_ERRORS as error:
+            problems.append("Couldn't read the live feed again (" + feed_error(error)
+                            + ") to check it names no deleted installer. Run list-store now.")
+        else:
+            if live in targets and urls[live] in unconfirmed:
+                problems.append("The live feed now points at " + live + ", which this run tried to delete but did not "
+                                "confirm gone (" + unconfirmed[urls[live]] + "): a publish or rollback ran at the "
+                                "same time. Run list-store before changing the feed.")
+            elif live in targets:
+                problems.append("The live feed now points at " + live + ", which this run deleted: a publish or "
+                                "rollback ran at the same time. Repair the feed now: python3 "
+                                "tools/release/publish_update.py set-feed --manifest <manifest whose installer "
+                                "list-store shows> --feed-path " + blob_path(feed) + " --yes-publish, or publish a "
+                                "new build.")
+        if unconfirmed:
+            problems.append("These URLs were not confirmed gone: "
+                            + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
+        if problems:
+            raise ValueError(" ".join(problems))
     print("Deleted " + str(len(targets)) + " installers; their URLs no longer serve them.")
 
 
