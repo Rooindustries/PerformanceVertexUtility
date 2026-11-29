@@ -31,10 +31,11 @@ function Remove-OwnedTree([string]$Path) {
     [IO.Directory]::Delete($Path, $false)
 }
 
-function Expand-PlainArchive([string]$Archive, [string]$Destination, [long]$MaxBytes = 2GB) {
+function Expand-PlainArchive([string]$Archive, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     if (Test-Path -LiteralPath $Destination) { throw "The results folder already exists: $Destination" }
     $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$'
+    $budget = 2GB
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -49,8 +50,8 @@ function Expand-PlainArchive([string]$Archive, [string]$Destination, [long]$MaxB
             }
             $relative = $parts -join '\'
             if (-not $seen.Add($relative)) { throw "Refusing a repeated name in the results: $($entry.FullName)" }
-            $MaxBytes -= $entry.Length
-            if ($MaxBytes -lt 0) { throw 'Refusing results larger than the size limit.' }
+            $budget -= $entry.Length
+            if ($budget -lt 0) { throw 'Refusing results larger than the size limit.' }
             [pscustomobject]@{ Entry = $entry; Relative = $relative; Folder = $folder }
         }
         [void][IO.Directory]::CreateDirectory($Destination)
