@@ -24,8 +24,31 @@ static class ReplaceFaultChecks
             File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddSeconds(-30));
             recovered = OperationFiles.Read<Snapshot>(path);
             check(recovered.Generation == 4 && !File.Exists(orphan), "A write left under the writer's short temporary name is recovered the same way");
+            File.Delete(path);
+            var stranger = Path.Combine(root, OperationFiles.TemporaryPrefix(path) + "backup-copy.tmp");
+            var strangerBytes = Aged(stranger, JsonSerializer.Serialize(new Snapshot(5, "another program"), OperationFiles.Json), 30);
+            lost = null;
+            try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(stranger).SequenceEqual(strangerBytes),
+                "A file that only shares the temporary-name prefix is never taken as the missing file and stays where it is: " + lost?.Message);
+            File.Delete(stranger);
+            var genuine = OperationFiles.TemporaryPath(path);
+            Aged(genuine, JsonSerializer.Serialize(new Snapshot(6, "orphan"), OperationFiles.Json), 60);
+            var unrelated = OperationFiles.TemporaryPath(path);
+            var unrelatedBytes = Aged(unrelated, "{\"other\":true}", 30);
+            lost = null;
+            try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            check(lost is null && recovered?.Generation == 6 && !File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
+                "A newer file of another kind under a temporary name is left in place and the complete write beside it is recovered: " + lost?.Message);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The replace fault fixture removes its directory");
+    }
+
+    private static byte[] Aged(string path, string text, int seconds)
+    {
+        File.WriteAllText(path, text);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-seconds));
+        return File.ReadAllBytes(path);
     }
 }

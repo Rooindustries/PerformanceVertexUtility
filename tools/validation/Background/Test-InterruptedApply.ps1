@@ -311,12 +311,22 @@ try {
   }
   [IO.Directory]::CreateDirectory($folder)|Out-Null
   [IO.File]::WriteAllText($journal,(@{path=(Join-Path $folder 'backup.json');generation=$generationId}|ConvertTo-Json),$utf8);$journalHash=(Get-FileHash $journal).Hash
-  $first=Join-Path $folder 'backup.json.first.tmp';$second=Join-Path $folder 'backup.json.second.tmp'
-  foreach($shape in 'partial','ambiguous','unrelated'){
+  $sha=[Security.Cryptography.SHA256]::Create();$prefix=[BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes('backup.json'))).Replace('-','').Substring(0,16)
+  $first=Join-Path $folder ('backup.json.'+[guid]::NewGuid().ToString('N')+'.tmp');$second=Join-Path $folder ($prefix+'.0000beef.tmp')
+  $genuine=Join-Path $folder ($prefix+'.0000cafe.tmp')
+  $backup=@{actionId='performance.applyProfile';backupId='stale-genuine';profileId='fixture';dryRun=$false;snapshots=@(@{processId=1})}|ConvertTo-Json
+  foreach($shape in 'partial','ambiguous','unrelated','genuine'){
    if($shape -eq 'partial'){[IO.File]::WriteAllText($first,'{"actionId":',$utf8)}
    elseif($shape -eq 'ambiguous'){[IO.File]::WriteAllText($second,'{"actionId":',$utf8)}
-   else{[IO.File]::Delete($first);[IO.File]::Delete($second);$first=Join-Path $folder 'unrelated.json';[IO.File]::WriteAllText($first,'keep these bytes',$utf8)}
+   elseif($shape -eq 'unrelated'){[IO.File]::Delete($first);[IO.File]::Delete($second);[IO.File]::WriteAllText((Join-Path $folder 'unrelated.json'),'keep these bytes',$utf8)}
+   else{[IO.File]::WriteAllText($first,'{"actionId":',$utf8)}
    $hashes=@{};foreach($file in @(Get-ChildItem -LiteralPath $folder -File)){$hashes[$file.FullName]=(Get-FileHash $file.FullName).Hash}
+   if($shape -eq 'genuine'){
+    [IO.File]::WriteAllText($genuine,$backup,$utf8);$null=Offered $settings 'stale-journal-pending-genuine'
+    if([IO.File]::ReadAllText((Join-Path $folder 'backup.json')) -cne $backup){throw 'The complete backup beside a torn one was not the one recovered'}
+    foreach($file in $hashes.Keys){if((Get-FileHash $file).Hash -cne $hashes[$file]){throw 'Recovering the complete backup changed a torn or unrelated file'}}
+    continue
+   }
    $pending=Service 'inspect' $settings ('stale-journal-pending-'+$shape)
    if(-not$pending.pending -or $pending.recovery -or (Get-FileHash $journal).Hash -cne $journalHash){throw ('An unsettled backup lost its journal: '+$shape)}
    foreach($file in $hashes.Keys){if(-not(Test-Path -LiteralPath $file) -or (Get-FileHash $file).Hash -cne $hashes[$file]){throw ('An unsettled backup lost saved bytes: '+$shape)}}
