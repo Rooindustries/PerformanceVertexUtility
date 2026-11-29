@@ -99,9 +99,10 @@ static class WriterCutChecks
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
                 var cut = Cut(start(path), at).Cut;
-                var outcome = cut == "none" ? "not cut" : Outcome(path);
+                var outcome = Outcome(path);
                 if (outcome is not ("old" or "new")) lost++;
-                Console.WriteLine($"Cut {label} {name} {at}/{steps.Count} {Step(steps, at)}, before {cut}: {outcome}");
+                var point = cut == "none" ? "the write finished in fewer calls" : "before " + cut;
+                Console.WriteLine($"Cut {label} {name} {at}/{steps.Count} {Step(steps, at)}, {point}: {outcome}");
             }
             Console.WriteLine($"Cut score {label} {name}: {lost} of {steps.Count} cuts lost the saved file");
             scores.Add((name, lost, steps.Count));
