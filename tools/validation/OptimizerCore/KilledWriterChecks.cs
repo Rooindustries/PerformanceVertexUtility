@@ -41,14 +41,16 @@ static class KilledWriterChecks
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started.");
                 try
                 {
-                    if (child.StandardOutput.ReadLine() != "ready") throw new InvalidOperationException("The writer never started.");
+                    var ready = child.StandardOutput.ReadLineAsync();
+                    if (!ready.Wait(TimeSpan.FromSeconds(60))) throw new TimeoutException("The writer did not report ready within 60 seconds.");
+                    if (ready.Result != "ready") throw new InvalidOperationException("The writer never started.");
                     Thread.Sleep(random.Next(1, 60));
                 }
                 finally { child.Kill(); child.WaitForExit(); }
                 kills++;
                 try
                 {
-                    var saved = OperationFiles.Read<Generation>(path);
+                    var saved = OperationFiles.Deserialize<Generation>(File.ReadAllBytes(path));
                     if (saved.Check != saved.Number) throw new InvalidDataException("The saved generation is mixed.");
                 }
                 catch (Exception error) { unreadable++; failure = error.GetType().Name + ": " + error.Message; }
