@@ -443,7 +443,8 @@ function Test-ScenarioTickError {
 }
 
 function Remove-StaleTaskTrace {
-    $stale=@(Get-EtwTraceSession|Where-Object {$_.Name -like 'RooIndustriesIdleExitTrace*'}|ForEach-Object {$_.Name})
+    $sessions=Get-CimInstance -Namespace 'root/Microsoft/Windows/EventTracingManagement' -ClassName MSFT_EtwTraceSession
+    $stale=@($sessions|Where-Object {$_.Name -like 'RooIndustriesIdleExitTrace*'}|ForEach-Object {$_.Name})
     foreach($name in $stale){Remove-EtwTraceSession $name|Out-Null}
     return $stale
 }
