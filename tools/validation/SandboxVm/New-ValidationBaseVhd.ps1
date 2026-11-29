@@ -218,6 +218,19 @@ try {
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python: $LASTEXITCODE" }
     }
     Check 'python' ([bool]$python) $(if ($python) { 'copied to C:\Python' } else { 'not found on this PC; suites that need Python will fail' })
+    $userSdk = Join-Path $env:USERPROFILE '.dotnet'
+    if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) {
+        & robocopy.exe $userSdk (Join-Path $v 'Users\Default\.dotnet') /E /XD (Join-Path $userSdk 'tools') (Join-Path $userSdk 'TelemetryStorageService') (Join-Path $userSdk 'toolResolverCache') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        if ($LASTEXITCODE -ge 8) { throw "Could not copy the user's .NET SDK: $LASTEXITCODE" }
+    }
+    $ffmpeg = Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ffmpeg) {
+        $ffmpegFile = Get-Item -LiteralPath $ffmpeg.Source
+        if ($ffmpegFile.LinkType) { $ffmpegFile = Get-Item -LiteralPath @($ffmpegFile.Target)[0] }
+        & robocopy.exe $ffmpegFile.DirectoryName (Join-Path $v 'Program Files\ffmpeg') /E /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        if ($LASTEXITCODE -ge 8) { throw "Could not copy ffmpeg: $LASTEXITCODE" }
+    }
+    $listing.Add(('Tools from this PC: user .NET SDK {0}, ffmpeg {1}' -f $(if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { 'copied' } else { 'absent' }), $(if ($ffmpeg) { 'copied' } else { 'absent' })))
     & bcdboot.exe (Join-Path $v 'Windows') /s $s /f UEFI | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Writing the boot files failed.' }
     foreach ($setting in @('recoveryenabled', 'no'), @('bootstatuspolicy', 'ignoreallfailures')) {
@@ -261,7 +274,7 @@ try {
     }
     $environment = "$system\$set\Control\Session Manager\Environment"
     $path = (Get-Item -LiteralPath $environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    New-ItemProperty -LiteralPath $environment -Name Path -Value ($path.TrimEnd(';') + ';C:\Program Files\dotnet;C:\Python;C:\Python\Scripts') -PropertyType ExpandString -Force | Out-Null
+    New-ItemProperty -LiteralPath $environment -Name Path -Value ($path.TrimEnd(';') + ';C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;C:\Program Files\ffmpeg') -PropertyType ExpandString -Force | Out-Null
     foreach ($value in @{ DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false' }.GetEnumerator()) { New-ItemProperty -LiteralPath $environment -Name $value.Key -Value $value.Value -PropertyType String -Force | Out-Null }
     $init = "$system\$set\Services\RooIndustriesValidationGuestInit"
     New-Item -Path $init -Force | Out-Null
