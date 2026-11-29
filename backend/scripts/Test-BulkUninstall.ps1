@@ -620,7 +620,7 @@ function global:Get-FileHash {
     $taggedPlan.fixtureUninstallKey=$uninstallRoot
     $resumed=Join-Path $outside 'resumed-journal.json'
     $taggedJournal=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$planHash}
-    $taggedJournal+=@{plan=$taggedPlan;entries=@()}
+    $taggedJournal+=@{plan=$taggedPlan;entries=@();bootTimeUtc=$null;updatedAtUtc=(Get-RooIndustriesUtcStamp)}
     Write-RooIndustriesOperationJson $taggedJournal $resumed
     $mismatched=Join-Path $case.directory 'mismatched-journal.json'
     $caseJournal=Get-Content -LiteralPath $a.JournalPath -Raw|ConvertFrom-Json
