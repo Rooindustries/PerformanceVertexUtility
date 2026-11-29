@@ -27,6 +27,9 @@ static class CleanupUndoChecks
         "Undo after the app is cleaned on its own a second time puts it back again instead of trusting the restored entry";
     private const string Foreign =
         "Undo leaves a cleanup made under another review to that review's own Undo, which still puts it back";
+    private const string Refused =
+        "An app installed inside the folder stops the cleanup there, naming the folder, before Undo runs";
+    private const string Refusal = "This leftover is protected, shared or has incomplete ownership evidence: ";
 
     private static readonly Point[] Points =
     [
@@ -122,7 +125,7 @@ static class CleanupUndoChecks
                     var newcomer = contexts[appId].Application with
                     {
                         AppId = "fixture:undo-newcomer", DisplayName = "Roo Industries Undo Newcomer",
-                        InstallLocation = Path.Combine(runRoot, "newcomer"),
+                        InstallLocation = Path.Combine(runRoot, "Roo Industries Undo " + failingLabel, "Newcomer"),
                     };
                     contexts[appId] = contexts[appId] with { Peers = [.. contexts[appId].Peers, newcomer] };
                 }
@@ -145,11 +148,13 @@ static class CleanupUndoChecks
                 }
                 return App(appId);
             });
-            void Apply()
+            string Apply()
             {
                 var part = parts[failing];
-                if (layout == OneApp) App(failing).Apply(part.PreviewPath, part.ReviewHash, part.JournalPath);
-                else batch.Apply(batchPath, OperationFiles.HashFile(batchPath), batchJournal);
+                if (layout == OneApp) return string.Join("; ", App(failing).Apply(part.PreviewPath, part.ReviewHash, part.JournalPath).Errors);
+                var entries = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), batchJournal).Entries;
+                var operationId = OperationFiles.Read<ApplicationCleanupPreview>(part.PreviewPath).OperationId;
+                return entries.Single(entry => entry.OperationId == operationId).Error ?? "";
             }
             (string Status, bool Offered, string Errors) Undo()
             {
@@ -208,8 +213,14 @@ static class CleanupUndoChecks
                 }
                 if (layout != OneApp) CleanupBatch.Preview(batchPath, parts.Values.ToArray());
                 armed = true;
-                Apply();
+                var stopped = Apply();
                 armed = false;
+                if (point.Mode == "refuse" && point.Call > 0)
+                {
+                    var folder = plan!.Selection.Single(item => item.Registry is null).Target;
+                    var named = stopped.Contains(Refusal + folder, StringComparison.Ordinal);
+                    results.Add((named, Refused + (named ? "" : " (got " + stopped + ")")));
+                }
                 var fileJournal = plan!.Files!.JournalPath;
                 if (snapshot is not null) Rewind(operations, snapshot, point.Mode == "insert-stop" ? fileJournal : null);
                 if (point.Mode == "insert-stop")
