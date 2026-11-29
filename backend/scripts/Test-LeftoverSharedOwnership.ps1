@@ -37,8 +37,9 @@ function Read-OwnershipScan {
 
 $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-shared-' + [guid]::NewGuid().ToString('N'))
-$peerKeyPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + [guid]::NewGuid().ToString('N')
-Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerKeyPath) -Folders @($tempRoot)
+$peerRoot = 'Software\RooIndustriesLeftoverUninstallFixture-' + [guid]::NewGuid().ToString('N')
+$peerKeyPath = $peerRoot + '\' + [guid]::NewGuid().ToString('N')
+Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerRoot) -Folders @($tempRoot)
 $fixtureData = Join-Path $tempRoot 'data'
 try {
     $shared = Join-Path $tempRoot 'shared'
@@ -87,7 +88,7 @@ try {
     $incompleteInventory | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $incompleteInventoryPath -Encoding UTF8
     $incompleteScan = ((& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -RulesPath $rulesPath -OutputPath $incompleteScanPath) -join [Environment]::NewLine) | ConvertFrom-Json
     $savedIncompleteScan = Get-Content -LiteralPath $incompleteScanPath -Raw | ConvertFrom-Json
-    $incompleteManifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -PolicyPath $policyPath -FixtureDataRoot $fixtureData) -join [Environment]::NewLine) | ConvertFrom-Json
+    $incompleteManifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
     $evidence.scans['incomplete-inventory'] = $incompleteScan
     $evidence.incompleteInventory = $incompleteInventory
     $evidence.incompleteManifest = $incompleteManifest
@@ -140,7 +141,7 @@ try {
         Add-Pass 'Scan A expands the ProgramFiles peer before checking shared ownership'
     } else { Add-Failure 'Scan A must expand the ProgramFiles peer before checking shared ownership' }
 
-    $manifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath (Join-Path $tempRoot 'a-scan.json') -ItemId $sharedItem[0].itemId -PolicyPath $policyPath -FixtureDataRoot $fixtureData) -join [Environment]::NewLine) | ConvertFrom-Json
+    $manifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath (Join-Path $tempRoot 'a-scan.json') -ItemId $sharedItem[0].itemId -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
     $evidence.manifest = $manifest
     $evidence.peerHashBefore = $peerHash
     $evidence.peerHashAfter = (Get-FileHash -LiteralPath $peerFile -Algorithm SHA256).Hash
@@ -327,7 +328,9 @@ try {
             }
             entries = @(@{ appId = 'fixture:a'; state = 'removed'; registrationAbsent = $true })
         } $journalPath
-        $removalScan = ((& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $journalPath -AppId 'fixture:a') -join [Environment]::NewLine) | ConvertFrom-Json
+        $peerScan = @{ Action = 'Scan'; QueueJournalPath = $journalPath; AppId = 'fixture:a' }
+        $peerScan += @{ FixtureUninstallKey = $peerRoot; AllowFixtureExecution = $true }
+        $removalScan = ((& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @peerScan) -join [Environment]::NewLine) | ConvertFrom-Json
         $removalItem = @($removalScan.data.items | Where-Object { $_.target -eq $shared })
         $evidence.scans['post-removal-live-peer'] = $removalScan
         $evidence.removalScriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Algorithm SHA256).Hash
@@ -336,7 +339,7 @@ try {
             @($removalItem[0].metadata.sharedOwners) -contains $peerName -and (Get-FileHash -LiteralPath $peerFile -Algorithm SHA256).Hash -eq $peerHash) {
             Add-Pass 'Post-removal scan protects the removed app folder shared with a currently installed HKCU peer'
         } else { Add-Failure 'Post-removal scan must protect the removed app folder shared with a currently installed HKCU peer' }
-    } finally { if ($peerRegistered) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath, $false) } }
+    } finally { if ($peerRegistered) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerRoot, $false) } }
 } catch {
     Add-Failure "Leftover shared ownership validation failed: $($_.Exception.Message)"
 } finally {

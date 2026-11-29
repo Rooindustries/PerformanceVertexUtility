@@ -34,11 +34,15 @@ function Get-RooIndustriesDataRootMarkerName([string]$Path) {
     return [IO.Path]::GetFullPath($(if($rest.Length -eq 0){$long}else{[IO.Path]::Combine($long,$rest)})).TrimEnd('\').ToUpperInvariant()
 }
 
+function Assert-RooIndustriesFixtureKey([string]$Key) {
+    $owned=$Key -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
+    if(-not $owned){throw 'A fixture key must be the run''s own fixture key.'}
+    return $Key
+}
+
 function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
     if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
-    $owned=$FixtureMarkerKey -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
-    if(-not $owned){throw 'A fixture marker key must be the run''s own fixture key.'}
-    return 'HKLM:\'+$FixtureMarkerKey
+    return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)
 }
 
 function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKey='') {

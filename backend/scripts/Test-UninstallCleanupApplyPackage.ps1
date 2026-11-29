@@ -8,6 +8,8 @@ $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
 $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+$realRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
+$realRestore += @{ FixtureMarkerKey = $markerKey; AllowDisposableFixtureApply = $true }
 function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
     Write-Host "PASS $Message"
@@ -133,13 +135,13 @@ try {
     $again=Read-Result (& $applyScript @a)
     Assert ($again.executionReused -and $again.summary.deletedCount -eq 2) 'Duplicate apply reuses the saved operation without executing again'
     1..2 | ForEach-Object {
-        $restore=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -FixtureMarkerKey $markerKey)
+        $restore=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
         if ($restore.status -ne 'success') { Write-Host ($restore | ConvertTo-Json -Depth 12) }
         Assert ($restore.status -eq 'success' -and (Get-Content (Join-Path $case.targets[0] 'nested\data.txt') -Raw).Trim() -eq 'original cache' -and (Get-Content $case.targets[1] -Raw).Trim() -eq 'original file') "Restore attempt $_ returns the exact original contents"
         Assert (@(Get-ChildItem $case.targets[0] -Recurse -File).Count -eq 1) 'Repeated folder restore does not nest backup folders'
     }
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
-    $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -FixtureMarkerKey $markerKey)
+    $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($earlier.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($earlier.gates | Where-Object { $_.blocking }).Count -eq 1 -and @($earlier.restoredItems).Count -eq 0) 'A backup written before its folder was protected is refused by the protection gate alone'
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow.AddDays(-1))
@@ -151,7 +153,7 @@ try {
     Assert ($partialJournal.fileBackups[1].deleteAttempted -and -not $partialJournal.fileBackups[1].deleted) 'Failed deletion remains distinguishable from successful deletion'
     $retry=Read-Result (& $applyScript @a)
     Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
-    $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -FixtureMarkerKey $markerKey)
+    $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null

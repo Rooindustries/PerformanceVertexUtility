@@ -1,6 +1,8 @@
 param(
     [switch]$IncludeWinget,
-    [switch]$IncludeAllAppxUsers
+    [switch]$IncludeAllAppxUsers,
+    [string]$FixtureUninstallKey='',
+    [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
 
 function Convert-ToStableId {
     param([string]$Value)
@@ -89,11 +92,16 @@ $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $views = if ([Environment]::Is64BitOperatingSystem) { @('Registry64','Registry32') } else { @('Registry32') }
 foreach ($hive in @('LocalMachine','CurrentUser')) {
     $hiveViews=if($hive -eq 'CurrentUser'){@('Registry32')}else{$views}
-    foreach ($view in $hiveViews) {
+    $places=@($hiveViews|ForEach-Object {,@($_,$registryPath)})
+    if ($hive -eq 'CurrentUser' -and $FixtureUninstallKey) {
+        $places+=,@('Registry32',(Assert-RooIndustriesFixtureKey $FixtureUninstallKey))
+    }
+    foreach ($place in $places) {
+        $view,$path=$place
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::$hive, [Microsoft.Win32.RegistryView]::$view)
         $uninstall = $null
         try {
-            $uninstall = $base.OpenSubKey($registryPath, $false)
+            $uninstall = $base.OpenSubKey($path, $false)
             if ($null -eq $uninstall) { continue }
             foreach ($keyName in $uninstall.GetSubKeyNames()) {
                 $key = $uninstall.OpenSubKey($keyName, $false)
@@ -106,7 +114,7 @@ foreach ($hive in @('LocalMachine','CurrentUser')) {
                         $record[$valueName] = $value
                     }
                     if ([string]::IsNullOrWhiteSpace([string]$record.DisplayName)) { continue }
-                    $identity = New-RooIndustriesRegistryAppIdentity $hive $view $keyName $currentUserSid
+                    $identity = New-RooIndustriesRegistryAppIdentity $hive $view $keyName $currentUserSid $path
                     $apps.Add((New-AppRecord ([pscustomobject]$record) 'registry' $identity)) | Out-Null
                     if (-not $sources.Contains('registry')) { $sources.Add('registry') | Out-Null }
                 } finally { $key.Dispose() }

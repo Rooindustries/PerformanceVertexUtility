@@ -10,7 +10,8 @@ $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
 $runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
 $liveFixtures=New-Object System.Collections.Generic.List[object]
 $msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
-$msiKeyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$msiCode
+$uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+[guid]::NewGuid().ToString('N')
+$msiKeyPath=$uninstallRoot+'\'+$msiCode
 $msiAppId='registry:roo-industries-msi-fixture-'+$msiCode
 $msiClaim=Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId}) $root
 function Invoke-ChildQueue([hashtable]$Arguments,[string]$Prelude,[string]$Directory) {
@@ -96,7 +97,7 @@ function Set-FixtureProtection([string]$Root){
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($msiKeyPath) -MachineKeys @($markerKey) -Folders @($root)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders @($root)
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'
@@ -147,7 +148,8 @@ public class RooIndustriesBulkFixture {
         sourceIdentity=@{kind='registry';hive='CurrentUser';view='Registry64';keyPath=$msiKeyPath;userSid=(Get-RooIndustriesOperationOwner).userSid};uninstallString="MsiExec.exe /X$msiCode"}
     $msiInventory=Join-Path $msiDirectory 'inventory.json';Write-RooIndustriesOperationJson @{schemaVersion=1;apps=@($msiApp)} $msiInventory
     $msiPlanPath=Join-Path $msiDirectory 'plan.json'
-    $msiPlan=Read-Result (& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory -Quiet -OutputPath $msiPlanPath)
+    $msiFixture=@{Quiet=$true;OutputPath=$msiPlanPath;FixtureUninstallKey=$uninstallRoot;AllowFixtureExecution=$true}
+    $msiPlan=Read-Result (& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory @msiFixture)
     $msiexec=Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
     Assert ($msiPlan.status -eq 'preview' -and $msiPlan.data.entries[0].commandLine -ceq ('"'+$msiexec+'" /x '+$msiCode+' /qn /norestart')) 'MSI removal is reviewed as one unquoted msiexec command line built from the ProductCode'
     $msiJournal=Join-Path $msiDirectory 'journal.json'
@@ -461,7 +463,7 @@ function global:Get-FileHash {
     $routed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RooIndustriesCapability.ps1') -CapabilityId 'cleanup-uninstall.bulk-removal' -Action apply -RequestPath $requestPath -ConfirmApply)
     Assert ($routed.status -eq 'completed' -and $routed.changed -and $routed.evidence.status -eq 'cleanup-review-required' -and @(Get-Content $case.counter).Count -eq 2) 'Capability router executes the reviewed bulk request and reports actual dispatch evidence'
     $leftoverScript=Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1'
-    $fixtureStorage=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$markerKey}
+    $fixtureStorage=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$markerKey;AllowFixtureExecution=$true}
     $appId=$case.plan.entries[0].appId
     $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId)
     $target=Join-Path $case.directory 'app-1'
@@ -487,6 +489,41 @@ function global:Get-FileHash {
     Assert ($restored.status -eq 'success' -and [IO.File]::ReadAllText((Join-Path $target 'settings.txt')) -ceq 'original settings' -and [IO.File]::ReadAllText((Join-Path $case.directory 'app-2\settings.txt')) -ceq 'original settings') 'Post-removal file cleanup restores its backed-up contents and leaves the other app unchanged'
     $wrong=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[1].appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply @fixtureStorage)
     Assert ($wrong.status -eq 'failed' -and (Test-Path $target)) 'A cleanup review cannot be replayed against another app in the queue'
+    $unswitched=Join-Path $msiDirectory 'unswitched.json'
+    $storage='Fixture storage requires AllowFixtureExecution.'
+    $leftoverScan=@{Action='Scan';QueueJournalPath=$a.JournalPath;AppId=$appId}
+    $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
+    $inventoryScript=Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'
+    $restoreScript=Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+    $msiReview=(Get-FileHash $msiPlanPath).Hash
+    $msiApply=@{Action='Apply';InputPath=$msiPlanPath;ReviewSha256=$msiReview;JournalPath=$unswitched}
+    $approved=@{RollbackManifestPath=$unswitched;ConfirmApply=$true;AllowRealSystemExecution=$true;UserApproved=$true}
+    $disposable='Disposable plans require AllowFixtureExecution.'
+    $markerSwitch='A fixture marker key requires AllowDisposableFixtureApply.'
+    $refusals=@(
+        @('Invoke-RemovalLeftovers.ps1 -FixtureDataRoot',$storage,
+            {& $leftoverScript @leftoverScan -FixtureDataRoot $dataRoot}),
+        @('Invoke-RemovalLeftovers.ps1 -FixtureMarkerKey',$storage,
+            {& $leftoverScript @leftoverScan -FixtureMarkerKey $markerKey}),
+        @('Invoke-RemovalLeftovers.ps1 -FixtureUninstallKey',$storage,
+            {& $leftoverScript @leftoverScan -FixtureUninstallKey $uninstallRoot}),
+        @('New-CleanupDeletionManifest.ps1 -FixtureDataRoot',$storage,
+            {& $manifestScript -ScanPath $unswitched -FixtureDataRoot $dataRoot}),
+        @('Get-InstalledAppInventory.ps1 -FixtureUninstallKey',$storage,
+            {& $inventoryScript -FixtureUninstallKey $uninstallRoot}),
+        @('New-BulkUninstallPlan.ps1 -FixtureUninstallKey',$storage,
+            {& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory -FixtureUninstallKey $uninstallRoot}),
+        @('Invoke-BulkUninstall.ps1 with a fixture uninstall key plan',$disposable,
+            {& $runScript @msiApply -ConfirmApply -ManualReviewApproved}),
+        @('Restore-UninstallCleanupExecution.ps1 -FixtureMarkerKey',$markerSwitch,
+            {& $restoreScript @approved -FixtureMarkerKey $markerKey})
+    )
+    foreach($refusal in $refusals){
+        $message=$null
+        try {$message=[string]@((Read-Result (& $refusal[2])).errors)[0].message} catch {$message=$_.Exception.Message}
+        $refused=$message -ceq $refusal[1] -and -not(Test-Path -LiteralPath $unswitched)
+        Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+    }
 
 } finally {
     try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
@@ -496,7 +533,7 @@ function global:Get-FileHash {
         if([int]$process.ProcessId -in $tracked){continue}
         try {$liveFixtures.Add([Diagnostics.Process]::GetProcessById([int]$process.ProcessId))|Out-Null} catch {}
     }
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath,$false)
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($uninstallRoot,$false)
     $cleanupErrors=@()
     foreach($process in $liveFixtures){
         try {if(-not $process.HasExited){$process.Kill()};if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process '+$process.Id+' did not exit'}}
@@ -506,5 +543,5 @@ function global:Get-FileHash {
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 }
 if($cleanupErrors.Count){throw ($cleanupErrors -join '; ')}
-Assert (-not(Test-Path $root) -and -not(Test-Path -LiteralPath ('HKCU:\'+$msiKeyPath)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
+Assert (-not(Test-Path $root) -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
 Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'

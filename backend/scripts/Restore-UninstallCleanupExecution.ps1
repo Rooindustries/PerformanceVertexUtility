@@ -54,6 +54,9 @@ $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
 try {
+    if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
+        throw 'A fixture marker key requires AllowDisposableFixtureApply.'
+    }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath

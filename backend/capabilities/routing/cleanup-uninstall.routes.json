@@ -134,7 +134,8 @@
         "script": "backend/scripts/New-CleanupDeletionManifest.ps1",
         "args": [
           "-ScanPath",
-          "backend/samples/leftover-scan-preview.sample.json"
+          "backend/samples/leftover-scan-preview.sample.json",
+          "-AllowFixtureExecution"
         ],
         "fixtureRootParam": "-FixtureDataRoot",
         "timeoutSeconds": 60
