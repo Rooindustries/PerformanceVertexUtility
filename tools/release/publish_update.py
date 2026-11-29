@@ -439,6 +439,16 @@ def feed_error(error):
     return "Invalid signature" if isinstance(error, InvalidSignature) else str(error)
 
 
+def repair_command(feed):
+    return ("Repair the feed now: python3 tools/release/publish_update.py set-feed --manifest <manifest whose "
+            "installer list-store shows> --feed-path " + blob_path(feed) + " --yes-publish, or publish a new build.")
+
+
+def missing_live_installer(feed, live, files):
+    if live not in {blob_path(item["url"]) for item in files}:
+        return "The live feed points at " + live + ", which is not in the store. " + repair_command(feed)
+
+
 def list_store():
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     files = store_files(feed)
@@ -452,6 +462,9 @@ def list_store():
         mark = "  <- live feed" if path == blob_path(feed) else "  <- live installer" if path == live else ""
         print(item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"] + mark)
     print(str(len(files)) + " files in the store.")
+    broken = live and missing_live_installer(feed, live, files)
+    if broken:
+        print(broken)
 
 
 def check_deleted(url, results):
@@ -487,9 +500,13 @@ def wait_until_deleted(pending):
 def delete_installers(args):
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     origin = "https://" + urlparse(feed).netloc + "/"
-    files = {item["pathname"]: item for item in store_files(feed)}
+    listed = store_files(feed)
+    files = {item["pathname"]: item for item in listed}
     released = released_versions()
     live = live_installer(feed)
+    broken = missing_live_installer(feed, live, listed)
+    if broken:
+        raise ValueError(broken)
     targets = {}
     for path in dict.fromkeys(args.path):
         installer = INSTALLER_PATH.fullmatch(path)
@@ -515,40 +532,36 @@ def delete_installers(args):
     if live in targets:
         raise ValueError(live + " is the installer the live feed points at")
     present = [item["url"] for item in targets.values() if item]
-    if present:
-        try:
-            store_api("/delete", {"urls": present})
-        except (OSError, HTTPException) as error:
-            print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
     urls = {path: item["url"] if item else origin + path for path, item in targets.items()}
     unconfirmed = dict.fromkeys(urls.values(), "it was not checked")
     problems = []
     try:
+        if present:
+            try:
+                store_api("/delete", {"urls": present})
+            except (OSError, HTTPException) as error:
+                print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
         wait_until_deleted(unconfirmed)
-    except Exception as error:
-        problems.append("The URL checks stopped early (" + str(error) + ").")
-    finally:
-        try:
-            live = live_installer(feed)
-        except FEED_ERRORS as error:
-            problems.append("Couldn't read the live feed again (" + feed_error(error)
-                            + ") to check it names no deleted installer. Run list-store now.")
-        else:
-            if live in targets and urls[live] in unconfirmed:
-                problems.append("The live feed now points at " + live + ", which this run tried to delete but did not "
-                                "confirm gone (" + unconfirmed[urls[live]] + "): a publish or rollback ran at the "
-                                "same time. Run list-store before changing the feed.")
-            elif live in targets:
-                problems.append("The live feed now points at " + live + ", which this run deleted: a publish or "
-                                "rollback ran at the same time. Repair the feed now: python3 "
-                                "tools/release/publish_update.py set-feed --manifest <manifest whose installer "
-                                "list-store shows> --feed-path " + blob_path(feed) + " --yes-publish, or publish a "
-                                "new build.")
-        if unconfirmed:
-            problems.append("These URLs were not confirmed gone: "
-                            + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
-        if problems:
-            raise ValueError(" ".join(problems))
+    except BaseException as error:
+        problems.append("The run stopped early (" + (str(error) or type(error).__name__) + ").")
+    try:
+        live = live_installer(feed)
+    except FEED_ERRORS as error:
+        problems.append("Couldn't read the live feed again (" + feed_error(error)
+                        + ") to check it names no deleted installer. Run list-store now.")
+    else:
+        if live in targets and urls[live] in unconfirmed:
+            problems.append("The live feed now points at " + live + ", which this run tried to delete but did not "
+                            "confirm gone (" + unconfirmed[urls[live]] + "): a publish or rollback ran at the "
+                            "same time. Run list-store before changing the feed.")
+        elif live in targets:
+            problems.append("The live feed now points at " + live + ", which this run deleted: a publish or "
+                            "rollback ran at the same time. " + repair_command(feed))
+    if unconfirmed:
+        problems.append("These URLs were not confirmed gone: "
+                        + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
+    if problems:
+        raise ValueError(" ".join(problems))
     print("Deleted " + str(len(targets)) + " installers; their URLs no longer serve them.")
 
 
