@@ -42,7 +42,7 @@ try
         foreach (var receipt in new[] { Path.Combine(OperationsFolder.DefaultRoot, "ultimate-plan.json") }.Concat(Directory.Exists(downloads) ? Directory.EnumerateFiles(downloads, "*.json") : []))
             PolicyRootSecurity.RequireConfirmedEarlierVersion(receipt, request.AcceptEarlierVersion == true);
     }
-    var engine = new ProcessControlEngine(Excluded);
+    var engine = new ProcessControlEngine(Excluded, ProcessControlEngine.UserWait);
     object data;
     switch (action)
     {

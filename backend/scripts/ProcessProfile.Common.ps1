@@ -1441,7 +1441,7 @@ function Confirm-RooIndustriesRestoreControl {
                 if ($pass -eq 1) {
                     $name = 'Local\RooProcessControls-' + $Process.Id.ToString([Globalization.CultureInfo]::InvariantCulture) + '-' + $created.ToString([Globalization.CultureInfo]::InvariantCulture)
                     $instanceMutex = [Threading.Mutex]::new($false, $name)
-                    try { $instanceHeld = $instanceMutex.WaitOne(0) }
+                    try { $instanceHeld = $instanceMutex.WaitOne(3000) }
                     catch {
                         $failure = $_.Exception
                         while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }

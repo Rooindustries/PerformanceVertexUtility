@@ -73,7 +73,7 @@ public sealed class ProtectedSessions
     private readonly ProcessControlEngine _controls;
     private string? _lastStatePath;
     private byte[]? _lastSavedState;
-    public ProtectedSessions(Func<RunningProcess, bool> excluded) { _excluded = excluded; _controls = new(excluded); }
+    public ProtectedSessions(Func<RunningProcess, bool> excluded) { _excluded = excluded; _controls = new(excluded, ProcessControlEngine.UserWait); }
     public static bool IsRestored(ProtectedSessionState state) => state.Status is ("stopped" or "stoppedWithErrors") &&
         state.RegistryStatus == "restored" && state.JobStatus == "cleared" &&
         state.Games.All(game => game.Fields.All(field => field.JournalPath is null || field.Status is "restored" or "expired" or "leftAsIs"));

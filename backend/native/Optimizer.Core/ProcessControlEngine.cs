@@ -9,9 +9,11 @@ public sealed class ProcessControlEngine
 {
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly ProcessTarget? _retained;
-    public ProcessControlEngine(Func<RunningProcess, bool> excluded) => _excluded = excluded;
-    private ProcessControlEngine(Func<RunningProcess, bool> excluded, ProcessTarget retained) { _excluded = excluded; _retained = retained; }
-    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(_excluded, retained);
+    private readonly TimeSpan _instanceWait;
+    public static readonly TimeSpan UserWait = TimeSpan.FromSeconds(3);
+    public ProcessControlEngine(Func<RunningProcess, bool> excluded, TimeSpan instanceWait = default) { _excluded = excluded; _instanceWait = instanceWait; }
+    private ProcessControlEngine(Func<RunningProcess, bool> excluded, ProcessTarget retained, TimeSpan instanceWait) { _excluded = excluded; _retained = retained; _instanceWait = instanceWait; }
+    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(_excluded, retained, _instanceWait);
     private ProcessTarget Open(int processId, IEnumerable<string>? writable = null, IEnumerable<string>? readControls = null)
     {
         if (_retained is null) return new(processId, writable, readControls);
@@ -465,11 +467,11 @@ public sealed class ProcessControlEngine
         }
     }
 
-    private static IDisposable InstanceLease(RunningProcess identity)
+    private IDisposable InstanceLease(RunningProcess identity)
     {
         var mutex = new Mutex(false, BrandCompatibility.ProcessMutexPrefix + identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc);
         bool held;
-        try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
+        try { held = mutex.WaitOne(_instanceWait); } catch (AbandonedMutexException) { held = true; }
         if (!held) { mutex.Dispose(); throw new InstanceBusyException(); }
         return new MutexLease(mutex);
     }
