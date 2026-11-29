@@ -57,7 +57,9 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
     $written=$Text+"`r`n"
     if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
-    $output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /c move /y $temporary $Path 2>&1)
+    $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
+    try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
+    finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
     if($LASTEXITCODE -eq 0){return}
     if((Test-Path -LiteralPath $Path) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
     throw ('Setup could not save '+$Path+': '+($output -join ' '))
