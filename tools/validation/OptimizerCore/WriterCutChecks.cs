@@ -12,7 +12,8 @@ static class WriterCutChecks
     private const int ExceptionEvent = 1, CreateProcessEvent = 3, ExitProcessEvent = 5, LoadDllEvent = 6;
     private const uint Breakpoint = 0x80000003, SingleStep = 0x80000004;
     private const uint Continue = 0x00010002, NotHandled = 0x80010001;
-    private const int ContextControl = 0x00100001, ContextSize = 0x4D0;
+    private const int ContextControl = 0x00100003, ContextSize = 0x4D0;
+    private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
     public static void Child(string path)
@@ -25,41 +26,66 @@ static class WriterCutChecks
         Console.ReadLine();
     }
 
-    public static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor)
+    public static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups)
+    {
+        var local = Path.Combine(Path.GetTempPath(), "roo-industries-cut-setup-" + Guid.NewGuid().ToString("N"));
+        try { Run(check, directory, label, scripts, governor, setups, local); }
+        finally { if (Directory.Exists(local)) Directory.Delete(local, true); }
+    }
+
+    private static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups, string local)
     {
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var common = Quote(Path.Combine(scripts, "OperationState.Common.ps1"));
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
-        var setup = Path.Combine(directory, "setup-alone", "Invoke-GovernorSetup.ps1");
-        Directory.CreateDirectory(Path.GetDirectoryName(setup)!);
-        File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), setup);
-        var app = Directory.CreateDirectory(Path.Combine(directory, "setup-app")).FullName;
-        var writers = new (string Name, Func<string, ProcessStartInfo> Start)[]
+        var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
+        var full = Path.Combine(local, "full", "Invoke-GovernorSetup.ps1");
+        foreach (var copy in new[] { alone, full })
         {
-            ("C#", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path } }),
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), copy);
+        }
+        File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(local, "full", "BrandCompatibility.Common.ps1"));
+        var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
+        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s='" + Quote(setup) + "'",
+            "& $s -Action Suspend -AppRoot '" + Quote(app) + "' -StatePath $(if($n -eq 1){'" + Quote(path) + ".warm'}else{'" + Quote(path) + "'}) *>$null");
+        Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
+        var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
+        {
+            ("C#", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path } }, null),
             ("PowerShell", path => Script(shell, ". '" + common + "'",
-                "Write-RooIndustriesOperationJson @{generation=$n;check=$n} '" + Quote(path) + "'")),
+                "Write-RooIndustriesOperationJson @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom('" + Quote(governor) + "')." + method,
-                "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))")),
+                "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))"), null),
         };
-        var kinds = writers.Select(writer => (writer.Name, writer.Start, Seed: (Action<string>?)null)).Concat(
-        [
-            ("setup fallback", path => Script(shell, "$s='" + Quote(setup) + "'", "& $s -Action Suspend -AppRoot '" + Quote(app)
-                + "' -StatePath $(if($n -eq 1){'" + Quote(path) + ".warm'}else{'" + Quote(path) + "'}) *>$null"),
-                path => Seed(path, "[{\"generation\":1,\"check\":1}]")),
-            ("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
+        if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
+        else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
+        var kinds = writers.ToList();
+        if (setups)
+            kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
                 + path + ".tmp\" \"" + path + "\"& echo done& set /p end=\""),
-                path => { Seed(path, "{\"generation\":1,\"check\":1}"); File.WriteAllText(path + ".tmp", "{\"generation\":2,\"check\":2}"); }),
-        ]).ToList();
+                path => { Seed(path, "{\"generation\":1,\"check\":1}"); File.WriteAllText(path + ".tmp", "{\"generation\":2,\"check\":2}"); }));
         var named = new List<(string Name, string Outcome)>();
-        foreach (var (name, start) in writers)
+        foreach (var (name, start, _) in writers.Take(3))
         {
             var shortRoot = Path.Combine(Path.GetPathRoot(Path.GetFullPath(directory))!, "rl" + Guid.NewGuid().ToString("N")[..8]);
             var path = Path.Combine(shortRoot, new string('n', 216) + ".json");
+            if (path.Length > 259) { Console.WriteLine($"SKIP Long name {label} {name}: the volume root leaves no room for a 221-character name"); continue; }
             try { Cut(start(path), 0); named.Add((name, Outcome(path))); }
             catch (InvalidOperationException error) { named.Add((name, error.Message)); }
             finally { if (Directory.Exists(shortRoot)) Directory.Delete(shortRoot, true); }
             Console.WriteLine($"Long name {label} {name}: {named[^1].Outcome}");
+        }
+        var collisions = new List<(string Name, bool Kept)>();
+        foreach (var (name, start, seed) in writers)
+        {
+            var path = Path.Combine(directory, name + "-collision", "state.json");
+            seed?.Invoke(path);
+            var planted = Cut(start(path), 0, plant: true).Planted;
+            var kept = planted is not null && File.Exists(planted) && File.ReadAllBytes(planted).SequenceEqual(Planted);
+            var outcome = Outcome(path);
+            collisions.Add((name, kept && outcome == "new"));
+            Console.WriteLine($"Collision {label} {name}: file at the temporary name {(planted is null ? "never planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
         }
         var scores = new List<(string Name, int Lost, int Cuts)>();
         foreach (var (name, start, seed) in kinds)
@@ -80,10 +106,28 @@ static class WriterCutChecks
             Console.WriteLine($"Cut score {label} {name}: {lost} of {steps.Count} cuts lost the saved file");
             scores.Add((name, lost, steps.Count));
         }
+        var bare = new List<(string Name, bool Saved)>();
+        if (setups && label == "NTFS")
+            foreach (var (name, setup) in new[] { ("setup fallback", alone), ("setup full", full) })
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(directory, name + "-bare")).FullName;
+                var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true };
+                foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", "bare-state.json" })
+                    info.ArgumentList.Add(argument);
+                using var run = Process.Start(info)!;
+                var printed = run.StandardOutput.ReadToEnd();
+                run.WaitForExit();
+                bare.Add((name, run.ExitCode == 0 && File.Exists(Path.Combine(folder, "bare-state.json"))));
+                Console.WriteLine($"Bare name {label} {name}: exit {run.ExitCode}, record saved {File.Exists(Path.Combine(folder, "bare-state.json"))} {printed.Trim().Split('\n')[^1]}");
+            }
         foreach (var (name, outcome) in named)
             check(outcome == "new", $"{label}: a {name} writer saves a file whose name is 221 characters long");
+        foreach (var (name, kept) in collisions)
+            check(kept, $"{label}: a {name} writer leaves a file already at its temporary name untouched and still saves");
         foreach (var (name, lost, cuts) in scores)
             check(cuts > 0 && lost == 0, $"{label}: a {name} writer killed before each file call of a write leaves the whole old or new file");
+        foreach (var (name, saved) in bare)
+            check(saved, $"{label}: {name} saves its record when given a bare file name");
     }
 
     private static void Seed(string path, string text)
@@ -137,7 +181,7 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut) Cut(ProcessStartInfo start, int at)
+    private static (List<string> Labels, string Cut, string? Planted) Cut(ProcessStartInfo start, int at, bool plant = false)
     {
         start.UseShellExecute = false;
         start.RedirectStandardInput = true;
@@ -158,7 +202,7 @@ static class WriterCutChecks
             }) { IsBackground = true }.Start();
             if (!DebugActiveProcess(child.Id)) throw new Win32Exception();
             attached = true;
-            return Trace(child, writer, done, at);
+            return Trace(child, writer, done, at, plant);
         }
         finally
         {
@@ -171,10 +215,12 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut) Trace(Process child, int writer, ManualResetEventSlim done, int at)
+    private static (List<string> Labels, string Cut, string? Planted) Trace(Process child, int writer, ManualResetEventSlim done, int at, bool plant)
     {
         var ntdll = NativeLibrary.Load("ntdll.dll");
-        var traps = Calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
+        var calls = plant ? Calls.Append("NtCreateFile") : Calls;
+        var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
+        string? planted = null;
         var rearm = new Dictionary<int, long>();
         var labels = new List<string>();
         var debugEvent = new byte[256];
@@ -200,7 +246,7 @@ static class WriterCutChecks
                 if (code == ExitProcessEvent)
                 {
                     ContinueDebugEvent(process, thread, Continue);
-                    return (labels, cut);
+                    return (labels, cut, planted);
                 }
                 if (code == ExceptionEvent)
                 {
@@ -213,7 +259,16 @@ static class WriterCutChecks
                         {
                             Marshal.WriteInt32(context, 0x30, ContextControl);
                             if (!GetThreadContext(handle, context)) throw new Win32Exception();
-                            if ((writer == 0 || thread == writer) && !killed && !finished)
+                            if (trap.Name == "NtCreateFile")
+                            {
+                                if ((writer == 0 || thread == writer) && planted is null && CreatePath(child.Handle, Marshal.ReadInt64(context, 0xB8)) is { } created
+                                    && created.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    File.WriteAllBytes(created, Planted);
+                                    planted = created;
+                                }
+                            }
+                            else if ((writer == 0 || thread == writer) && !killed && !finished)
                             {
                                 var stack = Marshal.ReadInt64(context, 0x98);
                                 labels.Add(Label(trap.Name, child.Handle, stack));
@@ -265,6 +320,19 @@ static class WriterCutChecks
             13 or 64 => "delete",
             var other => "set-info-" + other,
         };
+    }
+
+    private static string? CreatePath(IntPtr process, long attributes)
+    {
+        var header = new byte[24];
+        if (!ReadProcessMemory(process, (IntPtr)attributes, header, 24, out _) || BitConverter.ToInt64(header, 8) != 0) return null;
+        var name = new byte[16];
+        if (!ReadProcessMemory(process, (IntPtr)BitConverter.ToInt64(header, 16), name, 16, out _)) return null;
+        var text = new byte[BitConverter.ToUInt16(name, 0)];
+        if (!ReadProcessMemory(process, (IntPtr)BitConverter.ToInt64(name, 8), text, text.Length, out _)) return null;
+        var path = Encoding.Unicode.GetString(text);
+        if (path.StartsWith(@"\??\UNC\", StringComparison.Ordinal)) return @"\\" + path[8..];
+        return path.StartsWith(@"\??\", StringComparison.Ordinal) ? path[4..] : null;
     }
 
     private static bool WritesDone(IntPtr process, long stack)

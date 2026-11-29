@@ -67,6 +67,14 @@ try {
         try{& $reader $empty|Out-Null}catch{$refused=$true}
         Assert $refused ($reader+' refuses an empty file instead of reading it as no data')
     }
+    $late=Join-Path $root 'late.json'
+    [IO.File]::WriteAllText($late+'.'+[guid]::NewGuid().ToString('N')+'.tmp','{}')
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++; if($script:waits -eq 3){[IO.File]::WriteAllText($late,'{"generation":2}')} }
+    $generation=$null
+    try{$generation=(Read-RooIndustriesOperationJson $late).data.generation}catch{}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    Assert ($generation -eq 2) 'A reader keeps waiting while an earlier version still writes the file under its old temporary name'
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

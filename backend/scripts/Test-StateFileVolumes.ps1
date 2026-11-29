@@ -29,7 +29,7 @@ function Mount-Volume([string]$FileSystem) {
     Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
     return [string]$letter + ':\state'
 }
-function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermissions, [bool]$Cut = $false) {
+function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermissions) {
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     $path = Join-Path $Directory 'ps-state.json'
     Write-RooIndustriesOperationJson @{ number = 1 } $path
@@ -52,11 +52,9 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
     & $DotNetPath run --project $project --configuration Release -- @arguments
     if ($LASTEXITCODE) { $script:failures++ }
-    if ($Cut) {
-        $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor)
-        & $DotNetPath run --project $project --configuration Release -- @arguments
-        if ($LASTEXITCODE) { $script:failures++ }
-    }
+    $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor, $setups)
+    & $DotNetPath run --project $project --configuration Release -- @arguments
+    if ($LASTEXITCODE) { $script:failures++ }
     $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
     Check ($left -eq 0) "${Label}: no temporary file is left behind"
 }
@@ -65,8 +63,10 @@ try {
     $governor = Join-Path $root 'governor\RooIndustriesProcessGovernor.exe'
     $build = & (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $governor -Force | ConvertFrom-Json
     Check ($build.status -eq 'built') 'The governor builds for the cut checks'
-    Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true $true
-    Test-Writers 'FAT32' (Mount-Volume 'fat32') $false $true
+    $tasks = @(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue).Count
+    $setups = if ($tasks -eq 0) { 'setups' } else { 'no-setups' }
+    Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
+    Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
     Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $shared = Join-Path $root 'share'
