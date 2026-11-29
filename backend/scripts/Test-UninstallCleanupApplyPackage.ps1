@@ -77,8 +77,8 @@ public static class RooIndustriesFixtureProcesses {
                     continue;
                 }
                 if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
-                found = true;
                 if (WaitForSingleObject(process, 0) == 0) continue;
+                found = true;
                 if (denied != null) {
                     left.Add(label + "could not be ended: " + denied);
                     continue;
