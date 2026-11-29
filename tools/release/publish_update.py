@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = json.loads((ROOT / "tools/release/update-keys.json").read_text())
 FEED_PROPAGATION_SECONDS = 90
+STORE_API = "https://blob.vercel-storage.com"
 INSTALLER_PATH = re.compile(r"b/[A-Za-z0-9_-]+/RooIndustries-OptimizationSuite-[0-9A-Za-z.+-]+-setup\.exe")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z")
 
@@ -403,10 +404,8 @@ def store_api(path, body=None):
     token = os.environ.get("BLOB_READ_WRITE_TOKEN")
     if not token:
         raise ValueError("BLOB_READ_WRITE_TOKEN is missing from the environment")
-    base = os.environ.get("VERCEL_BLOB_API_URL", "https://blob.vercel-storage.com")
-    if urlparse(base).scheme != "https":
-        raise ValueError("The store API must use HTTPS")
-    request = Request(base + path, data=body and json.dumps(body).encode(), headers={"x-api-version": "11", "content-type": "application/json"})
+    data = body and json.dumps(body).encode()
+    request = Request(STORE_API + path, data=data, headers={"x-api-version": "11", "content-type": "application/json"})
     request.add_unredirected_header("authorization", "Bearer " + token)
     with urlopen(request, timeout=60) as response:
         return response.read()
@@ -426,14 +425,15 @@ def store_files(feed):
     return files
 
 
-def list_store(args):
+def list_store():
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     files = store_files(feed)
     try:
         live = live_feed(feed)[1]["installer"]["url"]
     except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, InvalidSignature) as error:
         live = None
-        print("The live feed does not verify (" + ("Invalid signature" if isinstance(error, InvalidSignature) else str(error)) + "), so no installer is marked live.")
+        reason = "Invalid signature" if isinstance(error, InvalidSignature) else str(error)
+        print("The live feed does not verify (" + reason + "), so no installer is marked live.")
     for item in sorted(files, key=lambda item: item["uploadedAt"]):
         mark = "  <- live feed" if item["url"] == feed else "  <- live installer" if item["url"] == live else ""
         print(item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"] + mark)
@@ -456,7 +456,8 @@ def wait_until_deleted(urls):
         if not served:
             return
         if time.monotonic() >= deadline:
-            raise ValueError("Deleted, but " + str(FEED_PROPAGATION_SECONDS) + " seconds later " + "; ".join(url + ": " + problem for url, problem in served.items()))
+            problems = "; ".join(url + ": " + problem for url, problem in served.items())
+            raise ValueError("Deleted, but " + str(FEED_PROPAGATION_SECONDS) + " seconds later " + problems)
         urls = list(served)
         time.sleep(3)
 
@@ -518,7 +519,7 @@ def main():
         elif args.command == "set-feed":
             set_feed(args)
         elif args.command == "list-store":
-            list_store(args)
+            list_store()
         elif args.command == "delete-installers":
             delete_installers(args)
         else:

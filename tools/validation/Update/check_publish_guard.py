@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -35,6 +37,7 @@ feed = (root / 'tools/release/update-feed.txt').read_text().strip()
 work = Path(tempfile.mkdtemp(prefix='publish-guard-', dir=os.environ.get('TMPDIR')))
 rows = []
 server = None
+proxy = None
 try:
     key = ec.generate_private_key(ec.SECP256R1())
     key_id = 'test' + secrets.token_hex(6)
@@ -139,9 +142,10 @@ try:
     tls = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'publish-guard-fixture')])
     now = datetime.now(timezone.utc)
+    alt_names = [x509.IPAddress(ipaddress.ip_address('127.0.0.1')), x509.DNSName('blob.vercel-storage.com')]
     certificate = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(tls.public_key()).serial_number(x509.random_serial_number())
                    .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(hours=1))
-                   .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address('127.0.0.1'))]), critical=False)
+                   .add_extension(x509.SubjectAlternativeName(alt_names), critical=False)
                    .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
                    .add_extension(x509.SubjectKeyIdentifier.from_public_key(tls.public_key()), critical=False)
                    .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(tls.public_key()), critical=False)
@@ -156,13 +160,27 @@ try:
     store = {}
     lingering = {}
     deletes = []
+    redirects = []
+    stray_tokens = []
     class Fixture(http.server.BaseHTTPRequestHandler):
+        def api(self):
+            if self.headers.get('Host') == 'blob.vercel-storage.com':
+                return True
+            if 'Authorization' in self.headers:
+                stray_tokens.append(self.headers.get('Host', '') + self.path)
+            return False
+        def authorized(self):
+            if self.headers.get('Authorization') == 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
+                return True
+            self.send_error(403)
+            return False
         def send_body(self, body):
             self.send_response(200)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         def do_HEAD(self):
+            self.api()
             path = urlparse(self.path).path
             if lingering.get(path):
                 lingering[path] -= 1
@@ -172,8 +190,10 @@ try:
             self.send_response(200)
             self.end_headers()
         def do_POST(self):
-            if urlparse(self.path).path != '/api/delete' or self.headers.get('Authorization') != 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
-                self.send_error(403)
+            if not self.api() or urlparse(self.path).path != '/delete':
+                self.send_error(404)
+                return
+            if not self.authorized():
                 return
             urls = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['urls']
             deletes.append(urls)
@@ -183,13 +203,20 @@ try:
             self.send_body(b'{}')
         def do_GET(self):
             path = urlparse(self.path).path
-            if path == '/api':
-                if self.headers.get('Authorization') != 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
-                    self.send_error(403)
+            if self.api():
+                if not self.authorized():
+                    return
+                if redirects:
+                    self.send_response(307)
+                    self.send_header('Location', redirects.pop())
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
                     return
                 start = int(parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0])
                 names = sorted(store)
-                self.send_body(json.dumps({'blobs': [store[name] for name in names[start:start + 2]], 'hasMore': start + 2 < len(names), 'cursor': str(start + 2)}).encode())
+                page = [store[name] for name in names[start:start + 2]]
+                more = start + 2 < len(names)
+                self.send_body(json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode())
                 return
             if lagging.get(path) and lagging[path][1]:
                 lagging[path][1] -= 1
@@ -225,6 +252,28 @@ try:
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
     server = fixture
     origin = 'https://127.0.0.1:' + str(server.server_address[1])
+    class Tunnel(http.server.BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            if self.path != 'blob.vercel-storage.com:443':
+                self.send_error(403)
+                return
+            upstream = socket.create_connection(server.server_address)
+            self.send_response(200)
+            self.end_headers()
+            try:
+                while True:
+                    ready = select.select([self.connection, upstream], [], [], 30)[0]
+                    chunks = [(end, end.recv(65536)) for end in ready]
+                    if not chunks or not all(chunk for _, chunk in chunks):
+                        return
+                    for end, chunk in chunks:
+                        (upstream if end is self.connection else self.connection).sendall(chunk)
+            finally:
+                upstream.close()
+        def log_message(self, *unused):
+            pass
+    proxy = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Tunnel)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
     local_env = {name: value for name, value in env.items() if not name.lower().endswith('_proxy')}
     local_env['SSL_CERT_FILE'] = str(work / 'fixture-cert.pem')
     for state, live_version, listed in [
@@ -369,24 +418,31 @@ try:
     lagging.clear()
     store_feed_path = 'u/store/beta.json'
     tool = tool_tree('store-tree', origin + '/' + store_feed_path + '\n', b'0.11.0-beta\n0.11.1-beta\n')
-    store_env = dict(local_env, VERCEL_BLOB_API_URL=origin + '/api')
+    proxy_url = 'http://127.0.0.1:' + str(proxy.server_address[1])
+    store_env = dict(local_env, HTTPS_PROXY=proxy_url, NO_PROXY='127.0.0.1', VERCEL_BLOB_API_URL=origin + '/api')
     def put(path, body, when, host=origin):
         served['/' + path] = body
-        store[path] = {'url': host + '/' + path, 'downloadUrl': host + '/' + path + '?download=1', 'pathname': path, 'size': len(body), 'uploadedAt': when}
+        url = host + '/' + path
+        store[path] = {'url': url, 'downloadUrl': url + '?download=1', 'pathname': path,
+                       'size': len(body), 'uploadedAt': when}
     old = [urlparse(fixture_url(version, origin)).path[1:] for version in ('0.10.0-beta', '0.11.0-beta')]
     live_path = urlparse(fixture_url('0.11.1-beta', origin)).path[1:]
     put(old[0], dummy.read_bytes(), '2026-09-01T10:00:00.000Z')
     put(old[1], dummy.read_bytes(), '2026-10-01T10:00:00.000Z')
     other = 'u/store/0.11.0-beta-feed.json'
-    put(other, signed('store-other', '0.11.0-beta', {'url': origin + '/' + old[1], **dummy_identity}).read_bytes(), '2026-10-01T10:05:00.000Z')
+    other_feed = signed('store-other', '0.11.0-beta', {'url': origin + '/' + old[1], **dummy_identity})
+    put(other, other_feed.read_bytes(), '2026-10-01T10:05:00.000Z')
     put(live_path, dummy.read_bytes(), '2026-11-01T10:00:00.000Z')
-    put(store_feed_path, signed('store-feed', '0.11.1-beta', {'url': origin + '/' + live_path, **dummy_identity}).read_bytes(), '2026-11-01T10:05:00.000Z')
+    live_manifest = signed('store-feed', '0.11.1-beta', {'url': origin + '/' + live_path, **dummy_identity})
+    put(store_feed_path, live_manifest.read_bytes(), '2026-11-01T10:05:00.000Z')
     everything = set(store)
     store_feed = served['/' + store_feed_path]
     def line(path):
         return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
     def store_kept(expected=everything, deleted=()):
         def check():
+            if stray_tokens:
+                return 'the upload token was sent to ' + ', '.join(stray_tokens)
             if set(store) != set(expected):
                 return 'the store holds ' + ', '.join(sorted(store))
             if deletes != ([list(deleted)] if deleted else []):
@@ -394,28 +450,53 @@ try:
             if served.get('/' + store_feed_path) != store_feed:
                 return 'the live feed changed'
         return check
-    listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer', line(store_feed_path) + '  <- live feed', '5 files in the store.'])
+    listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer',
+                         line(store_feed_path) + '  <- live feed', '5 files in the store.'])
     run('store-list-shows-every-file', tool, ['list-store'], 0, listing, store_kept(), store_env)
-    plan = line(old[0]).replace(old[0], 'Delete ' + old[0], 1) + '\n' + line(old[1]).replace(old[1], 'Delete ' + old[1], 1) + '\n'
-    run('store-delete-dry-run-changes-nothing', tool, ['delete-installers', '--path', old[0], '--path', old[1]], 0, plan + 'Dry run: nothing deleted.', store_kept(), store_env)
+    redirects.append(origin + '/elsewhere')
+    redirected = lambda: 'the redirect was not served' if redirects else store_kept()()
+    run('store-token-not-sent-to-a-redirect', tool, ['list-store'], 1, 'HTTP Error 404', redirected, store_env)
+    plan = ''.join('Delete ' + line(path) + '\n' for path in old)
+    dry_run = ['delete-installers', '--path', old[0], '--path', old[1]]
+    dry_text = plan + 'Dry run: nothing deleted.'
+    run('store-delete-dry-run-changes-nothing', tool, dry_run, 0, dry_text, store_kept(), store_env)
     for name, paths, text in [
-        ('store-delete-live-installer-refused', [old[0], live_path], live_path + ' is the installer the live feed points at'),
-        ('store-delete-feed-refused', [old[0], store_feed_path], store_feed_path + ' is the live feed, which is never deleted'),
+        ('store-delete-live-installer-refused', [old[0], live_path],
+         live_path + ' is the installer the live feed points at'),
+        ('store-delete-feed-refused', [old[0], store_feed_path],
+         store_feed_path + ' is the live feed, which is never deleted'),
         ('store-delete-other-file-refused', [old[0], other], other + ' is not an installer the release tool uploaded'),
-        ('store-delete-missing-installer-refused', [old[0], urlparse(fixture_url('0.9.0-beta', origin)).path[1:]], ' is not in the store'),
+        ('store-delete-missing-installer-refused', [old[0], urlparse(fixture_url('0.9.0-beta', origin)).path[1:]],
+         ' is not in the store'),
     ]:
-        run(name, tool, ['delete-installers', '--yes-delete'] + [part for path in paths for part in ('--path', path)], 1, text, store_kept(), store_env)
+        arguments = ['delete-installers', '--yes-delete'] + [part for path in paths for part in ('--path', path)]
+        run(name, tool, arguments, 1, text, store_kept(), store_env)
+    delete_old = ['delete-installers', '--path', old[0], '--yes-delete']
     failures['/' + store_feed_path] = [503]
-    run('store-delete-unreadable-feed-refused', tool, ['delete-installers', '--path', old[0], '--yes-delete'], 1, 'HTTP Error 503', lambda: 'the feed failure was not served' if failures['/' + store_feed_path] else store_kept()(), store_env)
+    unreadable = lambda: 'the feed failure was not served' if failures['/' + store_feed_path] else store_kept()()
+    run('store-delete-unreadable-feed-refused', tool, delete_old, 1, 'HTTP Error 503', unreadable, store_env)
     put('elsewhere.txt', b'other store', '2026-11-02T10:00:00.000Z', 'https://elsewhere.invalid')
-    run('store-delete-other-store-refused', tool, ['delete-installers', '--path', old[0], '--yes-delete'], 1, 'BLOB_READ_WRITE_TOKEN opens a different store than the committed feed', store_kept(everything | {'elsewhere.txt'}), store_env)
+    other_store = 'BLOB_READ_WRITE_TOKEN opens a different store than the committed feed'
+    with_other = store_kept(everything | {'elsewhere.txt'})
+    run('store-delete-other-store-refused', tool, delete_old, 1, other_store, with_other, store_env)
     del store['elsewhere.txt'], served['/elsewhere.txt']
     lingering['/' + old[0]] = 2
-    run('store-delete-confirmed-removes-only-named', tool, ['delete-installers', '--path', old[0], '--path', old[1], '--path', old[0], '--yes-delete'], 0, plan + 'Deleted 2 installers; their URLs no longer serve them.', lambda: 'the tool stopped before the deleted URL stopped serving' if lingering['/' + old[0]] else store_kept(everything - set(old), [origin + '/' + path for path in old])(), store_env)
+    def deleted():
+        if lingering['/' + old[0]]:
+            return 'the tool stopped before the deleted URL stopped serving'
+        return store_kept(everything - set(old), [origin + '/' + path for path in old])()
+    confirmed = ['delete-installers', '--path', old[0], '--path', old[1], '--path', old[0], '--yes-delete']
+    run('store-delete-confirmed-removes-only-named', tool, confirmed, 0,
+        plan + 'Deleted 2 installers; their URLs no longer serve them.', deleted, store_env)
     uploads = (work / 'vercel-calls.txt').read_text().splitlines() if (work / 'vercel-calls.txt').exists() else []
     rows.append({'case': 'no-upload-attempted', 'passed': not uploads, 'calls': uploads})
     print(('PASS ' if not uploads else 'FAIL ') + 'no-upload-attempted')
+    rows.append({'case': 'upload-token-sent-only-to-the-store-api', 'passed': not stray_tokens, 'hosts': stray_tokens})
+    print(('PASS ' if not stray_tokens else 'FAIL ') + 'upload-token-sent-only-to-the-store-api')
 finally:
+    if proxy:
+        proxy.shutdown()
+        proxy.server_close()
     if server:
         server.shutdown()
         server.server_close()
