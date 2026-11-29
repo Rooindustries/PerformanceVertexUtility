@@ -39,7 +39,7 @@ Before publication, run the [release upgrade rehearsal](../validation/Update/REA
 
 ## Removing old installers
 
-List every file in the store with its path, size and upload time. The live feed and the installer it points at are marked. If the live feed points at an installer that is missing from the listing and its URL answers 404, it says so and prints the `set-feed` command that repairs the feed. If the URL still answers, nothing is wrong (a publish landed while it listed); any other answer is reported with a pointer back to `list-store`:
+List every file in the store with its path, size and upload time. The live feed and the installer it points at are marked. If the live feed points at an installer that is missing from the listing and the URL the feed names answers 404, it says so and prints the `set-feed` command that repairs the feed. If that URL answers 200, nothing is wrong (a publish landed while it listed); any other answer is reported with a pointer back to `list-store`:
 
 ```sh
 python3 tools/release/publish_update.py list-store

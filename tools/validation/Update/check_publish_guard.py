@@ -688,6 +688,25 @@ runpy.run_path(tool, run_name='__main__')
         'Deleted 1 installers; their URLs no longer serve them.',
         store_kept(everything - {old[0]} | {newer}, [old_urls[0]], newer_feed), store_env, absent='Repair the feed now')
     reset()
+    plus = urlparse(fixture_url('0.11.2-beta+build', origin)).path[1:]
+    plus_feed = signed('store-plus', '0.11.2-beta+build', {'url': origin + '/' + plus, **dummy_identity}).read_bytes()
+    def publish_plus():
+        put(plus, dummy.read_bytes(), '2026-11-06T10:00:00.000Z')
+        served[feed_key] = plus_feed
+    after_listing.append(publish_plus)
+    plus_checked = store_kept(everything | {plus}, (), plus_feed)
+    run('store-list-publish-with-plus-in-name-asks-no-repair', tool, ['list-store'], 0, '5 files in the store.',
+        lambda: plus_checked() if gets.get('/' + plus) else 'the signed installer URL was not checked',
+        store_env, absent='Repair the feed now')
+    reset()
+    def publish_no_content():
+        publish_newer()
+        failures['/' + newer] = [204]
+    after_listing.append(publish_no_content)
+    no_content = "Couldn't confirm the live installer " + newer + ' is still there (it still answers HTTP 204).'
+    run('store-list-live-installer-answering-204-not-confirmed', tool, ['list-store'], 0, no_content,
+        store_kept(everything | {newer}, (), newer_feed), store_env, absent='Repair the feed now')
+    reset()
     during_delete.append((feed_key, rollback))
     stalls[feed_key] = 3
     run('store-delete-interrupted-during-final-feed-read-points-to-list-store', clock,

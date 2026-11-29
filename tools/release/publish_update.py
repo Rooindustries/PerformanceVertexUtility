@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import quote, unquote, urlencode, urlparse
+from urllib.parse import unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
@@ -444,15 +444,15 @@ def repair_command(feed):
             "installer list-store shows> --feed-path " + blob_path(feed) + " --yes-publish, or publish a new build.")
 
 
-def missing_live_installer(feed, live, files):
+def missing_live_installer(feed, url, files):
+    live = blob_path(url)
     if live in {blob_path(item["url"]) for item in files}:
         return None
-    url = "https://" + urlparse(feed).netloc + "/" + quote(live)
     results = {}
     check_deleted(url, results)
     if not results[url]:
         return "The live feed points at " + live + ", which is not in the store. " + repair_command(feed)
-    if not results[url].startswith("it still answers"):
+    if results[url] != "it still answers HTTP 200":
         return ("Couldn't confirm the live installer " + live + " is still there (" + results[url]
                 + "). Run list-store now.")
 
@@ -461,16 +461,17 @@ def list_store():
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     files = store_files(feed)
     try:
-        live = live_installer(feed)
+        url = live_feed(feed)[1]["installer"]["url"]
     except FEED_ERRORS as error:
-        live = None
+        url = None
         print("The live feed does not verify (" + feed_error(error) + "), so no installer is marked live.")
+    live = url and blob_path(url)
     for item in sorted(files, key=lambda item: item["uploadedAt"]):
         path = blob_path(item["url"])
         mark = "  <- live feed" if path == blob_path(feed) else "  <- live installer" if path == live else ""
         print(item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"] + mark)
     print(str(len(files)) + " files in the store.")
-    broken = live and missing_live_installer(feed, live, files)
+    broken = url and missing_live_installer(feed, url, files)
     if broken:
         print(broken)
 
@@ -511,8 +512,9 @@ def delete_installers(args):
     listed = store_files(feed)
     files = {item["pathname"]: item for item in listed}
     released = released_versions()
-    live = live_installer(feed)
-    broken = missing_live_installer(feed, live, listed)
+    url = live_feed(feed)[1]["installer"]["url"]
+    live = blob_path(url)
+    broken = missing_live_installer(feed, url, listed)
     if broken:
         raise ValueError(broken)
     targets = {}
