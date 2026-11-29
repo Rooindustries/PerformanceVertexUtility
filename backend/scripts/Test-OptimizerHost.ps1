@@ -283,7 +283,7 @@ if([IO.File]::Exists($force)){
         finally {$late.Dispose()}
     }
 }
-$output=& '@SCRIPTS@\Get-InstalledAppInventory.ps1'
+$output=& '@SCRIPTS@\Get-InstalledAppInventory.ps1' -FixtureUninstallKey '@UNINSTALL@' -AllowFixtureExecution
 $rows=@((($output|Out-String)|ConvertFrom-Json).apps|ForEach-Object {
     @($_.appId,$_.displayName,$_.publisher,$_.installLocation,$_.packageFamilyName) -join '|'
 })
@@ -296,7 +296,7 @@ $app=[IO.File]::ReadAllText('@APP@')
 $output
 '@
     $inventory=$inventory.Replace('@FORCE@',$forcePath.Replace("'","''")).Replace('@VIEWS@',$viewLog.Replace("'","''"))
-    $inventory=$inventory.Replace('@APP@',$checkedApp.Replace("'","''"))
+    $inventory=$inventory.Replace('@APP@',$checkedApp.Replace("'","''")).Replace('@UNINSTALL@',$registrationRoot)
     $inventory=$inventory.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-InstalledAppInventory.ps1'),$inventory)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
