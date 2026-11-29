@@ -7,7 +7,7 @@
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
-if($StatePath -and -not (Split-Path $StatePath -IsAbsolute)){$StatePath=Join-Path (Get-Location).ProviderPath $StatePath}
+if($StatePath -and $StatePath -notmatch '^([A-Za-z]:|[\\/])'){$StatePath=Join-Path (Get-Location).ProviderPath $StatePath}
 $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
