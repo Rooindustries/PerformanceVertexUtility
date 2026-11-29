@@ -1,10 +1,13 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + [guid]::NewGuid().ToString('N'))
+$markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
+$env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $tempRoot 'data'
+$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
-$userClaimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'})
-$userClaimBefore = Test-Path -LiteralPath $userClaimPath
+$queueClaimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'})
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
 $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
 function Assert([bool]$Condition, [string]$Message) {
@@ -77,7 +80,6 @@ function Refresh-Hashes($Case) {
     $Case.args.OfficialPreviewSha256=(Get-FileHash $Case.args.OfficialPreviewPath -Algorithm SHA256).Hash
     $Case.args.CleanupManifestSha256=(Get-FileHash $Case.args.CleanupManifestPath -Algorithm SHA256).Hash
 }
-$markerKey = 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $fixtureMarker = $null
 function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.' }
@@ -91,12 +93,9 @@ function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
         $key.SetValue($script:fixtureMarker, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value, [Microsoft.Win32.RegistryValueKind]::String)
     } finally { $key.Dispose() }
 }
-function Remove-FixtureProtection {
-    if (-not $script:fixtureMarker) { return }
-    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey, $true)
-    if ($key) { try { $key.DeleteValue($script:fixtureMarker, $false); $key.DeleteValue($script:fixtureMarker + '|protected-at', $false) } finally { $key.Dispose() } }
-}
+function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
     $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath)
@@ -244,7 +243,8 @@ public class RooIndustriesHandoffFixture {
     Assert (-not $missing.summary.approvalReady -and @($missing.gates | Where-Object { $_.blocking -and $_.gateId -eq 'exact-target-allowlist' }).Count -eq 1) 'A cleanup list with no items field cannot authorize a remover-only run'
     $case=New-HandoffCase 'handoff-hang' 'handoff-hang'; $a=$case.args; $a.TimeoutSeconds=3
     $hung=Read-Result (& $applyScript @a)
-    Assert ((Test-Path -LiteralPath $claimPath) -and ((Test-Path -LiteralPath $userClaimPath) -eq $userClaimBefore)) 'A running leftover-tab remover keeps its claim in the fixture root, never in the user profile'
+    $claimKept = (Test-Path -LiteralPath $claimPath) -and -not (Test-Path -LiteralPath $queueClaimPath)
+    Assert $claimKept 'A running leftover-tab remover keeps its claim in the fixture root, not the queue claims folder'
     $journal=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
     $child=@($journal.officialInvocation.descendants | Where-Object { $_.name -ieq 'Au_.exe' })
     Assert ($hung.status -eq 'needs-reconciliation' -and -not $hung.summary.officialRunnerCompleted -and $child.Count -eq 1) 'A handed-off remover still running at the timeout is reported as needing checking'
@@ -493,10 +493,8 @@ function global:Get-FileHash {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
     foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT, Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue
 }
-$markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
-Assert (-not $markers -or @($markers.GetValueNames() | Where-Object { $fixtureMarker -and ($_ -replace '\|protected-at$', '') -eq $fixtureMarker }).Count -eq 0) 'Restore tests remove the fixture folder protection marker'
-if ($markers) { $markers.Dispose() }
-Assert ((Test-Path -LiteralPath $userClaimPath) -eq $userClaimBefore) 'Leftover cleanup tests leave the user profile removal claims untouched'
+Assert (-not (Test-Path -LiteralPath ('HKLM:\' + $markerKey))) 'Restore tests remove the fixture folder protection marker'
 $stateRoot=Join-Path $repoRoot 'backend\state'
 Assert ((-not (Test-Path $stateRoot)) -or @(Get-ChildItem $stateRoot -Force -Recurse).Count -eq 0) 'backend/state remains empty'

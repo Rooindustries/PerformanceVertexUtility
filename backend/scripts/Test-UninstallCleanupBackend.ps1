@@ -95,6 +95,8 @@ foreach ($relative in @(
 }
 
 $stateBefore = Get-StateEntryCount
+$testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
+$env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path ([IO.Path]::GetTempPath()) $testData
 
 $sampleInventory = Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json'
 $sampleScan = Join-Path $repoRoot 'backend\samples\leftover-scan-preview.sample.json'
@@ -477,6 +479,7 @@ try {
     }
 }
 
+Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT
 $stateAfter = Get-StateEntryCount
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after uninstall cleanup dry-run validation'
