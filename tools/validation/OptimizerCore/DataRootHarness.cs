@@ -111,9 +111,13 @@ static class DataRootHarness
         var system = Environment.SystemDirectory;
         var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
         for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
-        Thread.Sleep(400);
         if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
-        var text = File.ReadAllText(result).Trim();
+        string text;
+        for (var attempt = 0; ; attempt++)
+        {
+            try { text = File.ReadAllText(result).Trim(); break; }
+            catch (IOException) when (attempt < 150) { Thread.Sleep(200); }
+        }
         File.Delete(result);
         if (args[0] is "junction" or "junction-new" && IsLink(args[1])) TestFixtures.Verify(args[1]);
         return text;

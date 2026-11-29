@@ -72,9 +72,8 @@ try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -
 "@ | Set-Content -LiteralPath $inner -Encoding UTF8
     & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $inner + '"')
     Log ('runas exit=' + $LASTEXITCODE)
-    for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $results); $i++) { Start-Sleep 1 }
-    Start-Sleep 1
-    $standard = Get-Content -LiteralPath $results -Raw | ConvertFrom-Json
+    $standard = $null
+    for ($i = 0; $i -lt 60 -and -not $standard; $i++) { try { $standard = Get-Content -LiteralPath $results -Raw -ErrorAction Stop | ConvertFrom-Json } catch { Start-Sleep 1 } }
     Copy-Item -LiteralPath $results -Destination (Join-Path $OutDir 'standard-token.json')
     Check ((@($standard.groups) -join ' ') -match 'deny only') 'runas /trustlevel:0x20000 gave a standard token (Administrators deny-only)' (@($standard.groups) -join ' ')
     foreach ($key in $paths.Keys) {
