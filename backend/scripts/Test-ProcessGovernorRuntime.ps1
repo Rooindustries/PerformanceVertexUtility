@@ -550,7 +550,7 @@ try {
         } else {
             Add-Failure "Governor did not treat the probe as background again after it left the front and the cooldown ended: limit $againLimit, restraints at polls $(@($changed | ForEach-Object { $_.pollIndex }) -join ',')"
         }
-        $overOther = @($changed | Where-Object { (& $utc $_.changedAtUtc) -ge $at.otherFront }) | Select-Object -First 1
+        $overOther = @($changed | Where-Object { $again -and $_.pollIndex -gt $again.pollIndex }) | Select-Object -First 1
         if ($otherKept -eq 'AboveNormal' -and $overOther -and [string]$overOther.originalPriorityClass -eq 'AboveNormal' -and (& $utc $overOther.changedAtUtc) -ge $at.otherBack) {
             Add-Pass 'Governor release in front kept the priority another program set while the probe was restrained'
         } else {
