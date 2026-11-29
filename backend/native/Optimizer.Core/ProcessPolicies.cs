@@ -787,6 +787,7 @@ public sealed partial class ProcessPolicyHost
 #endif
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
+        Seen(enabled, processes);
         Maintain(enabled, processes);
         CaptureRecords(enabled, processes);
         Forget(processes);
@@ -958,14 +959,11 @@ public sealed partial class ProcessPolicyHost
 
     private void CaptureRecords((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
     {
-        var self = Environment.ProcessId;
         foreach (var (rule, hash) in enabled)
         {
-            var image = Path.GetFileName(rule.ExecutablePath);
-            foreach (var running in processes.Values.Where(process => process.ProcessId != self && string.Equals(process.ImageName, image, StringComparison.OrdinalIgnoreCase)))
+            foreach (var running in Candidates(rule, processes))
             {
                 Progress();
-                Seen(running);
                 var gate = GetGate(running);
                 if (gate.Kind == "ended") continue;
                 var path = gate.Identity?.ExecutablePath ?? ImagePath(running);
@@ -978,15 +976,16 @@ public sealed partial class ProcessPolicyHost
                 var identity = gate.Identity!;
                 if (RuleProblem(rule, hash, gate) is { } problem) { Issue(rule, running, identity.ExecutablePath, problem.Kind, problem.Message, null); continue; }
                 var pending = new List<(string Field, string Key)>();
+                var started = Now;
                 foreach (var field in ProcessPolicyStore.Fields(rule))
                 {
                     if (Held(identity, field)) continue;
                     if (field == "affinity" && gate.Topology != rule.AffinityTopologyHash) { Issue(rule, running, identity.ExecutablePath, "topology", TopologyChanged, field); continue; }
                     var key = rule.RuleId + "|" + hash + "|" + Key(identity) + "|" + field;
-                    if (_retries.TryGetValue(key, out var waiting) && Now < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
+                    if (_retries.TryGetValue(key, out var waiting) && started < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
                     pending.Add((field, key));
                 }
-                if (pending.Count > 0) LogCheck(identity, pending, Apply(rule, hash, identity, pending));
+                if (pending.Count > 0) LogCheck(identity, pending, started, Apply(rule, hash, identity, pending));
             }
         }
     }

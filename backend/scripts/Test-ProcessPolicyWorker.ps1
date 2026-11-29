@@ -212,13 +212,14 @@ try {
     $tries=@(& $heldTries)
     $byTry=@(1..4|ForEach-Object {$n=$_;,@($tries|Where-Object {$_.refused.gpuPriority.attempt -eq $n})})
     $t=@($byTry|Where-Object {$_.Count -eq 1}|ForEach-Object {$_[0]})
-    $waits=@($t|ForEach-Object {[int64]$_.refused.gpuPriority.due-[int64]$_.at})
-    Note 'alwaysRefusedGpu' @($tries|ForEach-Object {[ordered]@{try=$_.refused.gpuPriority.attempt;check=$_.check;at=$_.at;due=$_.refused.gpuPriority.due}})
+    $waits=@($t|ForEach-Object {[int64]$_.refused.gpuPriority.due-[int64]$_.started})
+    Note 'alwaysRefusedGpu' @($tries|ForEach-Object {[ordered]@{try=$_.refused.gpuPriority.attempt;check=$_.check;started=$_.started;due=$_.refused.gpuPriority.due}})
     $fastOnce=$t.Count -eq 4 -and [int64]$t[1].check -eq [int64]$t[0].check+1
     Assert $fastOnce 'A process Windows keeps refusing GPU priority for is tried once more in the very next check'
-    $early=@(0..2|Where-Object {$t.Count -eq 4 -and [int64]$t[$_+1].at -lt [int64]$t[$_].refused.gpuPriority.due})
-    $backoff=$t.Count -eq 4 -and $waits[1] -gt 0 -and $waits[2] -gt $waits[1] -and $waits[3] -gt $waits[2] -and $early.Count -eq 0
-    Assert $backoff ('After that each wait is longer than the last and no try comes before its wait ends ('+($waits -join ', ')+' ms)')
+    $early=@(0..2|Where-Object {$t.Count -eq 4 -and [int64]$t[$_+1].started -lt [int64]$t[$_].refused.gpuPriority.due})
+    $short=@(1..3|Where-Object {$t.Count -eq 4 -and $waits[$_] -lt (1000 -shl $_)})
+    $backoff=$t.Count -eq 4 -and $short.Count -eq 0 -and $waits[2] -gt $waits[1] -and $waits[3] -gt $waits[2] -and $early.Count -eq 0
+    Assert $backoff ('After that each try waits at least 2, 4 then 8 s from its start, longer each time, and none starts early ('+($waits -join ', ')+' ms)')
     $held.Kill()
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'Enforcement happened with the desktop app closed'
 

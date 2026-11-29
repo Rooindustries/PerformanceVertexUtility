@@ -33,13 +33,21 @@ public sealed partial class ProcessPolicyHost
         _checkProcessor = ProcessorTime();
     }
 
-    private void Seen(SnapshotProcess running)
+    private static IEnumerable<SnapshotProcess> Candidates(SavedProcessRule rule, Dictionary<int, SnapshotProcess> processes)
     {
-        var key = Key(running);
-        if (!_launches.ContainsKey(key)) _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor);
+        var self = Environment.ProcessId;
+        var image = Path.GetFileName(rule.ExecutablePath);
+        return processes.Values.Where(process => process.ProcessId != self && string.Equals(process.ImageName, image, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, List<string> applied)
+    private void Seen((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
+    {
+        foreach (var (rule, _) in enabled)
+            foreach (var key in Candidates(rule, processes).Select(Key).Where(key => !_launches.ContainsKey(key)))
+                _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor);
+    }
+
+    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied)
     {
         var refused = new Dictionary<string, Refusal>(StringComparer.Ordinal);
         foreach (var (field, key) in fields)
@@ -55,7 +63,7 @@ public sealed partial class ProcessPolicyHost
             BeforeFirstCheckStarted = launch.PreviousStarted,
             Applied = applied,
             Refused = refused,
-            At = Now,
+            Started = started,
             ProcessorSeconds = (ProcessorTime() - launch.Processor).TotalSeconds,
         };
         GovernorLog.Write(_store.Root, "Checked a matching process: " + JsonSerializer.Serialize(check, CheckJson));
