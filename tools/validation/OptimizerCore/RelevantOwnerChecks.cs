@@ -35,10 +35,9 @@ static class RelevantOwnerChecks
             AliasOwnershipChecks.Junction(path, target);
             return path;
         }
-        void Retarget(string path, string target) { Directory.Delete(path); AliasOwnershipChecks.Junction(path, target); }
         var notes = (Fixture f) => Path.Combine(f.Root, "Contoso Notes");
-        string Store(Fixture f, string version) => Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture");
-        CleanupApplication Notes(Fixture f, string version) => Peer("contoso.notes_" + version, "Contoso.Notes", Store(f, version), "Contoso.Notes_fixture");
+        CleanupApplication Notes(Fixture f, string version) =>
+            Peer("contoso.notes_" + version, "Contoso.Notes", Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture"), "Contoso.Notes_fixture");
         var rows = new Row[]
         {
             new("U1", "An unrelated app installed between review and apply", true, "all", f => [Peer("u1", "Contoso Notes", notes(f))]),
@@ -62,7 +61,11 @@ static class RelevantOwnerChecks
             new("F9", "An installed app's junction retargeted into the reviewed folder", false, "folder", f => [Peer("f9", "Contoso Retarget", Path.Combine(f.Root, "Retarget Peer"))])
             {
                 Before = f => [Peer("f9", "Contoso Retarget", Link(Path.Combine(f.Root, "Retarget Peer"), Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName))],
-                Change = f => Retarget(Path.Combine(f.Root, "Retarget Peer"), f.Folder),
+                Change = f =>
+                {
+                    Directory.Delete(Path.Combine(f.Root, "Retarget Peer"));
+                    AliasOwnershipChecks.Junction(Path.Combine(f.Root, "Retarget Peer"), f.Folder);
+                },
             },
             new("F10", "An installed app's missing folder whose parent becomes a network link", false, "folder", f => [Peer("f10", "Contoso Missing", Path.Combine(f.Root, "Peer Parent", "Missing Peer"))])
             {
@@ -113,8 +116,8 @@ static class RelevantOwnerChecks
             using (var key = hive.CreateSubKey(keyPath)) key.SetValue("Plugin", "\"" + Path.Combine(shared, "plugin.dll") + "\"");
             using (var key = hive.CreateSubKey(keyPath + "\\Fabrikam Helper")) key.SetValue("Setting", "fixture");
             using (var key = hive.CreateSubKey(launchers)) key.SetValue(name, "\"" + Path.Combine(folder, "app.exe") + "\" --plugins \"" + shared + "\"");
-            string? brief = null;
-            if (row.Id == "F7" && (brief = PathSpellingChecks.Alias(folder, "ROOOWN~1")) is null)
+            var brief = row.Id == "F7" ? PathSpellingChecks.Alias(folder, "ROOOWN~1") : null;
+            if (row.Id == "F7" && brief is null)
             {
                 Console.WriteLine("SKIP F7: the reviewed folder has no 8.3 short name on this volume");
                 return;
