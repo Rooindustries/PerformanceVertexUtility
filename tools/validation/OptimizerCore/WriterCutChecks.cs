@@ -120,7 +120,7 @@ static class WriterCutChecks
         if (bytes.Length == 0) return "empty";
         try
         {
-            using var document = JsonDocument.Parse(bytes);
+            using var document = JsonDocument.Parse(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Array)
             {
