@@ -59,6 +59,7 @@ static class WriterCutChecks
         Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s='" + Quote(setup) + "'",
             "& $s -Action Suspend -AppRoot '" + Quote(app) + "' -StatePath $(if($n -eq 1){'" + Quote(path) + ".warm'}else{'" + Quote(path) + "'}) *>$null");
         Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
+        Action<string> parent = path => Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
         {
             ("C#", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path } }, null),
@@ -66,9 +67,9 @@ static class WriterCutChecks
                 "Write-RooIndustriesOperationJson @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom('" + Quote(governor) + "')." + method,
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))"), null),
-            ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, null),
+            ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, parent),
             ("harness", path => Script(shell, ". '" + common + "'; . ([scriptblock]::Create(" + extract + "))",
-                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), path => Directory.CreateDirectory(Path.GetDirectoryName(path)!)),
+                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), parent),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
