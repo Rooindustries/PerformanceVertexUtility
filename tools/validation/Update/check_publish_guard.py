@@ -184,6 +184,8 @@ try:
     release = threading.Event()
     hanging = set()
     gets = {}
+    stalls = {}
+    after_listing = []
     class Fixture(http.server.BaseHTTPRequestHandler):
         def api(self):
             if self.headers.get('Host') == 'blob.vercel-storage.com':
@@ -244,9 +246,16 @@ try:
                 names = sorted(store)
                 page = [store[name] for name in names[start:start + 2]]
                 more = start + 2 < len(names)
-                self.send_body(json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode())
+                body = json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode()
+                if not more and after_listing:
+                    after_listing.pop()()
+                self.send_body(body)
                 return
             gets[path] = gets.get(path, 0) + 1
+            if stalls.get(path) == gets[path]:
+                arrived.set()
+                release.wait(30)
+                return
             if path in hanging:
                 arrived.set()
                 time.sleep(25)
@@ -496,6 +505,8 @@ try:
         lingering.clear()
         hanging.clear()
         gets.clear()
+        stalls.clear()
+        after_listing.clear()
     def line(path):
         return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
     def store_kept(expected=everything, deleted=(), feed=store_feed):
@@ -662,6 +673,28 @@ runpy.run_path(tool, run_name='__main__')
     hanging.add('/' + old[0])
     run('store-delete-interrupted-during-checks-rechecks-feed', clock, clocked('plain', 0, both), 1, interrupted,
         store_kept(everything - set(old), old_urls, rollback), store_env, interrupt=arrived)
+    reset()
+    newer = urlparse(fixture_url('0.11.2-beta', origin)).path[1:]
+    newer_feed = signed('store-newer', '0.11.2-beta', {'url': origin + '/' + newer, **dummy_identity}).read_bytes()
+    def publish_newer():
+        put(newer, dummy.read_bytes(), '2026-11-05T10:00:00.000Z')
+        served[feed_key] = newer_feed
+    after_listing.append(publish_newer)
+    run('store-list-publish-during-listing-asks-no-repair', tool, ['list-store'], 0, '5 files in the store.',
+        store_kept(everything | {newer}, (), newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    after_listing.append(publish_newer)
+    run('store-delete-publish-during-listing-still-deletes', tool, delete_old, 0,
+        'Deleted 1 installers; their URLs no longer serve them.',
+        store_kept(everything - {old[0]} | {newer}, [old_urls[0]], newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    during_delete.append((feed_key, rollback))
+    stalls[feed_key] = 3
+    run('store-delete-interrupted-during-final-feed-read-points-to-list-store', clock,
+        clocked('plain', 0, ['delete-installers', '--path', old[1], '--yes-delete']), 1,
+        ["Couldn't read the live feed again (KeyboardInterrupt)", 'Run list-store now.'],
+        store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env, interrupt=arrived)
+    release.set()
     reset()
     lingering['/' + old[0]] = 2
     def deleted():

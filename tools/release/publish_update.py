@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import unquote, urlencode, urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
@@ -436,7 +436,7 @@ def live_installer(feed):
 
 
 def feed_error(error):
-    return "Invalid signature" if isinstance(error, InvalidSignature) else str(error)
+    return "Invalid signature" if isinstance(error, InvalidSignature) else str(error) or type(error).__name__
 
 
 def repair_command(feed):
@@ -445,8 +445,16 @@ def repair_command(feed):
 
 
 def missing_live_installer(feed, live, files):
-    if live not in {blob_path(item["url"]) for item in files}:
+    if live in {blob_path(item["url"]) for item in files}:
+        return None
+    url = "https://" + urlparse(feed).netloc + "/" + quote(live)
+    results = {}
+    check_deleted(url, results)
+    if not results[url]:
         return "The live feed points at " + live + ", which is not in the store. " + repair_command(feed)
+    if not results[url].startswith("it still answers"):
+        return ("Couldn't confirm the live installer " + live + " is still there (" + results[url]
+                + "). Run list-store now.")
 
 
 def list_store():
@@ -546,7 +554,7 @@ def delete_installers(args):
         problems.append("The run stopped early (" + (str(error) or type(error).__name__) + ").")
     try:
         live = live_installer(feed)
-    except FEED_ERRORS as error:
+    except BaseException as error:
         problems.append("Couldn't read the live feed again (" + feed_error(error)
                         + ") to check it names no deleted installer. Run list-store now.")
     else:
