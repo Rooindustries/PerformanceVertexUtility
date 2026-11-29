@@ -620,6 +620,13 @@
       "reason": "Existing process-image discovery expression includes legacy executables as well as current ones during historical recovery."
     },
     {
+      "text": "fRooH",
+      "files": [
+        "assets/brand/roo-industries/favicon.svg"
+      ],
+      "reason": "Encoded PNG data in the embedded logo; renaming it corrupts the image."
+    },
+    {
       "text": "roo-blackwell-private-state-",
       "files": [
         "tools/validation/Release/Analyze-HistoricalBlackwell.py"
