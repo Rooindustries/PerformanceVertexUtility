@@ -10,6 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:PATH
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
 if (-not $Source) { $Source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
 if (-not $CacheRoot) { $CacheRoot = Join-Path $env:ProgramData 'RooIndustriesValidationVm' }
