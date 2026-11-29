@@ -29,7 +29,7 @@ static class FixtureWalkChecks
             var scenarios = new (string Name, Action<Action<bool, string>, string, string> Run)[]
             {
                 (nameof(Guarded), Guarded), (nameof(Disguised), Disguised), (nameof(Unmarked), Unmarked), (nameof(Hardlinked), Hardlinked), (nameof(SharedDisk), SharedDisk),
-                (nameof(Unremovable), Unremovable), (nameof(Killed), Killed), (nameof(Shared), Shared), (nameof(Jammed), Jammed), (nameof(Walks), Walks),
+                (nameof(Unremovable), Unremovable), (nameof(Killed), Killed), (nameof(Shared), Shared), (nameof(Jammed), Jammed), (nameof(Walks), Walks), (nameof(Untrusted), Untrusted),
             };
             foreach (var scenario in scenarios)
             {
@@ -67,6 +67,36 @@ static class FixtureWalkChecks
     }));
 
     public static void SweepFor(string label) => TestFixtures.Remove(TestFixtures.InheritingRoot(label));
+
+    public static void Untrusted()
+    {
+        var enforce = 1u;
+        if (!SetProcessMitigationPolicy(16, ref enforce, 4))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Redirection trust could not be enforced for this process");
+        var root = TestFixtures.InheritingRoot("untrusted-link");
+        try
+        {
+            var target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+            File.WriteAllText(Path.Combine(target, "kept.txt"), "fixture");
+            var link = Path.Combine(root, "standard-link");
+            Console.WriteLine("MADE " + DataRootHarness.Standard("mkdir", link) + " " + DataRootHarness.Standard("junction", link, target));
+            using (var through = CreateFile(link, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+                Console.WriteLine("THROUGH " + (through.IsInvalid ? Marshal.GetLastWin32Error() : 0));
+            Console.WriteLine("KEPT " + DataRootHarness.IsLink(link));
+        }
+        finally { TestFixtures.Remove(root); }
+    }
+
+    private static void Untrusted(Action<bool, string> check, string canary, string before)
+    {
+        using var child = Process.Start(Child("--fixture-untrusted"))!;
+        var output = child.StandardOutput.ReadToEnd();
+        var finished = child.WaitForExit(180000);
+        check(finished && output.Contains("THROUGH 448"),
+            "With redirection trust enforced, Windows refuses this process a junction a standard user made: " + output.Trim());
+        check(finished && child.ExitCode == 0 && output.Contains("MADE CREATED CONVERTED") && output.Contains("KEPT True"),
+            "A junction a standard user made into the fixture is proven by its exact target and kept: " + output.Trim());
+    }
 
     private static ProcessStartInfo Child(params string[] arguments)
     {
@@ -391,6 +421,8 @@ static class FixtureWalkChecks
         check(Canary(canary) == before, "The canary outside the walked fixture keeps its content, owner and ACL");
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessMitigationPolicy(int policy, ref uint value, nuint length);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, uint length);
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
