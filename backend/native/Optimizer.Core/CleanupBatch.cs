@@ -129,10 +129,19 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             var part = journal.Preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId);
             try
             {
-                if (!File.Exists(part.Operation.JournalPath)) throw new InvalidDataException("The application recovery journal is missing.");
-                var restored = application(part.Preview.Source, part.Preview.AppId).Restore(part.Operation.JournalPath);
-                entry.Status = restored.Status;
-                entry.Error = restored.Errors.Count == 0 ? null : string.Join(Environment.NewLine, restored.Errors);
+                if (OperationFiles.WriteStarted(part.Operation.JournalPath))
+                {
+                    var restored = application(part.Preview.Source, part.Preview.AppId).Restore(part.Operation.JournalPath);
+                    entry.Status = restored.Status;
+                    entry.Error = restored.Errors.Count == 0 ? null : string.Join(Environment.NewLine, restored.Errors);
+                }
+                else if (entry.Status == "applied")
+                    throw new InvalidDataException("The application recovery journal is missing.");
+                else
+                {
+                    entry.Status = "restored";
+                    entry.Error = null;
+                }
             }
             catch (Exception error) { entry.Status = "needsReconciliation"; entry.Error = error.Message; }
             Save(journalPath, journal);
@@ -150,7 +159,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             .ToDictionary(part => part.Preview.OperationId, part => part.Operation.JournalPath, StringComparer.Ordinal);
         return journal.Entries.Any(entry => selected.TryGetValue(entry.OperationId, out var recoveryPath)
             && entry.Status is ("applying" or "applied" or "needsReconciliation" or "restoring")
-            && File.Exists(recoveryPath));
+            && OperationFiles.WriteStarted(recoveryPath));
     }
 
     private static CleanupBatchCancellation? Cancellation(string path, string batchId)

@@ -1,0 +1,249 @@
+using System.Text;
+using Microsoft.Win32;
+using RooIndustries.Optimizer;
+
+static class CleanupUndoChecks
+{
+    private sealed record Point(string Name, int Call, string Mode, string? Moved = null, bool Young = false,
+        bool Resume = false);
+
+    private const string OneApp = "One app";
+    private const string SecondOfTwo = "Second app of two";
+    private const string FirstOfTwo = "First app of two";
+    private const string Stranger = "another program's file";
+    private const string Waiting =
+        "Undo that cannot read the file journal yet says it needs reconciliation and keeps Restore available";
+    private const string Undone =
+        "Undo puts back everything that was removed, keeps another program's file and reports restored";
+
+    private static readonly Point[] Points =
+    [
+        new("refused before anything", 1, "refuse"),
+        new("stopped before anything", 1, "stop"),
+        new("refused as the registry part starts", 2, "refuse"),
+        new("stopped as the registry part starts", 2, "stop"),
+        new("refused at the registry commit", 3, "refuse"),
+        new("stopped before the registry commit", 3, "stop"),
+        new("refused after the registry commit", 4, "refuse"),
+        new("stopped after the registry commit", 4, "stop"),
+        new("stopped after the registry commit, its journal left under a temporary name", 4, "stop", "registry"),
+        new("stopped after the registry commit, the app journal left under a temporary name", 4, "stop", "app"),
+        new("refused after the file backup", 5, "refuse"),
+        new("stopped after the file backup", 5, "stop"),
+        new("refused after some deletions", 5, "insert"),
+        new("stopped after some deletions", 5, "insert-stop"),
+        new("stopped after some deletions, the file journal left under a temporary name", 5, "insert-stop", "files"),
+        new("stopped after some deletions, the file journal still being written", 5, "insert-stop", "files", Young: true),
+        new("stopped after some deletions, the file journal left under a temporary name, then resumed", 5, "insert-stop",
+            "files", Resume: true),
+        new("stopped before its app journal", 0, "stop"),
+    ];
+
+    public static void Run(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("cleanup-undo");
+        var registryRoot = "Software\\RooIndustriesCleanupUndoTests\\" + Guid.NewGuid().ToString("N");
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        var previews = new List<ApplicationCleanupPreview>();
+        OwnedRegistryKey? owned = null;
+        try
+        {
+            owned = OwnedRegistryKey.Create(hive, registryRoot);
+            var index = 0;
+            foreach (var layout in new[] { OneApp, SecondOfTwo, FirstOfTwo })
+                foreach (var point in Points.Where(point => point.Call > 0 || layout == SecondOfTwo))
+                    foreach (var (passed, message) in Scenario(layout, point, ++index))
+                        check(passed, layout + ", " + point.Name + ": " + message);
+        }
+        finally
+        {
+            foreach (var preview in previews)
+                if (preview.Registry is { } part)
+                {
+                    var receipt = OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt;
+                    hive.DeleteSubKeyTree(receipt.KeyPath, false);
+                }
+            owned?.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        check(!Directory.Exists(root), "Undo validation removes its files, registry data and commit receipts");
+
+        List<(bool, string)> Scenario(string layout, Point point, int index)
+        {
+            var results = new List<(bool, string)>();
+            var runRoot = Path.Combine(root, index.ToString());
+            var keys = registryRoot + "\\" + index;
+            var operations = Path.Combine(runRoot, "operations");
+            string[] labels = layout == OneApp ? ["One"] : ["One", "Two"];
+            var failingLabel = layout == SecondOfTwo ? "Two" : "One";
+            var failing = "fixture:undo-" + failingLabel;
+            var unreviewed = Path.Combine(runRoot, "Roo Industries Undo " + failingLabel, "unreviewed.txt");
+            var contexts = new Dictionary<string, CleanupContext>();
+            var parts = new Dictionary<string, CleanupPart>();
+            var calls = 0;
+            var armed = false;
+            Dictionary<string, byte[]>? snapshot = null;
+            string State() => string.Join("|", labels.Select(label =>
+            {
+                var folder = Path.Combine(runRoot, "Roo Industries Undo " + label);
+                string Text(string file) => File.Exists(Path.Combine(folder, file))
+                    ? File.ReadAllText(Path.Combine(folder, file))
+                    : "missing";
+                using var key = hive.OpenSubKey(keys + "\\Roo Industries Undo " + label);
+                return (key?.GetValue("Original") as string ?? "missing") + "," + Text("data.txt") + "," + Text("notes.txt");
+            }));
+            void Inject(string appId)
+            {
+                if (point.Mode == "refuse")
+                {
+                    var newcomer = contexts[appId].Application with
+                    {
+                        AppId = "fixture:undo-newcomer", DisplayName = "Roo Industries Undo Newcomer",
+                        InstallLocation = Path.Combine(runRoot, "newcomer"),
+                    };
+                    contexts[appId] = contexts[appId] with { Peers = [.. contexts[appId].Peers, newcomer] };
+                }
+                if (point.Mode.StartsWith("insert", StringComparison.Ordinal)) File.WriteAllText(unreviewed, Stranger);
+                if (point.Mode.EndsWith("stop", StringComparison.Ordinal)) snapshot = Snapshot(operations);
+                if (point.Mode == "stop") throw new IOException("The app stopped here.");
+            }
+            ApplicationCleanup App(string appId) => new(() =>
+            {
+                if (armed && appId == failing && ++calls == point.Call) Inject(appId);
+                return contexts[appId];
+            }, [runRoot], [new("CurrentUser", "Registry64", keys, "key", null)]);
+            var batch = new CleanupBatch((_, appId) =>
+            {
+                if (armed && appId == failing && point.Call == 0) Inject(appId);
+                return App(appId);
+            });
+            var batchPath = Path.Combine(operations, "batch-review.json");
+            var batchJournal = Path.Combine(operations, "batch-journal.json");
+            void Apply()
+            {
+                var part = parts[failing];
+                if (layout == OneApp) App(failing).Apply(part.PreviewPath, part.ReviewHash, part.JournalPath);
+                else batch.Apply(batchPath, OperationFiles.HashFile(batchPath), batchJournal);
+            }
+            (string Status, bool Offered, string Errors) Undo()
+            {
+                if (layout == OneApp)
+                {
+                    var journal = App(failing).Restore(parts[failing].JournalPath);
+                    return (journal.Status, journal.Status != "restored", string.Join("; ", journal.Errors));
+                }
+                var result = batch.Restore(batchJournal);
+                var errors = string.Join("; ", result.Entries.Select(entry => entry.Status + " " + entry.Error));
+                return (result.Status, CleanupBatch.HasRestorableEntries(result), errors);
+            }
+            try
+            {
+                var apps = new List<CleanupApplication>();
+                foreach (var label in labels)
+                {
+                    var name = "Roo Industries Undo " + label;
+                    var folder = Directory.CreateDirectory(Path.Combine(runRoot, name)).FullName;
+                    File.WriteAllText(Path.Combine(folder, "data.txt"), label + " data");
+                    File.WriteAllText(Path.Combine(folder, "notes.txt"), label + " notes");
+                    using (var key = hive.CreateSubKey(keys + "\\" + name)) key.SetValue("Original", label + " registry");
+                    apps.Add(new()
+                    {
+                        AppId = "fixture:undo-" + label, DisplayName = name, Publisher = "Roo Industries",
+                        InstallLocation = folder, PackageFamilyName = null,
+                    });
+                }
+                foreach (var app in apps)
+                {
+                    var authority = new CleanupAuthority
+                    {
+                        AppId = app.AppId, Owner = OperationOwner.Current(),
+                        ProviderIdentityHash = OperationFiles.Hash(Encoding.UTF8.GetBytes(app.DisplayName)),
+                        ProviderQueryComplete = true, RegistrationPresent = false,
+                        RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+                    };
+                    contexts[app.AppId] = new(Path.Combine(runRoot, "queue.json"), authority, app, apps.ToArray(), true);
+                }
+                var before = State();
+                ApplicationCleanupPreview? plan = null;
+                foreach (var label in labels)
+                {
+                    var appId = "fixture:undo-" + label;
+                    var engine = App(appId);
+                    var reviewPath = Path.Combine(operations, label, "review.json");
+                    var selected = engine.Scan(CancellationToken.None).Candidates.Select(item => item.ItemId).ToArray();
+                    var reviewed = engine.Preview(reviewPath, selected, true, true);
+                    previews.Add(reviewed);
+                    if (reviewed.Registry is null || reviewed.Files is null)
+                        throw new InvalidDataException("The review misses the app's folder or key.");
+                    var journalPath = Path.Combine(operations, label, "journal.json");
+                    parts[appId] = new(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
+                    if (appId == failing) plan = reviewed;
+                }
+                if (layout != OneApp) CleanupBatch.Preview(batchPath, parts.Values.ToArray());
+                armed = true;
+                Apply();
+                armed = false;
+                var fileJournal = plan!.Files!.JournalPath;
+                if (snapshot is not null) Rewind(operations, snapshot, point.Mode == "insert-stop" ? fileJournal : null);
+                if (point.Mode == "insert-stop")
+                {
+                    var interrupted = OperationFiles.Read<FileCleanupJournal>(fileJournal);
+                    interrupted.Status = "deleting";
+                    foreach (var entry in interrupted.Entries) entry.Error = null;
+                    OperationFiles.Write(fileJournal, interrupted);
+                }
+                var moved = point.Moved switch
+                {
+                    "files" => Orphan(fileJournal, point.Young),
+                    "registry" => Orphan(plan.Registry!.JournalPath, false),
+                    "app" => Orphan(parts[failing].JournalPath, false),
+                    _ => null,
+                };
+                if (point.Resume) Apply();
+                if (point.Young)
+                {
+                    var unread = Undo();
+                    var waiting = unread.Status == "needsReconciliation" && unread.Offered && State() != before;
+                    var detail = waiting ? "" : " (got " + unread.Status + ", offered " + unread.Offered + ")";
+                    results.Add((waiting, Waiting + detail));
+                    File.SetLastWriteTimeUtc(moved!, DateTime.UtcNow.AddSeconds(-30));
+                }
+                var undone = Undo();
+                var after = State();
+                var inserted = point.Mode.StartsWith("insert", StringComparison.Ordinal);
+                var kept = !inserted || File.ReadAllText(unreviewed) == Stranger;
+                var passed = undone.Status == "restored" && !undone.Offered && after == before && kept;
+                var got = " (got " + undone.Status + ", " + after + ", kept " + kept + ": " + undone.Errors + ")";
+                results.Add((passed, Undone + (passed ? "" : got)));
+            }
+            catch (Exception error)
+            {
+                results.Add((false, "the scenario stopped: " + error.GetType().Name + ": " + error.Message));
+            }
+            return results;
+        }
+    }
+
+    private static Dictionary<string, byte[]> Snapshot(string directory)
+        => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(path => !path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
+
+    private static void Rewind(string directory, Dictionary<string, byte[]> snapshot, string? kept)
+    {
+        bool Kept(string path) => string.Equals(path, kept, StringComparison.OrdinalIgnoreCase);
+        foreach (var path in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
+            if (!path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) && !Kept(path) && !snapshot.ContainsKey(path))
+                File.Delete(path);
+        foreach (var (path, bytes) in snapshot)
+            if (!Kept(path)) File.WriteAllBytes(path, bytes);
+    }
+
+    private static string Orphan(string path, bool young)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.Move(path, temporary);
+        File.SetLastWriteTimeUtc(temporary, young ? DateTime.UtcNow.AddMinutes(10) : DateTime.UtcNow.AddSeconds(-30));
+        return temporary;
+    }
+}

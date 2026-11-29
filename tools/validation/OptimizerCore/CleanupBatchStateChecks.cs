@@ -68,57 +68,6 @@ static class CleanupBatchStateChecks
             check(!CleanupBatch.HasRestorableEntries(State("restored", ("restored", true))),
                 "An already restored batch does not offer another restore");
 
-            ApplicationCleanupJournal ApplicationState(string status, bool restoreStarted, string? fileStatus, bool recoveryExists)
-            {
-                var recoveryPath = Path.Combine(root, "application-" + status + "-recovery.json");
-                if (recoveryExists) File.WriteAllText(recoveryPath, "{}");
-                var preview = new ApplicationCleanupPreview
-                {
-                    SchemaVersion = 1,
-                    Owner = new OperationOwner("fixture", "fixture"),
-                    OperationId = Guid.NewGuid().ToString("N"),
-                    Source = "fixture",
-                    AppId = "fixture:application",
-                    DisplayName = "Application Fixture",
-                    ProviderIdentityHash = new string('A', 64),
-                    InventoryHash = new string('B', 64),
-                    Selection = [new LeftoverCandidate
-                    {
-                        ItemId = "fixture-item",
-                        Kind = "file",
-                        Target = Path.Combine(root, "fixture-item"),
-                        Exists = true,
-                        Evidence = [],
-                        SharedOwners = [],
-                        Protected = false,
-                        UserData = false,
-                    }],
-                    Registry = null,
-                    Files = new("application-preview", "application-hash", recoveryPath),
-                };
-                return new ApplicationCleanupJournal
-                {
-                    SchemaVersion = 1,
-                    PreviewPath = "application-preview",
-                    ReviewHash = "application-hash",
-                    Preview = preview,
-                    Status = status,
-                    RestoreStarted = restoreStarted,
-                    FileStatus = fileStatus,
-                    Errors = [],
-                    UpdatedAtUtc = DateTime.UtcNow,
-                };
-            }
-
-            check(!ApplicationCleanup.HasRestorableOperation(ApplicationState("prepared", false, null, true)),
-                "A prepared single-app cleanup is not recoverable even if an unrelated child path exists");
-            check(!ApplicationCleanup.HasRestorableOperation(ApplicationState("applied", false, "applied", false)),
-                "A single-app cleanup without its child recovery journal is not recoverable");
-            check(ApplicationCleanup.HasRestorableOperation(ApplicationState("applied", false, "applied", true)),
-                "An applied single-app cleanup with its child journal is recoverable");
-            check(!ApplicationCleanup.HasRestorableOperation(ApplicationState("restored", true, "restored", true)),
-                "An already restored single-app cleanup does not offer another restore");
-
             if (OperatingSystem.IsWindows())
             {
                 VerifyPreparedRestoreRejection(check, root);
@@ -271,11 +220,9 @@ static class CleanupBatchStateChecks
             dispatched = true;
             throw new InvalidOperationException("Single-app cleanup state check reached context dispatch.");
         });
-        var rejected = false;
-        try { engine.Restore(journalPath); }
-        catch (InvalidDataException error) { rejected = error.Message.Contains("no attempted operation", StringComparison.OrdinalIgnoreCase); }
-        check(rejected && !dispatched && before.SequenceEqual(File.ReadAllBytes(journalPath)),
-            "Direct prepared single-app restore is rejected before state or context dispatch changes");
+        var restored = engine.Restore(journalPath);
+        check(restored.Status == "restored" && restored.RestoreStarted && !dispatched,
+            "A single-app cleanup stopped before any part started restores as nothing changed, without checking app ownership");
 
         foreach (var contradiction in new[]
         {
@@ -288,7 +235,7 @@ static class CleanupBatchStateChecks
             journal.FileStatus = contradiction.Status;
             OperationFiles.Write(journalPath, journal);
             before = File.ReadAllBytes(journalPath);
-            rejected = false;
+            var rejected = false;
             try { engine.Restore(journalPath); }
             catch (InvalidDataException error) { rejected = error.Message.Contains("contradicts", StringComparison.OrdinalIgnoreCase); }
             check(rejected && !dispatched && before.SequenceEqual(File.ReadAllBytes(journalPath)),
