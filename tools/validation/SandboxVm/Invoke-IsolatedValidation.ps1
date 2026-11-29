@@ -118,6 +118,7 @@ try {
         $env:DOTNET_ROOT = 'C:\Program Files\dotnet'
         $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         $env:DOTNET_NOLOGO = '1'
+        $env:NuGetAudit = 'false'
         Set-Location -LiteralPath 'C:\repo'
         $deadline = (Get-Date).AddMinutes(3)
         while (-not (Get-Process -Name explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like '*\ValidationGuest' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
