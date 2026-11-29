@@ -122,7 +122,7 @@ static class GovernorRestoreChecks
                 var resumed = held.Length == 1 && Priority() == ProcessPriorityClass.BelowNormal
                     && (!recorded || held[0].JournalPath == journal)
                     && (point.Young || held[0].Status == "active" && held[0].Error is null
-                        && Original(held[0].JournalPath) == "Normal");
+                        && Saved(held[0].JournalPath)?.Changes.Single().Original.GetString() == "Normal");
                 results.Add((resumed, Resumed + (resumed ? "" : Got(recovered))));
             }
             if (way == "Rule removal") store.Delete(rule.RuleId);
@@ -141,7 +141,7 @@ static class GovernorRestoreChecks
             var undone = Priority() == (left ? ProcessPriorityClass.Idle : ProcessPriorityClass.Normal)
                 && mine.Length > 0 && mine.All(item => item.Status == "restored")
                 && mine.Any(item => item.ErrorKind == "leftAsSet") == left
-                && (!recorded || Status(journal) == "restored");
+                && (!recorded || Saved(journal)?.Status == "restored");
             results.Add((undone, Undone + (undone ? "" : Got(result))));
         }
         catch (Exception error)
@@ -175,15 +175,9 @@ static class GovernorRestoreChecks
         return journal;
     }
 
-    private static string? Original(string journal)
+    private static ProcessControlJournal? Saved(string journal)
     {
-        try { return OperationFiles.Read<ProcessControlJournal>(journal).Changes.Single().Original.GetString(); }
-        catch (Exception error) when (error is IOException or InvalidDataException or JsonException) { return null; }
-    }
-
-    private static string? Status(string journal)
-    {
-        try { return OperationFiles.Read<ProcessControlJournal>(journal).Status; }
+        try { return OperationFiles.Read<ProcessControlJournal>(journal); }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException) { return null; }
     }
 }
