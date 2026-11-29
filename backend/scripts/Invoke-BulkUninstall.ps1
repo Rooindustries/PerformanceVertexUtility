@@ -30,12 +30,14 @@ try {
     }
     Assert-RooIndustriesOperationOwner $plan.owner
     $fixtureRoot=[string]$plan.fixtureRoot
-    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot;if($Action -in @('Apply','Reconcile') -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}}
     $uninstallKey=[string]$plan.fixtureUninstallKey
-    if($uninstallKey){$uninstallKey=Assert-RooIndustriesFixtureKey $uninstallKey}
-    if($uninstallKey -and $Action -in @('Apply','Reconcile') -and -not $AllowFixtureExecution){
+    Assert-RooIndustriesFixtureSource $JournalPath @($fixtureRoot,$uninstallKey)
+    if($Action -eq 'Apply'){Assert-RooIndustriesFixtureSource $InputPath @($fixtureRoot,$uninstallKey)}
+    if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){
         throw 'Disposable plans require AllowFixtureExecution.'
     }
+    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
+    if($uninstallKey){$uninstallKey=Assert-RooIndustriesFixtureKey $uninstallKey}
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}

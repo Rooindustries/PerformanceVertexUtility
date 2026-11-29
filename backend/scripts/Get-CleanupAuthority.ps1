@@ -15,6 +15,8 @@ try {
     if($entry.entryId -cne $state.entryId -or $entry.protected -isnot [bool] -or $entry.protected){throw 'Entry binding or protection state does not authorize cleanup.'}
     $fixtureRoot=[string]$queue.plan.fixtureRoot
     $uninstallKey=[string]$queue.plan.fixtureUninstallKey
+    Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
+    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
     Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
     if($entry.identity.kind -eq 'appx' -and $entry.identity.userSid -cne $queue.plan.owner.userSid){throw 'Other-account package removal does not authorize deletion of this user''s leftovers. Review any remaining data in its own account context.'}
     $sha=[Security.Cryptography.SHA256]::Create()

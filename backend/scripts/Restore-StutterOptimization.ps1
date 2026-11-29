@@ -13,6 +13,7 @@ try {
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
+    Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
     $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($fixtureRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $fixtureRoot))
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),

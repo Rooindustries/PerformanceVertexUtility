@@ -28,6 +28,8 @@ try {
     $entry=$entries[0];$state=$states[0]
     if($entry.protected -or -not $state.registrationAbsent -or $state.state -notin @('removed','already-absent')){throw 'Official removal must be reconciled before leftover cleanup.'}
     $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
+    Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
+    if($removedFrom[0]){$removedFrom[0]=Assert-RooIndustriesBulkFixtureRoot $removedFrom[0]}
     $present=Test-RooIndustriesBulkAppPresent $entry.identity @removedFrom
     if($present){throw 'The app registration is present again. Review the current installation instead.'}
     if($Action -in @('Scan','Preview')) {

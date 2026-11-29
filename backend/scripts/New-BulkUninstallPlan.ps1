@@ -16,8 +16,10 @@ try {
     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
     $outputSafe=$true
     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}
+    if (($FixtureRoot -or $FixtureUninstallKey) -and -not $AllowFixtureExecution) {
+        throw 'Fixture storage requires AllowFixtureExecution.'
+    }
     if ($FixtureRoot) {$FixtureRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureRoot}
-    if ($FixtureUninstallKey -and -not $AllowFixtureExecution) {throw 'Fixture storage requires AllowFixtureExecution.'}
     $uninstallKey=if ($FixtureUninstallKey) {Assert-RooIndustriesFixtureKey $FixtureUninstallKey} else {''}
     $scope=@{IncludeAllAppxUsers=$IncludeAllAppxUsers;FixtureUninstallKey=$uninstallKey}
     $inventory=Get-RooIndustriesInstalledAppInventory $InventoryPath @scope

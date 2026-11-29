@@ -40,6 +40,18 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
+function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
+    if(-not @($Fields|Where-Object {$_}).Count){return}
+    $current=[IO.Path]::GetFullPath($Path)
+    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
+    $inside=$current.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)
+    for(;$inside -and $current;$current=[IO.Path]::GetDirectoryName($current)){
+        $item=Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){$inside=$false}
+    }
+    if(-not $inside){throw 'A saved file that names test fixture storage must stay in a test fixture folder.'}
+}
+
 function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
     if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
     return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)
