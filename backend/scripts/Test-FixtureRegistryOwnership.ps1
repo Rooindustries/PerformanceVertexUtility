@@ -1,5 +1,5 @@
 using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('registry','discovery','cleanup','batch')][string[]]$Area=@('registry','discovery','cleanup','batch'))
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('registry','discovery','cleanup','batch','cleanup-undo')][string[]]$Area=@('registry','discovery','cleanup','batch','cleanup-undo'))
 $ErrorActionPreference='Stop'
 $script:Failed=0
 function Check([bool]$Passed,[string]$Message){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message)}}
@@ -18,7 +18,7 @@ public static class RooIndustriesFixtureParent {
     }
 }
 '@
-$areaParents=@{registry=@('RooIndustriesCleanupTests');discovery=@('RooIndustriesDiscoveryTests','RooIndustriesPublishedPathTests');cleanup=@('RooIndustriesApplicationCleanupTests','RooIndustriesExclusionTests');batch=@('RooIndustriesCleanupBatchTests')}
+$areaParents=@{registry=@('RooIndustriesCleanupTests');discovery=@('RooIndustriesDiscoveryTests','RooIndustriesPublishedPathTests');cleanup=@('RooIndustriesApplicationCleanupTests','RooIndustriesExclusionTests');batch=@('RooIndustriesCleanupBatchTests');'cleanup-undo'=@('RooIndustriesCleanupUndoTests')}
 $parents=@($areaParents.Values|ForEach-Object {$_})
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
 function Read-Parent([string]$Name){$key=$hive.OpenSubKey('Software\'+$Name);if(-not $key){return 'absent'};try{return ('{0} subkeys, {1} values' -f $key.SubKeyCount,$key.ValueCount)}finally{$key.Dispose()}}

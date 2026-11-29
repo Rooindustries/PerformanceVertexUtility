@@ -134,12 +134,22 @@ public static class OperationFiles
         }
     }
 
-    private static bool RecoverOrphan(string path)
+    public static bool WriteStarted(string path) => File.Exists(path) || Temporaries(path).Any();
+
+    private static IEnumerable<string> Temporaries(string path)
     {
         var full = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(full);
-        if (directory is null || !Directory.Exists(directory) || File.Exists(full)) return false;
-        foreach (var candidate in Directory.EnumerateFiles(directory, Path.GetFileName(full) + ".*.tmp").Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= TimeSpan.FromSeconds(5)).OrderByDescending(File.GetLastWriteTimeUtc))
+        if (directory is null || !Directory.Exists(directory)) return [];
+        return Directory.EnumerateFiles(directory, Path.GetFileName(full) + ".*.tmp");
+    }
+
+    private static bool RecoverOrphan(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (File.Exists(full)) return false;
+        var aged = Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= TimeSpan.FromSeconds(5));
+        foreach (var candidate in aged.OrderByDescending(File.GetLastWriteTimeUtc))
         {
             try
             {
@@ -155,11 +165,7 @@ public static class OperationFiles
     }
 
     private static bool WriteInProgress(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(full);
-        return directory is not null && Directory.Exists(directory) && Directory.EnumerateFiles(directory, Path.GetFileName(full) + ".*.tmp").Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5));
-    }
+        => Temporaries(path).Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5));
 
     private static void CheckProperties(JsonElement element)
     {

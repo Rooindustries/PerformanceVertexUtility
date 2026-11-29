@@ -93,8 +93,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: governor
-            arguments: -TestName Test-GovernorScenarios.ps1
+          - shard: governor-1
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 0
+          - shard: governor-2
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
           - shard: suites-1
             arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 2 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
@@ -121,3 +123,21 @@ jobs:
         with:
           name: windows-validation-${{ matrix.shard }}
           path: artifacts/validation/
+  governor-shards:
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-validation-governor-*
+          path: shards
+      - name: Every governor scenario ran in exactly one shard
+        shell: bash
+        run: |
+          shopt -s globstar
+          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
+          test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
+          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
+          diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
