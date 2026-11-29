@@ -155,3 +155,20 @@ function Test-ScenarioGameSessionWaitsForLauncherLock {
     Note 'sessionStartWhileHeld' ([ordered]@{status=$started.status;errors=$started.errors;log=[IO.File]::ReadAllText($session.root+'.start.log')})
     Assert ($started.status -eq 'armed' -and (Read-Field $context.launcher 'memoryPriority') -eq 2) 'A game session started while another operation briefly holds the launcher waits and applies its launcher setting'
 }
+
+function Test-ScenarioGameSessionStopWaitsForGovernor {
+    $context=New-GameContext 'game' '{"memoryPriority":2}'
+    $memory=Read-Field $context.launcher 'memoryPriority'
+    $session=New-GameSession $context
+    Start-GameSession $session|Out-Null
+    Assert ((Read-Field $context.launcher 'memoryPriority') -eq 2) 'The game session lowered the launcher memory priority'
+    $launcher=Join-Path (Split-Path $context.game -Parent) 'RooIndustriesGovernorLauncher.exe'
+    Save-Rule (New-Rule $launcher @{cpuPriority='AboveNormal'} 'Launcher rule')|Out-Null
+    Start-PausedGovernor 2800
+    Assert ($null -ne (Wait-InstanceBusy $context.launcher)) 'The governor holds the launcher lock during its first apply'
+    $stop=Invoke-Caught {& (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $session.root -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply}
+    $state=(Read-RooIndustriesOperationJson (Join-Path $session.root 'session.json')).data
+    Note 'sessionStopDuringFirstApply' ([ordered]@{error=$stop.error;seconds=$stop.seconds;status=$state.status;errors=$state.errors})
+    Assert ($state.status -eq 'stopped' -and @($state.errors).Count -eq 0 -and (Read-Field $context.launcher 'memoryPriority') -eq $memory) 'A game session stopped during the governor''s first apply to its launcher waits and puts the launcher setting back'
+    Assert ($null -ne (Wait-Field $context.launcher 'cpuPriority' 'AboveNormal')) 'The governor still applies its rule to the launcher'
+}
