@@ -45,7 +45,7 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     $temporary=$null
     for($attempt=0;$attempt -lt 16 -and -not $temporary;$attempt++){
         $candidate=Join-Path (Split-Path $Path -Parent) ([string](Get-Random)+'.tmp')
-        try {New-Item -ItemType File -Path $candidate -ErrorAction Stop|Out-Null;$temporary=$candidate}
+        try {New-Item -ItemType File -Path ('Microsoft.PowerShell.Core\FileSystem::'+$candidate) -ErrorAction Stop|Out-Null;$temporary=$candidate}
         catch {if(-not (Test-Path -LiteralPath $candidate)){throw}}
     }
     if(-not $temporary){throw ('Setup could not reserve a temporary file next to '+$Path)}
