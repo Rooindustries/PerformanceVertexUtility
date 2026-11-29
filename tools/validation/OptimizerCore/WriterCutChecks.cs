@@ -84,7 +84,7 @@ static class WriterCutChecks
             var shortRoot = Path.Combine(Path.GetPathRoot(Path.GetFullPath(directory))!, "rl" + Guid.NewGuid().ToString("N")[..8]);
             var path = Path.Combine(shortRoot, new string('n', 216) + ".json");
             if (path.Length > 259) { Console.WriteLine($"SKIP Long name {label} {name}: the volume root leaves no room for a 221-character name"); continue; }
-            try { Cut(start(path), 0); named.Add((name, Outcome(path))); }
+            try { Cut(start(path), 0); named.Add((name, Saved(name, path))); }
             catch (InvalidOperationException error) { named.Add((name, error.Message)); }
             finally { if (Directory.Exists(shortRoot)) Directory.Delete(shortRoot, true); }
             Console.WriteLine($"Long name {label} {name}: {named[^1].Outcome}");
@@ -96,41 +96,48 @@ static class WriterCutChecks
             seed?.Invoke(path);
             var planted = Cut(start(path), 0, "plant").Planted;
             var kept = planted is not null && File.Exists(planted) && File.ReadAllBytes(planted).SequenceEqual(Planted);
-            var outcome = Outcome(path);
+            var outcome = Saved(name, path);
             collisions.Add((name, kept && outcome == "new"));
             Console.WriteLine($"Collision {label} {name}: file at the temporary name {(planted is null ? "never planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
         }
-        var scores = new List<(string Name, int Lost, int Cuts)>();
+        var scores = new List<(string Name, int Lost, int Cuts, bool Published)>();
         foreach (var (name, start, seed) in kinds)
         {
-            var census = Path.Combine(directory, name + "-census", "state.json");
-            seed?.Invoke(census);
-            var steps = Cut(start(census), 0).Labels;
-            var lost = 0;
-            for (var at = 1; at <= steps.Count; at++)
+            var (lost, cuts, published) = (0, 0, false);
+            for (var at = 1; at <= 64; at++)
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
                 var cut = Cut(start(path), at).Cut;
-                var outcome = Outcome(path);
+                if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
+                var outcome = Saved(name, path);
+                (cuts, published) = (cuts + 1, published || cut == "rename");
                 if (outcome is not ("old" or "new")) lost++;
-                var point = cut == "none" ? "the write finished in fewer calls" : "before " + cut;
-                Console.WriteLine($"Cut {label} {name} {at}/{steps.Count} {Step(steps, at)}, {point}: {outcome}");
+                Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
             }
-            Console.WriteLine($"Cut score {label} {name}: {lost} of {steps.Count} cuts lost the saved file");
-            scores.Add((name, lost, steps.Count));
+            Console.WriteLine($"Cut score {label} {name}: {lost} of {cuts} cuts lost the saved file, the publish {(published ? "was" : "was never")} cut");
+            scores.Add((name, lost, cuts, published));
         }
         var races = new List<(string Name, string Order, bool Held)>();
+        var refusals = label == "NTFS" ? new[] { "extended rename refused with 50", "extended rename refused with 1" } : [];
         foreach (var (name, start, seed) in writers)
-            foreach (var order in name == "setup fallback" ? new[] { "before" } : new[] { "after", "before", "without the rename" })
+            foreach (var order in name == "setup fallback" ? new[] { "before" } : new[] { "after", "before", "without the rename" }.Concat(refusals))
             {
-                var path = Path.Combine(directory, name + "-" + order, "state.json");
+                var path = Path.Combine(directory, name + "-" + order.Replace(' ', '-'), "state.json");
                 seed?.Invoke(path);
                 var traced = Cut(start(path), 0, order);
                 var kept = traced.Planted is null || File.Exists(traced.Planted) && File.ReadAllBytes(traced.Planted).SequenceEqual(Planted);
-                var outcome = Outcome(path);
-                races.Add((name, order, order == "after" ? traced.Planted is not null && kept && outcome == "new" : kept && outcome is "old" or "new"));
-                Console.WriteLine($"Race {label} {name} {order}: {traced.Cut}, file at the temporary name "
+                var outcome = Saved(name, path);
+                var exercised = order switch
+                {
+                    "after" => traced.Planted is not null,
+                    "before" => traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked"),
+                    "without the rename" => traced.Cut.StartsWith("rename refused, ") && (traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked")),
+                    _ => traced.Cut == "extended rename refused",
+                };
+                var held = order is "after" || order.StartsWith("extended") ? kept && outcome == "new" : kept && outcome is "old" or "new";
+                races.Add((name, order, exercised && held));
+                Console.WriteLine($"Race {label} {name} {order}: {(exercised ? traced.Cut : "not exercised (" + traced.Cut + ")")}, file at the temporary name "
                     + $"{(traced.Planted is null ? "not planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
             }
         var bare = new List<(string Name, bool Saved)>();
@@ -138,28 +145,37 @@ static class WriterCutChecks
             foreach (var (name, setup) in new[] { ("setup fallback", alone), ("setup full", full) })
             {
                 var folder = Directory.CreateDirectory(Path.Combine(directory, name + "-bare")).FullName;
-                var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true };
-                foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", "bare-state.json" })
-                    info.ArgumentList.Add(argument);
-                using var run = Process.Start(info)!;
-                var printed = run.StandardOutput.ReadToEnd();
-                run.WaitForExit();
-                bare.Add((name, run.ExitCode == 0 && File.Exists(Path.Combine(folder, "bare-state.json"))));
-                Console.WriteLine($"Bare name {label} {name}: exit {run.ExitCode}, record saved {File.Exists(Path.Combine(folder, "bare-state.json"))} {printed.Trim().Split('\n')[^1]}");
+                var (exit, printed) = Suspend(shell, setup, app, folder, "bare-state.json");
+                bare.Add((name, exit == 0 && File.Exists(Path.Combine(folder, "bare-state.json"))));
+                Console.WriteLine($"Bare name {label} {name}: exit {exit}, record saved {File.Exists(Path.Combine(folder, "bare-state.json"))} {printed}");
             }
+        string? marked = null;
+        if (setups)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(directory, "R&D%PATH%^)")).FullName;
+            var state = Path.Combine(folder, "state.json");
+            var (exit, printed) = Suspend(shell, alone, app, folder, state);
+            marked = exit == 0 ? Saved("setup fallback", state) : "exit " + exit;
+            Console.WriteLine($"Marked folder {label} setup fallback: {marked} {printed}");
+        }
         foreach (var (name, outcome) in named)
             check(outcome == "new", $"{label}: a {name} writer saves a file whose name is 221 characters long");
         foreach (var (name, kept) in collisions)
             check(kept, $"{label}: a {name} writer leaves a file already at its temporary name untouched and still saves");
-        foreach (var (name, lost, cuts) in scores)
-            check(cuts > 0 && lost == 0, $"{label}: a {name} writer killed before each file call of a write leaves the whole old or new file");
+        foreach (var (name, lost, cuts, published) in scores)
+            check(cuts > 0 && published && lost == 0, $"{label}: a {name} writer killed before each file call of a write, its publish included, leaves the whole old or new file");
         foreach (var (name, order, held) in races)
-            check(held, order == "after"
-                ? $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched"
-                : $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name "
-                    + (order == "before" ? "before the publish" : "when the volume refuses the rename by handle"));
+            check(held, order switch
+            {
+                "after" => $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched",
+                "before" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name before the publish",
+                "without the rename" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name when the volume refuses the rename by handle",
+                _ => $"{label}: a {name} writer still publishes with the ordinary rename when the {order}",
+            });
         foreach (var (name, saved) in bare)
             check(saved, $"{label}: {name} saves its record when given a bare file name");
+        if (marked is not null)
+            check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
     }
 
     private static void Seed(string path, string text)
@@ -179,17 +195,20 @@ static class WriterCutChecks
 
     private static string Quote(string text) => text.Replace("'", "''");
 
-    private static string Step(List<string> steps, int at)
+    private static string Saved(string name, string path) => Outcome(path, name is "setup fallback" or "setup full");
+
+    private static (int Exit, string Printed) Suspend(string shell, string setup, string app, string folder, string state)
     {
-        var flushed = steps.IndexOf("flush") + 1;
-        var publish = Enumerable.Range(flushed + 1, steps.Count - flushed).Where(at => steps[at - 1] is "rename" or "delete").ToList();
-        if (at <= flushed) return "writing the temporary file";
-        if (publish.Count == 0 || at > publish[^1]) return "after the publish";
-        if (at < publish[0]) return "temporary file flushed";
-        return at == publish[0] ? "just before the publish" : "inside the publish";
+        var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state })
+            info.ArgumentList.Add(argument);
+        using var run = Process.Start(info)!;
+        var printed = run.StandardOutput.ReadToEnd();
+        run.WaitForExit();
+        return (run.ExitCode, printed.Trim().Split('\n')[^1]);
     }
 
-    private static string Outcome(string path)
+    private static string Outcome(string path, bool setup = false)
     {
         if (!File.Exists(path)) return "missing";
         var bytes = File.ReadAllBytes(path);
@@ -200,7 +219,7 @@ static class WriterCutChecks
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Array)
             {
-                if (root.GetArrayLength() == 0) return "new";
+                if (root.GetArrayLength() == 0) return setup ? "new" : "unreadable";
                 root = root[0];
             }
             var generation = root.GetProperty("generation").GetInt32();
@@ -222,7 +241,9 @@ static class WriterCutChecks
         var attached = false;
         try
         {
-            var ready = child.StandardOutput.ReadLine() ?? throw new InvalidOperationException("The writer exited before its first write.");
+            var reading = child.StandardOutput.ReadLineAsync();
+            if (!reading.Wait(TimeSpan.FromSeconds(120))) throw new TimeoutException("The writer did not report ready within 120 seconds.");
+            var ready = reading.Result ?? throw new InvalidOperationException("The writer exited before its first write.");
             if (!ready.StartsWith("ready ", StringComparison.Ordinal)) throw new InvalidOperationException("The writer printed: " + ready);
             var writer = int.Parse(ready[6..]);
             var done = new ManualResetEventSlim();
@@ -261,7 +282,11 @@ static class WriterCutChecks
             if (planted is not null) return;
             var prefix = refused ? "rename refused, " : "";
             try { File.Move(temporary!, temporary + ".aside"); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { raced = prefix + "swap refused: " + error.Message.Trim(); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                raced = prefix + (error.HResult == unchecked((int)0x80070020) ? "swap blocked by the writer's open file" : "swap failed: " + error.Message.Trim());
+                return;
+            }
             File.WriteAllBytes(temporary!, Planted);
             (planted, raced) = (temporary, prefix + "swapped in another file");
         }
@@ -347,15 +372,16 @@ static class WriterCutChecks
                                     returnOriginal = original[0];
                                     Poke(child.Handle, returning, 0xCC);
                                 }
-                                if (mode == "without the rename" && labels[^1] == "rename" && planted is null)
+                                var refusal = mode.StartsWith("extended") && labels[^1] == "rename" && raced == "never raced" && InfoClass(child.Handle, stack) == 65;
+                                if (refusal || mode == "without the rename" && labels[^1] == "rename" && planted is null)
                                 {
                                     var back = new byte[8];
                                     if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
-                                    Marshal.WriteInt64(context, 0x78, 0xC000000D);
+                                    Marshal.WriteInt64(context, 0x78, !refusal ? 0xC000000D : mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
-                                    (refused, raced, skip) = (true, "rename refused", true);
+                                    (refused, raced, skip) = (!refusal, refusal ? "extended rename refused" : "rename refused", true);
                                 }
                                 else if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
                                 else if (labels[^1] == "write" && WritesDone(child.Handle, stack)) finished = true;
@@ -397,15 +423,20 @@ static class WriterCutChecks
     {
         if (call == "NtWriteFile") return "write";
         if (call == "NtFlushBuffersFile") return "flush";
-        var kind = new byte[4];
-        if (!ReadProcessMemory(process, (IntPtr)(stack + 0x28), kind, 4, out _)) throw new Win32Exception();
-        return BitConverter.ToInt32(kind) switch
+        return InfoClass(process, stack) switch
         {
             4 => "set-times",
             10 or 65 => "rename",
             13 or 64 => "delete",
             var other => "set-info-" + other,
         };
+    }
+
+    private static int InfoClass(IntPtr process, long stack)
+    {
+        var kind = new byte[4];
+        if (!ReadProcessMemory(process, (IntPtr)(stack + 0x28), kind, 4, out _)) throw new Win32Exception();
+        return BitConverter.ToInt32(kind);
     }
 
     private static string? CreatePath(IntPtr process, long attributes)
