@@ -1203,12 +1203,18 @@ function Test-RooIndustriesSnapshotReleased {
 function Get-RooIndustriesAppliedControlValue {
     param($Snapshot, [string]$Control)
     $recorded = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $Control })
-    $verified = $recorded.Count -gt 0 -and [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') -ceq 'applied'
+    $outcome = if ($recorded.Count -gt 0) { [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') } else { '' }
+    $verified = $outcome -cin 'applied', 'applyIntent'
+    $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
+    if ($outcome -ceq 'pending') {
+        $original = Get-RooIndustriesPropertyValue $Snapshot ('original' + $field) $null
+        $known = $null -ne $field -and -not [string]::IsNullOrWhiteSpace([string]$original)
+        return [pscustomobject]@{ known = $known; value = $original; verified = $known }
+    }
     if ($recorded.Count -gt 0) {
         $value = Get-RooIndustriesPropertyValue $recorded[-1] 'proposedValue' $null
         if (-not [string]::IsNullOrWhiteSpace([string]$value)) { return [pscustomobject]@{ known = $true; value = $value; verified = $verified } }
     }
-    $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
     foreach ($prefix in 'applied', 'proposed') {
         if ($null -eq $field) { break }
         $value = Get-RooIndustriesPropertyValue $Snapshot ($prefix + $field) $null

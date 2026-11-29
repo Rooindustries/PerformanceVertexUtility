@@ -333,6 +333,8 @@ try {
                             $reviewStale = $true
                             throw 'The reviewed current value changed; its value was kept.'
                         }
+                        $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+                        Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                         Invoke-RooIndustriesProcessControlChange $identity.process $change
                         $appliedControls.Add($change) | Out-Null
                     } catch {

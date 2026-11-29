@@ -195,6 +195,139 @@ try {
     Check ($failed.failed -and $failed.restorable -and (Priority $run.Game) -eq 'AboveNormal') 'An unverified saved process identity keeps its value and backup'
     [IO.File]::WriteAllBytes($session.backupManifestPath, $backupBytes)
     Finish $run
+
+    $kill = 'Stop-Process -Id $PID -Force'
+    $scripts = $PSScriptRoot.Replace("'", "''")
+    $probeName = 'RooIndustriesRecoveryProbe.exe'
+    $foreign = 'Another program changed a saved app setting. Its value was kept; review the session before restoring.'
+    $kept = "Left as another program set it: $probeName CPU priority (High), $probeName memory priority (3)."
+    $probeProfile = [pscustomobject]@{
+        schemaVersion = 1
+        profileId = 'recovery-probe'
+        name = 'Recovery probe'
+        profileKind = 'process-controls'
+        foregroundGame = @{ ruleId = 'recovery-game'; processNames = @($probeName); priorityClass = 'AboveNormal' }
+        protectedCatalogPath = (Join-Path $PSScriptRoot '..\profiles\protected-processes.json')
+        targetGames = @()
+        rules = @()
+        safeCandidates = @()
+        protectedCompanions = @()
+        protectedPreviewProcessNames = @()
+    }
+    function Memory($Process) { return (Get-RooIndustriesProcessMemoryPriority $Process).value }
+    function Outcome([string]$Path, [string]$Control) {
+        $changes = @((Read-RooIndustriesJsonFile $Path).snapshots | ForEach-Object { $_.controlChanges })
+        return [string]@($changes | Where-Object control -eq $Control)[0].outcome
+    }
+    function KilledBy([string]$Hook, [string]$Command) {
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Hook + '; ' + $Command))
+        $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $arguments = @('-NoProfile', '-EncodedCommand', $encoded)
+        $process = Start-Process $shell -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        $owned.Add($process) | Out-Null
+        $exited = $process.WaitForExit(60000)
+        Stop-RooIndustriesValidationProcess $process
+        return ($exited -and $process.ExitCode -ne 0)
+    }
+    function OnBreak([string]$Command, [string]$When, [string]$Then) {
+        return "Set-PSBreakpoint -Command $Command -Action { if ($When) { $Then } } | Out-Null"
+    }
+    foreach ($control in 'priorityClass', 'memoryPriority') {
+        $write = 'Write-RooIndustriesGameTuneJsonFile'
+        $onInvoke = OnBreak 'Invoke-RooIndustriesProcessControlChange' "`$change.control -eq '$control'" $kill
+        $intent = "`$change.control -eq '$control' -and `$change.outcome -eq 'applyIntent'"
+        $result = "`$change.control -eq '$control' -and `$change.outcome -eq 'applied'"
+        $later = 'Invoke-RooIndustriesProcessControlChange, New-RooIndustriesGameTuneChangedItem'
+        $next = OnBreak $later '$global:rooKill' $kill
+        $mark = "Set-PSBreakpoint -Command $write -Action { if (`$global:rooKill) { $kill } " +
+            "elseif ($result) { `$global:rooKill = `$true } } | Out-Null"
+        $points = @(
+            @{ name = 'before-intent'; hook = (OnBreak $write $intent $kill) + '; ' + $onInvoke; outcome = 'pending' },
+            @{ name = 'after-intent'; hook = $onInvoke; outcome = 'applyIntent' },
+            @{ name = 'after-change'; hook = (OnBreak $write $result $kill); outcome = 'applyIntent'; changed = $true },
+            @{ name = 'after-result'; hook = $mark + '; ' + $next; outcome = 'applied'; changed = $true }
+        )
+        foreach ($point in $points) {
+            foreach ($other in $false, $true) {
+                $name = 'killed-' + $control + '-' + $point.name + $(if ($other) { '-other' } else { '' })
+                $directory = Join-Path $root $name
+                $game = Probe $directory
+                Set-RooIndustriesProcessMemoryPriority $game 2
+                $profile = Join-Path $directory 'profile.json'
+                $state = Join-Path $directory 'state'
+                $reviewPath = Join-Path $directory 'review.json'
+                Write-RooIndustriesOperationJson $probeProfile $profile
+                $start = Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'
+                $review = & $start -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
+                Write-RooIndustriesOperationJson $review.review $reviewPath
+                $reviewArgs = "-ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+                $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+                    "-PollIntervalSeconds 1 -MaxDurationSeconds 120 $reviewArgs -ConfirmApply"
+                $killed = KilledBy $point.hook $command
+                $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
+                $run = [pscustomobject]@{ Path = $path; Game = $game }
+                $backupPath = [string](Read-RooIndustriesJsonFile $path).backupManifestPath
+                $live = if ($control -eq 'priorityClass') { Priority $game } else { Memory $game }
+                $expected = @{ priorityClass = @('Normal', 'AboveNormal'); memoryPriority = @(2, 5) }[$control]
+                $saved = Outcome $backupPath $control
+                $expected = $expected[[int]$point.changed]
+                $landed = $killed -and $saved -ceq $point.outcome -and [string]$live -eq [string]$expected
+                Check $landed "$name stops the controller there"
+                if ($other) {
+                    $game.PriorityClass = 'High'
+                    Set-RooIndustriesProcessMemoryPriority $game 3
+                }
+                $reopen = Status $run -Recover
+                $values = (Priority $game) + ' ' + (Memory $game)
+                if ($other) {
+                    $issue = @($reopen.errors | Where-Object code -eq 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION')
+                    $refused = $reopen.failed -and $reopen.restorable -and [string]$issue[0].message -ceq $foreign
+                    $refused = $refused -and $values -eq 'High 3'
+                    Check $refused "$name reopening keeps the other program's values and offers Restore"
+                    $stop = Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1'
+                    $pressed = & $stop -SessionPath $path -ConfirmApply | ConvertFrom-Json
+                    $after = Status $run
+                    $summary = 'Game Tune restore completed with 0 restored item(s) and 0 skipped item(s). ' + $kept
+                    $closed = $pressed.status -eq 'completed' -and -not $pressed.restorable
+                    $closed = $closed -and $after.completed -and -not $after.restorable
+                    $said = $pressed.result.summary -ceq $summary
+                    $values = (Priority $game) + ' ' + (Memory $game)
+                    $closed = $closed -and $said -and $values -eq 'High 3'
+                    Check $closed "$name Restore keeps the other values, says so and closes"
+                } else {
+                    $done = $reopen.completed -and $reopen.recoveryPerformed -and -not $reopen.restorable
+                    $done = $done -and @($reopen.errors).Count -eq 0 -and $values -eq 'Normal 2'
+                    Check $done "$name reopening puts back the original values and offers no Restore"
+                }
+                if ((Read-RooIndustriesJsonFile $path).restorable) {
+                    & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $path -ConfirmApply | Out-Null
+                }
+                Stop-RooIndustriesValidationProcess $game
+            }
+        }
+    }
+    $directory = Join-Path $root 'killed-profile-after-change'
+    $game = Probe $directory
+    $memory = Memory $game
+    $profile = Join-Path $directory 'profile.json'
+    $state = Join-Path $directory 'state'
+    Write-RooIndustriesOperationJson $probeProfile $profile
+    $hook = OnBreak 'Write-RooIndustriesOperationJson' "`$change.outcome -eq 'applied'" $kill
+    $command = "& '$scripts\Apply-ProcessProfile.ps1' -ProfilePath '$profile' -TargetGameProcessName '$probeName' " +
+        "-StateRoot '$state' -ConfirmApply"
+    $killed = KilledBy $hook $command
+    $backups = Join-Path $state 'process-profile-backups'
+    $backupPath = @(Get-ChildItem -LiteralPath $backups -Filter 'backup.json' -Recurse -File)[0].FullName
+    $saved = Outcome $backupPath 'priorityClass'
+    $landed = $killed -and $saved -ceq 'applyIntent' -and (Priority $game) -eq 'AboveNormal'
+    Check $landed 'A profile Apply stops after changing CPU priority, before saving its result'
+    $restoreScript = Join-Path $PSScriptRoot 'Restore-ProcessProfileBackup.ps1'
+    $restore = & $restoreScript -BackupPath $backupPath -ConfirmApply | ConvertFrom-Json
+    $finished = $restore.status -eq 'success' -and $restore.result.restorePendingCount -eq 0
+    $said = $restore.result.summary -ceq 'Restore completed for 1 app(s).'
+    $back = (Priority $game) -eq 'Normal' -and (Memory $game) -eq $memory
+    Check ($finished -and $said -and $back) 'Restore after that profile Apply puts back CPU priority and finishes'
+    Stop-RooIndustriesValidationProcess $game
 } catch {
     $failures.Add($_.Exception.Message + ' :: ' + $_.ScriptStackTrace) | Out-Null
     Write-Host ('FAIL ' + $_.Exception.Message + ' :: ' + $_.ScriptStackTrace)
