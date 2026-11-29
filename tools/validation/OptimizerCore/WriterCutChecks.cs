@@ -183,6 +183,7 @@ static class WriterCutChecks
         var cut = "none";
         var armed = false;
         var killed = false;
+        var finished = false;
         var deadline = DateTime.UtcNow.AddSeconds(120);
         try
         {
@@ -212,10 +213,12 @@ static class WriterCutChecks
                         {
                             Marshal.WriteInt32(context, 0x30, ContextControl);
                             if (!GetThreadContext(handle, context)) throw new Win32Exception();
-                            if ((writer == 0 || thread == writer) && !killed)
+                            if ((writer == 0 || thread == writer) && !killed && !finished)
                             {
-                                labels.Add(Label(trap.Name, child.Handle, Marshal.ReadInt64(context, 0x98)));
+                                var stack = Marshal.ReadInt64(context, 0x98);
+                                labels.Add(Label(trap.Name, child.Handle, stack));
                                 if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
+                                else if (labels[^1] == "write" && WritesDone(child.Handle, stack)) finished = true;
                             }
                             if (!killed)
                             {
@@ -262,6 +265,14 @@ static class WriterCutChecks
             13 or 64 => "delete",
             var other => "set-info-" + other,
         };
+    }
+
+    private static bool WritesDone(IntPtr process, long stack)
+    {
+        var arguments = new byte[16];
+        if (!ReadProcessMemory(process, (IntPtr)(stack + 0x30), arguments, 16, out _) || BitConverter.ToInt32(arguments, 8) < 4) return false;
+        var text = new byte[4];
+        return ReadProcessMemory(process, (IntPtr)BitConverter.ToInt64(arguments, 0), text, 4, out _) && Encoding.ASCII.GetString(text) == "done";
     }
 
     private static void Poke(IntPtr process, long address, byte value)
