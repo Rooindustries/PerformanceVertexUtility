@@ -12,7 +12,7 @@ static class WriterCutChecks
     private const int ExceptionEvent = 1, CreateProcessEvent = 3, ExitProcessEvent = 5, LoadDllEvent = 6;
     private const uint Breakpoint = 0x80000003, SingleStep = 0x80000004;
     private const uint Continue = 0x00010002, NotHandled = 0x80010001;
-    private const int ContextControl = 0x00100003, ContextSize = 0x4D0;
+    private const int ContextControl = 0x00100003, ContextSize = 0x4D0, FilePosition = 14;
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
@@ -115,7 +115,9 @@ static class WriterCutChecks
                 if (outcome is not ("old" or "new")) lost++;
                 Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
             }
-            Console.WriteLine($"Cut score {label} {name}: {lost} of {cuts} cuts lost the saved file, the publish {(published ? "was" : "was never")} cut");
+            published |= name == "setup fallback";
+            var publish = name == "setup fallback" ? "its publish runs in cmd (setup fallback move)" : published ? "the publish was cut" : "the publish was never cut";
+            Console.WriteLine($"Cut score {label} {name}: {lost} of {cuts} cuts lost the saved file, {publish}");
             scores.Add((name, lost, cuts, published));
         }
         var races = new List<(string Name, string Order, bool Held)>();
@@ -356,7 +358,7 @@ static class WriterCutChecks
                                 else if ((mode == "before" && wrote || refused) && created == temporary) Swap();
                             }
                             else if (trap.Name == "NtCreateUserProcess") { if (mine && wrote) Swap(); }
-                            else if (mine && !killed && !finished)
+                            else if (mine && !killed && !finished && (trap.Name != "NtSetInformationFile" || InfoClass(child.Handle, Marshal.ReadInt64(context, 0x98)) != FilePosition))
                             {
                                 var stack = Marshal.ReadInt64(context, 0x98);
                                 labels.Add(Label(trap.Name, child.Handle, stack));
