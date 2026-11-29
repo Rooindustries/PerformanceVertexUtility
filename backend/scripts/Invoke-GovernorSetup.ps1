@@ -37,7 +37,7 @@ function Save-SetupFile([string]$Path,[string]$Text){
 function Test-SetupTemporary($Item,$Created,$Text){
     $now=Get-Item -LiteralPath $Item -Force -ErrorAction SilentlyContinue
     if(-not $now -or $now.PSIsContainer -or $now.CreationTimeUtc -ne $Created){return $false}
-    return $null -eq $Text -or [string](Get-Content -LiteralPath $Item -Raw -Encoding UTF8) -ceq $Text
+    return $null -eq $Text -or (@(Get-Content -LiteralPath $Item -Raw -Encoding UTF8) -join '') -ceq $Text
 }
 
 function Save-SetupFileByMove([string]$Path,[string]$Text){
