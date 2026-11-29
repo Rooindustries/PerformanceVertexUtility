@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography import x509
@@ -76,6 +76,7 @@ try:
         problem = None if result.returncode == code and text in output else 'unexpected exit code or output'
         problem = problem or ('a refused command printed an upload command' if code and not uploads and 'vercel blob put' in output else None)
         problem = problem or ('the tool stopped with a traceback' if 'Traceback (most recent call last)' in output else None)
+        problem = problem or ('the upload token reached the output' if env['BLOB_READ_WRITE_TOKEN'] in output else None)
         problem = problem or after()
         rows.append({'case': name, 'passed': problem is None, 'problem': problem, 'exitCode': result.returncode, 'expectedExitCode': code, 'expectedText': text, 'output': output})
         print(('PASS ' if problem is None else 'FAIL ') + name + ('' if problem is None else ': ' + problem))
@@ -152,9 +153,44 @@ try:
     served = {}
     failures = {}
     lagging = {}
+    store = {}
+    lingering = {}
+    deletes = []
     class Fixture(http.server.BaseHTTPRequestHandler):
+        def send_body(self, body):
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_HEAD(self):
+            path = urlparse(self.path).path
+            if lingering.get(path):
+                lingering[path] -= 1
+            elif path not in served:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+        def do_POST(self):
+            if urlparse(self.path).path != '/api/delete' or self.headers.get('Authorization') != 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
+                self.send_error(403)
+                return
+            urls = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['urls']
+            deletes.append(urls)
+            for url in urls:
+                store.pop(urlparse(url).path[1:], None)
+                served.pop(urlparse(url).path, None)
+            self.send_body(b'{}')
         def do_GET(self):
             path = urlparse(self.path).path
+            if path == '/api':
+                if self.headers.get('Authorization') != 'Bearer ' + env['BLOB_READ_WRITE_TOKEN']:
+                    self.send_error(403)
+                    return
+                start = int(parse_qs(urlparse(self.path).query).get('cursor', ['0'])[0])
+                names = sorted(store)
+                self.send_body(json.dumps({'blobs': [store[name] for name in names[start:start + 2]], 'hasMore': start + 2 < len(names), 'cursor': str(start + 2)}).encode())
+                return
             if lagging.get(path) and lagging[path][1]:
                 lagging[path][1] -= 1
                 self.send_response(200)
@@ -331,6 +367,51 @@ try:
     lag_list = tool.parent / 'released-versions.txt'
     run('publish-refused-when-the-feed-never-updates', tool, ['publish', '--installer', str(dummy), '--manifest', str(lag_newer), '--installer-path', urlparse(lag_newer_url).path[1:], '--feed-path', lag_path, '--yes-publish'], 1, 'Published feed did not serve the signed bytes 90 seconds after the upload: it still serves other bytes', lambda: '0.11.3-beta was listed though the feed never served it' if '0.11.3-beta' in lag_list.read_text() else None, upload_env, uploads=True)
     lagging.clear()
+    store_feed_path = 'u/store/beta.json'
+    tool = tool_tree('store-tree', origin + '/' + store_feed_path + '\n', b'0.11.0-beta\n0.11.1-beta\n')
+    store_env = dict(local_env, VERCEL_BLOB_API_URL=origin + '/api')
+    def put(path, body, when, host=origin):
+        served['/' + path] = body
+        store[path] = {'url': host + '/' + path, 'downloadUrl': host + '/' + path + '?download=1', 'pathname': path, 'size': len(body), 'uploadedAt': when}
+    old = [urlparse(fixture_url(version, origin)).path[1:] for version in ('0.10.0-beta', '0.11.0-beta')]
+    live_path = urlparse(fixture_url('0.11.1-beta', origin)).path[1:]
+    put(old[0], dummy.read_bytes(), '2026-09-01T10:00:00.000Z')
+    put(old[1], dummy.read_bytes(), '2026-10-01T10:00:00.000Z')
+    other = 'u/store/0.11.0-beta-feed.json'
+    put(other, signed('store-other', '0.11.0-beta', {'url': origin + '/' + old[1], **dummy_identity}).read_bytes(), '2026-10-01T10:05:00.000Z')
+    put(live_path, dummy.read_bytes(), '2026-11-01T10:00:00.000Z')
+    put(store_feed_path, signed('store-feed', '0.11.1-beta', {'url': origin + '/' + live_path, **dummy_identity}).read_bytes(), '2026-11-01T10:05:00.000Z')
+    everything = set(store)
+    store_feed = served['/' + store_feed_path]
+    def line(path):
+        return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
+    def store_kept(expected=everything, deleted=()):
+        def check():
+            if set(store) != set(expected):
+                return 'the store holds ' + ', '.join(sorted(store))
+            if deletes != ([list(deleted)] if deleted else []):
+                return 'the store was asked to delete ' + json.dumps(deletes)
+            if served.get('/' + store_feed_path) != store_feed:
+                return 'the live feed changed'
+        return check
+    listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer', line(store_feed_path) + '  <- live feed', '5 files in the store.'])
+    run('store-list-shows-every-file', tool, ['list-store'], 0, listing, store_kept(), store_env)
+    plan = line(old[0]).replace(old[0], 'Delete ' + old[0], 1) + '\n' + line(old[1]).replace(old[1], 'Delete ' + old[1], 1) + '\n'
+    run('store-delete-dry-run-changes-nothing', tool, ['delete-installers', '--path', old[0], '--path', old[1]], 0, plan + 'Dry run: nothing deleted.', store_kept(), store_env)
+    for name, paths, text in [
+        ('store-delete-live-installer-refused', [old[0], live_path], live_path + ' is the installer the live feed points at'),
+        ('store-delete-feed-refused', [old[0], store_feed_path], store_feed_path + ' is the live feed, which is never deleted'),
+        ('store-delete-other-file-refused', [old[0], other], other + ' is not an installer the release tool uploaded'),
+        ('store-delete-missing-installer-refused', [old[0], urlparse(fixture_url('0.9.0-beta', origin)).path[1:]], ' is not in the store'),
+    ]:
+        run(name, tool, ['delete-installers', '--yes-delete'] + [part for path in paths for part in ('--path', path)], 1, text, store_kept(), store_env)
+    failures['/' + store_feed_path] = [503]
+    run('store-delete-unreadable-feed-refused', tool, ['delete-installers', '--path', old[0], '--yes-delete'], 1, 'HTTP Error 503', lambda: 'the feed failure was not served' if failures['/' + store_feed_path] else store_kept()(), store_env)
+    put('elsewhere.txt', b'other store', '2026-11-02T10:00:00.000Z', 'https://elsewhere.invalid')
+    run('store-delete-other-store-refused', tool, ['delete-installers', '--path', old[0], '--yes-delete'], 1, 'BLOB_READ_WRITE_TOKEN opens a different store than the committed feed', store_kept(everything | {'elsewhere.txt'}), store_env)
+    del store['elsewhere.txt'], served['/elsewhere.txt']
+    lingering['/' + old[0]] = 2
+    run('store-delete-confirmed-removes-only-named', tool, ['delete-installers', '--path', old[0], '--path', old[1], '--path', old[0], '--yes-delete'], 0, plan + 'Deleted 2 installers; their URLs no longer serve them.', lambda: 'the tool stopped before the deleted URL stopped serving' if lingering['/' + old[0]] else store_kept(everything - set(old), [origin + '/' + path for path in old])(), store_env)
     uploads = (work / 'vercel-calls.txt').read_text().splitlines() if (work / 'vercel-calls.txt').exists() else []
     rows.append({'case': 'no-upload-attempted', 'passed': not uploads, 'calls': uploads})
     print(('PASS ' if not uploads else 'FAIL ') + 'no-upload-attempted')

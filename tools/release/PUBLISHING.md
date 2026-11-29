@@ -36,3 +36,20 @@ If a publish stops after the installer upload, the immutable installer path can'
 If publish stops after the feed upload, download the live feed (`curl -o live.json "$(cat tools/release/update-feed.txt)"`), check it with `verify --manifest live.json --feed-url "$(cat tools/release/update-feed.txt)"`, and if it shows the new version, add that version to `released-versions.txt`.
 
 Before publication, run the [release upgrade rehearsal](../validation/Update/README.md#release-upgrade-rehearsal) with the signed manifest and matching installer as inputs. Run its read-only preflight first. Use an exclusive test window for `-MoveAsideExistingState`, and require `restore-verification` with `restored: true`, an empty `cleanupErrors` list and a passing invocation. Retain its ownership ledger and data archives. After publication, repeat with `-LiveFeed` to prove the real old app downloads and installs the live release.
+
+## Removing old installers
+
+List every file in the store with its path, size and upload time. The live feed and the installer it points at are marked:
+
+```sh
+python3 tools/release/publish_update.py list-store
+```
+
+Then dry run, and delete with `--yes-delete`, naming each installer path from the list:
+
+```sh
+python3 tools/release/publish_update.py delete-installers --path b/<random>/RooIndustries-OptimizationSuite-<version>-setup.exe --path ...
+python3 tools/release/publish_update.py delete-installers --path ... --yes-delete
+```
+
+Both commands need `BLOB_READ_WRITE_TOKEN` set, as for `publish`. `delete-installers` reads the live feed first and refuses, before deleting anything, if the feed doesn't verify, if a path is the feed or the installer it points at, if a path is not a `b/<random>/RooIndustries-OptimizationSuite-<version>-setup.exe` installer, if it isn't in the store, or if the token opens a different store than the committed feed. The dry run names what it would delete. After deleting, the tool checks each URL until it stops serving the file (up to 90 seconds). A deleted installer is gone for good: `set-feed` can't roll back to a manifest whose installer was deleted, so keep the installer of any version you may roll back to.
