@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
+. (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Convert-ToStableId {
@@ -54,6 +55,16 @@ function Get-StartupImpact {
     return 'unknown'
 }
 
+function Get-UninstallerPaths {
+    param([object]$Item)
+    foreach ($command in @($Item.UninstallString, $Item.QuietUninstallString)) {
+        $program = [string](Split-RooIndustriesUninstallCommandLine ([string]$command)).executable
+        if ($program.StartsWith('\\')) { $program; continue }
+        $resolved = Resolve-RooIndustriesUninstallCommandLine ([string]$command)
+        if ($resolved) { $resolved.executable }
+    }
+}
+
 function New-AppRecord {
     param([object]$Item, [string]$SourceType, [object]$Identity)
     $name = [string]$Item.DisplayName
@@ -69,6 +80,9 @@ function New-AppRecord {
         installLocation = if ($Item.InstallLocation) { [string]$Item.InstallLocation } else { $null }
         uninstallString = if ($Item.UninstallString) { [string]$Item.UninstallString } else { $null }
         quietUninstallString = if ($Item.QuietUninstallString) { [string]$Item.QuietUninstallString } else { $null }
+        uninstallerPaths = @(Get-UninstallerPaths $Item)
+        displayIcon = if ($Item.DisplayIcon) { [string]$Item.DisplayIcon } else { $null }
+        settingsIdentifier = if ($Item.SettingsIdentifier) { [string]$Item.SettingsIdentifier } else { $null }
         sourceType = if ($isMsi) { 'msi' } else { $SourceType }
         packageId = if ($Item.PSChildName) { [string]$Item.PSChildName } else { $null }
         estimatedSizeBytes = Convert-EstimatedSizeBytes $Item.EstimatedSize

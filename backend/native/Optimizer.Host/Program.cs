@@ -389,6 +389,10 @@ static CleanupApplication Application(JsonElement app)
         AppId = Text("appId") ?? throw new InvalidDataException("Inventory app identity is missing."),
         DisplayName = Text("displayName") ?? throw new InvalidDataException("Inventory app name is missing."),
         Publisher = Text("publisher"), InstallLocation = Text("installLocation"), PackageFamilyName = Text("packageFamilyName"),
+        UninstallerPaths = app.TryGetProperty("uninstallerPaths", out var paths) && paths.ValueKind == JsonValueKind.Array
+            ? paths.EnumerateArray().Select(path => path.GetString()).OfType<string>().ToArray() : null,
+        DisplayIcon = Text("displayIcon"), SettingsIdentifier = Text("settingsIdentifier"),
+        UninstallKeyName = Text("sourceType") is "registry" or "msi" ? Text("packageId") : null,
     };
 }
 

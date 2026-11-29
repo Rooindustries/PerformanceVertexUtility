@@ -45,14 +45,33 @@ try {
     Assert (@($live.apps|Where-Object {$_.sourceType -eq 'appx' -and $_.packageId -cne $_.sourceIdentity.packageFullName}).Count -eq 0) 'Every live Appx record uses its full package name for removal'
     Assert (@($live.apps|Where-Object {$_.sourceType -in @('msi','registry') -and $null -eq $_.sourceIdentity}).Count -eq 0) 'Every live registry record retains hive, view and ownership evidence'
     Assert (@($live.apps|Where-Object {$_.protectionReasons -isnot [array]}).Count -eq 0) 'Live inventory keeps protection reasons as JSON arrays'
+    $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Calendar Tools')).FullName
+    $uninstaller=Join-Path $tools 'calendar-uninstall.exe'
+    $quiet=Join-Path $tools 'quiet remover.exe'
+    foreach($file in @($uninstaller,$quiet)){[IO.File]::WriteAllText($file,'fixture')}
+    $calendar=[pscustomobject]@{DisplayName='Fabrikam Calendar';Publisher='Fabrikam';PSChildName='FabrikamCalendar'}
+    $calendar|Add-Member UninstallString ('"'+$uninstaller+'" /uninstall')
+    $calendar|Add-Member QuietUninstallString ($quiet+' /S')
+    $calendar|Add-Member DisplayIcon ('"'+$uninstaller+'",0')
+    $calendar|Add-Member SettingsIdentifier 'Software\Fabrikam\Calendar'
+    $share='\\192.0.2.139\RooIndustriesShare\uninstall.exe'
+    $network=[pscustomobject]@{DisplayName='Fabrikam Share';PSChildName='FabrikamShare';UninstallString=('"'+$share+'" /x')}
     $records=Read-Result (& {
         . (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') | Out-Null
         $identity=New-RooIndustriesRegistryAppIdentity CurrentUser Registry32 'RooIndustriesArrayFixture' 'S-1-5-21-1'
         @(
             (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Note Editor';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
-            (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity)
+            (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
+            (New-AppRecord $calendar 'registry' $identity),
+            (New-AppRecord $network 'registry' $identity)
         ) | ConvertTo-Json -Depth 12
     })
     Assert ($records[0].protectionReasons -is [array] -and $records[0].protectionReasons.Count -eq 0) 'An ordinary app round-trips with an empty protection-reason array'
     Assert ($records[1].protectionReasons -is [array] -and $records[1].protectionReasons.Count -eq 1 -and $records[1].risk -eq 'advanced') 'A dependency round-trips with one review reason without becoming a scalar'
+    $paths=@($records[2].uninstallerPaths) -join '|'
+    Assert ($paths -ceq ($uninstaller+'|'+$quiet)) 'An app record names the programs its uninstall commands run, quoted or not'
+    Assert ($records[0].uninstallerPaths -is [array] -and @($records[0].uninstallerPaths).Count -eq 0) 'An app without an uninstall command names no uninstaller'
+    $declared=$records[2].displayIcon -ceq ('"'+$uninstaller+'",0') -and $records[2].settingsIdentifier -ceq 'Software\Fabrikam\Calendar'
+    Assert $declared 'An app record keeps the icon and settings key its registration declares'
+    Assert ((@($records[3].uninstallerPaths) -join '|') -ceq $share) 'An uninstaller on a network share is named without reaching the network'
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}

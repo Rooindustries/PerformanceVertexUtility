@@ -7,13 +7,14 @@ static class RelevantOwnerChecks
     const string Refusal = "This leftover is protected, shared or has incomplete ownership evidence: ";
     const string Offline = @"\\192.0.2.139\RelevantOwnerFixture";
 
-    sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, CleanupApplication App);
+    sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, string Key, string Launchers, CleanupApplication App);
 
     sealed record Row(string Id, string Text, bool Applies, string Pick, Func<Fixture, CleanupApplication[]> After)
     {
         public Func<Fixture, CleanupApplication[]> Before { get; init; } = _ => [];
         public Action<Fixture>? Change { get; init; }
         public bool DuringReview { get; init; }
+        public bool AtReview { get; init; }
     }
 
     static CleanupApplication Peer(string id, string name, string? location, string? family = null) => new()
@@ -83,7 +84,19 @@ static class RelevantOwnerChecks
             new("R3", "An app installed at a folder a value under the reviewed key names", false, "key", f => [Peer("r3", "Contoso Shared Tool", f.Shared)]),
             new("R4", "An app installed at a folder the reviewed value names", false, "value", f => [Peer("r4", "Contoso Shared Tool", f.Shared)]),
             new("R5", "An app installed on a network path, for the reviewed key", false, "key", f => [Peer("r5", "Contoso Network", Offline + "\\Tool")]),
+            new("F11", "An app registered with its uninstaller inside the reviewed folder and no install location", false, "folder",
+                f => [Peer("f11", "Fabrikam Calendar", null) with { UninstallerPaths = [Path.Combine(f.Folder, "calendar-uninstall.exe")] }]),
+            new("F12", "An app whose icon is inside the reviewed folder", false, "folder",
+                f => [Peer("f12", "Fabrikam Calendar", null) with { DisplayIcon = "\"" + Path.Combine(f.Folder, "calendar-uninstall.exe") + "\",0" }]),
+            new("R6", "An app whose uninstall key name matches the reviewed key", false, "key",
+                f => [Peer("r6", "Fabrikam Calendar", null) with { UninstallKeyName = f.App.DisplayName.Replace(" ", "") }]),
+            new("R7", "An app whose SettingsIdentifier names a key inside the reviewed key", false, "key",
+                f => [Peer("r7", "Fabrikam Calendar", null) with { SettingsIdentifier = "HKEY_CURRENT_USER\\" + f.Key + "\\Fabrikam Helper" }]),
+            new("R8", "An app whose SettingsIdentifier names the reviewed value's key", false, "value",
+                f => [Peer("r8", "Fabrikam Calendar", null) with { SettingsIdentifier = "Software\\Fabrikam Calendar; " + f.Launchers }]),
         };
+        rows = [.. rows, .. rows.Where(row => row.Id is "F11" or "F12" or "R6" or "R7" or "R8")
+            .Select(row => row with { Id = "S" + row.Id, Text = row.Text + ", already registered at review,", AtReview = true })];
         try
         {
             owned = OwnedRegistryKey.Create(hive, registryRoot);
@@ -109,6 +122,7 @@ static class RelevantOwnerChecks
             var folder = Directory.CreateDirectory(Path.Combine(vendor, name)).FullName;
             var settings = Path.Combine(folder, "settings.txt");
             File.WriteAllText(settings, "fixture");
+            File.WriteAllText(Path.Combine(folder, "calendar-uninstall.exe"), "fixture");
             var shared = Path.Combine(dir, "Shared Tool");
             var scope = registryRoot + "\\" + row.Id;
             var keyPath = scope + "\\" + name;
@@ -127,13 +141,13 @@ static class RelevantOwnerChecks
                 AppId = "fixture:owner-" + row.Id, DisplayName = name, Publisher = "Fixture", InstallLocation = folder,
                 PackageFamilyName = "RooIndustries.Owner" + row.Id + "_fixture",
             };
-            var fixture = new Fixture(dir, vendor, folder, shared, brief, app);
+            var fixture = new Fixture(dir, vendor, folder, shared, brief, keyPath, launchers, app);
             var authority = new CleanupAuthority
             {
                 AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
                 ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
             };
-            var context = new CleanupContext(Path.Combine(dir, "queue.json"), authority, app, row.Before(fixture), true);
+            var context = new CleanupContext(Path.Combine(dir, "queue.json"), authority, app, row.AtReview ? row.After(fixture) : row.Before(fixture), true);
             var calls = 0;
             var engine = new ApplicationCleanup(() =>
             {
@@ -164,11 +178,16 @@ static class RelevantOwnerChecks
             catch (InvalidDataException error)
             {
                 Measure(new { Review = error.Message });
-                check(!row.Applies && row.DuringReview && error.Message == Refusal + selection[0].Target && !File.Exists(reviewPath) && State() == before,
+                check(!row.Applies && (row.DuringReview || row.AtReview) && error.Message == Refusal + selection[0].Target && !File.Exists(reviewPath) && State() == before,
                     row.Id + ": " + row.Text + " refuses the review and changes nothing: " + error.Message);
                 return;
             }
             previews.Add(plan);
+            if (row.AtReview)
+            {
+                check(false, row.Id + ": " + row.Text + " refuses the review and changes nothing: the review went through");
+                return;
+            }
             if (!row.DuringReview) context = context with { Peers = row.After(fixture) };
             row.Change?.Invoke(fixture);
             var result = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
