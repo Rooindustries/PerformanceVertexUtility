@@ -403,12 +403,13 @@ function Test-RooIndustriesAppMatch {
 }
 
 function Get-RooIndustriesInstalledAppInventory {
-    param([string]$InventoryPath,[switch]$IncludeAllAppxUsers)
+    param([string]$InventoryPath,[switch]$IncludeAllAppxUsers,[string]$FixtureUninstallKey='')
     if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) {
         $resolved = Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath
         return Read-RooIndustriesUninstallJsonFile $resolved
     }
-    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers
+    $fixture = @{ FixtureUninstallKey = $FixtureUninstallKey; AllowFixtureExecution = [bool]$FixtureUninstallKey }
+    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers @fixture
     return $output | ConvertFrom-Json
 }
 

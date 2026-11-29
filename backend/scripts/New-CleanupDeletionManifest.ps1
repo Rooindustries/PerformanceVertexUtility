@@ -6,7 +6,8 @@ param(
     [switch]$IncludeNonDefault,
     [string]$PolicyPath = '',
     [string]$OutputPath = '',
-    [string]$FixtureDataRoot = ''
+    [string]$FixtureDataRoot = '',
+    [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,7 @@ function New-BackupRequirement {
 }
 
 try {
+    if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath
     $selected = New-Object System.Collections.Generic.List[object]

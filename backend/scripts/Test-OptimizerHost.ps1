@@ -8,7 +8,7 @@ $caseId=[Guid]::NewGuid().ToString('N')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-contract-'+$caseId)
 $hostDirectory=Join-Path $root 'host'
 $operations=Join-Path $root 'operations'
-$registrationRoot='Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
 $apps=@();$reviews=@();$reviewPaths=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
@@ -124,8 +124,7 @@ function Get-HelperEnvironment {
 }
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
-    $guardedKeys=@(foreach($label in 'One','Two'){$registrationRoot+'\RooIndustriesHostFixture-'+$caseId+'-'+$label})+@($dataRoot)
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys $guardedKeys -MachineKeys @($dataRoot) -Folders @($root)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root)
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot
     $rootSecurity=[Security.AccessControl.DirectorySecurity]::new()
@@ -178,8 +177,8 @@ using System.IO;
 using Microsoft.Win32;
 public class RooIndustriesHostRemover {
  public static int Main(string[] args) {
-  if(args.Length!=3 || !args[0].StartsWith("RooIndustriesHostFixture-",StringComparison.Ordinal) || !args[2].StartsWith(@"Software\RooIndustriesHostFixture-",StringComparison.Ordinal) || !Path.GetFullPath(args[1]).StartsWith(Path.GetTempPath(),StringComparison.OrdinalIgnoreCase))return 2;
-  using(var root=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall",true))root.DeleteSubKeyTree(args[0],false);
+  if(args.Length!=3 || !args[0].StartsWith(@"Software\RooIndustriesHostUninstallFixture-",StringComparison.Ordinal) || !args[2].StartsWith(@"Software\RooIndustriesHostFixture-",StringComparison.Ordinal) || !Path.GetFullPath(args[1]).StartsWith(Path.GetTempPath(),StringComparison.OrdinalIgnoreCase))return 2;
+  Registry.CurrentUser.DeleteSubKeyTree(args[0],false);
   File.WriteAllText(Path.Combine(args[1],"vendor-created.txt"),"created by fixture vendor");
   using(var key=Registry.CurrentUser.CreateSubKey(args[2]))key.SetValue("VendorCreated",17,RegistryValueKind.DWord);
   return 0;
@@ -201,7 +200,7 @@ public class RooIndustriesHostRemover {
         $registration=$hive.CreateSubKey($registrationRoot+'\'+$keyName)
         try {
             $registration.SetValue('DisplayName',$display);$registration.SetValue('Publisher','Roo Industries');$registration.SetValue('DisplayVersion','1.0');$registration.SetValue('InstallLocation',$install)
-            $registration.SetValue('UninstallString',('"'+$remover+'" "'+$keyName+'" "'+$install+'" "'+$dataPath+'"'))
+            $registration.SetValue('UninstallString',('"'+$remover+'" "'+$registrationRoot+'\'+$keyName+'" "'+$install+'" "'+$dataPath+'"'))
         } finally {$registration.Dispose()}
         $apps+=@{keyName=$keyName;displayName=$display;install=$install;dataPath=$dataPath;label=$label}
     }
@@ -209,18 +208,19 @@ public class RooIndustriesHostRemover {
         $key=$hive.OpenSubKey($apps[0].dataPath,$true)
         try {$key.SetValue('SharedOwner',$apps[1].install,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
     }
-    $inventory=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json
+    $fixtureApps=@{FixtureUninstallKey=$registrationRoot;AllowFixtureExecution=$true}
+    $inventory=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
     Assert ($inventory.complete -eq $true) 'Production inventory explicitly reports complete ownership-provider reads'
     foreach($app in $apps){$matches=@($inventory.apps|Where-Object {$_.displayName -ceq $app.displayName});Assert ($matches.Count -eq 1) 'Disposable registration has one exact production inventory identity';$app.appId=$matches[0].appId}
     $planPath=Join-Path $root 'removal-review.json'
-    $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath)|ConvertFrom-Json
+    $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath @fixtureApps)|ConvertFrom-Json
     Assert ($plan.status -eq 'preview') 'Production removal planning accepts the exact disposable registry identities'
     $queue=Join-Path $root 'removal-journal.json'
     $claims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$dataFolder}
     $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
     if($SharedQueuePaths){
-        $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json
+        $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
         Assert ($fresh.complete -eq $true -and @($fresh.apps|Where-Object {$_.appId -in @($apps.appId)}).Count -eq 0) 'Both shared-resource owners are absent from fresh installed inventory'
         $scan=Core 'cleanup-scan' @{queueJournalPath=$queue;appId=$apps[0].appId}
         $folder=@($scan.candidates|Where-Object {$_.target -eq $apps[0].install})
@@ -316,7 +316,7 @@ public class RooIndustriesHostRemover {
         {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
         {Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT,Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue},
         {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
-        {foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}},
+        {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
         {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}},
         {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}
@@ -324,7 +324,7 @@ public class RooIndustriesHostRemover {
     $failures=@(foreach($step in $teardown){try{& $step}catch{$_}})
     if($failures.Count){throw $failures[0]}
 }
-$left=@(Test-Path -LiteralPath $root,('HKCU:\'+$dataRoot),('HKLM:\'+$dataRoot))
+$left=@(Test-Path -LiteralPath $root,('HKCU:\'+$dataRoot),('HKLM:\'+$dataRoot),('HKCU:\'+$registrationRoot))
 Assert ($left -notcontains $true -and @($maps|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) ('Host validation removes its registrations, receipts, markers, journals, '+$removed.Count+' review fingerprints and leftovers')
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -SharedQueuePaths}
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -Scenario RequestFiles}
