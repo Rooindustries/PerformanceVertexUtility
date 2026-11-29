@@ -251,14 +251,13 @@ static class WriterCutChecks
         var ntdll = NativeLibrary.Load("ntdll.dll");
         var calls = mode == "" ? Calls : mode == "plant" ? Calls.Append("NtCreateFile")
             : Calls.Concat(["NtCreateFile", "NtOpenFile"]).Concat(mode == "before" ? ["NtCreateUserProcess"] : []);
-        var (refused, swapping, skip) = (false, true, false);
+        var (refused, skip) = (false, false);
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
         string? planted = null, temporary = null;
         var (wrote, raced, returning, returnOriginal) = (false, "never raced", 0L, (byte)0);
         void Swap()
         {
-            if (!swapping) return;
-            swapping = false;
+            if (planted is not null) return;
             var prefix = refused ? "rename refused, " : "";
             try { File.Move(temporary!, temporary + ".aside"); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { raced = prefix + "swap refused: " + error.Message.Trim(); return; }
@@ -347,7 +346,7 @@ static class WriterCutChecks
                                     returnOriginal = original[0];
                                     Poke(child.Handle, returning, 0xCC);
                                 }
-                                if (mode == "without the rename" && labels[^1] == "rename" && swapping)
+                                if (mode == "without the rename" && labels[^1] == "rename" && planted is null)
                                 {
                                     var back = new byte[8];
                                     if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
