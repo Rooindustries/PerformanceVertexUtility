@@ -262,7 +262,8 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
             if (Renamed(22, 3)) { published = true; return; }
-            if (Marshal.GetLastWin32Error() != 87) Fail();
+            int refused = Marshal.GetLastWin32Error();
+            if (refused != 1 && refused != 50 && refused != 87) Fail();
             if (Renamed(3, 1)) { published = true; return; }
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();

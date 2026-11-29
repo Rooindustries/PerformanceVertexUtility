@@ -19,7 +19,7 @@ public sealed class RooIndustriesProcessGovernor
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
     private const byte ReplacePosix = 3;
-    private const int UnsupportedHere = 87;
+    private static readonly int[] RenameExUnsupported = { 1, 50, 87 };
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -2116,7 +2116,7 @@ public sealed class RooIndustriesProcessGovernor
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
         if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
-        if (Marshal.GetLastWin32Error() != UnsupportedHere) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        if (Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         rename[0] = ReplaceExisting;
         return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
     }

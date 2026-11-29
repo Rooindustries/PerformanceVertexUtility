@@ -143,7 +143,7 @@ public static class OperationFiles
     private const byte Posix = 2;
     private const byte ReplacePosix = 3;
     private const int FileExists = 80;
-    private const int UnsupportedHere = 87;
+    private static readonly int[] RenameExUnsupported = [1, 50, 87];
 
     private sealed class TemporaryFile : IDisposable
     {
@@ -170,7 +170,7 @@ public static class OperationFiles
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
-            if (Marshal.GetLastWin32Error() != UnsupportedHere) Fail();
+            if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
             if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
             if (!replace) Fail();
             identity = Identity(Stream.SafeFileHandle);
