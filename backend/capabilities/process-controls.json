@@ -454,7 +454,7 @@
       "testEvidence": [
         {
           "test": "backend/scripts/Test-RooIndustriesResidentBackendRuntime.ps1",
-          "proves": "the saved-rules governor, started the way the app starts it, stays within the lightweight budget over a 30 s idle window; the bounded PowerShell host exits cleanly and backend/state stays empty"
+          "proves": "the saved-rules governor, started the way the app starts it, stays within the lightweight budget for 120 s from when its rule takes effect, both with its app running and with its app closed; the bounded PowerShell host exits cleanly and backend/state stays empty"
         }
       ]
     },

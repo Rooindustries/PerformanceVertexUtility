@@ -30,7 +30,7 @@
   },
   "measurement": {
     "script": "backend\\scripts\\Measure-RooIndustriesBackendFootprint.ps1",
-    "idleSampleDurationSeconds": 30,
+    "idleSampleDurationSeconds": 120,
     "defaultPollIntervalMilliseconds": 1000,
     "requiresElevation": false,
     "writesState": false

@@ -3,13 +3,13 @@
   "schemaVersion": 1,
   "productName": "Roo Industries Optimization Suite",
   "capturedAtUtc": "2026-06-30T09:50:00.0000000Z",
-  "startedAtUtc": "2026-06-30T09:49:30.0000000Z",
+  "startedAtUtc": "2026-06-30T09:48:00.0000000Z",
   "completedAtUtc": "2026-06-30T09:50:00.0000000Z",
   "dryRun": true,
   "status": "completed",
-  "sampleDurationSeconds": 30,
+  "sampleDurationSeconds": 120,
   "pollIntervalMilliseconds": 1000,
-  "elapsedRuntimeSeconds": 30.004,
+  "elapsedRuntimeSeconds": 120.004,
   "currentProcessCount": 214,
   "processCount": {
     "before": 214,
@@ -48,7 +48,7 @@
   },
   "samples": [
     {
-      "capturedAtUtc": "2026-06-30T09:49:31.0000000Z",
+      "capturedAtUtc": "2026-06-30T09:48:01.0000000Z",
       "elapsedRuntimeSeconds": 1.001,
       "workingSetBytes": 31457280,
       "privateBytes": 24117248,

@@ -1,5 +1,5 @@
 param(
-    [int]$SampleDurationSeconds = 30,
+    [int]$SampleDurationSeconds = 120,
     [int]$PollIntervalMilliseconds = 1000,
     [string]$BudgetProfilePath = '',
     [string]$OutputPath = ''

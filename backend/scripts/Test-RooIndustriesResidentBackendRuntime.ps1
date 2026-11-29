@@ -92,6 +92,54 @@ function Remove-GovernorMarker {
     }
 }
 
+function Start-Governor {
+    param([string]$Label)
+    $script:governorStarted = $true
+    $sync = Invoke-GovernorWorker 'Sync'
+    $governorId = [int]$sync.data.worker.state.host.processId
+    if ($sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true) {
+        Add-Pass "Saving a rule started the resident governor $Label the way the app does: pid=$governorId"
+    } else {
+        $reason = @($sync.errors | ForEach-Object { $_.message }) -join '; '
+        Add-Failure "The resident governor did not start ${Label}: $reason"
+    }
+    return $governorId
+}
+
+function Measure-Governor {
+    param([string]$Label, [int]$GovernorId)
+    $footprintProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $footprintArgs -WindowStyle Hidden `
+        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -Wait -PassThru
+    if ($null -ne $footprintProc.ExitCode -and $footprintProc.ExitCode -ne 0) {
+        $errorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
+        Add-Failure "Footprint measurement host exited with code $($footprintProc.ExitCode): $errorText"
+    }
+    $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
+    $measured = $footprint.residentProcess
+    $governor = Get-Process -Id $GovernorId -ErrorAction SilentlyContinue
+    $elapsed = $footprint.elapsedRuntimeSeconds
+    $covered = $footprint.status -eq 'completed' -and $measured.processId -eq $GovernorId -and $elapsed -ge $window
+    if ($footprint.actionId -eq 'backend.measureFootprint' -and $covered -and $governor) {
+        $cpu = "$($measured.cpuTimeDeltaSeconds)s ($($measured.averageCpuPercent)%)"
+        Add-Pass "$Label measured for ${elapsed}s: private $($measured.privateBytes), CPU $cpu"
+    } else {
+        $seen = "measured=$($measured.processId) governor=$GovernorId running=$([bool]$governor) elapsed=$elapsed"
+        Add-Failure "$Label was not measured for the whole window: $seen"
+    }
+    Test-BudgetEvaluation $footprint.budgetEvaluation $Label
+}
+
+function Remove-Governor {
+    $removed = Invoke-GovernorWorker 'Remove'
+    $script:governorStarted = $false
+    $stopped = $removed.status -eq 'completed' -and -not $removed.data.registered
+    if ($stopped -and $removed.data.worker.hostRunning -eq $false) {
+        Add-Pass 'Removing the rules task stopped the governor'
+    } else {
+        Add-Failure 'The governor or its task remained after removal'
+    }
+}
+
 $requiredFiles = @(
     'backend\profiles\lightweight-governor-budget.profile.json',
     'backend\scripts\ResidentSessionHost.Common.ps1',
@@ -153,26 +201,6 @@ try {
     $saved = $saveJson | & (Join-Path $hostDirectory 'Optimizer.Host.exe') rule-save '-'
     if ($LASTEXITCODE -ne 0) { throw "Saving the probe rule failed: $saved" }
 
-    $governorStarted = $true
-    $sync = Invoke-GovernorWorker 'Sync'
-    $governorId = [int]$sync.data.worker.state.host.processId
-    if ($sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true) {
-        Add-Pass "Saving a rule started the resident governor the way the app does: pid=$governorId"
-    } else {
-        Add-Failure "The resident governor did not start: $(@($sync.errors | ForEach-Object { $_.message }) -join '; ')"
-    }
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    do {
-        $probe.Refresh()
-        $applied = [string]$probe.PriorityClass -eq 'BelowNormal'
-        if (-not $applied) { Start-Sleep -Milliseconds 100 }
-    } while (-not $applied -and [DateTime]::UtcNow -lt $deadline)
-    if ($applied) {
-        Add-Pass 'The governor applied its rule and is idle with nothing left to change'
-    } else {
-        Add-Failure 'The governor did not apply its rule within 30 seconds'
-    }
-
     $budgetProfilePath = Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json'
     $window = [int](Read-RooIndustriesJsonFile $budgetProfilePath).measurement.idleSampleDurationSeconds
     $footprintOut = Join-Path $tempRoot 'footprint-output.json'
@@ -191,35 +219,26 @@ try {
         $budgetProfilePath
     )
     $footprintArgs = Join-RooIndustriesWindowsArguments $footprintArgs
-    $footprintProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $footprintArgs -WindowStyle Hidden `
-        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -Wait -PassThru
-    if ($null -ne $footprintProc.ExitCode -and $footprintProc.ExitCode -ne 0) {
-        $footprintErrorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
-        Add-Failure "Footprint measurement host exited with code $($footprintProc.ExitCode): $footprintErrorText"
-    }
-    $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
-    $measured = $footprint.residentProcess
-    $governor = Get-Process -Id $governorId -ErrorAction SilentlyContinue
-    $elapsed = $footprint.elapsedRuntimeSeconds
-    $covered = $footprint.status -eq 'completed' -and $measured.processId -eq $governorId -and $elapsed -ge $window
-    if ($footprint.actionId -eq 'backend.measureFootprint' -and $covered -and $governor) {
-        $cpu = "$($measured.cpuTimeDeltaSeconds)s ($($measured.averageCpuPercent)%)"
-        Add-Pass "Measured governor $($measured.processName) for ${elapsed}s: private $($measured.privateBytes), CPU $cpu"
-    } else {
-        $seen = "measured=$($measured.processId) governor=$governorId running=$([bool]$governor) elapsed=$elapsed"
-        Add-Failure "Footprint measurement did not cover the running governor for the whole window: $seen"
-    }
-    Test-BudgetEvaluation $footprint.budgetEvaluation 'Resident governor'
 
-    $removed = Invoke-GovernorWorker 'Remove'
-    $governorStarted = $false
-    $stopped = $removed.status -eq 'completed' -and -not $removed.data.registered
-    if ($stopped -and $removed.data.worker.hostRunning -eq $false) {
-        Add-Pass 'Removing the rules task stopped the governor'
+    $governorId = Start-Governor 'with its app running'
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $probe.Refresh()
+        $applied = [string]$probe.PriorityClass -eq 'BelowNormal'
+        if (-not $applied) { Start-Sleep -Milliseconds 100 }
+    } while (-not $applied -and [DateTime]::UtcNow -lt $deadline)
+    if ($applied) {
+        Add-Pass 'The governor applied its rule to the running app'
     } else {
-        Add-Failure 'The governor or its task remained after removal'
+        Add-Failure 'The governor did not apply its rule within 30 seconds'
     }
+    Measure-Governor 'Resident governor holding a rule on a running app' $governorId
     Stop-RooIndustriesValidationProcess $probe
+    Remove-Governor
+
+    $governorId = Start-Governor 'with its app closed'
+    Measure-Governor 'Resident governor with a saved rule and its app closed' $governorId
+    Remove-Governor
 
     $residentOut = Join-Path $tempRoot 'resident-output.json'
     $residentErr = Join-Path $tempRoot 'resident-error.txt'
