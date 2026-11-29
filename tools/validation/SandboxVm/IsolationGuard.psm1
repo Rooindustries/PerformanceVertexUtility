@@ -7,10 +7,11 @@ function Test-ThrowawayWindows {
 }
 
 function Test-HardwareRun {
-    if ($env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST -eq '1') { return $false }
+    $token = $env:ROO_INDUSTRIES_HARDWARE_TOKEN
     $lock = Join-Path $env:ProgramData 'RooIndustriesHardwareRun.lock'
-    if (-not (Test-Path -LiteralPath $lock)) { return $false }
-    try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose(); return $false } catch [IO.IOException] { return $true } catch { return $false }
+    if (-not $token -or -not (Test-Path -LiteralPath $lock)) { return $false }
+    try { [IO.File]::Open($lock, 'Open', 'Read', 'None').Dispose(); return $false } catch [IO.IOException] { } catch { return $false }
+    try { return [IO.File]::ReadAllText($lock).Trim() -ceq $token } catch { return $false }
 }
 
 if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWindows) -and -not (Test-HardwareRun)) {

@@ -34,17 +34,25 @@ static class RooIndustriesIsolationGuard
 
     static bool HardwareRun()
     {
+        string? token = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_HARDWARE_TOKEN");
         string lockPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RooIndustriesHardwareRun.lock");
-        if (Pretend || !File.Exists(lockPath)) return false;
+        if (string.IsNullOrEmpty(token) || !File.Exists(lockPath)) return false;
         try
         {
             using (new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None)) return false;
         }
         catch (IOException)
         {
-            return true;
         }
         catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        try
+        {
+            return File.ReadAllText(lockPath).Trim() == token;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return false;
         }

@@ -27,14 +27,23 @@ def throwaway_windows():
 
 
 def hardware_run():
+    token = os.environ.get('ROO_INDUSTRIES_HARDWARE_TOKEN', '')
     lock = os.path.join(os.environ.get('ProgramData', ''), 'RooIndustriesHardwareRun.lock')
-    if PRETEND or not os.path.isfile(lock):
+    if not token or not os.path.isfile(lock):
+        return False
+    import ctypes
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel32.CreateFileW(lock, 0x80000000, 0, None, 3, 0, None)
+    if handle != ctypes.c_void_p(-1).value:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return False
+    if ctypes.get_last_error() != 32:
         return False
     try:
-        open(lock, 'rb').close()
-        return False
-    except PermissionError:
-        return True
+        with open(lock, encoding='ascii') as content:
+            return content.read().strip() == token
     except OSError:
         return False
 
