@@ -76,15 +76,16 @@ jobs:
         run: .\tools\validation\SandboxVm\Test-VmIsolationBoundary.ps1 -CacheRoot D:\vm
       - name: A real suite inside the VM
         shell: powershell
-        run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot D:\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+        run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot artifacts\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+      - name: Keep the image listing with the results
+        if: always()
+        shell: powershell
+        run: New-Item -ItemType Directory -Force artifacts\vm-results | Out-Null; Copy-Item D:\vm\base\*\listing.txt artifacts\vm-results\listing.txt -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: vm-isolation-proof
-          path: |
-            D:\vm\base\*\listing.txt
-            D:\vm-results\**\*.log
-            D:\vm-results\**\*.json
+          path: artifacts/vm-results/
   windows:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.HOSTED_WINDOWS_CI == 'true')
     name: windows (${{ matrix.shard }})
