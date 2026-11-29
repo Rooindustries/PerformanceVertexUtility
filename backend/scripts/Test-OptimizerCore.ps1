@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','branding','data-folder','operation-files','files','registry','policies','discovery','alias-ownership','fixture-walks','path-spelling','cleanup','batch','firmware','control-reads','process-controls')][string]$Area='all',[string[]]$Scenario=@(),[string]$Evidence='')
 $ErrorActionPreference='Stop'
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}

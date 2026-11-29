@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param(
     [string]$CatalogPath,
     [string]$SamplePath,

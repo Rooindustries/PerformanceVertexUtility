@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}

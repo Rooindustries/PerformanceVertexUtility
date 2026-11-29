@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
 Add-Type @'

@@ -25,7 +25,9 @@ function Start-Check([string]$Relative, [bool]$Pretend) {
 function Complete-Check($Check) {
     if (-not $Check.Process.WaitForExit([math]::Max(0, ($Check.Deadline - (Get-Date)).TotalMilliseconds))) { & taskkill.exe /PID $Check.Process.Id /T /F | Out-Null; $Check.Process.WaitForExit() }
     $text = $Check.Output.Result + $Check.Error.Result
-    return [pscustomobject]@{ File = $Check.File; Code = $Check.Process.ExitCode; Refused = $Check.Process.ExitCode -ne 0 -and $text.Contains($marker); Text = $text }
+    $first = @($text -split "`n" | Where-Object { $_.Trim() })[0]
+    $refused = $Check.Process.ExitCode -ne 0 -and $(if ($Check.File -like '*.csproj') { $text.Contains($marker) } else { $first -and $first.Contains($marker) })
+    return [pscustomobject]@{ File = $Check.File; Code = $Check.Process.ExitCode; Refused = $refused; Text = $text }
 }
 $scripts = @($files | Where-Object { $_ -notlike '*.csproj' })
 $projects = @($files | Where-Object { $_ -like '*.csproj' })

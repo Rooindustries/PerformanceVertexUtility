@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param(
     [string]$HarnessPath = (Join-Path $PSScriptRoot '..\..\LeanClientOptimizer.ps1'),
     [ValidateSet('All','Selection','Drift','PreviewBinding','Dependents','ChangeLock','BackupWrite','Services','Registry','Recovery','SnapshotSafety','Editions','ApplyComparison')][string]$Scenario = 'All',
