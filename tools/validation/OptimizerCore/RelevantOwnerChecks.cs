@@ -128,7 +128,7 @@ static class RelevantOwnerChecks
             var keyPath = scope + "\\" + name;
             var launchers = scope + "\\Launchers";
             using (var key = hive.CreateSubKey(keyPath)) key.SetValue("Plugin", "\"" + Path.Combine(shared, "plugin.dll") + "\"");
-            using (var key = hive.CreateSubKey(keyPath + "\\Fabrikam Helper")) key.SetValue("Setting", "fixture");
+            using (var key = hive.CreateSubKey(keyPath + "\\Fabrikam Helper")) key.SetValue("Setting", 1);
             using (var key = hive.CreateSubKey(launchers)) key.SetValue(name, "\"" + Path.Combine(folder, "app.exe") + "\" --plugins \"" + shared + "\"");
             var brief = row.Id == "F7" ? PathSpellingChecks.Alias(folder, "ROOOWN~1") : null;
             if (row.Id == "F7" && brief is null)
