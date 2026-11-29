@@ -51,7 +51,9 @@ def pc_driver():
     suite = hardware_entry(entry)
     if suite:
         return suite
-    sys.exit('This program drives a Windows PC over SSH, which would run validation on that PC outside the throwaway validation VM. ' + HOW)
+    sys.exit('This program drives a Windows PC over SSH, which would run validation on that PC outside the throwaway validation VM. '
+             'Run the suite on the PC with tools\\validation\\SandboxVm\\Invoke-IsolatedValidation.ps1 instead, '
+             'or add it to tools/validation/SandboxVm/hardware-list.json after it failed in the VM for a hardware reason.')
 
 
 if sys.platform == 'win32' and not throwaway_windows() and not hardware_run():
