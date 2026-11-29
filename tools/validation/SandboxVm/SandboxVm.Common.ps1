@@ -73,3 +73,74 @@ function Expand-PlainArchive([string]$Archive, [string]$Destination) {
         }
     } finally { $zip.Dispose() }
 }
+
+function Get-GuestCredential([string]$Base) {
+    Add-Type -AssemblyName System.Security
+    $secret = New-Object Security.SecureString
+    foreach ($character in [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes((Join-Path $Base 'guest.key')), $null, 'LocalMachine')).ToCharArray()) { $secret.AppendChar($character) }
+    New-Object Management.Automation.PSCredential('ValidationGuest', $secret)
+}
+
+function Get-ValidationSessionVm([string]$CacheRoot, [string]$Name) {
+    $folder = Join-Path $CacheRoot "sessions\$Name"
+    $mark = Get-Content -LiteralPath (Join-Path $folder 'mark.json') -Raw | ConvertFrom-Json
+    [pscustomobject]@{ Folder = $folder; Base = $mark.base; Vm = @(Get-VM | Where-Object { $mark.token -and $_.Notes -ceq $mark.token -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }) }
+}
+
+function Stop-ValidationSession([string]$CacheRoot, [string]$Name) {
+    $folder = Join-Path $CacheRoot "sessions\$Name"
+    if (-not (Test-Path -LiteralPath (Join-Path $folder 'mark.json'))) { return }
+    foreach ($vm in (Get-ValidationSessionVm $CacheRoot $Name).Vm) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
+    Remove-OwnedTree $folder
+    Write-Host "Validation VM session removed: $Name"
+}
+
+function Enter-ValidationSession([string]$Name) {
+    $found = Get-ValidationSessionVm (Join-Path $env:ProgramData 'RooIndustriesValidationVm') $Name
+    if ($found.Vm.Count -ne 1 -or $found.Vm[0].State -ne 'Running') { throw "No running validation VM session named $Name; start one with windows_ssh.py vm-start." }
+    New-PSSession -VMId $found.Vm[0].Id -Credential (Get-GuestCredential $found.Base)
+}
+
+function Invoke-InValidationSession([string]$Name, [string]$Packed) {
+    $session = Enter-ValidationSession $Name
+    try {
+        $stream = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(, [Convert]::FromBase64String($Packed))), [IO.Compression.CompressionMode]::Decompress)
+        $text = (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)).ReadToEnd()
+        $code = 1
+        Invoke-Command -Session $session -ArgumentList $text -ScriptBlock {
+            param([string]$Text)
+            $file = Join-Path ([IO.Path]::GetTempPath()) ('relay-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+            [IO.File]::WriteAllText($file, $Text, (New-Object Text.UTF8Encoding($true)))
+            try { & powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -File $file 2>&1 | ForEach-Object { [string]$_ }; 'RooIndustriesRelayExit=' + $LASTEXITCODE } finally { [IO.File]::Delete($file) }
+        } | ForEach-Object { if ($_ -match '^RooIndustriesRelayExit=(-?\d+)$') { $code = [int]$Matches[1] } else { $_ } }
+        exit $code
+    } finally { Remove-PSSession -Session $session }
+}
+
+function Copy-IntoValidationSession([string]$Name, [string]$Transfer, [string]$Remote) {
+    $session = Enter-ValidationSession $Name
+    try {
+        $item = @(Get-ChildItem -LiteralPath $Transfer -Force)[0]
+        Invoke-Command -Session $session -ArgumentList $Remote -ScriptBlock { param($Remote) [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Remote.Replace('/', '\'))) }
+        Copy-Item -ToSession $session -LiteralPath $item.FullName -Destination $Remote.Replace('/', '\') -Recurse
+    } finally { Remove-PSSession -Session $session }
+}
+
+function Copy-FromValidationSession([string]$Name, [string]$Remote, [string]$Transfer) {
+    $session = Enter-ValidationSession $Name
+    try {
+        $packed = Invoke-Command -Session $session -ArgumentList $Remote -ScriptBlock {
+            param($Remote)
+            Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+            $path = $Remote.Replace('/', '\').TrimEnd('\')
+            $zip = Join-Path ([IO.Path]::GetTempPath()) ('relay-' + [Guid]::NewGuid().ToString('N') + '.zip')
+            if (Test-Path -LiteralPath $path -PathType Container) { [IO.Compression.ZipFile]::CreateFromDirectory($path, $zip, [IO.Compression.CompressionLevel]::Fastest, $true) }
+            else { $archive = [IO.Compression.ZipFile]::Open($zip, 'Create'); try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $path, [IO.Path]::GetFileName($path)) } finally { $archive.Dispose() } }
+            $zip
+        }
+        [void][IO.Directory]::CreateDirectory($Transfer)
+        Copy-Item -FromSession $session -LiteralPath $packed -Destination (Join-Path $Transfer 'relay.zip')
+        Invoke-Command -Session $session -ArgumentList $packed -ScriptBlock { param($Packed) [IO.File]::Delete($Packed) }
+        Expand-PlainArchive (Join-Path $Transfer 'relay.zip') (Join-Path $Transfer 'out')
+    } finally { Remove-PSSession -Session $session }
+}

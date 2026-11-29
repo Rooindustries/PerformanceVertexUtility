@@ -7,7 +7,8 @@ function Step([string]$Text) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $
 
 Assert-ValidationVmHost
 $nt = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-$build = '{0}.{1}' -f $nt.CurrentBuildNumber, $nt.UBR
+$recipe = (Get-FileHash -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'validation-guest-init.ps1'), (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1') -Algorithm SHA256 | ForEach-Object Hash) -join ''
+$build = '{0}.{1}-{2}' -f $nt.CurrentBuildNumber, $nt.UBR, [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($recipe))).Replace('-', '').Substring(0, 8).ToLowerInvariant()
 $baseRoot = Join-Path $CacheRoot 'base'
 $target = Join-Path $baseRoot $build
 New-OwnedFolder $CacheRoot
@@ -245,8 +246,10 @@ try {
     foreach ($service in @{ vmicvmsession = 2; vmicheartbeat = 2; vds = 3; docker = 4; sshd = 4 }.GetEnumerator()) {
         if (Test-Path -LiteralPath "$system\$set\Services\$($service.Key)") { Set-ItemProperty -LiteralPath "$system\$set\Services\$($service.Key)" -Name Start -Value $service.Value -Type DWord }
     }
-    Set-ItemProperty -LiteralPath "$system\$set\Control\ComputerName\ComputerName" -Name ComputerName -Value VALIDATIONVM
-    foreach ($name in 'Hostname', 'NV Hostname') { Set-ItemProperty -LiteralPath "$system\$set\Services\Tcpip\Parameters" -Name $name -Value VALIDATIONVM }
+    $environment = "$system\$set\Control\Session Manager\Environment"
+    $path = (Get-Item -LiteralPath $environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    New-ItemProperty -LiteralPath $environment -Name Path -Value ($path.TrimEnd(';') + ';C:\Program Files\dotnet;C:\Python;C:\Python\Scripts') -PropertyType ExpandString -Force | Out-Null
+    foreach ($value in @{ DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false' }.GetEnumerator()) { New-ItemProperty -LiteralPath $environment -Name $value.Key -Value $value.Value -PropertyType String -Force | Out-Null }
     $init = "$system\$set\Services\RooIndustriesValidationGuestInit"
     New-Item -Path $init -Force | Out-Null
     foreach ($value in @{ Type = 16; Start = 2; ErrorControl = 0 }.GetEnumerator()) { New-ItemProperty -LiteralPath $init -Name $value.Key -Value $value.Value -PropertyType DWord -Force | Out-Null }
