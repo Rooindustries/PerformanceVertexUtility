@@ -158,21 +158,20 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         using var lease = OperationFiles.Lock(journalPath);
         var journal = ReadJournal(journalPath);
         if (journal.Status == "restored") return journal;
-        if (!HasRestorableOperation(journal))
-            throw new InvalidDataException("This application cleanup has no attempted operation with recovery data.");
         var preview = journal.Preview;
         journal.Status = "restoring";
         journal.RestoreStarted = true;
         journal.Errors = [];
         Save(journalPath, journal);
         CleanupAuthority Authority() => VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, null).Authority;
-        if (preview.Files is { } files && File.Exists(files.JournalPath))
+        if (preview.Files is { } files && OperationFiles.WriteStarted(files.JournalPath))
         {
             try
             {
                 var result = new FileCleanupEngine(Authority).Restore(files.JournalPath);
                 journal.FileStatus = result.Status;
-                if (result.Status != "restored")
+                var removed = result.Entries.Any(entry => entry.Status is not ("pending" or "backedUp"));
+                if (result.Status != "restored" && removed)
                 {
                     journal.Errors.Add("File restoration requires reconciliation: " + result.Status);
                     journal.Errors.AddRange(result.Entries.Where(entry => entry.Error is not null).Select(entry => entry.Error!));
@@ -181,8 +180,9 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             catch (Exception error) { journal.Errors.Add(error.Message); }
             Save(journalPath, journal);
         }
-        else if (journal.FileStatus is not null) journal.Errors.Add("The file recovery journal is missing.");
-        if (preview.Registry is { } registry && File.Exists(registry.JournalPath))
+        else if (journal.FileStatus is not (null or "applying"))
+            journal.Errors.Add("The file recovery journal is missing.");
+        if (preview.Registry is { } registry && OperationFiles.WriteStarted(registry.JournalPath))
         {
             try
             {
@@ -192,20 +192,12 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             }
             catch (Exception error) { journal.Errors.Add(error.Message); }
         }
-        else if (journal.RegistryStatus is not null) journal.Errors.Add("The registry recovery journal is missing.");
+        else if (journal.RegistryStatus is not (null or "applying"))
+            journal.Errors.Add("The registry recovery journal is missing.");
         journal.Status = journal.Errors.Count == 0 ? "restored" : "needsReconciliation";
         Save(journalPath, journal);
         return journal;
     }
-
-    public static bool HasRestorableOperation(ApplicationCleanupJournal journal)
-        => PartCanRestore(journal.Preview.Files, journal.FileStatus)
-            || PartCanRestore(journal.Preview.Registry, journal.RegistryStatus);
-
-    private static bool PartCanRestore(CleanupPart? part, string? status)
-        => part is not null
-            && status is ("applying" or "applied" or "needsReconciliation")
-            && File.Exists(part.JournalPath);
 
     private LeftoverDiscoveryResult Scan(CleanupContext context, CancellationToken cancellationToken)
     {
