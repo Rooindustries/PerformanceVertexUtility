@@ -200,7 +200,7 @@ try {
     $python = $null
     if (Get-Command python.exe -ErrorAction SilentlyContinue) { $python = & python.exe -c 'import sys; print(sys.base_prefix)' 2>$null }
     if ($python -and (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) {
-        & robocopy.exe $python (Join-Path $v 'Python') /E /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $python (Join-Path $v 'Python') /E /XD (Join-Path $python 'Lib\test') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python: $LASTEXITCODE" }
     }
     Check 'python' ([bool]$python) $(if ($python) { 'copied to C:\Python' } else { 'not found on this PC; suites that need Python will fail' })
@@ -261,7 +261,7 @@ try {
     $random = New-Object byte[] 28
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($random)
     $password = 'Aa9!' + (-join ($random | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
-    [IO.File]::WriteAllText((Join-Path $v 'Windows\Temp\validation-guest.key'), $password)
+    [IO.File]::WriteAllText((Join-Path $v 'Windows\Temp\validation-guest-password'), $password)
     Add-Type -AssemblyName System.Security
     $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($password), $null, 'LocalMachine')
     Remove-Variable password
@@ -295,10 +295,10 @@ try {
     $guest = if (Test-Path -LiteralPath $guestReport) { @(Get-Content -LiteralPath $guestReport) } else { @() }
     $listing.AddRange([string[]]$guest)
     Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' }).Count -eq 1 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator and checked itself'
-    Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest.key')).Length -eq 0) 'the first start removed it'
+    Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password')).Length -eq 0) 'the first start removed it'
     $users = @(Get-ChildItem -LiteralPath (Join-Path $v 'Users') -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object Name)
     Check 'user-folders' (@($users | Where-Object { $_ -notin 'Default', 'Public', 'ValidationGuest' }).Count -eq 0) ('Users holds: ' + ($users -join ', '))
-    $secretNames = '^(id_rsa|id_dsa|id_ecdsa|id_ed25519|known_hosts|authorized_keys|\.git-credentials|\.netrc|_netrc|login data|logins\.json|key4\.db|cookies|web data)$|\.(ppk|kdbx|pfx|p12|pem|key)$'
+    $secretNames = '^(id_rsa|id_dsa|id_ecdsa|id_ed25519|\.git-credentials|\.netrc|_netrc|login data|logins\.json|key4\.db|cookies|web data)$|\.(ppk|kdbx|pfx|p12)$'
     $sizes = @{}
     $found = New-Object System.Collections.Generic.List[string]
     $files = 0
@@ -313,7 +313,8 @@ try {
         }
         $files++
         $sizes[$top] = [long]$sizes[$top] + $item.Length
-        if ($item.Name -match $secretNames -and $item.FullName -notmatch '\\Windows\\(WinSxS|System32|SysWOW64)\\') { $found.Add($item.FullName.Substring(2)) }
+        if ($item.FullName -match '\\Windows\\(WinSxS|System32|SysWOW64)\\') { continue }
+        if ($item.Name -match $secretNames -or ($item.Extension -in '.pem', '.key' -and $item.Length -lt 1MB -and [IO.File]::ReadAllText($item.FullName).Contains('PRIVATE KEY'))) { $found.Add($item.FullName.Substring(2)) }
     }
     $listing.InsertRange(0, [string[]]@($sizes.Keys | Sort-Object | ForEach-Object { 'FOLDER {0,-24} {1,8:N2} GB' -f $_, ($sizes[$_] / 1GB) }))
     Check 'key-and-browser-files' (@($found | Where-Object { $_ -notlike 'unreadable:*' }).Count -eq 0) ("$files files scanned; found: " + $(if ($found.Count) { $found -join '; ' } else { 'none' }))

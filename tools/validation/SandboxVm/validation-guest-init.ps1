@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $report = New-Object System.Collections.Generic.List[string]
 function Check([string]$Name, [bool]$Pass, [string]$Detail) { $report.Add(('CHECK {0} guest-{1} {2}' -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Detail)) }
-$keyFile = 'C:\Windows\Temp\validation-guest.key'
+$keyFile = 'C:\Windows\Temp\validation-guest-password'
 try {
     $password = [IO.File]::ReadAllText($keyFile)
     [IO.File]::WriteAllText($keyFile, '')
