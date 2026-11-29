@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import struct
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from http.client import HTTPException
@@ -453,42 +454,42 @@ def list_store():
     print(str(len(files)) + " files in the store.")
 
 
+def check_deleted(url, results):
+    try:
+        with urlopen(Request(url), timeout=20) as response:
+            results[url] = "it still answers HTTP " + str(response.status)
+    except HTTPError as error:
+        results[url] = "" if error.code == 404 else "it answers HTTP " + str(error.code)
+    except (OSError, HTTPException) as error:
+        results[url] = "the last check failed (" + str(error) + ")"
+
+
 def wait_until_deleted(urls):
     deadline = time.monotonic() + FEED_PROPAGATION_SECONDS
-    served = dict.fromkeys(urls, "it was not checked in time")
+    pending = dict.fromkeys(urls)
     while True:
-        for url in list(served):
-            left = deadline - time.monotonic()
-            if left <= 0:
-                break
-            try:
-                with urlopen(Request(url), timeout=min(20, left)) as response:
-                    served[url] = "it still answers HTTP " + str(response.status)
-            except HTTPError as error:
-                if error.code == 404:
-                    del served[url]
-                else:
-                    served[url] = "it answers HTTP " + str(error.code)
-            except (OSError, HTTPException) as error:
-                served[url] = "the last check failed (" + str(error) + ")"
-        if not served:
-            return
-        if deadline - time.monotonic() <= 3:
-            problems = "; ".join(url + ": " + problem for url, problem in served.items())
-            limit = str(FEED_PROPAGATION_SECONDS)
-            raise ValueError("After the delete request, these URLs were not gone within " + limit + " seconds: "
-                             + problems)
-        time.sleep(3)
+        results = {}
+        checks = [threading.Thread(target=check_deleted, args=(url, results), daemon=True) for url in pending]
+        for check in checks:
+            check.start()
+        answered_by = time.monotonic() + 20
+        for check in checks:
+            check.join(max(0, answered_by - time.monotonic()))
+        pending = {url: results.get(url, "it gave no answer within 20 seconds") for url in pending}
+        pending = {url: problem for url, problem in pending.items() if problem}
+        if not pending or time.monotonic() >= deadline:
+            return pending
+        time.sleep(min(3, deadline - time.monotonic()))
 
 
 def delete_installers(args):
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     origin = "https://" + urlparse(feed).netloc + "/"
-    files = {blob_path(item["url"]): item for item in store_files(feed)}
+    files = {item["pathname"]: item for item in store_files(feed)}
     released = released_versions()
     live = live_installer(feed)
     targets = {}
-    for path in dict.fromkeys(unquote(path) for path in args.path):
+    for path in dict.fromkeys(args.path):
         installer = INSTALLER_PATH.fullmatch(path)
         if path == blob_path(feed):
             raise ValueError(path + " is the live feed, which is never deleted")
@@ -517,17 +518,24 @@ def delete_installers(args):
             store_api("/delete", {"urls": present})
         except (OSError, HTTPException) as error:
             print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
-    wait_until_deleted([item["url"] if item else origin + path for path, item in targets.items()])
+    unconfirmed = wait_until_deleted([item["url"] if item else origin + path for path, item in targets.items()])
+    problems = []
     try:
         live = live_installer(feed)
     except FEED_ERRORS as error:
-        raise ValueError("Deleted, but couldn't read the live feed again (" + feed_error(error)
-                         + ") to check it names no deleted installer. Run list-store now.")
-    if live in targets:
-        raise ValueError("The live feed now points at " + live + ", which this run deleted: a publish or rollback "
-                         "ran at the same time. Repair the feed now: python3 tools/release/publish_update.py "
-                         "set-feed --manifest <manifest whose installer list-store shows> --feed-path "
-                         + blob_path(feed) + " --yes-publish, or publish a new build.")
+        problems.append("Couldn't read the live feed again (" + feed_error(error)
+                        + ") to check it names no deleted installer. Run list-store now.")
+    else:
+        if live in targets:
+            problems.append("The live feed now points at " + live + ", which this run deleted: a publish or rollback "
+                            "ran at the same time. Repair the feed now: python3 tools/release/publish_update.py "
+                            "set-feed --manifest <manifest whose installer list-store shows> --feed-path "
+                            + blob_path(feed) + " --yes-publish, or publish a new build.")
+    if unconfirmed:
+        problems.append("These URLs were not confirmed gone: "
+                        + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
+    if problems:
+        raise ValueError(" ".join(problems))
     print("Deleted " + str(len(targets)) + " installers; their URLs no longer serve them.")
 
 

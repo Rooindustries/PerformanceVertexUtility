@@ -16,7 +16,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import parse_qs, urlparse
+import time
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography import x509
@@ -164,6 +165,8 @@ try:
     stray_tokens = []
     during_delete = []
     dropped_answers = []
+    hanging = set()
+    gets = {}
     class Fixture(http.server.BaseHTTPRequestHandler):
         def api(self):
             if self.headers.get('Host') == 'blob.vercel-storage.com':
@@ -214,6 +217,10 @@ try:
                 page = [store[name] for name in names[start:start + 2]]
                 more = start + 2 < len(names)
                 self.send_body(json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode())
+                return
+            gets[path] = gets.get(path, 0) + 1
+            if path in hanging:
+                time.sleep(25)
                 return
             if lingering.get(path):
                 lingering[path] -= 1
@@ -451,6 +458,8 @@ try:
             pending.clear()
         lagging.clear()
         lingering.clear()
+        hanging.clear()
+        gets.clear()
     def line(path):
         return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
     def store_kept(expected=everything, deleted=(), feed=store_feed):
@@ -491,6 +500,12 @@ try:
     hand_delete = ['delete-installers', '--path', hand, '--yes-delete']
     run('store-delete-hand-upload-refused', tool, hand_delete, 1, hand_text, store_kept(everything | {hand}), store_env)
     reset()
+    literal = old[0].replace('/RooIndustries-', '/%52ooIndustries-')
+    put(literal, b'literal percent name', '2026-11-04T10:00:00.000Z')
+    store[literal]['url'] = origin + '/' + quote(literal)
+    run('store-delete-literal-percent-path-refused', tool, ['delete-installers', '--path', literal, '--yes-delete'],
+        1, literal + ' is not an installer the release tool uploaded', store_kept(everything | {literal}), store_env)
+    reset()
     delete_old = ['delete-installers', '--path', old[0], '--yes-delete']
     failures[feed_key] = [503]
     unreadable = lambda: 'the feed failure was not served' if failures[feed_key] else store_kept()()
@@ -522,6 +537,25 @@ try:
               'python3 tools/release/publish_update.py set-feed --manifest')
     run('store-delete-rollback-during-delete-reported', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
         1, repair, store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env)
+    reset()
+    slow = [urlparse(fixture_url('0.10.0-beta', origin)).path[1:] for _ in range(5)]
+    for path in slow:
+        put(path, dummy.read_bytes(), '2026-09-02T10:00:00.000Z')
+        hanging.add('/' + path)
+    during_delete.append((feed_key, rollback))
+    slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow + [old[1]] for part in ('--path', path)]
+    unconfirmed = '; '.join(origin + '/' + path + ': it gave no answer within 20 seconds' for path in slow)
+    slow_text = ('--feed-path ' + store_feed_path + ' --yes-publish, or publish a new build. '
+                 'These URLs were not confirmed gone: ' + unconfirmed)
+    started = time.monotonic()
+    def all_checked():
+        unchecked = [path for path in slow + [old[1]] if not gets.get('/' + path)]
+        if unchecked:
+            return 'never checked ' + ', '.join(unchecked)
+        if time.monotonic() - started > 120:
+            return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
+        return store_kept(everything - {old[1]}, [origin + '/' + path for path in slow + [old[1]]], rollback)()
+    run('store-delete-slow-checks-and-rollback-both-reported', tool, slow_args, 1, slow_text, all_checked, store_env)
     reset()
     lingering['/' + old[0]] = 2
     def deleted():
