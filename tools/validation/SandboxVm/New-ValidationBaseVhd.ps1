@@ -185,6 +185,12 @@ try {
     $apply = $v + '\'
     & dism.exe /Apply-Image /ImageFile:$wim /Index:1 /ApplyDir:$apply | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Applying the image failed: $LASTEXITCODE" }
+    $systemRoot = Get-Acl -LiteralPath ($env:SystemDrive + '\')
+    $guestRoot = Get-Acl -LiteralPath $apply
+    $guestRoot.SetSecurityDescriptorSddlForm($systemRoot.Sddl, [Security.AccessControl.AccessControlSections]::Access)
+    Set-Acl -LiteralPath $apply -AclObject $guestRoot
+    & icacls.exe $apply /setowner ('*' + $systemRoot.GetOwner([Security.Principal.SecurityIdentifier]).Value) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not give the image root the system drive owner.' }
     foreach ($folder in 'Windows\System32\Microsoft\Protect', 'ProgramData\Microsoft\Crypto', 'ProgramData\Microsoft\Vault', 'ProgramData\Microsoft\Wlansvc', 'Windows\Panther', 'Windows\System32\config\systemprofile\AppData\Local\Microsoft\Credentials') {
         $count = @(Get-ChildItem -LiteralPath (Join-Path $v $folder) -Recurse -Force -File -ErrorAction SilentlyContinue).Count
         Check ('copied-from-pc-' + ($folder -replace '\\', '-')) ($count -eq 0) "$count files copied from the PC"
@@ -299,6 +305,8 @@ try {
     $listing.AddRange([string[]]$guest)
     Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' }).Count -eq 1 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator and checked itself'
     Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password')).Length -eq 0) 'the first start removed it'
+    $rootAccess = (Get-Acl -LiteralPath ($v + '\')).GetSecurityDescriptorSddlForm('Owner, Access') -ceq (Get-Acl -LiteralPath ($env:SystemDrive + '\')).GetSecurityDescriptorSddlForm('Owner, Access')
+    Check 'root-permissions' $rootAccess 'the image root has the owner and permissions of this PC''s system drive root'
     $users = @(Get-ChildItem -LiteralPath (Join-Path $v 'Users') -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object Name)
     Check 'user-folders' (@($users | Where-Object { $_ -notin 'Default', 'Public', 'ValidationGuest' }).Count -eq 0) ('Users holds: ' + ($users -join ', '))
     $secretNames = '^(id_rsa|id_dsa|id_ecdsa|id_ed25519|\.git-credentials|\.netrc|_netrc|login data|logins\.json|key4\.db|cookies|web data)$|\.(ppk|kdbx|pfx|p12)$'
