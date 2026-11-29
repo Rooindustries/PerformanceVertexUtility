@@ -65,7 +65,7 @@ function Test-ScenarioApplyOnceWaitsForGovernor {
     $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $second))
     $owned=$false
     try {
-        $owned=$mutex.WaitOne(0)
+        $owned=$mutex.WaitOne(10000)
         Assert $owned 'The test holds the app lock'
         $held=New-InstancePreview $second @{memoryPriority=4}
         $long=Invoke-Caught {Core 'process-apply' $held}
@@ -91,7 +91,7 @@ function Start-UndoWhileHeld([Diagnostics.Process]$Process,[string]$Script,[hash
     $gate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorGate-'+(Get-RooIndustriesOperationOwner).userSid)
     $owned=$false
     try {
-        $owned=$mutex.WaitOne(0)
+        $owned=$mutex.WaitOne(10000)
         if(-not $owned){throw 'The test could not take the app lock.'}
         $body='$splat=@{};foreach($property in (ConvertFrom-Json $argumentsJson).PSObject.Properties){$splat[$property.Name]=if($property.Value -is [bool]){[switch]$property.Value}else{$property.Value}};$output=@(& (Join-Path $scriptsRoot $scriptName) @splat) -join "`n";[IO.File]::WriteAllText($resultPath,$output)'
         $child=Start-ClaimsChild $body @{scriptName=$Script;argumentsJson=($Arguments|ConvertTo-Json -Compress)}
@@ -137,7 +137,7 @@ function Test-ScenarioGameSessionWaitsForLauncherLock {
     $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $context.launcher))
     $owned=$false
     try {
-        $owned=$mutex.WaitOne(0)
+        $owned=$mutex.WaitOne(10000)
         Assert $owned 'The test holds the launcher lock'
         $start=Start-GameSession $session -Later
         $state=Join-Path $session.root 'session.json'
