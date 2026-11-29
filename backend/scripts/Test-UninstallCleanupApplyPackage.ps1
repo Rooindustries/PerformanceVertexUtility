@@ -1,12 +1,3 @@
-param([switch]$InOwnProcess)
-if (-not $InOwnProcess) {
-    $arguments='-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -InOwnProcess'
-    $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $arguments)
-    $start.UseShellExecute=$false
-    $own=[Diagnostics.Process]::Start($start)
-    $own.WaitForExit()
-    exit $own.ExitCode
-}
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
@@ -24,61 +15,103 @@ function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Co
 function Read-Result($Output) { ($Output -join [Environment]::NewLine) | ConvertFrom-Json }
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
-public static class RooIndustriesFixtureJob {
-    private static IntPtr job;
-    public static void Join() {
-        job = CreateJobObjectW(IntPtr.Zero, null);
-        if (job != IntPtr.Zero && AssignProcessToJobObject(job, GetCurrentProcess())) return;
-        throw new Win32Exception(Marshal.GetLastWin32Error(), "The test could not track the processes it starts.");
-    }
-    public static int[] Members() {
-        int capacity = 256;
-        while (true) {
-            int size = 8 + IntPtr.Size * capacity;
-            IntPtr buffer = Marshal.AllocHGlobal(size);
+using System.Text;
+public static class RooIndustriesFixtureProcesses {
+    public static string[] Stop(string root, out int found) {
+        found = 0;
+        List<string> failures = new List<string>();
+        if (!Directory.Exists(root)) return failures.ToArray();
+        string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
+        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] files = Directory.GetFiles(folder, "*.exe", SearchOption.AllDirectories);
+        foreach (string file in files) names.Add(Path.GetFileName(file));
+        foreach (Entry entry in Snapshot()) {
+            if (!names.Contains(entry.Name)) continue;
+            string label = entry.Id + " " + entry.Name + ": ";
+            IntPtr process = OpenProcess(0x101001, false, entry.Id);
+            if (process == IntPtr.Zero) {
+                int error = Marshal.GetLastWin32Error();
+                if (error == 87) continue;
+                found++;
+                failures.Add(label + "could not be opened: " + new Win32Exception(error).Message);
+                continue;
+            }
             try {
-                if (QueryInformationJobObject(job, 3, buffer, (uint)size, IntPtr.Zero)) {
-                    int[] ids = new int[Marshal.ReadInt32(buffer, 4)];
-                    for (int i = 0; i < ids.Length; i++) ids[i] = Marshal.ReadInt32(buffer, 8 + i * IntPtr.Size);
-                    return ids;
+                StringBuilder image = new StringBuilder(32768);
+                int size = image.Capacity;
+                if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (WaitForSingleObject(process, 0) == 0) continue;
+                    found++;
+                    failures.Add(label + "its path could not be read: " + new Win32Exception(error).Message);
+                    continue;
                 }
-                int error = Marshal.GetLastWin32Error();
-                if (error != 234) throw new Win32Exception(error, "The test processes could not be listed.");
-                capacity = Math.Max(capacity * 2, Marshal.ReadInt32(buffer, 0) + 16);
+                if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                found++;
+                if (!TerminateProcess(process, 1)) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (WaitForSingleObject(process, 0) != 0) {
+                        failures.Add(label + "could not be ended: " + new Win32Exception(error).Message);
+                        continue;
+                    }
+                }
+                if (WaitForSingleObject(process, 10000) != 0) failures.Add(label + "did not exit within 10 seconds");
             }
-            finally { Marshal.FreeHGlobal(buffer); }
+            finally { CloseHandle(process); }
         }
+        return failures.ToArray();
     }
-    public static string Stop(int id) {
-        IntPtr process = OpenProcess(0x101001, false, id);
-        if (process == IntPtr.Zero) return new Win32Exception(Marshal.GetLastWin32Error()).Message;
+    private static string LongPath(string path) {
+        StringBuilder full = new StringBuilder(32768);
+        uint length = GetLongPathNameW(path, full, (uint)full.Capacity);
+        return length > 0 && length < full.Capacity ? full.ToString() : path;
+    }
+    private struct Entry {
+        internal int Id;
+        internal string Name;
+    }
+    private const string Unlisted = "Running processes could not be listed.";
+    private static List<Entry> Snapshot() {
+        IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
+        if (snapshot == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
         try {
-            bool inJob;
-            bool read = IsProcessInJob(process, job, out inJob);
-            if (!read) return new Win32Exception(Marshal.GetLastWin32Error()).Message;
-            if (!inJob) return null;
-            if (!TerminateProcess(process, 1)) {
-                int error = Marshal.GetLastWin32Error();
-                if (WaitForSingleObject(process, 0) != 0) return new Win32Exception(error).Message;
-            }
-            return WaitForSingleObject(process, 10000) == 0 ? null : "It did not exit within 10 seconds.";
+            List<Entry> result = new List<Entry>();
+            ProcessEntry entry = new ProcessEntry();
+            entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+            if (!Process32FirstW(snapshot, ref entry)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
+            do result.Add(new Entry { Id = (int)entry.ProcessId, Name = entry.ExeFile });
+            while (Process32NextW(snapshot, ref entry));
+            int last = Marshal.GetLastWin32Error();
+            if (last != 18) throw new Win32Exception(last, Unlisted);
+            return result;
         }
-        finally { CloseHandle(process); }
+        finally { CloseHandle(snapshot); }
     }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProcessEntry {
+        public uint Size, Usage, ProcessId;
+        public IntPtr DefaultHeapId;
+        public uint ModuleId, Threads, ParentProcessId;
+        public int PriorityClassBase;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint id);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, uint size, IntPtr used);
+    private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateProcess(IntPtr process, uint code);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -87,17 +120,14 @@ public static class RooIndustriesFixtureJob {
     private static extern bool CloseHandle(IntPtr handle);
 }
 '@
-[RooIndustriesFixtureJob]::Join()
 function Stop-FixtureProcesses {
     $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    $why=@{}
-    $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
-    while ($left.Count -and [DateTime]::UtcNow -lt $deadline) {
-        foreach ($id in $left) { $why[$id]=[RooIndustriesFixtureJob]::Stop($id) }
-        $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
+    $found=0
+    $failures=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, [ref]$found))
+    while ($found -and [DateTime]::UtcNow -lt $deadline) {
+        $failures=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, [ref]$found))
     }
-    $named=@($left | ForEach-Object { "$_ $($why[$_])" })
-    if ($named.Count) { throw ('Fixture processes still running: ' + ($named -join '; ')) }
+    if ($found) { throw ("$found fixture processes still running: " + ($failures -join '; ')) }
 }
 function New-Case([string]$Name) {
     $root = Join-Path $tempRoot $Name
