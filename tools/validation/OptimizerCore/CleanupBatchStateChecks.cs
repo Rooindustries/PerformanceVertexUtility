@@ -213,7 +213,6 @@ static class CleanupBatchStateChecks
             UpdatedAtUtc = DateTime.UtcNow,
         };
         OperationFiles.Write(journalPath, journal);
-        var before = File.ReadAllBytes(journalPath);
         var dispatched = false;
         var engine = new ApplicationCleanup(() =>
         {
@@ -234,7 +233,7 @@ static class CleanupBatchStateChecks
             journal.RestoreStarted = contradiction.RestoreStarted;
             journal.FileStatus = contradiction.Status;
             OperationFiles.Write(journalPath, journal);
-            before = File.ReadAllBytes(journalPath);
+            var before = File.ReadAllBytes(journalPath);
             var rejected = false;
             try { engine.Restore(journalPath); }
             catch (InvalidDataException error) { rejected = error.Message.Contains("contradicts", StringComparison.OrdinalIgnoreCase); }
