@@ -1010,21 +1010,14 @@ public sealed partial class LiveDataService
         if (!File.Exists(journal.Path))
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
-            var pending = RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).ToArray();
-            if (pending.Length == 0)
+            if (!RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).Any())
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder);
                 File.Delete(ProcessApplyPath);
                 return (null, null);
             }
-            if (pending.Length != 1) return (null, "The process backup does not match its recovery reference.");
-            try
-            {
-                var candidate = ProcessProfileRecovery.FromBackup(pending[0], journal.Generation);
-                if (candidate.ValidationError() is { } invalidPending) return (null, invalidPending);
-            }
-            catch (JsonException) { return (null, "The process backup contains invalid JSON."); }
-            File.Move(pending[0], journal.Path);
+            if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
+                return (null, "The process backup does not match its recovery reference.");
         }
         ProcessProfileRecovery recovery;
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
