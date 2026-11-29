@@ -241,7 +241,9 @@ public class RooIndustriesHandoffFixture {
     Assert (-not $missing.summary.approvalReady -and @($missing.gates | Where-Object { $_.blocking -and $_.gateId -eq 'exact-target-allowlist' }).Count -eq 1) 'A cleanup list with no items field cannot authorize a remover-only run'
     $case=New-HandoffCase 'handoff-hang' 'handoff-hang'; $a=$case.args; $a.TimeoutSeconds=3
     $hung=Read-Result (& $applyScript @a)
-    Assert (Test-Path -LiteralPath $claimPath) 'A running leftover-tab remover keeps its claim in the fixture claim folder'
+    $claimFolder = Join-Path $tempRoot '.removal-claims\'
+    $claimKept = $claimPath.StartsWith($claimFolder, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $claimPath)
+    Assert $claimKept 'A running leftover-tab remover keeps its claim in the fixture claim folder'
     $journal=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
     $child=@($journal.officialInvocation.descendants | Where-Object { $_.name -ieq 'Au_.exe' })
     Assert ($hung.status -eq 'needs-reconciliation' -and -not $hung.summary.officialRunnerCompleted -and $child.Count -eq 1) 'A handed-off remover still running at the timeout is reported as needing checking'

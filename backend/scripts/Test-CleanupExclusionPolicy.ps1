@@ -55,8 +55,9 @@ try {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     try {
         $before=Get-CheckCount
+        $standIn=$dataRoot
         & {
-            function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $dataRoot}
+            function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $standIn}
             Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt')
         }
         $markers=Get-RooIndustriesMarkerKey
