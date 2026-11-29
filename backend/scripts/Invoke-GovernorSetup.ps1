@@ -30,11 +30,13 @@ function Save-SetupFile([string]$Path,[string]$Text){
     if(-not (Get-Command Move-RooIndustriesReplacement -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
     $temporary=New-RooIndustriesTemporaryPath $Path
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+    $publishing=$false
     try {
         $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
+        $publishing=$true
         Move-RooIndustriesReplacement $temporary $Path
-    } finally {if([IO.File]::Exists($Path) -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}}
+    } finally {if([IO.File]::Exists($temporary) -and (-not $publishing -or [IO.File]::Exists($Path))){[IO.File]::Delete($temporary)}}
 }
 
 function Save-SetupFileByMove([string]$Path,[string]$Text){
