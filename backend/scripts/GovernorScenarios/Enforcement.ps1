@@ -123,6 +123,26 @@ function Test-ScenarioRuleEditOrphan {
     Assert ($open.Count -eq 1) 'Only one unfinished record controls the field after off and on'
 }
 
+function Test-ScenarioSameSizeRuleEdit {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Same size edit'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
+    $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
+    $before=Get-Item -LiteralPath $file
+    $pause=Join-Path $script:policyRoot 'tick-pause.request'
+    [IO.File]::WriteAllText($pause,'5000')
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that already read the rules'
+    $rule.controls.cpuPriority='BelowNormal'
+    Save-Rule $rule|Out-Null
+    [IO.File]::SetLastWriteTimeUtc($file,$before.LastWriteTimeUtc)
+    $after=Get-Item -LiteralPath $file
+    Note 'sameSizeEdit' ([ordered]@{length=@($before.Length,$after.Length);written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))})
+    Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 15)) 'The governor enforces the edited rule after the check ends'
+}
+
 function Test-ScenarioLockContention {
     $path=Copy-Probe
     $probe=Start-Probe $path

@@ -522,7 +522,7 @@ public sealed partial class ProcessPolicyHost
     private readonly ProcessControlEngine _engine;
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly List<string> _pruned = [];
-    private readonly Dictionary<string, (DateTime Written, long Length)> _ruleStamps = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, byte[]> _ruleContents = new(StringComparer.OrdinalIgnoreCase);
     private (SavedProcessRule Rule, string Hash)[]? _ruleSnapshot;
     private long _rulesFailing = -1;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
@@ -1245,14 +1245,25 @@ public sealed partial class ProcessPolicyHost
 
     private (SavedProcessRule Rule, string Hash)[] ReadRules(List<string> unreadable)
     {
-        var files = Directory.Exists(_store.RulesDirectory) ? new DirectoryInfo(_store.RulesDirectory).GetFiles("*.json") : [];
-        if (_ruleSnapshot is not null && files.Length == _ruleStamps.Count &&
-            files.All(file => _ruleStamps.TryGetValue(file.FullName, out var stamp) && stamp == (file.LastWriteTimeUtc, file.Length))) return _ruleSnapshot;
+        Dictionary<string, byte[]>? contents = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var path in Directory.Exists(_store.RulesDirectory) ? Directory.GetFiles(_store.RulesDirectory, "*.json") : [])
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var bytes = new byte[file.Length];
+                file.ReadExactly(bytes);
+                contents[path] = bytes;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { contents = null; }
+        if (_ruleSnapshot is not null && contents is not null && contents.Count == _ruleContents.Count &&
+            contents.All(pair => _ruleContents.TryGetValue(pair.Key, out var known) && known.AsSpan().SequenceEqual(pair.Value))) return _ruleSnapshot;
         _ruleSnapshot = null;
-        _ruleStamps.Clear();
+        _ruleContents.Clear();
         var rules = _store.ReadRules(null, unreadable);
-        if (unreadable.Count > 0) return rules;
-        foreach (var file in files) _ruleStamps[file.FullName] = (file.LastWriteTimeUtc, file.Length);
+        if (unreadable.Count > 0 || contents is null) return rules;
+        _ruleContents = contents;
         _ruleSnapshot = rules;
         return rules;
     }
