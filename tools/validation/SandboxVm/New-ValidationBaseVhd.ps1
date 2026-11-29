@@ -169,9 +169,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "The image capture failed: $LASTEXITCODE" }
     & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
     if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
+    Remove-OwnedTree $snap
+    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance
+    $shadowId = $null
 
     Step 'Writing the image to a new virtual disk'
-    $size = [math]::Max(64GB, [math]::Ceiling(((Get-Item -LiteralPath $wim).Length * 1.2 + 32GB) / 1GB) * 1GB)
+    $need = (Get-Item -LiteralPath $wim).Length + 8GB
+    $free = (New-Object IO.DriveInfo $target).AvailableFreeSpace
+    if ($free -lt $need) { throw ('Writing the image needs about {0:N0} GB free on {1}, and {2:N0} GB are free. Free up space there, or pass -CacheRoot on a drive with room, and run this again.' -f ($need / 1GB), [IO.Path]::GetPathRoot($target), ($free / 1GB)) }
+    $size =[math]::Max(64GB, [math]::Ceiling(((Get-Item -LiteralPath $wim).Length * 1.2 + 32GB) / 1GB) * 1GB)
     New-VHD -Path $vhd -SizeBytes $size -Dynamic | Out-Null
     $disk = Mount-VHD -Path $vhd -Passthru | Get-Disk
     $mounted = $true
