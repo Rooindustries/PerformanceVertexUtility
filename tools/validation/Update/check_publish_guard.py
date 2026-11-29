@@ -162,6 +162,8 @@ try:
     deletes = []
     redirects = []
     stray_tokens = []
+    during_delete = []
+    dropped_answers = []
     class Fixture(http.server.BaseHTTPRequestHandler):
         def api(self):
             if self.headers.get('Host') == 'blob.vercel-storage.com':
@@ -179,16 +181,6 @@ try:
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        def do_HEAD(self):
-            self.api()
-            path = urlparse(self.path).path
-            if lingering.get(path):
-                lingering[path] -= 1
-            elif path not in served:
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.end_headers()
         def do_POST(self):
             if not self.api() or urlparse(self.path).path != '/delete':
                 self.send_error(404)
@@ -197,9 +189,14 @@ try:
                 return
             urls = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['urls']
             deletes.append(urls)
+            served.update(during_delete)
+            during_delete.clear()
             for url in urls:
                 store.pop(urlparse(url).path[1:], None)
                 served.pop(urlparse(url).path, None)
+            if dropped_answers:
+                dropped_answers.pop()
+                return
             self.send_body(b'{}')
         def do_GET(self):
             path = urlparse(self.path).path
@@ -217,6 +214,10 @@ try:
                 page = [store[name] for name in names[start:start + 2]]
                 more = start + 2 < len(names)
                 self.send_body(json.dumps({'blobs': page, 'hasMore': more, 'cursor': str(start + 2)}).encode())
+                return
+            if lingering.get(path):
+                lingering[path] -= 1
+                self.send_body(b'cached installer')
                 return
             if lagging.get(path) and lagging[path][1]:
                 lagging[path][1] -= 1
@@ -417,7 +418,8 @@ try:
     run('publish-refused-when-the-feed-never-updates', tool, ['publish', '--installer', str(dummy), '--manifest', str(lag_newer), '--installer-path', urlparse(lag_newer_url).path[1:], '--feed-path', lag_path, '--yes-publish'], 1, 'Published feed did not serve the signed bytes 90 seconds after the upload: it still serves other bytes', lambda: '0.11.3-beta was listed though the feed never served it' if '0.11.3-beta' in lag_list.read_text() else None, upload_env, uploads=True)
     lagging.clear()
     store_feed_path = 'u/store/beta.json'
-    tool = tool_tree('store-tree', origin + '/' + store_feed_path + '\n', b'0.11.0-beta\n0.11.1-beta\n')
+    feed_key = '/' + store_feed_path
+    tool = tool_tree('store-tree', origin + '/' + store_feed_path + '\n', b'0.10.0-beta\n0.11.0-beta\n0.11.1-beta\n')
     proxy_url = 'http://127.0.0.1:' + str(proxy.server_address[1])
     store_env = dict(local_env, HTTPS_PROXY=proxy_url, NO_PROXY='127.0.0.1', VERCEL_BLOB_API_URL=origin + '/api')
     def put(path, body, when, host=origin):
@@ -426,6 +428,7 @@ try:
         store[path] = {'url': url, 'downloadUrl': url + '?download=1', 'pathname': path,
                        'size': len(body), 'uploadedAt': when}
     old = [urlparse(fixture_url(version, origin)).path[1:] for version in ('0.10.0-beta', '0.11.0-beta')]
+    old_urls = [origin + '/' + path for path in old]
     live_path = urlparse(fixture_url('0.11.1-beta', origin)).path[1:]
     put(old[0], dummy.read_bytes(), '2026-09-01T10:00:00.000Z')
     put(old[1], dummy.read_bytes(), '2026-10-01T10:00:00.000Z')
@@ -436,10 +439,21 @@ try:
     live_manifest = signed('store-feed', '0.11.1-beta', {'url': origin + '/' + live_path, **dummy_identity})
     put(store_feed_path, live_manifest.read_bytes(), '2026-11-01T10:05:00.000Z')
     everything = set(store)
-    store_feed = served['/' + store_feed_path]
+    initial = dict(store)
+    initial_served = {'/' + path: served['/' + path] for path in store}
+    store_feed = served[feed_key]
+    rollback = signed('store-rollback', '0.11.0-beta', {'url': old_urls[1], **dummy_identity}).read_bytes()
+    def reset():
+        store.clear()
+        store.update(initial)
+        served.update(initial_served)
+        for pending in (deletes, during_delete, dropped_answers):
+            pending.clear()
+        lagging.clear()
+        lingering.clear()
     def line(path):
         return path + '  ' + str(store[path]['size']) + ' bytes  uploaded ' + store[path]['uploadedAt']
-    def store_kept(expected=everything, deleted=()):
+    def store_kept(expected=everything, deleted=(), feed=store_feed):
         def check():
             if stray_tokens:
                 return 'the upload token was sent to ' + ', '.join(stray_tokens)
@@ -447,7 +461,7 @@ try:
                 return 'the store holds ' + ', '.join(sorted(store))
             if deletes != ([list(deleted)] if deleted else []):
                 return 'the store was asked to delete ' + json.dumps(deletes)
-            if served.get('/' + store_feed_path) != store_feed:
+            if served.get(feed_key) != feed:
                 return 'the live feed changed'
         return check
     listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer',
@@ -457,37 +471,75 @@ try:
     redirected = lambda: 'the redirect was not served' if redirects else store_kept()()
     run('store-token-not-sent-to-a-redirect', tool, ['list-store'], 1, 'HTTP Error 404', redirected, store_env)
     plan = ''.join('Delete ' + line(path) + '\n' for path in old)
-    dry_run = ['delete-installers', '--path', old[0], '--path', old[1]]
+    both = ['delete-installers', '--path', old[0], '--path', old[1], '--yes-delete']
     dry_text = plan + 'Dry run: nothing deleted.'
-    run('store-delete-dry-run-changes-nothing', tool, dry_run, 0, dry_text, store_kept(), store_env)
+    run('store-delete-dry-run-changes-nothing', tool, both[:-1], 0, dry_text, store_kept(), store_env)
     for name, paths, text in [
         ('store-delete-live-installer-refused', [old[0], live_path],
          live_path + ' is the installer the live feed points at'),
         ('store-delete-feed-refused', [old[0], store_feed_path],
          store_feed_path + ' is the live feed, which is never deleted'),
         ('store-delete-other-file-refused', [old[0], other], other + ' is not an installer the release tool uploaded'),
-        ('store-delete-missing-installer-refused', [old[0], urlparse(fixture_url('0.9.0-beta', origin)).path[1:]],
-         ' is not in the store'),
     ]:
         arguments = ['delete-installers', '--yes-delete'] + [part for path in paths for part in ('--path', path)]
         run(name, tool, arguments, 1, text, store_kept(), store_env)
+    run('store-delete-dry-run-live-installer-refused', tool, ['delete-installers', '--path', live_path], 1,
+        live_path + ' is the installer the live feed points at', store_kept(), store_env)
+    hand = 'b/manual/RooIndustries-OptimizationSuite-0.10.4-beta-setup.exe'
+    put(hand, b'hand-uploaded text', '2026-11-03T10:00:00.000Z')
+    hand_text = hand + ' is not an installer the release tool uploaded: 0.10.4-beta is not in released-versions.txt'
+    hand_delete = ['delete-installers', '--path', hand, '--yes-delete']
+    run('store-delete-hand-upload-refused', tool, hand_delete, 1, hand_text, store_kept(everything | {hand}), store_env)
+    reset()
     delete_old = ['delete-installers', '--path', old[0], '--yes-delete']
-    failures['/' + store_feed_path] = [503]
-    unreadable = lambda: 'the feed failure was not served' if failures['/' + store_feed_path] else store_kept()()
+    failures[feed_key] = [503]
+    unreadable = lambda: 'the feed failure was not served' if failures[feed_key] else store_kept()()
     run('store-delete-unreadable-feed-refused', tool, delete_old, 1, 'HTTP Error 503', unreadable, store_env)
     put('elsewhere.txt', b'other store', '2026-11-02T10:00:00.000Z', 'https://elsewhere.invalid')
     other_store = 'BLOB_READ_WRITE_TOKEN opens a different store than the committed feed'
     with_other = store_kept(everything | {'elsewhere.txt'})
     run('store-delete-other-store-refused', tool, delete_old, 1, other_store, with_other, store_env)
-    del store['elsewhere.txt'], served['/elsewhere.txt']
+    reset()
+    spelled = live_path.replace('/RooIndustries-', '/%52ooIndustries-')
+    respelled = signed('store-spelled', '0.11.1-beta', {'url': origin + '/' + spelled, **dummy_identity}).read_bytes()
+    served[feed_key] = respelled
+    run('store-list-marks-live-installer-under-another-spelling', tool, ['list-store'], 0, listing,
+        store_kept(feed=respelled), store_env)
+    run('store-delete-live-installer-under-another-spelling-refused', tool,
+        ['delete-installers', '--path', live_path, '--yes-delete'], 1,
+        live_path + ' is the installer the live feed points at', store_kept(feed=respelled), store_env)
+    reset()
+    served[feed_key] = rollback
+    lagging[feed_key] = [store_feed, 1]
+    rolled = store_kept(feed=rollback)
+    def rolled_back_first():
+        return 'the rollback was not served before the delete' if lagging[feed_key][1] else rolled()
+    run('store-delete-rollback-before-delete-refused', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
+        1, old[1] + ' is the installer the live feed points at', rolled_back_first, store_env)
+    reset()
+    during_delete.append((feed_key, rollback))
+    repair = (old[1] + ', which this run deleted: a publish or rollback ran at the same time. Repair the feed now: '
+              'python3 tools/release/publish_update.py set-feed --manifest')
+    run('store-delete-rollback-during-delete-reported', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
+        1, repair, store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env)
+    reset()
     lingering['/' + old[0]] = 2
     def deleted():
         if lingering['/' + old[0]]:
             return 'the tool stopped before the deleted URL stopped serving'
-        return store_kept(everything - set(old), [origin + '/' + path for path in old])()
-    confirmed = ['delete-installers', '--path', old[0], '--path', old[1], '--path', old[0], '--yes-delete']
+        return store_kept(everything - set(old), old_urls)()
+    confirmed = ['delete-installers', '--path', old[0]] + both[1:]
     run('store-delete-confirmed-removes-only-named', tool, confirmed, 0,
         plan + 'Deleted 2 installers; their URLs no longer serve them.', deleted, store_env)
+    reset()
+    dropped_answers.append(True)
+    lingering['/' + old[0]] = 1
+    lost = 'checking each URL anyway.\nDeleted 2 installers; their URLs no longer serve them.'
+    run('store-delete-lost-answer-still-verified', tool, both, 0, lost, deleted, store_env)
+    lingering['/' + old[0]] = 1
+    gone = ''.join('Already gone from the store: ' + path + '\n' for path in old)
+    run('store-delete-retry-after-lost-answer-verified', tool, both, 0,
+        gone + 'Deleted 2 installers; their URLs no longer serve them.', deleted, store_env)
     uploads = (work / 'vercel-calls.txt').read_text().splitlines() if (work / 'vercel-calls.txt').exists() else []
     rows.append({'case': 'no-upload-attempted', 'passed': not uploads, 'calls': uploads})
     print(('PASS ' if not uploads else 'FAIL ') + 'no-upload-attempted')

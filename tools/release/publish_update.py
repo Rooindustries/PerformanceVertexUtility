@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
@@ -25,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 KEYS = json.loads((ROOT / "tools/release/update-keys.json").read_text())
 FEED_PROPAGATION_SECONDS = 90
 STORE_API = "https://blob.vercel-storage.com"
-INSTALLER_PATH = re.compile(r"b/[A-Za-z0-9_-]+/RooIndustries-OptimizationSuite-[0-9A-Za-z.+-]+-setup\.exe")
+INSTALLER_PATH = re.compile(r"b/[A-Za-z0-9_-]+/RooIndustries-OptimizationSuite-([0-9A-Za-z.+-]+)-setup\.exe")
+FEED_ERRORS = (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, InvalidSignature)
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z")
 
 
@@ -425,65 +426,108 @@ def store_files(feed):
     return files
 
 
+def blob_path(url):
+    return unquote(urlparse(url).path)[1:]
+
+
+def live_installer(feed):
+    return blob_path(live_feed(feed)[1]["installer"]["url"])
+
+
+def feed_error(error):
+    return "Invalid signature" if isinstance(error, InvalidSignature) else str(error)
+
+
 def list_store():
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     files = store_files(feed)
     try:
-        live = live_feed(feed)[1]["installer"]["url"]
-    except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, InvalidSignature) as error:
+        live = live_installer(feed)
+    except FEED_ERRORS as error:
         live = None
-        reason = "Invalid signature" if isinstance(error, InvalidSignature) else str(error)
-        print("The live feed does not verify (" + reason + "), so no installer is marked live.")
+        print("The live feed does not verify (" + feed_error(error) + "), so no installer is marked live.")
     for item in sorted(files, key=lambda item: item["uploadedAt"]):
-        mark = "  <- live feed" if item["url"] == feed else "  <- live installer" if item["url"] == live else ""
+        path = blob_path(item["url"])
+        mark = "  <- live feed" if path == blob_path(feed) else "  <- live installer" if path == live else ""
         print(item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"] + mark)
     print(str(len(files)) + " files in the store.")
 
 
 def wait_until_deleted(urls):
     deadline = time.monotonic() + FEED_PROPAGATION_SECONDS
+    served = dict.fromkeys(urls, "it was not checked in time")
     while True:
-        served = {}
-        for url in urls:
+        for url in list(served):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
             try:
-                with urlopen(Request(url, method="HEAD"), timeout=20) as response:
+                with urlopen(Request(url), timeout=min(20, left)) as response:
                     served[url] = "it still answers HTTP " + str(response.status)
             except HTTPError as error:
-                if error.code != 404:
+                if error.code == 404:
+                    del served[url]
+                else:
                     served[url] = "it answers HTTP " + str(error.code)
             except (OSError, HTTPException) as error:
                 served[url] = "the last check failed (" + str(error) + ")"
         if not served:
             return
-        if time.monotonic() >= deadline:
+        if deadline - time.monotonic() <= 3:
             problems = "; ".join(url + ": " + problem for url, problem in served.items())
-            raise ValueError("Deleted, but " + str(FEED_PROPAGATION_SECONDS) + " seconds later " + problems)
-        urls = list(served)
+            limit = str(FEED_PROPAGATION_SECONDS)
+            raise ValueError("After the delete request, these URLs were not gone within " + limit + " seconds: "
+                             + problems)
         time.sleep(3)
 
 
 def delete_installers(args):
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
-    files = {urlparse(item["url"]).path[1:]: item for item in store_files(feed)}
-    live = urlparse(live_feed(feed)[1]["installer"]["url"]).path[1:]
-    targets = []
-    for path in dict.fromkeys(args.path):
-        if path == urlparse(feed).path[1:]:
+    origin = "https://" + urlparse(feed).netloc + "/"
+    files = {blob_path(item["url"]): item for item in store_files(feed)}
+    released = released_versions()
+    live = live_installer(feed)
+    targets = {}
+    for path in dict.fromkeys(unquote(path) for path in args.path):
+        installer = INSTALLER_PATH.fullmatch(path)
+        if path == blob_path(feed):
             raise ValueError(path + " is the live feed, which is never deleted")
         if path == live:
             raise ValueError(path + " is the installer the live feed points at")
-        if not INSTALLER_PATH.fullmatch(path):
+        if not installer:
             raise ValueError(path + " is not an installer the release tool uploaded")
-        if path not in files:
-            raise ValueError(path + " is not in the store")
-        targets.append(files[path])
-    for item in targets:
-        print("Delete " + item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"])
+        if installer[1] not in released:
+            raise ValueError(path + " is not an installer the release tool uploaded: "
+                             + installer[1] + " is not in released-versions.txt")
+        targets[path] = files.get(path)
+    for path, item in targets.items():
+        if item:
+            print("Delete " + path + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"])
+        else:
+            print("Already gone from the store: " + path)
     if not args.yes_delete:
         print("Dry run: nothing deleted. Deleting requires --yes-delete and user authorization.")
         return
-    store_api("/delete", {"urls": [item["url"] for item in targets]})
-    wait_until_deleted([item["url"] for item in targets])
+    live = live_installer(feed)
+    if live in targets:
+        raise ValueError(live + " is the installer the live feed points at")
+    present = [item["url"] for item in targets.values() if item]
+    if present:
+        try:
+            store_api("/delete", {"urls": present})
+        except (OSError, HTTPException) as error:
+            print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
+    wait_until_deleted([item["url"] if item else origin + path for path, item in targets.items()])
+    try:
+        live = live_installer(feed)
+    except FEED_ERRORS as error:
+        raise ValueError("Deleted, but couldn't read the live feed again (" + feed_error(error)
+                         + ") to check it names no deleted installer. Run list-store now.")
+    if live in targets:
+        raise ValueError("The live feed now points at " + live + ", which this run deleted: a publish or rollback "
+                         "ran at the same time. Repair the feed now: python3 tools/release/publish_update.py "
+                         "set-feed --manifest <manifest whose installer list-store shows> --feed-path "
+                         + blob_path(feed) + " --yes-publish, or publish a new build.")
     print("Deleted " + str(len(targets)) + " installers; their URLs no longer serve them.")
 
 
