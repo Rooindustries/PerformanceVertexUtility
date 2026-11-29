@@ -17,53 +17,93 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class RooIndustriesFixtureProcesses {
-    public static string[] Stop(string root, out int found) {
-        found = 0;
-        List<string> failures = new List<string>();
-        if (!Directory.Exists(root)) return failures.ToArray();
+    public static string[] Stop(string root, int budget) {
         string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
+        Stopwatch watch = Stopwatch.StartNew();
+        bool late = false;
+        while (true) {
+            bool found;
+            List<string> left = Pass(root, folder, watch, budget, out found);
+            if (!found) return new string[0];
+            if (left.Count > 0) return left.ToArray();
+            if (late) return new[] { "fixture processes kept starting until the " + budget / 1000 + " s deadline" };
+            late = watch.ElapsedMilliseconds >= budget;
+        }
+    }
+    private static List<string> Pass(string root, string folder, Stopwatch watch, int budget, out bool found) {
+        found = false;
+        List<string> left = new List<string>();
+        List<KeyValuePair<string, IntPtr>> ending = new List<KeyValuePair<string, IntPtr>>();
+        List<Entry> snapshot = Snapshot();
         HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string[] files = Directory.GetFiles(folder, "*.exe", SearchOption.AllDirectories);
-        foreach (string file in files) names.Add(Path.GetFileName(file));
-        foreach (Entry entry in Snapshot()) {
-            if (!names.Contains(entry.Name)) continue;
+        if (Directory.Exists(root)) {
+            foreach (string file in Directory.GetFiles(root, "*.exe", SearchOption.AllDirectories)) {
+                names.Add(Path.GetFileName(file));
+            }
+        }
+        int self = Process.GetCurrentProcess().Id;
+        foreach (Entry entry in snapshot) {
+            if (entry.Id == self) continue;
             string label = entry.Id + " " + entry.Name + ": ";
+            string denied = null;
             IntPtr process = OpenProcess(0x101001, false, entry.Id);
             if (process == IntPtr.Zero) {
                 int error = Marshal.GetLastWin32Error();
                 if (error == 87) continue;
-                found++;
-                failures.Add(label + "could not be opened: " + new Win32Exception(error).Message);
+                denied = new Win32Exception(error).Message;
+                process = OpenProcess(0x101000, false, entry.Id);
+            }
+            if (process == IntPtr.Zero) {
+                int error = Marshal.GetLastWin32Error();
+                if (error == 87 || !names.Contains(entry.Name)) continue;
+                found = true;
+                left.Add(label + "could not be opened: " + new Win32Exception(error).Message);
                 continue;
             }
+            bool kept = false;
             try {
                 StringBuilder image = new StringBuilder(32768);
                 int size = image.Capacity;
                 if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
                     int error = Marshal.GetLastWin32Error();
-                    if (WaitForSingleObject(process, 0) == 0) continue;
-                    found++;
-                    failures.Add(label + "its path could not be read: " + new Win32Exception(error).Message);
+                    if (WaitForSingleObject(process, 0) == 0 || !names.Contains(entry.Name)) continue;
+                    found = true;
+                    left.Add(label + "its path could not be read: " + new Win32Exception(error).Message);
                     continue;
                 }
                 if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
-                found++;
+                found = true;
+                if (WaitForSingleObject(process, 0) == 0) continue;
+                if (denied != null) {
+                    left.Add(label + "could not be ended: " + denied);
+                    continue;
+                }
                 if (!TerminateProcess(process, 1)) {
                     int error = Marshal.GetLastWin32Error();
                     if (WaitForSingleObject(process, 0) != 0) {
-                        failures.Add(label + "could not be ended: " + new Win32Exception(error).Message);
+                        left.Add(label + "could not be ended: " + new Win32Exception(error).Message);
                         continue;
                     }
                 }
-                if (WaitForSingleObject(process, 10000) != 0) failures.Add(label + "did not exit within 10 seconds");
+                ending.Add(new KeyValuePair<string, IntPtr>(label, process));
+                kept = true;
             }
-            finally { CloseHandle(process); }
+            finally { if (!kept) CloseHandle(process); }
         }
-        return failures.ToArray();
+        foreach (KeyValuePair<string, IntPtr> item in ending) {
+            WaitForSingleObject(item.Value, (uint)Math.Max(0, budget - watch.ElapsedMilliseconds));
+        }
+        foreach (KeyValuePair<string, IntPtr> item in ending) {
+            bool running = WaitForSingleObject(item.Value, 0) != 0;
+            if (running) left.Add(item.Key + "still running after " + budget / 1000 + " s");
+            CloseHandle(item.Value);
+        }
+        return left;
     }
     private static string LongPath(string path) {
         StringBuilder full = new StringBuilder(32768);
@@ -121,13 +161,8 @@ public static class RooIndustriesFixtureProcesses {
 }
 '@
 function Stop-FixtureProcesses {
-    $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    $found=0
-    $failures=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, [ref]$found))
-    while ($found -and [DateTime]::UtcNow -lt $deadline) {
-        $failures=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, [ref]$found))
-    }
-    if ($found) { throw ("$found fixture processes still running: " + ($failures -join '; ')) }
+    $running=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, 30000))
+    if ($running.Count) { throw ('Fixture processes still running: ' + ($running -join '; ')) }
 }
 function New-Case([string]$Name) {
     $root = Join-Path $tempRoot $Name
