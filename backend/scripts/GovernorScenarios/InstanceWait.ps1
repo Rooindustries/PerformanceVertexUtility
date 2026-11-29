@@ -50,7 +50,7 @@ function Test-ScenarioApplyOnceWaitsForGovernor {
     Start-PausedGovernor 1500
     Assert ($null -ne (Wait-InstanceBusy $first)) 'The governor holds the app lock during its first apply to the running app'
     $undo=Invoke-Caught {Core 'process-restore' @{journalPath=$once.journalPath}}
-    Note 'undoDuringFirstApply' $undo
+    Note 'undoDuringFirstApply' ([ordered]@{status=$undo.result.status;error=$undo.error;seconds=$undo.seconds})
     Assert ($undo.result.status -eq 'restored' -and (Read-Field $first 'memoryPriority') -eq $memory) 'Undo of Apply once pressed during the governor''s first apply waits and puts the memory priority back'
     Assert ($null -ne (Wait-Field $first 'cpuPriority' 'AboveNormal')) 'The governor still applies its rule'
 
@@ -58,7 +58,7 @@ function Test-ScenarioApplyOnceWaitsForGovernor {
     $review=New-InstancePreview $second @{memoryPriority=3}
     Assert ($null -ne (Wait-InstanceBusy $second)) 'The governor holds the app lock during its first apply to a new app'
     $click=Invoke-Caught {Core 'process-apply' $review}
-    Note 'applyOnceDuringFirstApply' $click
+    Note 'applyOnceDuringFirstApply' ([ordered]@{status=$click.result.status;error=$click.error;seconds=$click.seconds})
     Assert ($click.result.status -eq 'applied' -and (Read-Field $second 'memoryPriority') -eq 3) 'Apply once pressed during the governor''s first apply to a new app waits and applies'
     Assert ($null -ne (Wait-Field $second 'cpuPriority' 'AboveNormal')) 'The governor still applies its rule to the new app'
 
@@ -69,7 +69,7 @@ function Test-ScenarioApplyOnceWaitsForGovernor {
         Assert $owned 'The test holds the app lock'
         $held=New-InstancePreview $second @{memoryPriority=4}
         $long=Invoke-Caught {Core 'process-apply' $held}
-        Note 'applyOnceWhileHeldLonger' $long
+        Note 'applyOnceWhileHeldLonger' ([ordered]@{error=$long.error;seconds=$long.seconds})
         Assert ($long.error -eq 'Another operation controls this process instance.' -and $long.seconds -ge 3) 'A lock held past the wait still refuses with the same message'
         Assert ((Read-Field $second 'memoryPriority') -eq 3) 'The refused Apply once changed nothing'
         $stale=New-InstancePreview $second @{memoryPriority=2}
