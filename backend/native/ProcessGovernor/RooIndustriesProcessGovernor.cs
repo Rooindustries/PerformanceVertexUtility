@@ -2062,15 +2062,10 @@ public sealed class RooIndustriesProcessGovernor
         {
             Directory.CreateDirectory(parent);
         }
-        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), TemporaryName(path));
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
+        string temporary = WriteTemporary(path, bytes);
         try
         {
-            using (FileStream stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(true);
-            }
             FileInfo current = new FileInfo(path);
             if (current.Exists) File.SetCreationTimeUtc(temporary, current.CreationTimeUtc);
             ReplaceWith(temporary, path);
@@ -2078,9 +2073,38 @@ public sealed class RooIndustriesProcessGovernor
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    private static string WriteTemporary(string path, byte[] bytes)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), TemporaryName(path));
+            FileStream stream;
+            try { stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
+            catch (IOException)
+            {
+                if (attempt < 15 && File.Exists(temporary)) continue;
+                throw;
+            }
+            try
+            {
+                using (stream)
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                return temporary;
+            }
+            catch
+            {
+                File.Delete(temporary);
+                throw;
+            }
+        }
+    }
+
     private static string TemporaryName(string path)
     {
-        byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant());
+        byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path));
         using (var sha = System.Security.Cryptography.SHA256.Create())
         {
             string prefix = BitConverter.ToString(sha.ComputeHash(name)).Replace("-", "").Substring(0, 16);

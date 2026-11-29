@@ -32,7 +32,9 @@ function Ensure-Dir {
 function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $temp = New-RooIndustriesTemporaryPath $Path
+    $stream = New-RooIndustriesTemporaryFile $Path
+    $temp = $stream.Name
+    $stream.Dispose()
     $publishing = $false
     try {
         $Value | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $temp -Encoding UTF8

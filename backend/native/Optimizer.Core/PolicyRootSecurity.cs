@@ -208,8 +208,7 @@ public static class PolicyRootSecurity
     private static void WriteManifest(string folder, string file, Manifest manifest)
     {
         var path = Path.Combine(folder, file);
-        var temporary = OperationFiles.TemporaryPath(path);
-        File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
+        var temporary = OperationFiles.WriteTemporary(path, JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
         File.Move(temporary, path, true);
     }
 

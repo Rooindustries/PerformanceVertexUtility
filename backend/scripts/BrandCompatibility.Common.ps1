@@ -206,14 +206,22 @@ function Get-RooIndustriesDevelopmentDotNet {
 }
 
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
-    $name = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFileName($Path).ToUpperInvariant())
+    $name = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFileName($Path))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
 }
 
 function New-RooIndustriesTemporaryPath([string]$Path) {
     $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    return Join-Path ([IO.Path]::GetDirectoryName($Path)) $name
+    return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
+}
+
+function New-RooIndustriesTemporaryFile([string]$Path) {
+    for ($attempt = 0; ; $attempt++) {
+        $temporary = New-RooIndustriesTemporaryPath $Path
+        try { return [IO.FileStream]::new($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) }
+        catch { if ($attempt -ge 15 -or -not [IO.File]::Exists($temporary)) { throw } }
+    }
 }
 
 function Move-RooIndustriesReplacement {

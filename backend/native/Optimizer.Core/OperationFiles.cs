@@ -65,14 +65,9 @@ public static class OperationFiles
     {
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = TemporaryPath(path);
+        var temporary = WriteTemporary(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
         try
         {
-            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(output, value, Json);
-                output.Flush(flushToDisk: true);
-            }
             var current = new FileInfo(path);
             if (current.Exists) File.SetCreationTimeUtc(temporary, current.CreationTimeUtc);
             if (!RenamedOver(temporary, path))
@@ -91,8 +86,25 @@ public static class OperationFiles
         finally { if (File.Exists(path)) File.Delete(temporary); }
     }
 
+    public static string WriteTemporary(string path, byte[] bytes)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var temporary = TemporaryPath(path);
+            FileStream output;
+            try { output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
+            catch (IOException) when (attempt < 15 && File.Exists(temporary)) { continue; }
+            try
+            {
+                using (output) { output.Write(bytes); output.Flush(flushToDisk: true); }
+                return temporary;
+            }
+            catch { File.Delete(temporary); throw; }
+        }
+    }
+
     public static string TemporaryPrefix(string path) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant())))[..16] + ".";
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path))))[..16] + ".";
 
     public static string TemporaryPath(string path) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + ".tmp");
