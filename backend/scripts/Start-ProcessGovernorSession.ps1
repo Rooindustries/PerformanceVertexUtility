@@ -175,15 +175,16 @@ function Invoke-GovernorActiveRestore {
         [System.Collections.Generic.List[object]]$Errors,
         [int]$PollIndex,
         [string]$Reason,
-        [datetime]$Now
+        [datetime]$Now,
+        [switch]$Release
     )
     $restrainedAt = [datetime](Get-RooIndustriesPropertyValue $Active 'restrainedAtLocal' $Now)
     $minimumElapsed = (($Now - $restrainedAt).TotalSeconds -ge [double]$Config.minimumRestraintSeconds)
     $cpuPercent = [double](Get-RooIndustriesPropertyValue $Process 'cpuPercent' 0)
-    if (-not $minimumElapsed) {
+    if (-not $Release -and -not $minimumElapsed) {
         return $false
     }
-    if ($cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) {
+    if (-not $Release -and $cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) {
         if ($Active.PSObject.Properties['lowCpuSampleCount']) {
             $Active.lowCpuSampleCount = 0
         } else {
@@ -198,7 +199,7 @@ function Invoke-GovernorActiveRestore {
     } else {
         $Active | Add-Member -NotePropertyName lowCpuSampleCount -NotePropertyValue $lowSampleCount
     }
-    if ($lowSampleCount -lt 2) {
+    if (-not $Release -and $lowSampleCount -lt 2) {
         return $false
     }
 
@@ -400,6 +401,8 @@ try {
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
         $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $sampledAt = Get-Date
+        $foregroundRead = Get-RooIndustriesForegroundProcessId $ForegroundProcessId
+        if ($null -ne $foregroundRead) { $foregroundPid = $foregroundRead }
         $pollWouldRestrain = New-Object System.Collections.Generic.List[object]
         $pollChanged = New-Object System.Collections.Generic.List[object]
         $pollSkipped = New-Object System.Collections.Generic.List[object]
@@ -419,7 +422,7 @@ try {
                     $processName = [string](Get-RooIndustriesPropertyValue $proc 'name' '')
                     $key = Get-GovernorProcessKey $proc
                     $seenKeys.Add($key) | Out-Null
-                    $decisionKey = "$key|$foregroundPid|$([string](Get-RooIndustriesPropertyValue $proc 'commandLine' ''))"
+                    $decisionKey = "$key|$($processId -eq $foregroundPid)|$([string](Get-RooIndustriesPropertyValue $proc 'commandLine' ''))"
                     $decision = $decisions[$decisionKey]
                     if ($null -eq $decision) {
                         $decision = Get-RooIndustriesProcessGovernorDecision $proc $profile $protectedCatalog $foregroundPid $config
@@ -431,6 +434,23 @@ try {
                     if ($decision.blocked -and ($decision.candidateMatched -or $decision.profileProtected -or $decision.foregroundMatched)) {
                         $skipReason = ($decision.skipReasons -join ' ')
                         if ([string]::IsNullOrWhiteSpace($skipReason)) { $skipReason = 'Process is protected from governor restraint.' }
+                        $overThresholdSince.Remove($key)
+                        if ($decision.foregroundMatched -and $activeRestraints.ContainsKey($key)) {
+                            Invoke-GovernorActiveRestore `
+                                -Key $key `
+                                -Active $activeRestraints[$key] `
+                                -Process $proc `
+                                -Config $config `
+                                -ActiveRestraints $activeRestraints `
+                                -LastRestoreAt $lastRestoreAt `
+                                -RestoredItems $restored `
+                                -PollRestoredItems $pollRestored `
+                                -Errors $errors `
+                                -PollIndex $pollIndex `
+                                -Reason $skipReason `
+                                -Now (Get-Date) `
+                                -Release | Out-Null
+                        }
                         $skip = New-GovernorSkippedProcessItem $proc $decision $skipReason $pollIndex
                         $skipped.Add($skip) | Out-Null
                         $pollSkipped.Add($skip) | Out-Null

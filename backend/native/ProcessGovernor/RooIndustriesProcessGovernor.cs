@@ -322,10 +322,6 @@ public sealed class RooIndustriesProcessGovernor
         string backupPath = null;
         ProcessSelectorPlan selectorPlan = ProcessSelectorPlan.FromPolicy(policy);
         int foregroundProcessId = session.foregroundProcessId > 0 ? session.foregroundProcessId : 0;
-        if (foregroundProcessId <= 0 && protectForegroundProcess)
-        {
-            foregroundProcessId = GetForegroundProcessId();
-        }
 
         if (confirmApply)
         {
@@ -372,6 +368,14 @@ public sealed class RooIndustriesProcessGovernor
             int pollDuplicateSuppressed = 0;
 
             ProcessSnapshotBatch processBatch = SnapshotProcesses(selectorPlan);
+            if (session.foregroundProcessId <= 0 && protectForegroundProcess)
+            {
+                int foregroundRead = GetForegroundProcessId();
+                if (foregroundRead > 0)
+                {
+                    foregroundProcessId = foregroundRead;
+                }
+            }
             if (processBatch.fullEnumeration)
             {
                 fullEnumerationPolls++;
@@ -414,6 +418,16 @@ public sealed class RooIndustriesProcessGovernor
 
                 if (decision.blocked)
                 {
+                    BackupSnapshot held;
+                    if (active.TryGetValue(itemKey, out held))
+                    {
+                        Dictionary<string, object> released = RestoreSnapshot(held, restoredItems.Count + 1);
+                        released["pollIndex"] = pollIndex;
+                        restoredItems.Add(released);
+                        active.Remove(itemKey);
+                        appliedKeys.Remove(itemKey);
+                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                    }
                     AddSkipOnce(skippedItems, pollSkipped, skipKeys, process, decision.reason, decision.reasonCodes, pollIndex, "protected");
                     continue;
                 }

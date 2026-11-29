@@ -517,6 +517,83 @@ try {
         Add-Failure "Managed csc worker memory footprint was not lower than PowerShell resident host: csc private=$($nativeMeasure.footprint.privateBytes), ps private=$($resident.footprint.privateBytes), csc ws=$($nativeMeasure.footprint.workingSetBytes), ps ws=$($resident.footprint.workingSetBytes)"
     }
 
+    $frontRoot = Join-Path $tempRoot 'front'
+    New-Item -ItemType Directory -Path $frontRoot -Force | Out-Null
+    $frontHolder = Start-RooIndustriesValidationWindowProbe $frontRoot 'RooIndustriesNativeGovernorHolderProbe.exe'
+    $probes.Add($frontHolder.process) | Out-Null
+    $frontProbe = Start-RooIndustriesValidationWindowProbe $frontRoot 'RooIndustriesNativeGovernorFrontProbe.exe'
+    $probes.Add($frontProbe.process) | Out-Null
+    $frontProbe.process.Refresh()
+    $frontOriginal = [string]$frontProbe.process.PriorityClass
+    $frontPolicy = Join-Path $tempRoot 'front-policy.json'
+    $frontState = Join-Path $tempRoot 'front-state'
+    $frontOutput = Join-Path $tempRoot 'front-output.json'
+    Write-NativeGovernorPolicy `
+        -Path $frontPolicy `
+        -CandidateNames @('RooIndustriesNativeGovernorFrontProbe.exe') `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $frontState `
+        -MaxDurationSeconds 20 `
+        -PollIntervalMilliseconds 500 `
+        -AffinityMask $affinityTarget
+    [void](Set-RooIndustriesValidationForeground $frontHolder)
+    $frontWorker = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $frontPolicy, '--output', $frontOutput)) -WindowStyle Hidden -PassThru
+    $probes.Add($frontWorker) | Out-Null
+    $frontAt = @{}
+    $frontStage = 'first restraint'
+    $frontDesktop = $null
+    try {
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the background probe')
+        $frontStage = 'release'
+        $frontAt.front = Set-RooIndustriesValidationForeground $frontProbe
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process $frontOriginal $frontWorker 'it released the probe in front')
+        $frontStage = 'background again'
+        $frontAt.back = Set-RooIndustriesValidationForeground $frontHolder
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the probe after it left the front')
+        $frontStage = 'no foreground'
+        $frontAt.lastFront = Set-RooIndustriesValidationForeground $frontProbe
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process $frontOriginal $frontWorker 'it released the probe in front again')
+        $frontDesktop = Enter-RooIndustriesValidationEmptyDesktop
+        Wait-RooIndustriesValidationPolls $frontState ((Get-RooIndustriesValidationPollCount $frontState) + 2) $frontWorker
+        $frontProbe.process.Refresh()
+        $frontNoForeground = [string]$frontProbe.process.PriorityClass
+        Exit-RooIndustriesValidationEmptyDesktop $frontDesktop
+        $frontDesktop = $null
+        $frontStage = 'done'
+    } catch {
+        Add-Failure "Native foreground scenario stopped at $frontStage`: $($_.Exception.Message)"
+    } finally {
+        if ($frontDesktop) { Exit-RooIndustriesValidationEmptyDesktop $frontDesktop }
+    }
+    Wait-RooIndustriesValidationProcess $frontWorker 60
+    $frontSession = Get-Content -LiteralPath $frontOutput -Raw | ConvertFrom-Json
+    $frontProbe.process.Refresh()
+    if ($frontStage -eq 'done') {
+        $frontPolls = @($frontSession.polls)
+        $frontChanged = @($frontSession.changedItems | Where-Object { $_.processId -eq $frontProbe.process.Id } | Sort-Object pollIndex)
+        $releaseLimit = Get-RooIndustriesValidationFirstPollAfter $frontPolls $frontAt.front
+        $frontRelease = @($frontSession.restoredItems | Where-Object { $_.processId -eq $frontProbe.process.Id -and $null -ne $_.pollIndex } | Sort-Object pollIndex) | Select-Object -First 1
+        if ($frontRelease -and $frontRelease.pollIndex -le $releaseLimit -and $frontRelease.lifecycleState -eq 'restored') {
+            Add-Pass "Native governor released the probe in poll $($frontRelease.pollIndex) after it came to the front; first poll after the switch was $releaseLimit"
+        } else {
+            Add-Failure "Native governor did not release the probe within one poll of it coming to the front: limit $releaseLimit, release poll $($frontRelease.pollIndex)"
+        }
+        $againLimit = Get-RooIndustriesValidationFirstPollAfter $frontPolls $frontAt.back
+        $frontAgain = @($frontChanged | Where-Object { $frontRelease -and $_.pollIndex -gt $frontRelease.pollIndex }) | Select-Object -First 1
+        if ($frontAgain -and $frontAgain.pollIndex -le $againLimit -and [DateTimeOffset]::Parse([string]$frontAgain.changedAtUtc).UtcDateTime -ge $frontAt.back) {
+            Add-Pass "Native governor restrained the probe again in poll $($frontAgain.pollIndex) after it left the front"
+        } else {
+            Add-Failure "Native governor did not treat the probe as background again after it left the front: limit $againLimit, restraints at polls $(@($frontChanged | ForEach-Object { $_.pollIndex }) -join ',')"
+        }
+        $frontLate = @($frontChanged | Where-Object { [DateTimeOffset]::Parse([string]$_.changedAtUtc).UtcDateTime -ge $frontAt.lastFront })
+        if ($frontLate.Count -eq 0 -and $frontNoForeground -eq $frontOriginal -and [string]$frontProbe.process.PriorityClass -eq $frontOriginal) {
+            Add-Pass 'Native governor left the probe alone in front and while Windows reported no foreground window'
+        } else {
+            Add-Failure "Native governor restrained the probe in front or with no foreground window: polls $(@($frontLate | ForEach-Object { $_.pollIndex }) -join ','), priority $frontNoForeground then $($frontProbe.process.PriorityClass)"
+        }
+    }
+
     foreach ($probe in @($probes.ToArray())) {
         Stop-ValidationProbe $probe
     }
