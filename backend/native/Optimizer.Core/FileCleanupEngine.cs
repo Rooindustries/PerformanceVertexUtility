@@ -29,7 +29,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (preview.Roots.Any(root => Within(directory, root)) || string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recovery files and the journal must stay outside deletion targets and reviewed inputs.");
         using var lease = OperationFiles.Lock(journalPath);
-        if (OperationFiles.WriteStarted(journalPath))
+        if (OperationFiles.WriteStarted<FileCleanupJournal>(journalPath))
             return ReconcileApplied(journalPath, ReadJournal(journalPath, reviewHash));
         var journal = new FileCleanupJournal
         {

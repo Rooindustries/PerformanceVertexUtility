@@ -211,12 +211,8 @@ public sealed partial class OptimizerService
     }
 
     private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
-    private static void WritePointer(string path, string value)
-    {
-        var temporary = RooIndustries.Optimizer.OperationFiles.WriteTemporary(path, new UTF8Encoding(false).GetBytes(value));
-        try { File.Move(temporary, path, overwrite: true); }
-        finally { File.Delete(temporary); }
-    }
+    private static void WritePointer(string path, string value) =>
+        RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
     private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";

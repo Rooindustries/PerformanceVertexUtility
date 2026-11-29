@@ -16,12 +16,11 @@ function Write-RooIndustriesOperationJson {
     $full = [IO.Path]::GetFullPath($Path)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Value | ConvertTo-Json -Depth 32))
-    $stream = New-RooIndustriesTemporaryFile $full
-    $temporary = $stream.Name
+    $file = New-RooIndustriesTemporaryFile $full
     try {
-        try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-        Move-RooIndustriesReplacement $temporary $full
-    } finally { if ([IO.File]::Exists($full) -and [IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+        $file.Stream.Write($bytes,0,$bytes.Length); $file.Stream.Flush($true)
+        $file.Publish()
+    } finally { $file.Dispose() }
 }
 
 function Read-RooIndustriesOperationJson {

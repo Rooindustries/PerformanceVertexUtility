@@ -13,7 +13,8 @@ public sealed class RooIndustriesProcessGovernor
     private const string ProductName = "Roo Industries Optimization Suite";
     private const string ActionId = "performance.nativeGovernor.startSession";
     private const int ProcessIoPriorityInformationClass = 33;
-    private const int DeleteAccess = 0x110000;
+    private const int WriteAndDelete = 0x40010000;
+    private const int DispositionInfo = 4;
     private const int RenameInfo = 3;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
@@ -39,6 +40,9 @@ public sealed class RooIndustriesProcessGovernor
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(
         Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, byte[] information, int length);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, byte[] information);
 
     [DllImport("gdi32.dll")]
     private static extern int D3DKMTGetProcessSchedulingPriorityClass(IntPtr process, out int priorityClass);
@@ -2057,48 +2061,40 @@ public sealed class RooIndustriesProcessGovernor
 
     private static void WriteJsonFile(object value, string path)
     {
-        string parent = Path.GetDirectoryName(path);
-        if (!String.IsNullOrWhiteSpace(parent))
-        {
-            Directory.CreateDirectory(parent);
-        }
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path)), temporary = null, identity = null;
+        Directory.CreateDirectory(directory);
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
-        string temporary = WriteTemporary(path, bytes);
+        FileStream stream = null;
+        for (int attempt = 0; stream == null; attempt++)
+        {
+            temporary = Path.Combine(directory, TemporaryName(path));
+            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+            if (!file.IsInvalid) stream = new FileStream(file, FileAccess.Write, 1);
+            else if (Marshal.GetLastWin32Error() != 80 || attempt == 15) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        }
+        bool published = false;
         try
         {
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(true);
             FileInfo current = new FileInfo(path);
-            if (current.Exists) File.SetCreationTimeUtc(temporary, current.CreationTimeUtc);
-            ReplaceWith(temporary, path);
+            byte[] basic = new byte[40];
+            if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
+            SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
+            published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
+            if (published) return;
+            identity = FileIdentity(stream.SafeFileHandle);
+            stream.Dispose();
+            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+            published = true;
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
-
-    private static string WriteTemporary(string path, byte[] bytes)
-    {
-        for (int attempt = 0; ; attempt++)
+        finally
         {
-            string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), TemporaryName(path));
-            FileStream stream;
-            try { stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
-            catch (IOException)
-            {
-                if (attempt < 15 && File.Exists(temporary)) continue;
-                throw;
-            }
-            try
-            {
-                using (stream)
-                {
-                    stream.Write(bytes, 0, bytes.Length);
-                    stream.Flush(true);
-                }
-                return temporary;
-            }
-            catch
-            {
-                File.Delete(temporary);
-                throw;
-            }
+            if (!published && identity == null) SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
+            else if (!published && FileIdentity(temporary) == identity) File.Delete(temporary);
+            stream.Dispose();
         }
     }
 
@@ -2112,27 +2108,30 @@ public sealed class RooIndustriesProcessGovernor
         }
     }
 
-    private static void ReplaceWith(string temporary, string path)
+    private static bool Renamed(Microsoft.Win32.SafeHandles.SafeFileHandle file, string path)
     {
-        FileShare share = FileShare.ReadWrite | FileShare.Delete;
-        using (var file = CreateFile(temporary, DeleteAccess, share, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero))
-        {
-            if (file.IsInvalid) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-            byte[] name = System.Text.Encoding.Unicode.GetBytes(Path.GetFullPath(path));
-            byte[] rename = new byte[24 + name.Length];
-            rename[0] = ReplacePosix;
-            BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
-            name.CopyTo(rename, 20);
-            if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return;
-            if (Marshal.GetLastWin32Error() != UnsupportedHere)
-            {
-                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-            }
-            rename[0] = ReplaceExisting;
-            if (SetFileInformationByHandle(file, RenameInfo, rename, rename.Length)) return;
-        }
-        if (File.Exists(path)) File.Replace(temporary, path, null);
-        else File.Move(temporary, path);
+        byte[] name = System.Text.Encoding.Unicode.GetBytes(path);
+        byte[] rename = new byte[24 + name.Length];
+        rename[0] = ReplacePosix;
+        BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
+        name.CopyTo(rename, 20);
+        if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
+        if (Marshal.GetLastWin32Error() != UnsupportedHere) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        rename[0] = ReplaceExisting;
+        return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
+    }
+
+    private static string FileIdentity(string path)
+    {
+        using (var file = CreateFile(path, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x200000, IntPtr.Zero))
+            return file.IsInvalid ? null : FileIdentity(file);
+    }
+
+    private static string FileIdentity(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+    {
+        byte[] information = new byte[52];
+        if (!GetFileInformationByHandle(file, information)) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        return BitConverter.ToString(information, 28, 4) + BitConverter.ToString(information, 44, 8);
     }
 
     private static JavaScriptSerializer NewSerializer()

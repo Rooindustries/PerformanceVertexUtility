@@ -160,8 +160,8 @@ try {
      $tail=$tail.Replace('$actual = Get-RooIndustriesProcessControlReadback $Process $control',"Wait-RooIndustriesInterruptedBoundary (`$control+'-written'); `$actual = Get-RooIndustriesProcessControlReadback `$Process `$control")
      $tail=$tail.Replace("`$Change.outcome = 'applied'","`$Change.outcome = 'applied'; Wait-RooIndustriesInterruptedBoundary (`$control+'-after')")
      [IO.File]::WriteAllText($commonPath,($commonText.Substring(0,$start)+$tail),$utf8)
-     $stateInstrumented=$stateText.Replace('$stream.Flush($true)',"`$stream.Flush(`$true); Wait-RooIndustriesInterruptedBoundary 'backup-flushed'")
-     $move='Move-RooIndustriesReplacement $temporary $full'
+     $stateInstrumented=$stateText.Replace('$file.Stream.Flush($true)',"`$file.Stream.Flush(`$true); Wait-RooIndustriesInterruptedBoundary 'backup-flushed'")
+     $move='$file.Publish()'
      $stateInstrumented=$stateInstrumented.Replace($move,"`$replacing=[IO.File]::Exists(`$full); if(`$replacing){Wait-RooIndustriesInterruptedBoundary 'backup-replacing'}; $move; if(`$replacing){Wait-RooIndustriesInterruptedBoundary 'backup-replaced'}")
      [IO.File]::WriteAllText($statePath,$stateInstrumented,$utf8)
      $app=StartApply $settings ($name+'-apply');$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(120)
@@ -200,7 +200,7 @@ try {
    foreach($mode in @('move')){
     $name='replace-'+$mode;$fixtures=Fixtures $name 1;Profile $fixtures;$before=Before $fixtures;$settings=Settings $name
     try {
-     $move='Move-RooIndustriesReplacement $temporary $full'
+     $move='$file.Publish()'
      if(-not$stateText.Contains($move)){throw 'The real replacement call was not found'}
      $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
      [IO.File]::WriteAllText($statePath,$instrumented,$utf8)

@@ -28,16 +28,16 @@ function Write-Log([string]$Text){
 }
 
 function Save-SetupFile([string]$Path,[string]$Text){
-    if(-not (Get-Command Move-RooIndustriesReplacement -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
+    if(-not (Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
-    $stream=New-RooIndustriesTemporaryFile $Path
-    $temporary=$stream.Name
-    $publishing=$false
-    try {
-        try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
-        $publishing=$true
-        Move-RooIndustriesReplacement $temporary $Path
-    } finally {if([IO.File]::Exists($temporary) -and (-not $publishing -or [IO.File]::Exists($Path))){[IO.File]::Delete($temporary)}}
+    $file=New-RooIndustriesTemporaryFile $Path
+    try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
+}
+
+function Test-SetupTemporary($Item,$Created,$Text){
+    $now=Get-Item -LiteralPath $Item -Force -ErrorAction SilentlyContinue
+    if(-not $now -or $now.PSIsContainer -or $now.CreationTimeUtc -ne $Created){return $false}
+    return $null -eq $Text -or [string](Get-Content -LiteralPath $Item -Raw -Encoding UTF8) -ceq $Text
 }
 
 function Save-SetupFileByMove([string]$Path,[string]$Text){
@@ -45,15 +45,20 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     $temporary=$null
     for($attempt=0;$attempt -lt 16 -and -not $temporary;$attempt++){
         $candidate=Join-Path (Split-Path $Path -Parent) ([string](Get-Random)+'.tmp')
-        try {New-Item -ItemType File -Path ('Microsoft.PowerShell.Core\FileSystem::'+$candidate) -ErrorAction Stop|Out-Null;$temporary=$candidate}
+        $item='Microsoft.PowerShell.Core\FileSystem::'+$candidate
+        try {$created=(New-Item -ItemType File -Path $item -ErrorAction Stop).CreationTimeUtc;$temporary=$candidate}
         catch {if(-not (Test-Path -LiteralPath $candidate)){throw}}
     }
     if(-not $temporary){throw ('Setup could not reserve a temporary file next to '+$Path)}
-    try {Set-Content -LiteralPath $temporary -Value $Text -Encoding UTF8 -ErrorAction Stop}
-    catch {Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue;throw}
+    $replaced='Another program replaced setup''s temporary file '+$temporary+'; it was left as it is'
+    if(-not (Test-SetupTemporary $item $created '')){throw $replaced}
+    try {Set-Content -LiteralPath $item -Value $Text -Encoding UTF8 -ErrorAction Stop}
+    catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
+    $written=$Text+"`r`n"
+    if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
     $output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /c move /y $temporary $Path 2>&1)
     if($LASTEXITCODE -eq 0){return}
-    if(Test-Path -LiteralPath $Path){Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue}
+    if((Test-Path -LiteralPath $Path) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
     throw ('Setup could not save '+$Path+': '+($output -join ' '))
 }
 

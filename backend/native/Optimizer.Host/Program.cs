@@ -323,14 +323,8 @@ static TweakCatalog ReadTweakCatalog(string root, bool custom = true)
 }
 static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot),
     request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath));
-static void WriteNewTweakPreview(string path, object plan)
-{
-    path = Path.GetFullPath(path);
-    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    var temporary = OperationFiles.WriteTemporary(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json));
-    try { File.Move(temporary, path); }
-    finally { File.Delete(temporary); }
-}
+static void WriteNewTweakPreview(string path, object plan) =>
+    OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
 
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {

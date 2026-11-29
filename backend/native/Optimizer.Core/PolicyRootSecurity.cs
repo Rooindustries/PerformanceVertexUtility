@@ -205,12 +205,8 @@ public static class PolicyRootSecurity
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static void WriteManifest(string folder, string file, Manifest manifest)
-    {
-        var path = Path.Combine(folder, file);
-        var temporary = OperationFiles.WriteTemporary(path, JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
-        File.Move(temporary, path, true);
-    }
+    private static void WriteManifest(string folder, string file, Manifest manifest) =>
+        OperationFiles.WriteBytes(Path.Combine(folder, file), JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJson));
 
     private static bool SamePath(string left, string right) => string.Equals(Canonical(left), Canonical(right), StringComparison.OrdinalIgnoreCase);
 
