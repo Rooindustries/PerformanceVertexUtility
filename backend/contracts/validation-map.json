@@ -58,7 +58,6 @@
     "backend/samples/dashboard-backend-status.sample.json": "backend/scripts/Test-BackendContracts.ps1",
     "backend/samples/nvidia-nip-preview.sample.json": "backend/scripts/Test-NvidiaNipExecutionContract.ps1",
     "backend/samples/process-policy-audit-history.sample.json": "backend/scripts/Test-ProcessControlCapabilities.ps1",
-    "backend/samples/process-policy-rule.sample.json": "backend/scripts/Test-ProcessControlCapabilities.ps1",
     "backend/samples/product-backend-status.sample.json": "backend/scripts/Test-BackendContracts.ps1",
     "backend/samples/stutter-optimization-preview.sample.json": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "backend/samples/uninstall-cleanup-execution-plan.sample.json": "backend/scripts/Test-UninstallCleanupBackend.ps1",
