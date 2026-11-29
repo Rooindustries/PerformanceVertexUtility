@@ -130,3 +130,28 @@ function Test-ScenarioUndoWaitsForInstanceLock {
     Note 'gameUndoWhileHeld' ([ordered]@{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})})
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Game priority Stop pressed while another operation briefly holds the app waits and restores'
 }
+
+function Test-ScenarioGameSessionWaitsForLauncherLock {
+    $context=New-GameContext 'game' '{"memoryPriority":2}'
+    $session=New-GameSession $context
+    $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $context.launcher))
+    $owned=$false
+    try {
+        $owned=$mutex.WaitOne(0)
+        Assert $owned 'The test holds the launcher lock'
+        $start=Start-GameSession $session -Later
+        $state=Join-Path $session.root 'session.json'
+        $reached=Wait-Until {[string](Read-RooIndustriesOperationJson $state).data.launcherJournal} 60 5
+        Assert ($null -ne $reached) 'The session reached its launcher change while the lock was held'
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while($clock.ElapsedMilliseconds -lt 500){[Threading.Thread]::Sleep(5)}
+        $mutex.ReleaseMutex();$owned=$false
+        $start.WaitForExit(90000)|Out-Null
+    } finally {
+        if($owned){$mutex.ReleaseMutex()}
+        $mutex.Dispose()
+    }
+    $started=(Read-RooIndustriesOperationJson $state).data
+    Note 'sessionStartWhileHeld' ([ordered]@{status=$started.status;errors=$started.errors;log=[IO.File]::ReadAllText($session.root+'.start.log')})
+    Assert ($started.status -eq 'armed' -and (Read-Field $context.launcher 'memoryPriority') -eq 2) 'A game session started while another operation briefly holds the launcher waits and applies its launcher setting'
+}
