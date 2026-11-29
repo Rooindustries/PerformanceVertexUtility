@@ -442,36 +442,36 @@ function Test-ScenarioTickError {
     Assert ($null -ne $applied) 'The new app gets its rules once the state file can be written again'
 }
 
-function Get-IdleRestartEvents([string]$Source){
-    return @(Get-Event|Where-Object {$_.SourceIdentifier -eq $Source}|ForEach-Object {$_.SourceEventArgs.NewEvent})
+function Start-TaskTrace([string]$Name,[string]$File){
+    New-EtwTraceSession -Name $Name -LocalFilePath $File|Out-Null
+    $stop={if(Get-EtwTraceSession -Name $Name -ErrorAction SilentlyContinue){Remove-EtwTraceSession $Name|Out-Null}}
+    $script:cleanups.Add($stop.GetNewClosure())
+    $scheduler='{DE7B24EA-73C8-4A09-985D-5BDADCFA9017}'
+    $processes='{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}'
+    Add-EtwTraceProvider -SessionName $Name -Guid $scheduler|Out-Null
+    Add-EtwTraceProvider -SessionName $Name -Guid $processes -MatchAnyKeyword 0x10|Out-Null
 }
 
-function Watch-IdleRestart([string]$Source,[string]$Query){
-    Register-CimIndicationEvent -Query $Query -SourceIdentifier $Source|Out-Null
-    $drop={Unregister-Event $Source;Get-Event|Where-Object {$_.SourceIdentifier -eq $Source}|Remove-Event}
-    $script:cleanups.Add($drop.GetNewClosure())
+function Read-TaskTrace([string]$Name,[string]$File){
+    Remove-EtwTraceSession -Name $Name|Out-Null
+    return @(Get-WinEvent -Path $File -Oldest -ErrorAction SilentlyContinue|ForEach-Object {
+        $data=[ordered]@{provider=$_.ProviderName;id=$_.Id}
+        foreach($field in @(([xml]$_.ToXml()).Event.EventData.Data)){if($field){$data[$field.Name]=$field.InnerText}}
+        [pscustomobject]$data
+    })
 }
 
-function Find-TaskGovernor([string]$Leaf,[datetime]$Ran){
-    $starts=@{}
-    foreach($start in (Get-IdleRestartEvents 'RooIndustriesIdleRestartStart')){$starts[[int]$start.ProcessID]=$start}
-    $schedule=(Get-CimInstance Win32_Service -Filter "Name='Schedule'").ProcessId
-    $launched=foreach($start in @($starts.Values|Where-Object {$_.ProcessName -eq $Leaf})){
-        $shell=$starts[[int]$start.ParentProcessID]
-        $console=if($shell -and $shell.ProcessName -eq 'cmd.exe'){$starts[[int]$shell.ParentProcessID]}
-        if($console -and $console.ProcessName -eq 'conhost.exe' -and $console.ParentProcessID -eq $schedule){
-            $gap=[Math]::Abs([int64]$console.TIME_CREATED-$Ran.ToFileTimeUtc())
-            [pscustomobject]@{id=[int]$start.ProcessID;gap=$gap}
-        }
-    }
-    return @($launched|Sort-Object gap|Select-Object -First 1)
-}
-
-function Get-TaskGovernorExit([string]$Leaf,[datetime]$Ran){
-    $governor=Find-TaskGovernor $Leaf $Ran
-    if($governor.Count -eq 0){return @()}
-    $stops=@(Get-IdleRestartEvents 'RooIndustriesIdleRestartStop'|Where-Object {[int]$_.ProcessID -eq $governor[0].id})
-    return @($stops|ForEach-Object {$_.ExitStatus})
+function Get-TaskLaunch($Trace,[string]$Task,[string]$Leaf){
+    $kernel=@($Trace|Where-Object {$_.provider -eq 'Microsoft-Windows-Kernel-Process'})
+    $scheduler=@($Trace|Where-Object {$_.provider -eq 'Microsoft-Windows-TaskScheduler' -and $_.id -eq 129})
+    $consoles=@($scheduler|Where-Object {$_.TaskName -eq '\'+$Task}|ForEach-Object {$_.ProcessID})
+    $starts=@($kernel|Where-Object {$_.id -eq 1})
+    $shells=@($starts|Where-Object {$consoles -contains $_.ParentProcessID -and $_.ImageName -like '*\cmd.exe'})
+    $ids=@($shells|ForEach-Object {$_.ProcessID})
+    $governors=@($starts|Where-Object {$ids -contains $_.ParentProcessID -and $_.ImageName -like ('*\'+$Leaf)})
+    $pids=@($governors|ForEach-Object {$_.ProcessID})
+    $exits=@($kernel|Where-Object {$_.id -eq 2 -and $pids -contains $_.ProcessID}|ForEach-Object {$_.ExitCode})
+    return [ordered]@{launched=$consoles;shells=$ids;governors=$pids;exits=$exits}
 }
 
 function Test-ScenarioIdleExit {
@@ -487,24 +487,19 @@ function Test-ScenarioIdleExit {
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'The app gets its original value back'
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
-    $leaf=Split-Path $DotNetPath -Leaf
-    $names="ProcessName='conhost.exe' OR ProcessName='cmd.exe' OR ProcessName='"+$leaf+"'"
-    Watch-IdleRestart 'RooIndustriesIdleRestartStart' ('SELECT * FROM Win32_ProcessStartTrace WHERE '+$names)
-    $stops="SELECT * FROM Win32_ProcessStopTrace WHERE ProcessName='"+$leaf+"'"
-    Watch-IdleRestart 'RooIndustriesIdleRestartStop' $stops
+    $trace=Join-Path $script:scenarioRoot 'restart.etl'
+    $session='RooIndustriesIdleRestart'+[Guid]::NewGuid().ToString('N').Substring(0,8)
+    Start-TaskTrace $session $trace
     $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
     $restart=Wait-ScenarioTaskFinished $task 90
     $info=Get-ScheduledTaskInfo -TaskName $task
-    $null=Wait-Until {@(Get-TaskGovernorExit $leaf $info.LastRunTime).Count -gt 0} 10 250
-    $governor=Find-TaskGovernor $leaf $info.LastRunTime
-    $exits=@(Get-TaskGovernorExit $leaf $info.LastRunTime)
+    $launch=Get-TaskLaunch (Read-TaskTrace $session $trace) $task (Split-Path $DotNetPath -Leaf)
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
-    $tree={''+$_.ProcessName+' '+$_.ProcessID+'<'+$_.ParentProcessID}
-    $starts=@(Get-IdleRestartEvents 'RooIndustriesIdleRestartStart'|ForEach-Object $tree)
-    $ran=[ordered]@{at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult;governor=$governor;exits=$exits}
-    Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;starts=$starts;state=$writes})
-    $clean=$null -ne $restart -and $exits.Count -eq 1 -and $exits[0] -eq 0
+    $ran=[ordered]@{at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult}
+    Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;launch=$launch;state=$writes})
+    $one=$launch.launched.Count -eq 1 -and $launch.governors.Count -eq 1 -and $launch.exits.Count -eq 1
+    $clean=$null -ne $restart -and $one -and $launch.exits[0] -eq '0'
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
