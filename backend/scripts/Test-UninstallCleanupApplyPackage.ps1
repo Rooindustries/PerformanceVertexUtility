@@ -13,6 +13,63 @@ function Assert([bool]$Condition, [string]$Message) {
 }
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
 function Read-Result($Output) { ($Output -join [Environment]::NewLine) | ConvertFrom-Json }
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class RooIndustriesFixtureJob {
+    private static IntPtr job;
+    public static void Join() {
+        job = CreateJobObjectW(IntPtr.Zero, null);
+        if (job != IntPtr.Zero && AssignProcessToJobObject(job, GetCurrentProcess())) return;
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "The test could not track the processes it starts.");
+    }
+    public static int[] Members() {
+        int capacity = 256;
+        while (true) {
+            int size = 8 + IntPtr.Size * capacity;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try {
+                if (QueryInformationJobObject(job, 3, buffer, (uint)size, IntPtr.Zero)) {
+                    int[] ids = new int[Marshal.ReadInt32(buffer, 4)];
+                    for (int i = 0; i < ids.Length; i++) ids[i] = Marshal.ReadInt32(buffer, 8 + i * IntPtr.Size);
+                    return ids;
+                }
+                int error = Marshal.GetLastWin32Error();
+                if (error != 234) throw new Win32Exception(error, "The test processes could not be listed.");
+                capacity = Math.Max(capacity * 2, Marshal.ReadInt32(buffer, 0) + 16);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, uint size, IntPtr used);
+}
+'@
+[RooIndustriesFixtureJob]::Join()
+function Stop-FixtureProcesses {
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    $why=@{}
+    $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
+    while ($left.Count -and [DateTime]::UtcNow -lt $deadline) {
+        foreach ($id in $left) {
+            try {
+                $process=[Diagnostics.Process]::GetProcessById($id)
+                $process.Kill()
+                [void]$process.WaitForExit(10000)
+            } catch { $why[$id]=$_.Exception.Message }
+        }
+        $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
+    }
+    $named=@($left | ForEach-Object { "$_ $($why[$_])" })
+    if ($named.Count) { throw ('Fixture processes still running: ' + ($named -join '; ')) }
+}
 function New-Case([string]$Name) {
     $root = Join-Path $tempRoot $Name
     New-Item -ItemType Directory -Path (Join-Path $root 'cache\nested') -Force | Out-Null
@@ -206,7 +263,7 @@ public class RooIndustriesHandoffFixture {
                 while(!File.Exists(args[0]+".stop")&&DateTime.UtcNow.Ticks<until){
                     ProcessStartInfo helper=new ProcessStartInfo(self,"\""+args[0]+"\" noop");
                     helper.UseShellExecute=false;helper.CreateNoWindow=true;
-                    try{Process.Start(helper).Dispose();}catch(Exception){}
+                    using(Process started=Process.Start(helper))started.WaitForExit();
                 }
             };
             Thread[] threads=new Thread[3];
@@ -485,13 +542,11 @@ function global:Get-FileHash {
     $endless=Read-Result (& $applyScript @a)
     $watch.Stop()
     [IO.File]::WriteAllText($case.remover+'.stop','stop')
-    $settleDeadline=[DateTime]::UtcNow.AddSeconds(30)
-    while (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $handoffExe }).Count -gt 0 -and [DateTime]::UtcNow -lt $settleDeadline) { Start-Sleep -Milliseconds 200 }
     Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
-    foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+    Stop-FixtureProcesses
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
 $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
