@@ -7,14 +7,6 @@
       "vmRun": "Baseline proof run 46213387813, job vm, step Try GPU measurement in the VM",
       "vmFailure": "GpuWorkload.cs:34 The requested hardware GPU was not found.",
       "confirm": "On the AMD PC after Switch-HypervisorBoot.ps1 -Off and one restart: Invoke-HardwareSuite.ps1 -Suite backend/scripts/Measure-OptimizerGpu.ps1 -Arguments '-OutputPath','<new folder>\\gpu.json','-Blocks','1','-Seconds','3' (on the NVIDIA PC add ,'-VendorId','0x10DE','-DeviceId','<its device id>')"
-    },
-    {
-      "suite": "backend/scripts/Test-NativeProcessGovernorRuntime.ps1",
-      "hardware": "the PC's own CPU timing without a hypervisor; one check measures the worker's CPU overhead against a bare-metal budget",
-      "status": "to confirm on the test PC",
-      "vmRun": "VM suites proof run 46226922913, jobs vm suites-1 and vm repeat (three runs, all failed the same way; the same tree passed it directly on a runner in run 46221683294)",
-      "vmFailure": "Managed csc worker CPU overhead regressed versus previous baseline: CPU seconds per second 0.154 > 0.1069 (0.158 and 0.1671 in the other runs)",
-      "confirm": "After Switch-HypervisorBoot.ps1 -Off and one restart: Invoke-HardwareSuite.ps1 -Suite backend/scripts/Test-NativeProcessGovernorRuntime.ps1 must print no FAIL line"
     }
   ],
   "hostTools": [
