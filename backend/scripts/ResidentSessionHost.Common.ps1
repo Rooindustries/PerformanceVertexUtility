@@ -112,7 +112,7 @@ function Get-RooIndustriesResidentGovernorProcess {
     $names = @('Optimizer.Host.exe', 'dotnet.exe')
     foreach ($item in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
         if ($names -notcontains [string]$item.Name) { continue }
-        if ([string]$item.CommandLine -notmatch '\spolicy-run\s.*worker-request\.json') { continue }
+        if ([string]$item.CommandLine -notmatch '\bpolicy-run\b.*\bworker-request\.json\b') { continue }
         $live = Get-Process -Id ([int]$item.ProcessId) -ErrorAction SilentlyContinue
         if ($live) { return $live }
     }
