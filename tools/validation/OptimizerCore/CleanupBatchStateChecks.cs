@@ -68,7 +68,7 @@ static class CleanupBatchStateChecks
 
             check(!CleanupBatch.HasRestorableEntries(State("prepared", ("pending", null))),
                 "A prepared all-pending cleanup with no application journal is not recoverable");
-            check(CleanupBatch.HasRestorableEntries(State("stopped", ("applied", "applied"), ("pending", "applied"))),
+            check(CleanupBatch.HasRestorableEntries(State("partiallyRestored", ("restored", "restored"), ("pending", "applied"))),
                 "A pending entry whose own journal shows its app was cleaned is recoverable");
             check(!CleanupBatch.HasRestorableEntries(State("prepared", ("pending", "foreign applied"))),
                 "A journal another review left at a pending entry's path is not that entry's record");
