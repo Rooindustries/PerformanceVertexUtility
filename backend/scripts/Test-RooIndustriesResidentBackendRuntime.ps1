@@ -145,8 +145,9 @@ try {
         executableHash = $null; affinityTopologyHash = $null; cpuSelection = $null
         controls = @{ cpuPriority = 'BelowNormal' }
     }
-    $saveRequest = @{ schemaVersion = 1; repoRoot = $repoRoot.Path; policyRoot = $policyRoot; confirm = $true }
-    $saveRequest.rule = $rule
+    $saveRequest = @{
+        schemaVersion = 1; repoRoot = $repoRoot.Path; policyRoot = $policyRoot; confirm = $true; rule = $rule
+    }
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $saveJson = $saveRequest | ConvertTo-Json -Depth 16 -Compress
     $saved = $saveJson | & (Join-Path $hostDirectory 'Optimizer.Host.exe') rule-save '-'
