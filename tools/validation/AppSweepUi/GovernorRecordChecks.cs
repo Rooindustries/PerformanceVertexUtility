@@ -1,0 +1,63 @@
+using System.Diagnostics;
+using System.Globalization;
+using RooIndustries.OptimizationSuite.Services;
+using RooIndustries.OptimizationSuite.ViewModels;
+using RooIndustries.Optimizer;
+
+static partial class GovernorChecks
+{
+    private const string StillChanged = "Real snapshot: applying records saved only under a temporary name "
+        + "still count as changed, and the readable one is read";
+    private const string NotPutBack =
+        "1 app still has rule settings that were not put back. Press Pause governor to put them back.";
+
+    private static async Task StrandedRecords(Action<bool, string> check)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("SKIP Governor records under a temporary name need Windows");
+            return;
+        }
+        var owner = OperationOwner.Current();
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-governor-records-" + Guid.NewGuid().ToString("N"));
+        var store = new ProcessPolicyStore(root);
+        var start = new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 >nul") { CreateNoWindow = true };
+        using var alive = System.Diagnostics.Process.Start(start)!;
+        try
+        {
+            var created = alive.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(CultureInfo.InvariantCulture);
+            var running = new RunningProcess(alive.Id, created, @"C:\Windows\System32\cmd.exe");
+            var ruleId = Guid.NewGuid().ToString("N");
+            var rule = Rule(ruleId, "Real rule", running.ExecutablePath, true, owner);
+            OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
+            OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
+            var records = new List<PolicyInstance>();
+            foreach (var (field, seconds) in new[] { ("memoryPriority", -30), ("gpuPriority", 600) })
+            {
+                var directory = Path.Combine(root, "operations", Guid.NewGuid().ToString("N"));
+                var journal = Path.Combine(directory, "journal.json");
+                records.Add(new()
+                {
+                    RuleId = ruleId, RuleHash = "hash", Process = running, ReviewHash = "review", Field = field,
+                    PreviewPath = Path.Combine(directory, "preview.json"), JournalPath = journal, Status = "applying",
+                });
+                OperationFiles.Write(journal, Journal(running, owner, (field, Value(2))));
+                var temporary = OperationFiles.TemporaryPath(journal);
+                File.Move(journal, temporary);
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(seconds));
+            }
+            OperationFiles.Write(store.StatePath, Host("stopped", records.ToArray(), owner: owner));
+            var snapshot = GovernorProbe.Read(root);
+            var (view, _) = await Show(snapshot);
+            check(snapshot.Unapplied!.Count == 0 && snapshot.Journals.ContainsKey(records[0].JournalPath)
+                && GovernorDisplay.Holding(snapshot).Length == 2, StillChanged);
+            const string shown = "Real snapshot paused with records under a temporary name says they were not put back";
+            Expect(check, view, shown, "State: pausing", "Detail: " + NotPutBack);
+        }
+        finally
+        {
+            try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
+            Directory.Delete(root, true);
+        }
+    }
+}

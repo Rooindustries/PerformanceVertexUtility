@@ -56,6 +56,7 @@ if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChe
 if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
+if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); return; }
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
 if (!processOnly)
@@ -246,6 +247,7 @@ FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);
 ProcessIdentityChecks.Run(Check);
 PolicyChecks.Run(Check);
+GovernorRestoreChecks.Run(Check);
 DiscoveryChecks.Run(Check);
 ApplicationCleanupChecks.Run(Check);
 ExclusionChecks.Run(Check);

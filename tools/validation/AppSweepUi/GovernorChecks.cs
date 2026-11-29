@@ -7,7 +7,7 @@ using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
 using RooIndustries.Optimizer;
 
-static class GovernorChecks
+static partial class GovernorChecks
 {
     internal static readonly OperationOwner Owner = new("FIXTURE", "S-1-5-21-1-2-3-1001");
     private static readonly string Chrome = OperatingSystem.IsWindows() ? @"C:\Fixture\chrome.exe" : "/fixture/chrome.exe";
@@ -153,6 +153,7 @@ static class GovernorChecks
             await RuleValues(check);
             await EditSameName(check);
             await RealSnapshot(check);
+            await StrandedRecords(check);
             RealPathRules(check);
             await Scheduled(check);
             await Details(check);
