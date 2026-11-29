@@ -155,6 +155,8 @@ try {
         New-Item -ItemType Directory -Path 'C:\repo' | Out-Null
         & icacls.exe 'C:\repo' /grant ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value.Insert(0, '*') + ':(OI)(CI)F') | Out-Null
         [IO.Compression.ZipFile]::ExtractToDirectory('C:\source.zip', 'C:\repo')
+        New-Item -ItemType Directory -Path 'C:\RooBuild' | Out-Null
+        & icacls.exe 'C:\RooBuild' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
         if (Test-Path -LiteralPath 'C:\packages.zip') { [IO.Compression.ZipFile]::ExtractToDirectory('C:\packages.zip', 'C:\packages'); [Environment]::SetEnvironmentVariable('NUGET_PACKAGES', 'C:\packages', 'Machine') }
         $deadline = (Get-Date).AddMinutes(5)
         while (-not (Get-Process -Name explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like '*\ValidationGuest' })) {
