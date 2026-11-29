@@ -172,27 +172,25 @@ function Enter-RooIndustriesValidationEmptyDesktop {
         [void][RooIndustriesValidationWindow]::CloseDesktop($desktop)
         throw "Could not switch to an empty desktop: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
     }
-    $entered = [pscustomobject]@{ handle = $desktop; atUtc = [DateTime]::UtcNow }
     $deadline = (Get-Date).AddSeconds(5)
     while ([RooIndustriesValidationWindow]::GetForegroundWindow() -ne [IntPtr]::Zero) {
         if ((Get-Date) -gt $deadline) {
-            Exit-RooIndustriesValidationEmptyDesktop $entered
+            Exit-RooIndustriesValidationEmptyDesktop $desktop
             throw 'The empty desktop still reported a foreground window.'
         }
         Start-Sleep -Milliseconds 20
     }
-    $entered.atUtc = [DateTime]::UtcNow
-    return $entered
+    return $desktop
 }
 
 function Exit-RooIndustriesValidationEmptyDesktop {
-    param([object]$Desktop)
+    param([IntPtr]$Desktop)
     $default = [RooIndustriesValidationWindow]::OpenDesktop('Default', 0, $false, 0x100)
     try {
         if (-not [RooIndustriesValidationWindow]::SwitchDesktop($default)) { throw "Could not switch back to the default desktop: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
     } finally {
         [void][RooIndustriesValidationWindow]::CloseDesktop($default)
-        [void][RooIndustriesValidationWindow]::CloseDesktop($Desktop.handle)
+        [void][RooIndustriesValidationWindow]::CloseDesktop($Desktop)
     }
 }
 
