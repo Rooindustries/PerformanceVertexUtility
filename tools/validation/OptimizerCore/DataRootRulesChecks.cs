@@ -1,8 +1,11 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
+using Microsoft.Win32.SafeHandles;
 using H = DataRootHarness;
 
 static partial class DataFolderChecks
@@ -29,6 +32,7 @@ static partial class DataFolderChecks
         scenarios.Add(("old-carveout", OldCarveOut));
         scenarios.Add(("orphan-temp", OrphanTemp));
         scenarios.Add(("rules-links", RulesLinks));
+        scenarios.Add(("rules-vanished", RulesVanished));
         scenarios.Add(("schtasks-hang", SchtasksHang));
         scenarios.Add(("migration-time", MigrationTime));
         scenarios.Add(("timer-split", TimerSplit));
@@ -392,6 +396,84 @@ static partial class DataFolderChecks
         }
         finally { H.Delete(root, target); H.Sweep(id); }
     }
+
+    private static void RulesVanished(Action<bool, string> check)
+    {
+        var id = H.Name("rules-vanished");
+        var root = Path.Combine(H.Local, id);
+        var require = typeof(PolicyRootSecurity).GetMethod("RequireMigratable", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        try
+        {
+            PolicyRootSecurity.Secure(root);
+            foreach (var (walk, run) in new (string, Func<string?>)[]
+            {
+                ("The deep protection check", () => PolicyRootSecurity.Problem(root)),
+                ("The migration owner check", () => { require.Invoke(null, [root, ProtectedFolder.Rules]); return null; }),
+            })
+            {
+                var first = Path.Combine(root, "a.txt");
+                var second = Path.Combine(root, "b.txt");
+                var folder = Directory.CreateDirectory(Path.Combine(root, "sub"));
+                var inner = Path.Combine(folder.FullName, "c.txt");
+                foreach (var file in new[] { first, second, inner })
+                {
+                    File.WriteAllText(file, "fixture");
+                    var owner = new FileSecurity();
+                    owner.SetOwner(administrators);
+                    new FileInfo(file).SetAccessControl(owner);
+                }
+                var folderOwner = new DirectorySecurity();
+                folderOwner.SetOwner(administrators);
+                folder.SetAccessControl(folderOwner);
+                var (broke, result, error) = WhileOpened(first, run, () => H.Delete(second, folder.FullName));
+                check(broke, walk + " opens the first file while the second file and the subfolder are still listed, and they are removed before it reads them");
+                check(error is null && result is null, walk + " skips a file and a subfolder removed between the listing and their read: " + (error is null ? result : error.GetType().Name + " " + error.Message));
+                H.Delete(first, second, folder.FullName);
+            }
+        }
+        finally { H.Forget(root); H.Delete(root); H.Sweep(id); }
+    }
+
+    private static (bool Broke, string? Result, Exception? Error) WhileOpened(string file, Func<string?> walk, Action removal)
+    {
+        using var opened = new ManualResetEvent(false);
+        var overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                using var handle = CreateFile(file, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+                if (handle.IsInvalid) throw new Win32Exception();
+                opened.Reset();
+                Marshal.StructureToPtr(new NativeOverlapped { EventHandle = opened.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
+                var requested = DeviceIoControl(handle, 0x00090008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, overlapped);
+                var code = Marshal.GetLastWin32Error();
+                if (requested || code != 997) throw new Win32Exception(code, "The batch oplock on " + file + " was not granted");
+                if (opened.WaitOne(1000))
+                {
+                    if (attempt == 4) throw new IOException("Another program kept opening " + file + ", so the order could not be forced");
+                    continue;
+                }
+                var running = Task.Run(walk);
+                var broke = opened.WaitOne(TimeSpan.FromSeconds(30));
+                if (broke) removal();
+                else CancelIoEx(handle, overlapped);
+                handle.Dispose();
+                opened.WaitOne(TimeSpan.FromSeconds(30));
+                try { return (broke, running.Wait(TimeSpan.FromSeconds(60)) ? running.Result : "the walk did not finish", null); }
+                catch (AggregateException error) { return (broke, null, error.InnerException is System.Reflection.TargetInvocationException { InnerException: { } inner } ? inner : error.InnerException); }
+            }
+        }
+        finally { Marshal.FreeHGlobal(overlapped); }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputLength, IntPtr output, uint outputLength, IntPtr returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CancelIoEx(SafeFileHandle handle, IntPtr overlapped);
 
     private static void SchtasksHang(Action<bool, string> check)
     {

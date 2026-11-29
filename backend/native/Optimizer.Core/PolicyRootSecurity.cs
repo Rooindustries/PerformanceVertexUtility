@@ -448,7 +448,8 @@ public static class PolicyRootSecurity
             {
                 var relative = Path.GetRelativePath(temporary, stale);
                 if (relative is ".migrated" or ".migrating" || run.Kept.Contains(relative) || !Path.Exists(stale)) continue;
-                if (Directory.Exists(stale)) Directory.Delete(stale, true); else { File.SetAttributes(stale, FileAttributes.Normal); File.Delete(stale); }
+                try { if (Directory.Exists(stale)) Directory.Delete(stale, true); else { File.SetAttributes(stale, FileAttributes.Normal); File.Delete(stale); } }
+                catch (Exception error) when (Gone(error)) { }
             }
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
@@ -760,7 +761,7 @@ public static class PolicyRootSecurity
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    foreach (var child in folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0 })) yield return child;
+                    foreach (var child in Listing(folder, new EnumerationOptions { AttributesToSkip = 0 })) yield return child;
             }
             yield break;
         }
@@ -771,8 +772,14 @@ public static class PolicyRootSecurity
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    pending.Push(folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }));
+                    pending.Push(Listing(folder, new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }));
             }
+    }
+
+    private static IEnumerable<FileSystemInfo> Listing(DirectoryInfo folder, EnumerationOptions options)
+    {
+        try { return folder.EnumerateFileSystemInfos("*", options); }
+        catch (Exception error) when (Gone(error)) { return []; }
     }
 
     public static string Normalize(string path) => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
@@ -940,10 +947,15 @@ public static class PolicyRootSecurity
         {
             if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new UnauthorizedAccessException("The " + kind.Label + " contains a link (" + entry.FullName + "), so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
-            if (!Trusted((entry is DirectoryInfo folder ? (FileSystemSecurity)folder.GetAccessControl() : ((FileInfo)entry).GetAccessControl()).GetOwner(typeof(SecurityIdentifier))))
+            FileSystemSecurity security;
+            try { security = entry is DirectoryInfo folder ? folder.GetAccessControl() : ((FileInfo)entry).GetAccessControl(); }
+            catch (Exception error) when (entry != directory && Gone(error)) { continue; }
+            if (!Trusted(security.GetOwner(typeof(SecurityIdentifier))))
                 throw new UnauthorizedAccessException("The " + kind.Label + " has files the app did not write with administrator rights (" + entry.FullName + "). Delete " + root + " and " + kind.Restart + ".");
         }
     }
+
+    private static bool Gone(Exception error) => error is FileNotFoundException or DirectoryNotFoundException;
 
     private static bool Trusted(IdentityReference? owner) => owner is SecurityIdentifier sid && (sid == Administrators || sid == LocalSystem || sid == TrustedInstaller);
 
