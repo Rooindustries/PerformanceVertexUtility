@@ -47,6 +47,7 @@ if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOw
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
 if (args is ["--fixture-hold", var heldCanary]) { FixtureWalkChecks.Hold(heldCanary); return; }
 if (args is ["--fixture-walks"]) { FixtureWalkChecks.Run(Check); return; }
+if (args is ["--fixture-untrusted"]) { FixtureWalkChecks.Untrusted(); return; }
 if (args is ["--fixture-sweep", var sweptLabel]) { FixtureWalkChecks.SweepFor(sweptLabel); return; }
 if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }

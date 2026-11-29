@@ -108,7 +108,7 @@ static class TestFixtures
             if (!DefineDosDevice(9, name, @"\??\" + target)) throw new IOException("Could not create disposable DOS mapping.");
             try
             {
-                if (!network) Through(name + "\\");
+                if (!network) Through(name + "\\", Native(@"\??\" + target), null);
             }
             catch
             {
@@ -156,7 +156,7 @@ static class TestFixtures
             }
             if (Unroutable(target)) return;
             var full = relative ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(location[4..])!, target)) : Native(target);
-            if (!Land(full, self)) Through(link);
+            if (!Land(full, self)) Through(link, Exact(target, relative, location), self);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or Win32Exception or ArgumentException)
         {
@@ -166,9 +166,18 @@ static class TestFixtures
         }
     }
 
-    private static bool Land(string path, string? self = null)
+    private static bool Land(string path, string? self = null, int depth = 0)
     {
-        if (Unroutable(path)) return true;
+        var (accepted, _, probe) = Walk(path, self, depth);
+        if (accepted) return true;
+        using var handle = Open(probe, 0, false);
+        if (!Inside(Name(handle, 1))) throw new InvalidOperationException("A fixture link target lands outside: " + path);
+        return false;
+    }
+
+    private static (bool Accepted, bool Complete, string Probe) Walk(string path, string? self, int depth)
+    {
+        if (Unroutable(path)) return (true, true, path);
         var root = Regex.Match(path, @"^(?:\\\\\?\\(?:GLOBALROOT\\Device\\[^\\]+|Volume\{[0-9A-Fa-f-]+\}|[A-Za-z]:)|[A-Za-z]:)\\").Value;
         if (root.Length == 0) throw new InvalidOperationException("A fixture link target must be a local path: " + path);
         var probe = root;
@@ -177,38 +186,59 @@ static class TestFixtures
             if (part is "." or "..") throw new InvalidOperationException("A fixture link target must not step out of a folder: " + path);
             var next = probe.EndsWith('\\') ? probe + part : probe + "\\" + part;
             var attributes = GetFileAttributes(next);
-            if (attributes == uint.MaxValue) break;
+            if (attributes == uint.MaxValue) return (false, false, probe);
             if ((attributes & 0x400) != 0)
             {
+                string exact;
                 using (var link = Open(next, 0x80, true))
                 {
-                    if (self is not null && Name(link, 1) == self && Inside(self)) return true;
-                    if (Unroutable(Stored(link).Target)) return true;
+                    if (self is not null && Name(link, 1) == self && Inside(self)) return (true, true, next);
+                    var (target, relative) = Stored(link);
+                    if (Unroutable(target)) return (true, true, next);
+                    exact = Exact(target, relative, Name(link, 0));
                 }
-                using var through = CreateFile(next, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-                if (through.IsInvalid || !Toward(Name(through, 1)))
+                var reached = Reached(next, exact, depth);
+                if (reached is null || !Toward(reached))
                     throw new InvalidOperationException("A fixture link target passes through a link that leads away from this run's folders: " + next);
-                probe = Name(through, 1);
+                probe = reached;
                 continue;
             }
             probe = next;
         }
-        using var handle = Open(probe, 0, false);
-        if (!Inside(Name(handle, 1))) throw new InvalidOperationException("A fixture link target lands outside: " + path);
-        return false;
+        return (false, true, probe);
     }
 
-    private static void Through(string path)
+    private static string? Reached(string link, string exact, int depth)
     {
-        using var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-        if (handle.IsInvalid)
+        using (var through = CreateFile(link, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
         {
+            if (!through.IsInvalid) return Name(through, 1);
+            if (Marshal.GetLastWin32Error() != 448 || depth >= 32) return null;
+        }
+        var (accepted, complete, probe) = Walk(exact, null, depth + 1);
+        if (accepted || !complete) return null;
+        using var handle = Open(probe, 0, false);
+        return Name(handle, 1);
+    }
+
+    private static void Through(string path, string exact, string? self)
+    {
+        using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (!handle.IsInvalid)
+            {
+                if (!Inside(Name(handle, 1))) throw new InvalidOperationException("Opening through the link lands outside: " + path);
+                return;
+            }
             var code = Marshal.GetLastWin32Error();
             if (code is 2 or 3) return;
-            throw new Win32Exception(code);
+            if (code != 448) throw new Win32Exception(code);
         }
-        if (!Inside(Name(handle, 1))) throw new InvalidOperationException("Opening through the link lands outside: " + path);
+        Land(exact, self, 1);
     }
+
+    private static string Exact(string target, bool relative, string location)
+        => relative ? Path.Combine(Path.GetDirectoryName(location)!, target) : Native(target);
 
     private static bool Toward(string final)
     {
