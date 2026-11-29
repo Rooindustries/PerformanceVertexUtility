@@ -243,6 +243,7 @@ static class WriterCutChecks
                 var thread = BitConverter.ToInt32(debugEvent, 8);
                 var status = Continue;
                 if (code is CreateProcessEvent or LoadDllEvent) CloseHandle((IntPtr)BitConverter.ToInt64(debugEvent, 16));
+                if (code == CreateProcessEvent && writer == 0) writer = thread;
                 if (code == ExitProcessEvent)
                 {
                     ContinueDebugEvent(process, thread, Continue);

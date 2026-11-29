@@ -2100,9 +2100,9 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
             function New-RooIndustriesTemporaryPath { param($Path) if(-not $script:offered){$script:offered=$true;return $planted}; Join-Path $folder ([guid]::NewGuid().ToString('N')+'.tmp') }
             try { Write-JsonFile @{moduleId='fixture';generation='after-collision'} $existing } catch {}
         }
-        $kept=[IO.File]::ReadAllText($planted) -ceq 'another program''s file'
+        $kept=[IO.File]::Exists($planted) -and [IO.File]::ReadAllText($planted) -ceq 'another program''s file'
         Test-WriteCase ($kept -and (Get-Content -LiteralPath $existing -Raw|ConvertFrom-Json).generation -ceq 'after-collision') 'A backup write leaves a file already at its temporary name untouched and still saves'
-        Remove-Item -LiteralPath $planted -Force
+        Remove-Item -LiteralPath $planted -Force -ErrorAction SilentlyContinue
         $DataRoot=Join-Path $tempRoot 'backup-write-apply'
         function Get-RegistryValueSnapshot { param($Item,[switch]$AllowChangedLayout) [pscustomobject]@{path=$Item.path;name=$Item.name;type=$Item.type;desiredData=$Item.data;pathExists=$true;valueExists=$true;kind='DWord';oldValue=1} }
         function Set-RegistryValueFromManifest { param($Item) $script:writeRegistryWrites++ }
