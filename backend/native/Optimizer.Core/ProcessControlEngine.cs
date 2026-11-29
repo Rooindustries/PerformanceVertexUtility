@@ -71,7 +71,7 @@ public sealed class ProcessControlEngine
 #if GOVERNOR_TEST_HOOKS
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS"), out var applyPause) && applyPause > 0) Thread.Sleep(Math.Min(applyPause, 10000));
 #endif
-        if (File.Exists(journalPath))
+        if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
         {
             var existing = OperationFiles.Read<ProcessControlJournal>(journalPath);
             if (existing.Preview.OperationId != preview.OperationId || !string.Equals(existing.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase))
