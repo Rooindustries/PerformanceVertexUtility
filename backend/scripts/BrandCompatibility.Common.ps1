@@ -206,7 +206,9 @@ function Get-RooIndustriesDevelopmentDotNet {
 }
 
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
-    $name = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFileName($Path))
+    $name = [IO.Path]::GetFileName($Path)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }
+    $name = [Text.Encoding]::UTF8.GetBytes($name)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
 }

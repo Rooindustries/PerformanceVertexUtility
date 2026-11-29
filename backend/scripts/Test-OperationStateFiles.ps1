@@ -75,6 +75,14 @@ try {
     try{$generation=(Read-RooIndustriesOperationJson $late).data.generation}catch{}
     Remove-Item -LiteralPath Function:\Start-Sleep
     Assert ($generation -eq 2) 'A reader keeps waiting while an earlier version still writes the file under its old temporary name'
+    $cased=Join-Path $root 'Journal.json'
+    [IO.File]::WriteAllText((Join-Path $root ((Get-RooIndustriesTemporaryPrefix $cased)+'0000beef.tmp')),'{}')
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++; if($script:waits -eq 3){[IO.File]::WriteAllText($cased,'{"generation":3}')} }
+    $generation=$null
+    try{$generation=(Read-RooIndustriesOperationJson (Join-Path $root 'journal.json')).data.generation}catch{}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    Assert ($generation -eq 3) 'A reader of journal.json keeps waiting while Journal.json, the same file on Windows, is still being written'
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

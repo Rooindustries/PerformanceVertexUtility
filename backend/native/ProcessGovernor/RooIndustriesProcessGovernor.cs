@@ -2100,7 +2100,7 @@ public sealed class RooIndustriesProcessGovernor
 
     private static string TemporaryName(string path)
     {
-        byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path));
+        byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant());
         using (var sha = System.Security.Cryptography.SHA256.Create())
         {
             string prefix = BitConverter.ToString(sha.ComputeHash(name)).Replace("-", "").Substring(0, 16);

@@ -311,7 +311,7 @@ try {
   }
   [IO.Directory]::CreateDirectory($folder)|Out-Null
   [IO.File]::WriteAllText($journal,(@{path=(Join-Path $folder 'backup.json');generation=$generationId}|ConvertTo-Json),$utf8);$journalHash=(Get-FileHash $journal).Hash
-  $sha=[Security.Cryptography.SHA256]::Create();$prefix=[BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes('backup.json'))).Replace('-','').Substring(0,16)
+  $sha=[Security.Cryptography.SHA256]::Create();$prefix=[BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes('BACKUP.JSON'))).Replace('-','').Substring(0,16)
   $first=Join-Path $folder ('backup.json.'+[guid]::NewGuid().ToString('N')+'.tmp');$second=Join-Path $folder ($prefix+'.0000beef.tmp')
   $genuine=Join-Path $folder ($prefix+'.0000cafe.tmp')
   $backup=@{actionId='performance.applyProfile';backupId='stale-genuine';profileId='fixture';dryRun=$false;snapshots=@(@{processId=1})}|ConvertTo-Json
