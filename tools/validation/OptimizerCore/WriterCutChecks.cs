@@ -68,7 +68,7 @@ static class WriterCutChecks
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))"), null),
             ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, null),
             ("harness", path => Script(shell, ". '" + common + "'; . ([scriptblock]::Create(" + extract + "))",
-                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
+                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), path => Directory.CreateDirectory(Path.GetDirectoryName(path)!)),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
