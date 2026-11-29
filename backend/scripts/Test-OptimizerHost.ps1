@@ -142,6 +142,17 @@ try {
     try {$marked=$null -ne $markers -and $null -ne $markers.GetValue((Get-RooIndustriesDataRootMarkerName $operations))}
     finally {if($markers){$markers.Dispose()}}
     Assert $marked 'The recovery folder protection marker stays in this run''s registry key'
+    $outside=Join-Path $root 'outside'
+    $linked=Join-Path $root 'linked-data'
+    [IO.Directory]::CreateDirectory($outside)|Out-Null
+    New-Item -ItemType Junction -Path $linked -Target $outside|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$linked
+    $statusBody=@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress
+    $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+    try {$reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"}
+    finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($linked)}
+    $refused=($reply|ConvertFrom-Json).error.message -like '*without links*'
+    Assert $refused 'A test helper refuses a data folder reached through a link'
     $probeRepo=Join-Path $root 'probe-repo'
     $helperLog=Join-Path $root 'helper-environment.log'
     $probeScripts=Join-Path $probeRepo 'backend\scripts'
@@ -205,7 +216,8 @@ public class RooIndustriesHostRemover {
     $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath)|ConvertFrom-Json
     Assert ($plan.status -eq 'preview') 'Production removal planning accepts the exact disposable registry identities'
     $queue=Join-Path $root 'removal-journal.json'
-    $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved)|ConvertFrom-Json
+    $claims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$dataFolder}
+    $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
     if($SharedQueuePaths){
         $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json

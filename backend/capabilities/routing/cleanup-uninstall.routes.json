@@ -136,6 +136,7 @@
           "-ScanPath",
           "backend/samples/leftover-scan-preview.sample.json"
         ],
+        "fixtureRootParam": "-FixtureDataRoot",
         "timeoutSeconds": 60
       },
       "apply": {

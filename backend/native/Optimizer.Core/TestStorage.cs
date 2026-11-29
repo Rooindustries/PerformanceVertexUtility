@@ -16,9 +16,12 @@ internal static class TestStorage
     private static string Folder(string path)
     {
         var full = Path.GetFullPath(path);
-        foreach (var temp in new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() })
-            if (full.StartsWith(Path.Combine(temp, "roo-industries-"), StringComparison.OrdinalIgnoreCase)) return full;
-        throw new InvalidDataException("The test data folder must stay inside an isolated temporary folder.");
+        var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
+            .Any(temp => full.StartsWith(Path.Combine(temp, "roo-industries-"), StringComparison.OrdinalIgnoreCase));
+        for (var directory = new DirectoryInfo(full); inside && directory is not null; directory = directory.Parent)
+            if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
+        const string Refusal = "The test data folder must stay inside an isolated temporary folder, without links.";
+        return inside ? full : throw new InvalidDataException(Refusal);
     }
 }
 #endif

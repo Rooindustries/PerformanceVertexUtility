@@ -715,10 +715,19 @@ function New-RooIndustriesLeftoverItem {
         metadata = $Metadata
     }
 }
+function Assert-RooIndustriesBulkFixtureRoot {
+    param([string]$Root)
+    $full=[IO.Path]::GetFullPath($Root)
+    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
+    if (-not $full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -or (Test-RooIndustriesCleanupReparsePath $full -Recurse)) {
+        throw 'Fixture execution requires an isolated directory beneath the current user temp folder, without reparse paths.'
+    }
+    return $full
+}
+
 function Assert-RooIndustriesCleanupExclusions {
     param([string[]]$Targets,[string]$DataRoot='')
     if(@($Targets).Count -eq 0){return}
-    if(-not $DataRoot){$DataRoot=Get-RooIndustriesTestDataRoot}
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
     try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}

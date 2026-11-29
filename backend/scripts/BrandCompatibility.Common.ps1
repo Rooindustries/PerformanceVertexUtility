@@ -34,25 +34,15 @@ function Get-RooIndustriesDataRootMarkerName([string]$Path) {
     return [IO.Path]::GetFullPath($(if($rest.Length -eq 0){$long}else{[IO.Path]::Combine($long,$rest)})).TrimEnd('\').ToUpperInvariant()
 }
 
-function Get-RooIndustriesMarkerKey {
-    $test=$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
-    if(-not $test){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
-    $owned=$test -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
-    if(-not $owned){throw 'Test registry data must stay inside the run''s own fixture key.'}
-    return 'HKLM:\'+$test
+function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
+    if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
+    $owned=$FixtureMarkerKey -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
+    if(-not $owned){throw 'A fixture marker key must be the run''s own fixture key.'}
+    return 'HKLM:\'+$FixtureMarkerKey
 }
 
-function Get-RooIndustriesTestDataRoot {
-    if(-not $env:ROO_INDUSTRIES_TEST_DATA_ROOT){return ''}
-    $full=[IO.Path]::GetFullPath($env:ROO_INDUSTRIES_TEST_DATA_ROOT)
-    $isolated=[IO.Path]::Combine([IO.Path]::GetTempPath(),'roo-industries-')
-    $inside=$full.StartsWith($isolated,[StringComparison]::OrdinalIgnoreCase)
-    if(-not $inside){throw 'The test data folder must stay inside an isolated temporary folder.'}
-    return $full
-}
-
-function Test-RooIndustriesDataRootMarked([string]$Root) {
-    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
+function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKey='') {
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
@@ -74,8 +64,8 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-function Test-RooIndustriesWrittenAfterProtection([string]$Path) {
-    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
+function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
     $full=[IO.Path]::GetFullPath($Path)
     $latest=$null
@@ -159,10 +149,10 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
 }
 
 function Get-RooIndustriesLocalDataRoot {
-    param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected)
+    param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected,[string]$FixtureMarkerKey='')
     if(-not $PSBoundParameters.ContainsKey('LocalData')){
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
+        $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})
         foreach($leaf in @('RooOptimizationSuite','RooIndustriesOptimizationSuite')){
             $owner=if($key){$key.GetValue((Get-RooIndustriesDataRootMarkerName (Join-Path $LocalData $leaf)),$null,'DoNotExpandEnvironmentNames')}else{$null}
@@ -180,7 +170,7 @@ function Get-RooIndustriesLocalDataRoot {
     $legacy=Join-Path $LocalData $script:RooIndustriesLegacyIdentity.dataFolder
     if(Test-RooIndustriesDataRootMigrationInFlight $LocalData $script:RooIndustriesLegacyIdentity.dataFolder){throw 'The app is preparing your saved settings. Try again in a moment.'}
     $current=Join-Path $LocalData 'RooIndustriesOptimizationSuite'
-    $root=if((Test-Path -LiteralPath $legacy -PathType Container) -and -not ((Test-RooIndustriesDataRootMarked $current) -and -not (Test-RooIndustriesDataRootMarked $legacy))){$legacy}else{$current}
+    $root=if((Test-Path -LiteralPath $legacy -PathType Container) -and -not ((Test-RooIndustriesDataRootMarked $current $FixtureMarkerKey) -and -not (Test-RooIndustriesDataRootMarked $legacy $FixtureMarkerKey))){$legacy}else{$current}
     if($Protected){Assert-RooIndustriesProtectedFolder $root}
     return $root
 }

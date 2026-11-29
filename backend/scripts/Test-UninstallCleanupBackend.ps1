@@ -96,7 +96,7 @@ foreach ($relative in @(
 
 $stateBefore = Get-StateEntryCount
 $testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
-$env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path ([IO.Path]::GetTempPath()) $testData
+$fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData
 
 $sampleInventory = Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json'
 $sampleScan = Join-Path $repoRoot 'backend\samples\leftover-scan-preview.sample.json'
@@ -305,7 +305,7 @@ try {
 }
 
 try {
-    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan
+    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
         Add-Pass 'Cleanup deletion manifest is dry-run and reports no apply path'
@@ -479,7 +479,6 @@ try {
     }
 }
 
-Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT
 $stateAfter = Get-StateEntryCount
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after uninstall cleanup dry-run validation'
