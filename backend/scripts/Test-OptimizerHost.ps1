@@ -179,11 +179,8 @@ function Test-FixturesIntact {
     return $true
 }
 function Restore-RefusedBatch {
-    $parts=@($script:current|ForEach-Object {$_.preview.registry.journalPath;$_.preview.files.journalPath})
-    if(@($parts|Where-Object {$_ -and (Test-Path -LiteralPath $_)}).Count){
-        $restored=Core 'cleanup-batch-restore' @{journalPath=$script:batchJournal;confirm=$true}
-        Assert ($restored.status -eq 'restored') 'A refused batch restores what it had already changed'|Out-Host
-    }
+    $restored=Core 'cleanup-batch-restore' @{journalPath=$script:batchJournal;confirm=$true}
+    Assert ($restored.status -eq 'restored') 'A refused batch restores what it had already changed'|Out-Host
     Assert (Test-FixturesIntact) 'A refused batch leaves nothing of the applications changed'|Out-Host
 }
 function Invoke-BatchApply {
