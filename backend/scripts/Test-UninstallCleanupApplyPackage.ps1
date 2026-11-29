@@ -1,3 +1,12 @@
+param([switch]$InOwnProcess)
+if (-not $InOwnProcess) {
+    $arguments='-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -InOwnProcess'
+    $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $arguments)
+    $start.UseShellExecute=$false
+    $own=[Diagnostics.Process]::Start($start)
+    $own.WaitForExit()
+    exit $own.ExitCode
+}
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
@@ -42,6 +51,22 @@ public static class RooIndustriesFixtureJob {
             finally { Marshal.FreeHGlobal(buffer); }
         }
     }
+    public static string Stop(int id) {
+        IntPtr process = OpenProcess(0x101001, false, id);
+        if (process == IntPtr.Zero) return new Win32Exception(Marshal.GetLastWin32Error()).Message;
+        try {
+            bool inJob;
+            bool read = IsProcessInJob(process, job, out inJob);
+            if (!read) return new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            if (!inJob) return null;
+            if (!TerminateProcess(process, 1)) {
+                int error = Marshal.GetLastWin32Error();
+                if (WaitForSingleObject(process, 0) != 0) return new Win32Exception(error).Message;
+            }
+            return WaitForSingleObject(process, 10000) == 0 ? null : "It did not exit within 10 seconds.";
+        }
+        finally { CloseHandle(process); }
+    }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -50,6 +75,16 @@ public static class RooIndustriesFixtureJob {
     private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, uint size, IntPtr used);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 }
 '@
 [RooIndustriesFixtureJob]::Join()
@@ -58,13 +93,7 @@ function Stop-FixtureProcesses {
     $why=@{}
     $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
     while ($left.Count -and [DateTime]::UtcNow -lt $deadline) {
-        foreach ($id in $left) {
-            try {
-                $process=[Diagnostics.Process]::GetProcessById($id)
-                $process.Kill()
-                [void]$process.WaitForExit(10000)
-            } catch { $why[$id]=$_.Exception.Message }
-        }
+        foreach ($id in $left) { $why[$id]=[RooIndustriesFixtureJob]::Stop($id) }
         $left=@([RooIndustriesFixtureJob]::Members() | Where-Object { $_ -ne $PID })
     }
     $named=@($left | ForEach-Object { "$_ $($why[$_])" })
