@@ -65,7 +65,7 @@ public static class OperationFiles
     {
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = TemporaryPath(path);
         try
         {
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -89,6 +89,20 @@ public static class OperationFiles
             }
         }
         finally { if (File.Exists(path)) File.Delete(temporary); }
+    }
+
+    public static string TemporaryPrefix(string path) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant())))[..16] + ".";
+
+    public static string TemporaryPath(string path) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + ".tmp");
+
+    public static IEnumerable<string> Temporaries(string path)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        if (!Directory.Exists(directory)) return [];
+        var legacy = Directory.EnumerateFiles(directory, Path.GetFileName(path) + ".*.tmp");
+        return Directory.EnumerateFiles(directory, TemporaryPrefix(path) + "*.tmp").Concat(legacy);
     }
 
     private const uint DeleteAccess = 0x110000;
@@ -168,14 +182,6 @@ public static class OperationFiles
     }
 
     public static bool WriteStarted(string path) => File.Exists(path) || Temporaries(path).Any();
-
-    private static IEnumerable<string> Temporaries(string path)
-    {
-        var full = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(full);
-        if (directory is null || !Directory.Exists(directory)) return [];
-        return Directory.EnumerateFiles(directory, Path.GetFileName(full) + ".*.tmp");
-    }
 
     private static bool RecoverOrphan(string path)
     {

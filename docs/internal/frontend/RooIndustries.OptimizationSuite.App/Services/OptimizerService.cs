@@ -213,7 +213,7 @@ public sealed partial class OptimizerService
     private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
     private static void WritePointer(string path, string value)
     {
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = RooIndustries.Optimizer.OperationFiles.TemporaryPath(path);
         try
         {
             File.WriteAllText(temporary, value, new UTF8Encoding(false));

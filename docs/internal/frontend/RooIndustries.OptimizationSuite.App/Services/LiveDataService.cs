@@ -1010,7 +1010,7 @@ public sealed partial class LiveDataService
         if (!File.Exists(journal.Path))
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
-            var pending = Directory.Exists(folder) ? Directory.GetFiles(folder, "backup.json.*.tmp") : [];
+            var pending = RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).ToArray();
             if (pending.Length == 0)
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder);

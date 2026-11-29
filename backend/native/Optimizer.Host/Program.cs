@@ -327,7 +327,7 @@ static void WriteNewTweakPreview(string path, object plan)
 {
     path = Path.GetFullPath(path);
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    var temporary = OperationFiles.TemporaryPath(path);
     try { OperationFiles.Write(temporary, plan); File.Move(temporary, path); }
     finally { File.Delete(temporary); }
 }

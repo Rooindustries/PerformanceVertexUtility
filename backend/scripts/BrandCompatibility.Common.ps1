@@ -205,6 +205,17 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
+function Get-RooIndustriesTemporaryPrefix([string]$Path) {
+    $name = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFileName($Path).ToUpperInvariant())
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
+}
+
+function New-RooIndustriesTemporaryPath([string]$Path) {
+    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+    return Join-Path ([IO.Path]::GetDirectoryName($Path)) $name
+}
+
 function Move-RooIndustriesReplacement {
     param([Parameter(Mandatory=$true)][string]$Temporary, [Parameter(Mandatory=$true)][string]$Path)
     if (-not ('RooIndustriesAtomicReplace' -as [type])) {

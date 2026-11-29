@@ -2062,7 +2062,7 @@ public sealed class RooIndustriesProcessGovernor
         {
             Directory.CreateDirectory(parent);
         }
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), TemporaryName(path));
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
         try
         {
@@ -2076,6 +2076,16 @@ public sealed class RooIndustriesProcessGovernor
             ReplaceWith(temporary, path);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static string TemporaryName(string path)
+    {
+        byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant());
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            string prefix = BitConverter.ToString(sha.ComputeHash(name)).Replace("-", "").Substring(0, 16);
+            return prefix + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+        }
     }
 
     private static void ReplaceWith(string temporary, string path)

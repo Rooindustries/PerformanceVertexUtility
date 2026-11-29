@@ -32,14 +32,14 @@ function Ensure-Dir {
 function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $temp = $Path + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+    $temp = New-RooIndustriesTemporaryPath $Path
     try {
         $Value | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $temp -Encoding UTF8
         $stream = [IO.File]::Open($temp, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try { $stream.Flush($true) } finally { $stream.Dispose() }
         Move-RooIndustriesReplacement $temp $Path
     } finally {
-        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+        if ([IO.File]::Exists($Path) -and [IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
 }
 
