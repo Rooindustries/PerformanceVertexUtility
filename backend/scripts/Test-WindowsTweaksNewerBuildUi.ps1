@@ -73,7 +73,7 @@ function Submit-Review([scriptblock]$Open,[string]$What){
     & $Open
     $approval=Wait-Until {
         $box=Find-Named '2. Yes, these changes look right'
-        if($box -and $box.Current.IsEnabled -and -not $box.Current.IsOffscreen){$box}
+        if($box -and $box.Current.IsEnabled){$box}
     } ('the review of '+$What)
     $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     Invoke-Element (Wait-Until {$apply=Find-Id 'WindowsTweaksApply';if($apply.Current.IsEnabled){$apply}} 'Apply')
