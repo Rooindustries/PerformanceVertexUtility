@@ -171,6 +171,14 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
     foreach ($name in ($calls.Keys | Sort-Object)) { if ($staged -notcontains $name) { throw "The product calls $name (see $($calls[$name])), but the release stage does not contain it." } }
 }
 
+function Assert-ReleaseHasNoGovernorHooks([string]$Assembly) {
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    $text = $latin.GetString([IO.File]::ReadAllBytes((Get-ReleaseToolPath $Assembly)))
+    foreach ($marker in @('GovernorRunRecord', $latin.GetString([Text.Encoding]::Unicode.GetBytes('governor-runs')))) {
+        if ($text.Contains($marker)) { throw ($Assembly + ' contains the governor test-hook run record.') }
+    }
+}
+
 function Compare-ReleaseVersion([string]$Left, [string]$Right) {
     $pattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
     if ($Left -notmatch $pattern) { throw "'$Left' is not a release version." }
