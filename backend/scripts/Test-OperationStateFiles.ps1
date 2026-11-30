@@ -100,11 +100,8 @@ try {
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
     $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'ReadData,WriteData','Deny'))
     [IO.File]::SetAccessControl($denied+'.lock',$security)
-    $script:waits=0
-    function Start-Sleep { param([int]$Milliseconds) $script:waits++ }
     $failure=$null
     try{(Lock-RooIndustriesOperation $denied).Dispose()}catch{$failure=$_.Exception}
-    Remove-Item -LiteralPath Function:\Start-Sleep
     if($failure -is [Management.Automation.MethodInvocationException]){$failure=$failure.InnerException}
     $refused=$failure -is [UnauthorizedAccessException] -and $failure.Message -like '*denied.lock*'
     Assert $refused ('A lock file the user may not open still fails with access denied: '+$failure.Message)
