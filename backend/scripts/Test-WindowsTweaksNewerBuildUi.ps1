@@ -82,17 +82,24 @@ function Submit-Review([scriptblock]$Open,[string]$What){
         if($text -in 'Windows settings saved','Profile saved' -or $text -match 'failed|attention|not confirmed|Couldn'){$text}
     } ('Apply of '+$What) 180
 }
-function Choose-Preset([string]$Name){
+function Find-InApp([string]$Name){
+    $windows=$A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    foreach($window in @($windows)){
+        $found=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))
+        if($found){return $found}
+    }
+    $null
+}
+function Choose-Preset([string]$Search,[string]$Name){
     $box=Wait-Until {Find-Id 'WindowsTweaksPreset'} 'the preset box'
     $edit=$box.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit))
-    if(-not $edit){$edit=$box}
     [RooIndustriesNewerBuildUi]::SetForegroundWindow([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))|Out-Null
     $edit.SetFocus()
-    $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Name+' ')
-    [Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
-    Wait-Until {Find-Named $Name} ('the '+$Name+' suggestion')|Out-Null
-    [Windows.Forms.SendKeys]::SendWait('{DOWN}')
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    [Windows.Forms.SendKeys]::SendWait($Search)
+    $item=Wait-Until {Find-InApp $Name} ('the '+$Name+' suggestion')
+    $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
+    while($item -and $item.Current.ControlType -ne $CT::ListItem){$item=$walker.GetParent($item)}
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
 }
 function Get-Sections{
@@ -105,8 +112,11 @@ function Get-SectionRows{
         $name=$section.Current.Name
         $section.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Wait-Until {(Find-Id 'WindowsTweakSectionTitle').Current.Name -eq $name} ('the '+$name+' group') 20|Out-Null
-        $condition=[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)
-        $counts[$name]=(Find-Id 'WindowsTweaksList').FindAll($TS::Children,$condition).Count
+        $count=Wait-Until {
+            $all=(Get-Window).FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Text))
+            @($all|Where-Object {$_.Current.Name -match '^\d+ settings?$'})[0]
+        } ('the '+$name+' setting count') 20
+        $counts[$name]=[int]($count.Current.Name -replace '\D','')
     }
     $counts
 }
@@ -171,7 +181,8 @@ try {
     Check ($seen.Count -gt 1) ('The page shows its tweak groups on Windows build '+$Build)
     Check (($seen.Values|Measure-Object -Sum).Sum -gt 0) ('The page lists settings it can change on Windows build '+$Build)
     foreach($name in @($expected.Keys)){
-        Check ($seen[$name] -eq $expected[$name]) ($name+' lists the same settings on build '+$Build+' as on build '+$checked)
+        $same=$name+' lists the same '+$expected[$name]+' settings on build '+$Build+' as on build '+$checked
+        Check ($seen[$name] -eq $expected[$name]) ($same+': '+$seen[$name])
     }
     (Get-Sections)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $advanced=Find-Named 'Show advanced options'
@@ -180,7 +191,7 @@ try {
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Until {$button=Find-Id 'WindowsImportChoices';$button -and $button.Current.IsEnabled} 'the tools'|Out-Null
     $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
-    Choose-Preset $preset|Out-Null
+    Choose-Preset 'Fullscreen Optimizations' $preset|Out-Null
     $status=Submit-Review {Invoke-Element (Find-Id 'WindowsTweaksPreview')} 'the preset'
     Check ($status -eq 'Windows settings saved') ('The '+$preset+' preset applies on Windows build '+$Build+': '+$status)
     Check ((Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode') -eq 2) 'The preset writes its values'
@@ -209,7 +220,7 @@ try {
     $status=Wait-Until {$text=Get-Status;if($text -match 'imported|import'){$text}} 'the import'
     Check ($status -eq 'Custom switches imported') ('The custom switch imports on Windows build '+$Build+': '+$status)
     Wait-Ready|Out-Null
-    Choose-Preset ('Newer build switch'+$dot+'On')|Out-Null
+    Choose-Preset 'Newer build switch' ('Newer build switch'+$dot+'On')|Out-Null
     $status=Submit-Review {Invoke-Element (Find-Id 'WindowsTweaksPreview')} 'the custom switch'
     Check ($status -eq 'Windows settings saved') ('The imported switch applies on Windows build '+$Build+': '+$status)
     Check ((Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer') -eq 1) 'The imported switch writes its value'
