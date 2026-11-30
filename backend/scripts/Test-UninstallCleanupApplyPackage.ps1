@@ -26,8 +26,8 @@ public static class RooIndustriesFixtureProcesses {
         string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
         Stopwatch watch = Stopwatch.StartNew();
         while (true) {
-            bool clean = Pass(root, folder, watch, budget);
             bool late = watch.ElapsedMilliseconds >= budget;
+            bool clean = Pass(root, folder, watch, late ? watch.ElapsedMilliseconds + 10000 : budget);
             if (clean || late) {
                 List<string> left = Verify(root, folder);
                 if (left.Count == 0 || late) return left.ToArray();
