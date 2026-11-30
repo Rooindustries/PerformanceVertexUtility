@@ -8,6 +8,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 public sealed class RooIndustriesJobChild : IDisposable
 {
@@ -211,7 +212,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     {
         try
         {
-            StreamReader reader = new StreamReader(stream, encoding);
+            StreamReader reader = new StreamReader(new EndingReads(stream), encoding);
             char[] chars = new char[4096];
             int count;
             while ((count = await reader.ReadAsync(chars, 0, chars.Length)) > 0)
@@ -224,6 +225,26 @@ public sealed class RooIndustriesJobChild : IDisposable
         catch (ObjectDisposedException) { }
         catch (OperationCanceledException) { }
         finally { stream.Dispose(); ended(); }
+    }
+
+    private sealed class EndingReads : Stream
+    {
+        private readonly Stream inner;
+        public EndingReads(Stream inner) { this.inner = inner; }
+        public override bool CanRead { get { return true; } }
+        public override bool CanSeek { get { return false; } }
+        public override bool CanWrite { get { return false; } }
+        public override long Length { get { throw new NotSupportedException(); } }
+        public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+        public override int Read(byte[] buffer, int offset, int count) { return inner.Read(buffer, offset, count); }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            return Task<int>.Factory.FromAsync(inner.BeginRead, inner.EndRead, buffer, offset, count, null);
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+        public override void SetLength(long value) { throw new NotSupportedException(); }
+        public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
     }
 
     private static void Close(FileStream stream)
