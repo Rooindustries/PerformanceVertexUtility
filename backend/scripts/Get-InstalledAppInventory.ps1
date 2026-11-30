@@ -60,14 +60,21 @@ $script:VersionOnlyValues = @(
 )
 
 function Get-RegistrationFingerprint {
-    param([object[]]$Fields)
-    $values = [ordered]@{}
-    foreach ($field in @($Fields | Sort-Object Name)) { $values[$field.Name] = $field.Value }
+    param([string]$Evidence)
     $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes(($values | ConvertTo-Json -Depth 8 -Compress))
-        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
-    } finally { $sha.Dispose() }
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Evidence))).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
+function Get-UninstallKeyFingerprint {
+    param([Microsoft.Win32.RegistryKey]$Key)
+    $values = [string[]]@(foreach ($name in $Key.GetValueNames()) {
+        if ($script:VersionOnlyValues -contains $name) { continue }
+        $data = $Key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        ConvertTo-Json -InputObject @($name, [string]$Key.GetValueKind($name), $data) -Depth 4 -Compress
+    })
+    [Array]::Sort($values, [StringComparer]::Ordinal)
+    return Get-RegistrationFingerprint ($values -join "`n")
 }
 
 function Test-WindowsAppsLocation {
@@ -141,7 +148,7 @@ function Get-AppxFingerprint {
         dependencies = @($families | Sort-Object -Unique)
         user = $Sid
     }
-    return Get-RegistrationFingerprint @($evidence.PSObject.Properties)
+    return Get-RegistrationFingerprint (ConvertTo-Json -InputObject $evidence -Depth 4 -Compress)
 }
 
 function New-AppRecord {
@@ -150,7 +157,6 @@ function New-AppRecord {
     $publisher = if ($Item.Publisher) { [string]$Item.Publisher } else { $null }
     $risk = Get-AppRisk $name $publisher
     $isMsi = ($Item.WindowsInstaller -eq 1 -and [string]$Item.PSChildName -match '^\{[0-9a-fA-F-]{36}\}$')
-    $evidence = @($Item.PSObject.Properties | Where-Object { $script:VersionOnlyValues -notcontains $_.Name })
     [pscustomobject]@{
         appId = $Identity.stableId
         sourceIdentity = $Identity
@@ -169,14 +175,14 @@ function New-AppRecord {
         protected = $false
         protectionReasons = @(if ($risk -eq 'advanced') { 'Shared runtime, driver-adjacent component, security component, or Windows dependency requiring manual review' })
         startupImpact = Get-StartupImpact $name $publisher
-        registration = $Identity.stableId
-        fingerprint = Get-RegistrationFingerprint $evidence
     }
 }
 
 $apps = New-Object System.Collections.Generic.List[object]
 $sources = New-Object System.Collections.Generic.List[string]
 $sourceErrors = New-Object System.Collections.Generic.List[string]
+$registrations = New-Object System.Collections.Generic.List[object]
+$locationErrors = New-Object System.Collections.Generic.List[string]
 
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $views = if ([Environment]::Is64BitOperatingSystem) { @('Registry64','Registry32') } else { @('Registry32') }
@@ -198,6 +204,7 @@ foreach ($hive in @('LocalMachine','CurrentUser')) {
                         if ($value -is [string] -and $key.GetValueKind($valueName) -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) { $value = Expand-RooIndustriesUserVariables $value }
                         $record[$valueName] = $value
                     }
+                    $registrations.Add([pscustomobject]@{ registration = 'registry:' + $hive + ':' + $view + ':' + $keyName; fingerprint = Get-UninstallKeyFingerprint $key }) | Out-Null
                     if ([string]::IsNullOrWhiteSpace([string]$record.DisplayName)) { continue }
                     $identity = New-RooIndustriesRegistryAppIdentity $hive $view $keyName $currentUserSid
                     $apps.Add((New-AppRecord ([pscustomobject]$record) 'registry' $identity)) | Out-Null
@@ -222,8 +229,9 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
         try {$parent=Get-RooIndustriesAppxParentBundle $pkg $appxItems $sid -AllUsers:$IncludeAllAppxUsers}
         catch {$sourceErrors.Add($_.Exception.Message);continue}
         if($null -ne $parent){continue}
+        $external=$null
         try {$external=Get-AppxExternalLocation $pkg $sid}
-        catch {$sourceErrors.Add([string]$pkg.PackageFullName+': '+$_.Exception.Message);continue}
+        catch {$locationErrors.Add([string]$pkg.PackageFullName+': '+$_.Exception.Message)}
         $scope=if($sid -ceq $currentUserSid){'current-user'}else{'registered-user'}
         $identity = New-RooIndustriesAppxIdentity $pkg.PackageFullName $pkg.PackageFamilyName $sid $scope
         $risk = Get-AppRisk $pkg.Name $pkg.Publisher
@@ -249,9 +257,8 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             protected = ($facts.nonRemovable -or $facts.isFramework -or $facts.isResource)
             protectionReasons = @(if($facts.nonRemovable){'Windows marks this package as non-removable'}elseif($facts.isFramework -or $facts.isResource){'Shared package dependency'}elseif ($reviewRequired) { 'Appx package requires dependency review before removal' })
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
-            registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid
-            fingerprint = Get-AppxFingerprint $pkg $facts $sid $external
         }) | Out-Null
+        $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = Get-AppxFingerprint $pkg $facts $sid $external }) | Out-Null
         }
     }
 } else {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
@@ -324,5 +331,7 @@ $summary = [pscustomobject]@{
     sources = @($sources)
     complete = ($sourceErrors.Count -eq 0)
     errors = @($sourceErrors.ToArray())
+    locationErrors = @($locationErrors.ToArray())
     apps = $appArray
+    registrations = @($registrations.ToArray())
 } | ConvertTo-Json -Depth 8

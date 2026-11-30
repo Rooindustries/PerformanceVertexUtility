@@ -377,8 +377,13 @@ static CleanupContext CleanupContextFor(HostRequest request)
     }).ToArray();
     var inventory = RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", []);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
-    var peers = CleanupApplication.Peers(inventory.GetProperty("apps").EnumerateArray().Select(Application), snapshots);
-    return new(source, authority, Application(app), peers, complete);
+    var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
+    return new(source, authority, Application(app), peers, complete)
+    {
+        Fingerprints = inventory.GetProperty("registrations").EnumerateArray()
+            .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!)).ToArray(),
+        LocationsComplete = inventory.GetProperty("locationErrors").GetArrayLength() == 0,
+    };
 }
 
 static CleanupApplication Application(JsonElement app)
@@ -389,7 +394,7 @@ static CleanupApplication Application(JsonElement app)
         AppId = Text("appId") ?? throw new InvalidDataException("Inventory app identity is missing."),
         DisplayName = Text("displayName") ?? throw new InvalidDataException("Inventory app name is missing."),
         Publisher = Text("publisher"), InstallLocation = Text("installLocation"), PackageFamilyName = Text("packageFamilyName"),
-        Registration = Text("registration"), Fingerprint = Text("fingerprint"), ExternalLocation = Text("externalLocation"),
+        ExternalLocation = Text("externalLocation"),
     };
 }
 

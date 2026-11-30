@@ -8,15 +8,17 @@ public sealed record CleanupContext(string Source, CleanupAuthority Authority, C
         .Select(app => new { app.AppId, app.DisplayName, app.Publisher, app.InstallLocation, app.PackageFamilyName }).Distinct()
         .OrderBy(app => app.AppId, StringComparer.Ordinal).ToArray(), OperationFiles.Json));
 
-    public Dictionary<string, string> Registrations => Peers.Where(app => app.Fingerprint is not null)
-        .GroupBy(app => app.Registration ?? app.AppId, StringComparer.Ordinal)
-        .ToDictionary(group => group.Key, group => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', group
-            .Select(app => app.Fingerprint!).Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
+    public (string Registration, string Fingerprint)[] Fingerprints { get; init; } = [];
+    public bool LocationsComplete { get; init; } = true;
 
-    public void Verify()
+    public Dictionary<string, string> Registrations => Fingerprints.GroupBy(entry => entry.Registration, StringComparer.Ordinal)
+        .ToDictionary(group => group.Key, group => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', group
+            .Select(entry => entry.Fingerprint).Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
+
+    public void Verify(bool restoring = false)
     {
         Authority.Verify(Application.AppId, Authority.ProviderIdentityHash);
-        if (!InventoryComplete) throw new InvalidDataException("Installed app ownership is incomplete. Refresh inventory before deleting leftovers.");
+        if (!InventoryComplete || !(restoring || LocationsComplete)) throw new InvalidDataException("Installed app ownership is incomplete. Refresh inventory before deleting leftovers.");
         if (!Path.IsPathFullyQualified(Source)) throw new InvalidDataException("The removal workflow source is missing.");
     }
 }
@@ -119,9 +121,12 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             AppId = context.Application.AppId, DisplayName = context.Application.DisplayName, ProviderIdentityHash = context.Authority.ProviderIdentityHash,
             InventoryHash = inventoryHash, Selection = selection, Registry = registry, Files = files,
         };
-        OperationFiles.Write(outputPath, result);
-        OperationFiles.Write(ApplicationCleanupRegistrations.PathFor(outputPath),
-            new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = OperationFiles.HashFile(outputPath), Registrations = registrations });
+        var review = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, OperationFiles.Json);
+        var sidecar = ApplicationCleanupRegistrations.PathFor(outputPath);
+        var replace = File.Exists(sidecar);
+        if (replace) OperationFiles.Read<ApplicationCleanupRegistrations>(sidecar);
+        OperationFiles.Write(sidecar, new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = OperationFiles.Hash(review), Registrations = registrations }, replace);
+        OperationFiles.WriteBytes(outputPath, review);
         return result;
 
         CleanupPart SavePart<T>(string name, T preview)
@@ -245,7 +250,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         (string Hash, Dictionary<string, string>? Registrations)? reviewed = null, LeftoverCandidate[]? selection = null)
     {
         var current = currentContext();
-        current.Verify();
+        current.Verify(restoring: reviewed is null);
         current.Authority.Verify(appId, identityHash);
         if (!string.Equals(source, current.Source, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cleanup belongs to another removal workflow.");
         if (reviewed is { } inventory && (inventory.Registrations is { } registrations

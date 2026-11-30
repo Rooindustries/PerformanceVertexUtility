@@ -6,6 +6,7 @@ $ErrorActionPreference='Stop'
 function Assert([bool]$Condition,[string]$Message) {if(-not $Condition){throw $Message}; Write-Host "PASS $Message"}
 function Read-Result($Lines) {return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-app-identities-'+[guid]::NewGuid().ToString('N'))
+$registered=$false
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $identities=@(
@@ -46,7 +47,13 @@ try {
     Assert (@($live.apps|Where-Object {$_.sourceType -in @('msi','registry') -and $null -eq $_.sourceIdentity}).Count -eq 0) 'Every live registry record retains hive, view and ownership evidence'
     Assert (@($live.apps|Where-Object {$_.protectionReasons -isnot [array]}).Count -eq 0) 'Live inventory keeps protection reasons as JSON arrays'
     $stated=@($live.apps|Where-Object {$_.sourceType -eq 'appx' -and $null -eq $_.PSObject.Properties['externalLocation']}).Count -eq 0
-    Assert ($stated -and $live.complete -eq $true) 'Every live Store record states its external location and the inventory stays complete'
+    Assert ($stated -and $live.complete -eq $true -and @($live.locationErrors).Count -eq 0) 'Every live Store record states its external location and the inventory stays complete'
+    $known=@($live.registrations|ForEach-Object {$_.registration})
+    $listed=@($live.apps|Where-Object {$_.sourceType -in @('msi','registry','appx')}|Where-Object {
+        $id=$_.sourceIdentity
+        $known -cnotcontains $(if($_.sourceType -eq 'appx'){'appx:'+$_.packageFamilyName+':'+$id.userSid}else{'registry:'+$id.hive+':'+$id.view+':'+($id.keyPath -replace '^.*\\')})
+    }).Count -eq 0
+    Assert $listed 'Every live registry and Store record has a registration fingerprint'
     $missing=[pscustomobject]@{Name='RooIndustries.MissingFixture';Publisher='CN=RooIndustriesFixture';Version='1.0.0.0'
         PackageFullName='RooIndustries.MissingFixture_1.0.0.0_x64__fixture00000';PackageFamilyName='RooIndustries.MissingFixture_fixture00000'
         InstallLocation=$null;IsFramework=$false;IsResourcePackage=$false;IsBundle=$false;NonRemovable=$false;Dependencies=@()}
@@ -59,20 +66,20 @@ try {
         }
         & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1')
     })
-    $unread=$forced.complete -eq $false -and @($forced.errors|Where-Object {$_ -like 'RooIndustries.MissingFixture*'}).Count -eq 1
-    Assert $unread 'A Store package whose external location cannot be read leaves the inventory incomplete'
+    $unread=$forced.complete -eq $true -and @($forced.locationErrors|Where-Object {$_ -like 'RooIndustries.MissingFixture*'}).Count -eq 1
+    Assert $unread 'A Store package whose external location cannot be read is reported as a location error while the inventory stays complete'
     $plain=[IO.Directory]::CreateDirectory((Join-Path $root 'FabrikamPlain')).FullName
     $moved=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Moved')).FullName
-    $notes=[ordered]@{DisplayName='Fabrikam Notes';Publisher='Fabrikam';PSChildName='FabrikamNotes';InstallLocation=$plain}
-    $versions=[ordered]@{DisplayVersion='1.0';Version=65536;VersionMajor=1;VersionMinor=0
-        MajorVersion=1;MinorVersion=0;EstimatedSize=10;InstallDate='20261101'}
-    function Copy-Values {
-        $copy=[ordered]@{}
-        foreach($values in $args){foreach($key in $values.Keys){$copy[$key]=$values[$key]}}
-        return [pscustomobject]$copy
-    }
-    $updated=[ordered]@{DisplayVersion='1.1';Version=65537;VersionMinor=1
-        MinorVersion=1;EstimatedSize=12;InstallDate='20261130'}
+    $keyName='RooIndustriesFingerprintFixture-'+[guid]::NewGuid().ToString('N')
+    $keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$keyName
+    $icon='%SystemRoot%\fabrikam.ico'
+    $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($keyPath);$registered=$true
+    try {
+        $key.SetValue('DisplayName','Fabrikam Viewer');$key.SetValue('Publisher','Fabrikam');$key.SetValue('InstallLocation',$plain)
+        $key.SetValue('NoModify',1,'DWord');$key.SetValue('DisplayIcon',$icon,'ExpandString')
+        $key.SetValue('DisplayVersion','1.0');$key.SetValue('Version',65536,'DWord');$key.SetValue('VersionMajor',1,'DWord');$key.SetValue('VersionMinor',0,'DWord')
+        $key.SetValue('MajorVersion',1,'DWord');$key.SetValue('MinorVersion',0,'DWord');$key.SetValue('EstimatedSize',10,'DWord');$key.SetValue('InstallDate','20261101')
+    } finally {$key.Dispose()}
     $result=Read-Result (& {
         . (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') | Out-Null
         $identity=New-RooIndustriesRegistryAppIdentity CurrentUser Registry32 'RooIndustriesArrayFixture' 'S-1-5-21-1'
@@ -94,19 +101,30 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
             try {$reads+=('read:'+[string](Get-AppxExternalPath $package))}catch{$reads+='failed'}
         }
         try {$null=Get-AppxExternalLocation $missing $currentUserSid;$reads+='read'}catch{$reads+='failed'}
+        $prints=[ordered]@{}
+        $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($keyPath,$true)
+        try {
+            $prints.base=Get-UninstallKeyFingerprint $key
+            $key.SetValue('DisplayVersion','1.1');$key.SetValue('Version',65537,'DWord');$key.SetValue('VersionMinor',1,'DWord')
+            $key.SetValue('MinorVersion',1,'DWord');$key.SetValue('EstimatedSize',12,'DWord');$key.SetValue('InstallDate','20261130')
+            $prints.updated=Get-UninstallKeyFingerprint $key
+            $key.SetValue('NoModify',[long]1,'QWord');$prints.qword=Get-UninstallKeyFingerprint $key;$key.SetValue('NoModify',1,'DWord')
+            $key.SetValue('DisplayIcon',(Expand-RooIndustriesUserVariables $icon),'String');$prints.expanded=Get-UninstallKeyFingerprint $key;$key.SetValue('DisplayIcon',$icon,'ExpandString')
+            $key.SetValue('InstallLocation',$moved);$prints.moved=Get-UninstallKeyFingerprint $key;$key.SetValue('InstallLocation',$plain)
+            $key.SetValue('Fabrikam Data Root',$moved);$prints.added=Get-UninstallKeyFingerprint $key;$key.DeleteValue('Fabrikam Data Root')
+            $prints.restored=Get-UninstallKeyFingerprint $key
+            $key.DeleteValue('DisplayName');$prints.hidden=Get-UninstallKeyFingerprint $key
+        } finally {$key.Dispose()}
         $manager=[Windows.Management.Deployment.PackageManager]::new()
         $sample=@($manager.FindPackagesForUser(''))[0]
         $reflected=$null -ne $sample.GetType().GetProperty('EffectiveExternalPath')
         [pscustomobject]@{
             reads=$reads
             reflected=$reflected
+            prints=$prints
             records=@(
                 (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Note Editor';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
-                (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
-                (New-AppRecord (Copy-Values $notes $versions) 'registry' $identity),
-                (New-AppRecord (Copy-Values $notes $versions $updated) 'registry' $identity),
-                (New-AppRecord (Copy-Values $notes $versions @{InstallLocation=$moved}) 'registry' $identity),
-                (New-AppRecord (Copy-Values $notes $versions @{'Fabrikam Data Root'=$moved}) 'registry' $identity)
+                (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity)
             )
             store=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $plain))
             external=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $moved))
@@ -116,14 +134,17 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     $records=@($result.records)
     Assert ($records[0].protectionReasons -is [array] -and $records[0].protectionReasons.Count -eq 0) 'An ordinary app round-trips with an empty protection-reason array'
     Assert ($records[1].protectionReasons -is [array] -and $records[1].protectionReasons.Count -eq 1 -and $records[1].risk -eq 'advanced') 'A dependency round-trips with one review reason without becoming a scalar'
-    $fingerprint=$records[2].fingerprint
-    $registered=$records[2].registration -ceq $records[2].appId -and $fingerprint -match '^[0-9A-F]{64}$'
-    Assert $registered 'An app record names its registration and fingerprint'
-    $kept=$records[3].fingerprint -ceq $fingerprint
+    $prints=$result.prints
+    $kept=$prints.base -match '^[0-9A-F]{64}$' -and $prints.updated -ceq $prints.base -and $prints.restored -ceq $prints.base
     Assert $kept 'An app update that changes only version, size and date fields keeps its fingerprint'
-    Assert ($records[4].fingerprint -cne $fingerprint) 'An app that changes its install location changes its fingerprint'
-    $added=$records[5].fingerprint -cne $fingerprint
-    Assert $added 'A registration value the app did not have before changes its fingerprint'
+    Assert ($prints.qword -cne $prints.base) 'A value that changes from REG_DWORD 1 to REG_QWORD 1 changes the fingerprint'
+    Assert ($prints.expanded -cne $prints.base) 'An expandable string replaced by its expanded text changes the fingerprint'
+    Assert ($prints.moved -cne $prints.base) 'An app that changes its install location changes its fingerprint'
+    Assert ($prints.added -cne $prints.base) 'A registration value the app did not have before changes its fingerprint'
+    Assert ($prints.hidden -cne $prints.base) 'A key that loses its display name changes its fingerprint'
+    $hidden=Read-Result (& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))
+    $kept=@($hidden.registrations|Where-Object {$_.registration -ceq ('registry:CurrentUser:Registry32:'+$keyName) -and $_.fingerprint -ceq $prints.hidden}).Count -eq 1
+    Assert ($kept -and @($hidden.apps|Where-Object {$_.packageId -ceq $keyName}).Count -eq 0) 'A live uninstall key without a display name keeps its registration while the app list leaves it out'
     $store=$result.store[0] -ceq $result.store[1]
     Assert $store 'A Store update to a new version, WindowsApps folder and framework version keeps its fingerprint'
     $sideloaded=$result.sideloaded[0] -cne $result.sideloaded[1]
@@ -133,4 +154,7 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     Assert $readable ('An external location read that throws, has no package or names an unknown package fails, and only an empty answer is absence: '+(@($result.reads) -join '|'))
     $build=[Environment]::OSVersion.Version.Build
     Assert ($build -lt 19041 -or $result.reflected) 'Store packages on this Windows expose their external location to the inventory'
-} finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
+} finally {
+    if($registered){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($keyPath,$false)}
+    if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
+}

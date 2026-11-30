@@ -14,12 +14,7 @@ public sealed record CleanupApplication
     public required string? Publisher { get; init; }
     public required string? InstallLocation { get; init; }
     public required string? PackageFamilyName { get; init; }
-    public string? Registration { get; init; }
-    public string? Fingerprint { get; init; }
     public string? ExternalLocation { get; init; }
-
-    public static CleanupApplication[] Peers(IEnumerable<CleanupApplication> installed, IEnumerable<CleanupApplication> saved) =>
-        installed.Concat(saved.Select(app => app with { Registration = null, Fingerprint = null })).Distinct().ToArray();
 }
 
 public sealed class LeftoverCandidate

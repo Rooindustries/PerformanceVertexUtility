@@ -69,7 +69,7 @@ public static class OperationFiles
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
     }
 
-    public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static void Write<T>(string path, T value, bool replace = true) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), replace);
 
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
     {
