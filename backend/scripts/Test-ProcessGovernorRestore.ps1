@@ -107,7 +107,7 @@ try {
         "Governor gave up a restraint it could not read: held while unreadable $unreadHeld, released after $unreadReleased"
     Test-Case ($session.status -eq 'completed' -and $session.result.status -eq 'success') `
         'Governor run whose restores kept other programs'' values finished' `
-        "Governor run whose restores kept other programs' values ended $($session.status)/$($session.result.status)"
+        "Governor run whose restores kept other programs' values ended $($session.status)/$($session.result.status): $(@($session.errors | ForEach-Object { $_.message }) -join '; ')"
     $keptProbe.PriorityClass = 'BelowNormal'
     [void](Invoke-Undo $case $session)
     Test-Case (Test-Priority $keptProbe 'BelowNormal') `
@@ -148,7 +148,7 @@ try {
     $gpuRestore = @($session.restoredItems | Where-Object { $_.processId -eq $partialProbe.Id } | ForEach-Object { @($_.restoredControls) } | Where-Object { $_.control -eq 'gpuPriority' })
     Test-Case ($refused -and $partialRestored -and $partialReleased -and $gpuRestore.Count -ge 1 -and (Test-Priority $partialProbe 'BelowNormal')) `
         'Governor retried only the setting it could not put back and left the priority another program set since' `
-        "Governor retry of a partial restore took back a finished setting: refused $refused, priority restored $partialRestored, released $partialReleased, GPU restored $($gpuRestore.Count), priority now $($partialProbe.PriorityClass)"
+        "Governor retry of a partial restore took back a finished setting: refused $refused, priority restored $partialRestored, released $partialReleased, GPU restored $($gpuRestore.Count), priority now $($partialProbe.PriorityClass), errors $(@($session.errors | ForEach-Object { $_.message }) -join '; ')"
     [void](Invoke-Undo $case $session)
     Stop-RooIndustriesValidationProcess $partialProbe
 
