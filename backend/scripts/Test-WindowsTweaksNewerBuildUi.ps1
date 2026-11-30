@@ -209,14 +209,26 @@ try {
     Wait-Ready|Out-Null
     Invoke-Element (Find-Id 'WindowsImportChoices')
     $dialog=Wait-Until {
-        $condition=[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'#32770')
-        (Get-Window).FindFirst($TS::Descendants,$condition)
+        $windows=$A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+        foreach($window in @($windows)){
+            if($window.Current.ClassName -eq '#32770'){return $window}
+            $inner=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'#32770'))
+            if($inner){return $inner}
+        }
     } 'the file picker'
-    $name=Wait-Until {$dialog.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'1148'),
-        [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit)))} 'the file name box'
+    $edits=$dialog.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit))
+    $name=@($edits|Where-Object {$_.Current.AutomationId -eq '1148' -or $_.Current.Name -like 'File name*'})[0]
+    if(-not $name){
+        $dialog.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {
+            'DIALOG '+$_.Current.ControlType.ProgrammaticName+' | '+$_.Current.AutomationId+' | '+$_.Current.Name
+        }
+        throw 'The file picker has no file name box'
+    }
     $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($switches)
-    Invoke-Element ($dialog.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'1')))
+    $open=$dialog.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'1'),
+        [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button)))
+    Invoke-Element $open
     $status=Wait-Until {$text=Get-Status;if($text -match 'imported|import'){$text}} 'the import'
     Check ($status -eq 'Custom switches imported') ('The custom switch imports on Windows build '+$Build+': '+$status)
     Wait-Ready|Out-Null
