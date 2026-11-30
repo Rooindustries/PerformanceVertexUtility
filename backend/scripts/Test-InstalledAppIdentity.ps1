@@ -109,7 +109,8 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
             $key.SetValue('MinorVersion',1,'DWord');$key.SetValue('EstimatedSize',12,'DWord');$key.SetValue('InstallDate','20261130')
             $prints.updated=Get-UninstallKeyFingerprint $key
             $key.SetValue('NoModify',[long]1,'QWord');$prints.qword=Get-UninstallKeyFingerprint $key;$key.SetValue('NoModify',1,'DWord')
-            $key.SetValue('DisplayIcon',(Expand-RooIndustriesUserVariables $icon),'String');$prints.expanded=Get-UninstallKeyFingerprint $key;$key.SetValue('DisplayIcon',$icon,'ExpandString')
+            $key.SetValue('DisplayIcon',(Expand-RooIndustriesUserVariables $icon),'String');$prints.expanded=Get-UninstallKeyFingerprint $key
+            $key.SetValue('DisplayIcon',(Expand-RooIndustriesUserVariables $icon),'ExpandString');$prints.raw=Get-UninstallKeyFingerprint $key;$key.SetValue('DisplayIcon',$icon,'ExpandString')
             $key.SetValue('InstallLocation',$moved);$prints.moved=Get-UninstallKeyFingerprint $key;$key.SetValue('InstallLocation',$plain)
             $key.SetValue('Fabrikam Data Root',$moved);$prints.added=Get-UninstallKeyFingerprint $key;$key.DeleteValue('Fabrikam Data Root')
             $prints.restored=Get-UninstallKeyFingerprint $key
@@ -139,6 +140,7 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     Assert $kept 'An app update that changes only version, size and date fields keeps its fingerprint'
     Assert ($prints.qword -cne $prints.base) 'A value that changes from REG_DWORD 1 to REG_QWORD 1 changes the fingerprint'
     Assert ($prints.expanded -cne $prints.base) 'An expandable string replaced by its expanded text changes the fingerprint'
+    Assert ($prints.raw -cne $prints.base) 'An expandable string whose raw text changes but still expands the same changes the fingerprint'
     Assert ($prints.moved -cne $prints.base) 'An app that changes its install location changes its fingerprint'
     Assert ($prints.added -cne $prints.base) 'A registration value the app did not have before changes its fingerprint'
     Assert ($prints.hidden -cne $prints.base) 'A key that loses its display name changes its fingerprint'
