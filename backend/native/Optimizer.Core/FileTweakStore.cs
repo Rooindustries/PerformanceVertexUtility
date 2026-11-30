@@ -121,7 +121,7 @@ public class FileTweakStore : ITweakStore
                 Write(fixture, changes[index].Before, changes[index].Before.Value, []);
                 answers[index] = true;
             }
-            catch (Exception) { fixture = Load(); }
+            catch (Exception) { }
         }
         return answers;
     }
