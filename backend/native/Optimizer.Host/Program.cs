@@ -377,7 +377,7 @@ static CleanupContext CleanupContextFor(HostRequest request)
     }).ToArray();
     var inventory = RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", []);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
-    var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
+    var peers = CleanupApplication.Peers(inventory.GetProperty("apps").EnumerateArray().Select(Application), snapshots);
     return new(source, authority, Application(app), peers, complete);
 }
 
@@ -392,7 +392,7 @@ static CleanupApplication Application(JsonElement app)
         CommandPaths = app.TryGetProperty("commandPaths", out var paths) && paths.ValueKind == JsonValueKind.Array
             ? paths.EnumerateArray().Select(path => path.GetString()).OfType<string>().ToArray() : null,
         DisplayIcon = Text("displayIcon"), SettingsIdentifier = Text("settingsIdentifier"),
-        Registration = Text("registration"), Fingerprint = Text("fingerprint"),
+        Registration = Text("registration"), Fingerprint = Text("fingerprint"), ExternalLocation = Text("externalLocation"),
         UninstallKeyName = Text("sourceType") is "registry" or "msi" ? Text("packageId") : null,
     };
 }

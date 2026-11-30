@@ -8,10 +8,10 @@ public sealed record CleanupContext(string Source, CleanupAuthority Authority, C
         .Select(app => new { app.AppId, app.DisplayName, app.Publisher, app.InstallLocation, app.PackageFamilyName }).Distinct()
         .OrderBy(app => app.AppId, StringComparer.Ordinal).ToArray(), OperationFiles.Json));
 
-    public Dictionary<string, string> Registrations => Peers.GroupBy(app => app.Registration ?? app.AppId, StringComparer.Ordinal)
+    public Dictionary<string, string> Registrations => Peers.Where(app => app.Fingerprint is not null)
+        .GroupBy(app => app.Registration ?? app.AppId, StringComparer.Ordinal)
         .ToDictionary(group => group.Key, group => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', group
-            .Select(app => app.Fingerprint ?? OperationFiles.Hash(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(app, OperationFiles.Json)))
-            .Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
+            .Select(app => app.Fingerprint!).Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
 
     public void Verify()
     {
@@ -33,10 +33,26 @@ public sealed record ApplicationCleanupPreview
     public required string DisplayName { get; init; }
     public required string ProviderIdentityHash { get; init; }
     public required string InventoryHash { get; init; }
-    public Dictionary<string, string>? Registrations { get; init; }
     public required LeftoverCandidate[] Selection { get; init; }
     public required CleanupPart? Registry { get; init; }
     public required CleanupPart? Files { get; init; }
+}
+
+public sealed record ApplicationCleanupRegistrations
+{
+    public required int SchemaVersion { get; init; }
+    public required string ReviewHash { get; init; }
+    public required Dictionary<string, string> Registrations { get; init; }
+
+    public static string PathFor(string previewPath) => Path.ChangeExtension(previewPath, ".registrations.json");
+
+    public static Dictionary<string, string>? Read(string previewPath, string reviewHash)
+    {
+        var path = PathFor(previewPath);
+        if (!File.Exists(path)) return null;
+        var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(path);
+        return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
+    }
 }
 
 public sealed class ApplicationCleanupJournal
@@ -101,9 +117,11 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         {
             SchemaVersion = 1, Owner = OperationOwner.Current(), OperationId = operationId, Source = context.Source,
             AppId = context.Application.AppId, DisplayName = context.Application.DisplayName, ProviderIdentityHash = context.Authority.ProviderIdentityHash,
-            InventoryHash = inventoryHash, Registrations = registrations, Selection = selection, Registry = registry, Files = files,
+            InventoryHash = inventoryHash, Selection = selection, Registry = registry, Files = files,
         };
         OperationFiles.Write(outputPath, result);
+        OperationFiles.Write(ApplicationCleanupRegistrations.PathFor(outputPath),
+            new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = OperationFiles.HashFile(outputPath), Registrations = registrations });
         return result;
 
         CleanupPart SavePart<T>(string name, T preview)
@@ -118,6 +136,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     {
         using var lease = OperationFiles.Lock(journalPath);
         var preview = OperationFiles.Read<ApplicationCleanupPreview>(previewPath, reviewHash);
+        var registrations = ApplicationCleanupRegistrations.Read(previewPath, reviewHash);
         Validate(preview);
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup preview and recovery journal must be separate.");
         var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new ApplicationCleanupJournal
@@ -132,7 +151,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
-            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, preview.Registrations), preview.Selection).Authority;
+            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, registrations), preview.Selection).Authority;
         }
         try
         {

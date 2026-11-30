@@ -19,6 +19,7 @@ static class RelevantOwnerChecks
         public Action<Fixture>? Change { get; init; }
         public bool DuringReview { get; init; }
         public bool OldReview { get; init; }
+        public bool OtherReview { get; init; }
     }
 
     static CleanupApplication Peer(string id, string name, string? location, string? family = null) => new()
@@ -44,17 +45,27 @@ static class RelevantOwnerChecks
         CleanupApplication Notes(Fixture f, string version, string fingerprint = "contoso-notes") => Peer("contoso.notes_" + version, "Contoso.Notes",
             Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture"), "Contoso.Notes_fixture") with
             { Registration = "appx:Contoso.Notes_fixture", Fingerprint = fingerprint };
-        CleanupApplication Unrelated(Fixture f) => Peer("unrelated", "Contoso Notes", Path.Combine(f.Root, "Contoso Notes"));
+        CleanupApplication Unrelated(Fixture f) => Peer("unrelated", "Contoso Notes", Path.Combine(f.Root, "Contoso Notes")) with
+            { Registration = "registry:contoso-notes", Fingerprint = "contoso-notes" };
+        CleanupApplication Fabrikam(Fixture f, string fingerprint) => Peer("fabrikam", "Fabrikam Calendar", Path.Combine(f.Root, "Fabrikam Calendar")) with
+            { Registration = "registry:fabrikam-calendar", Fingerprint = fingerprint };
+        CleanupApplication[] Queue(CleanupApplication[] installed, CleanupApplication[] saved) => CleanupApplication.Peers(installed, saved);
         var rows = new Row[]
         {
             new("G1", "An unrelated Store app updated to a new version and WindowsApps folder with an unchanged fingerprint", Applies, "all",
                 f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")] },
-            new("G2", "An unrelated app removed between review and apply", Applies, "all", f => [Unrelated(f)]) { After = _ => [] },
+            new("G2", "An app removed between review and apply while its saved queue entry stays", Applies, "all",
+                f => Queue([Fabrikam(f, "fabrikam-updated")], [Fabrikam(f, "fabrikam-queued")])) { After = f => Queue([], [Fabrikam(f, "fabrikam-queued")]) },
+            new("G9", "An app reinstalled between review and apply exactly as its saved queue entry", ChangedAtApply, "all",
+                f => Queue([], [Fabrikam(f, "fabrikam-queued")])) { After = f => Queue([Fabrikam(f, "fabrikam-queued")], [Fabrikam(f, "fabrikam-queued")]) },
+            new("G10", "A Store update under a fingerprint file that belongs to another review", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], OtherReview = true },
             new("G3", "A new app registered between review and apply", ChangedAtApply, "all", _ => []) { After = f => [Unrelated(f)] },
             new("G4", "An installed app whose fingerprint changed between review and apply", ChangedAtApply, "all",
                 f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.0.0", "contoso-notes-moved")] },
             new("G5", "A new app registered while the review runs", ChangedAtReview, "all", _ => []) { After = f => [Unrelated(f)], DuringReview = true },
             new("G6", "A review saved before fingerprints, with no inventory change", Applies, "all", f => [Unrelated(f)]) { OldReview = true },
+            new("G11", "A review and journal written by this version", Applies, "all", f => [Unrelated(f)]),
             new("G7", "A review saved before fingerprints, with a Store update", ChangedAtApply, "all",
                 f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], OldReview = true },
             new("G8", "An unrelated app whose uninstaller and icon are on a network share", Applies, "all",
@@ -90,6 +101,8 @@ static class RelevantOwnerChecks
             },
             new("F11", "An app registered with its uninstaller inside the reviewed folder and no install location", OwnedAtReview, "folder",
                 f => [Peer("f11", "Fabrikam Calendar", null) with { CommandPaths = [Path.Combine(f.Folder, "calendar-uninstall.exe")] }]),
+            new("F13", "A Store app whose external location is the reviewed folder", OwnedAtReview, "folder",
+                f => [Notes(f, "1.0.0.0") with { ExternalLocation = f.Folder }]),
             new("F12", "An app whose icon is inside the reviewed folder", OwnedAtReview, "folder",
                 f => [Peer("f12", "Fabrikam Calendar", null) with { DisplayIcon = "\"" + Path.Combine(f.Folder, "calendar-uninstall.exe") + "\",0" }]),
             new("R1", "An app whose name matches the reviewed key apart from its version", OwnedAtReview, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
@@ -203,16 +216,27 @@ static class RelevantOwnerChecks
                 check(false, row.Id + ": " + row.Text + " is " + row.Outcome + ", so the review is refused and nothing changes: the review went through");
                 return;
             }
-            if (row.OldReview)
-            {
-                var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(reviewPath))!.AsObject();
-                saved.Remove("registrations");
-                OperationFiles.Write(reviewPath, saved);
-            }
+            var fingerprints = ApplicationCleanupRegistrations.PathFor(reviewPath);
+            if (row.OldReview) File.Delete(fingerprints);
+            if (row.OtherReview)
+                OperationFiles.Write(fingerprints, OperationFiles.Read<ApplicationCleanupRegistrations>(fingerprints) with { ReviewHash = new string('0', 64) });
             if (!row.DuringReview) context = context with { Peers = after(fixture) };
             row.Change?.Invoke(fixture);
             var result = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
             Measure(new { result.Status, result.Errors });
+            if (row.Id == "G11")
+            {
+                const string Preview = "schemaVersion,owner,operationId,source,appId,displayName,providerIdentityHash,inventoryHash,selection,registry,files";
+                const string Journal = "schemaVersion,previewPath,reviewHash,preview,status,restoreStarted,registryStatus,fileStatus,errors,updatedAtUtc";
+                string Members(string path, string? inner = null)
+                {
+                    var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                    return string.Join(",", (inner is null ? saved : saved[inner]!.AsObject()).Select(pair => pair.Key));
+                }
+                var shapes = new[] { Members(reviewPath), Members(journalPath), Members(journalPath, "preview") };
+                check(shapes.SequenceEqual([Preview, Journal, Preview]) && File.Exists(fingerprints),
+                    "G11: the review and journal keep exactly the members an earlier version reads, and the fingerprints sit in their own file: " + string.Join(" | ", shapes));
+            }
             if (row.Outcome == Applies)
             {
                 var removed = !Directory.Exists(folder) && Values(keyPath) == "missing" && Values(launchers) == "";

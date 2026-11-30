@@ -45,6 +45,8 @@ try {
     Assert (@($live.apps|Where-Object {$_.sourceType -eq 'appx' -and $_.packageId -cne $_.sourceIdentity.packageFullName}).Count -eq 0) 'Every live Appx record uses its full package name for removal'
     Assert (@($live.apps|Where-Object {$_.sourceType -in @('msi','registry') -and $null -eq $_.sourceIdentity}).Count -eq 0) 'Every live registry record retains hive, view and ownership evidence'
     Assert (@($live.apps|Where-Object {$_.protectionReasons -isnot [array]}).Count -eq 0) 'Live inventory keeps protection reasons as JSON arrays'
+    $stated=@($live.apps|Where-Object {$_.sourceType -eq 'appx' -and $null -eq $_.PSObject.Properties['externalLocation']}).Count -eq 0
+    Assert ($stated -and $live.complete -eq $true) 'Every live Store record states its external location and the inventory stays complete'
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Calendar Tools')).FullName
     $plain=[IO.Directory]::CreateDirectory((Join-Path $root 'FabrikamPlain')).FullName
     $uninstaller=Join-Path $tools 'calendar-uninstall.exe'
@@ -106,7 +108,8 @@ try {
                 (New-AppRecord (Copy-Values $notes $versions @{InstallLocation=$tools}) 'registry' $identity),
                 (New-AppRecord (Copy-Values $notes $versions @{'Fabrikam Data Root'=$tools}) 'registry' $identity)
             )
-            store=@((Get-AppxFingerprint $first $framework $sid),(Get-AppxFingerprint $second $newer $sid))
+            store=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $plain))
+            external=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $tools))
             sideloaded=@((Get-AppxFingerprint $sideloaded $framework $sid),(Get-AppxFingerprint $first $framework $sid))
         } | ConvertTo-Json -Depth 12
     })
@@ -140,4 +143,5 @@ try {
     Assert $store 'A Store update to a new version, WindowsApps folder and framework version keeps its fingerprint'
     $sideloaded=$result.sideloaded[0] -cne $result.sideloaded[1]
     Assert $sideloaded 'A Store package installed outside WindowsApps counts that location in its fingerprint'
+    Assert ($result.external[0] -cne $result.external[1]) 'A Store package whose external location moves changes its fingerprint'
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}

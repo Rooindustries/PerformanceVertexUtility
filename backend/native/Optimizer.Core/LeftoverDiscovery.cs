@@ -20,6 +20,10 @@ public sealed record CleanupApplication
     public string? SettingsIdentifier { get; init; }
     public string? Registration { get; init; }
     public string? Fingerprint { get; init; }
+    public string? ExternalLocation { get; init; }
+
+    public static CleanupApplication[] Peers(IEnumerable<CleanupApplication> installed, IEnumerable<CleanupApplication> saved) =>
+        installed.Concat(saved.Select(app => app with { Registration = null, Fingerprint = null })).Distinct().ToArray();
 }
 
 public sealed class LeftoverCandidate
@@ -337,7 +341,8 @@ public sealed class LeftoverDiscovery
         var icon = app.DisplayIcon is null ? "" : CleanupPath.Normalize(Regex.Replace(app.DisplayIcon, @",\s*-?\d+\s*$", ""));
         var named = new[] { Path.IsPathFullyQualified(icon) ? icon : null }.Concat(app.CommandPaths ?? []).OfType<string>()
             .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => new CleanupPath(path)).Where(path => path.Walk != NativeFiles.PathWalk.OffComputer);
-        return string.IsNullOrWhiteSpace(app.InstallLocation) ? named : named.Prepend(new CleanupPath(app.InstallLocation));
+        return new[] { app.InstallLocation, app.ExternalLocation }.Where(location => !string.IsNullOrWhiteSpace(location))
+            .Select(location => new CleanupPath(location!)).Concat(named);
     }
 
     private static IEnumerable<(string Name, string? Hive, string KeyPath)> SettingsKeys(string name, string entry)

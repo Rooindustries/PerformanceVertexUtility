@@ -101,8 +101,41 @@ function Test-WindowsAppsLocation {
     return $false
 }
 
+$script:AppxExternalLocations = @{}
+
+function Get-AppxExternalPath {
+    param([object]$Found)
+    $path = $null
+    if ($null -eq $Found) { return $null }
+    if ($Found.PSObject.Properties['EffectiveExternalPath']) { $path = [string]$Found.EffectiveExternalPath }
+    elseif ($Found.PSObject.Properties['EffectiveExternalLocation']) {
+        $folder = $Found.EffectiveExternalLocation
+        if ($null -ne $folder) { $path = [string]$folder.Path }
+    }
+    if ($path) { return $path }
+    return $null
+}
+
+function Get-AppxExternalLocation {
+    param([object]$Package, [string]$Sid)
+    $user = if ($Sid -ceq $currentUserSid) { '' } else { $Sid }
+    if (-not $script:AppxExternalLocations.ContainsKey($Sid)) {
+        $null = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType = WindowsRuntime]
+        $script:AppxManager = [Windows.Management.Deployment.PackageManager]::new()
+        $types = [Windows.Management.Deployment.PackageTypes]'Main, Framework, Resource, Bundle, Optional'
+        $locations = @{}
+        foreach ($found in $script:AppxManager.FindPackagesForUserWithPackageTypes($user, $types)) {
+            $locations[$found.Id.FullName] = Get-AppxExternalPath $found
+        }
+        $script:AppxExternalLocations[$Sid] = $locations
+    }
+    $name = [string]$Package.PackageFullName
+    if ($script:AppxExternalLocations[$Sid].ContainsKey($name)) { return $script:AppxExternalLocations[$Sid][$name] }
+    return Get-AppxExternalPath $script:AppxManager.FindPackageForUser($user, $name)
+}
+
 function Get-AppxFingerprint {
-    param([object]$Package, [object]$Facts, [string]$Sid)
+    param([object]$Package, [object]$Facts, [string]$Sid, [string]$External)
     $location = [string]$Package.InstallLocation
     $families = foreach ($dependency in @($Facts.dependencies)) {
         $parts = ([string]$dependency) -split '_'
@@ -117,6 +150,7 @@ function Get-AppxFingerprint {
         isFramework = $Facts.isFramework
         isResource = $Facts.isResource
         location = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
+        external = if ($External) { $External } else { $null }
         dependencies = @($families | Sort-Object -Unique)
         user = $Sid
     }
@@ -204,6 +238,8 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
         try {$parent=Get-RooIndustriesAppxParentBundle $pkg $appxItems $sid -AllUsers:$IncludeAllAppxUsers}
         catch {$sourceErrors.Add($_.Exception.Message);continue}
         if($null -ne $parent){continue}
+        try {$external=Get-AppxExternalLocation $pkg $sid}
+        catch {$sourceErrors.Add([string]$pkg.PackageFullName+': '+$_.Exception.Message);continue}
         $scope=if($sid -ceq $currentUserSid){'current-user'}else{'registered-user'}
         $identity = New-RooIndustriesAppxIdentity $pkg.PackageFullName $pkg.PackageFamilyName $sid $scope
         $risk = Get-AppRisk $pkg.Name $pkg.Publisher
@@ -215,6 +251,7 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             publisher = [string]$pkg.Publisher
             version = [string]$pkg.Version
             installLocation = if ($pkg.InstallLocation) { [string]$pkg.InstallLocation } else { $null }
+            externalLocation = $external
             uninstallString = $null
             quietUninstallString = $null
             sourceType = 'appx'
@@ -229,7 +266,7 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             protectionReasons = @(if($facts.nonRemovable){'Windows marks this package as non-removable'}elseif($facts.isFramework -or $facts.isResource){'Shared package dependency'}elseif ($reviewRequired) { 'Appx package requires dependency review before removal' })
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
             registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid
-            fingerprint = Get-AppxFingerprint $pkg $facts $sid
+            fingerprint = Get-AppxFingerprint $pkg $facts $sid $external
         }) | Out-Null
         }
     }
