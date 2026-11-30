@@ -65,21 +65,33 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
 }
 function Start-Limited([string]$Script){
     $marker=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-limited-'+[Guid]::NewGuid().ToString('N'))
-    $announce='[IO.File]::WriteAllText(''MARKER'',[string]$PID+'' ''+[Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc())'
+    $announce=@'
+try {& {
+    $ErrorActionPreference='Stop'
+    [IO.File]::WriteAllText('MARKER.tmp',[string]$PID+' '+[Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc())
+    [IO.File]::Move('MARKER.tmp','MARKER')
+}} catch {exit 1}
+'@
     $Script=$announce.Replace('MARKER',$marker)+"`n"+$Script
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
     $limitedLaunches.Add([pscustomobject]@{runas=$runas;command=$encoded;marker=$marker})
     if(-not $runas.WaitForExit(60000)){throw 'runas /trustlevel did not finish.'}
     if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
-    if($null -eq (Wait-Until {Test-Closed $marker} 60 100)){throw 'The non-elevated process did not start.'}
+    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw 'The non-elevated process did not start.'}
+}
+function Read-LaunchMarker([string]$Path){
+    if(-not (Test-Path -LiteralPath $Path)){return $null}
+    if([IO.File]::ReadAllText($Path) -match '^([1-9][0-9]{0,8}) ([0-9]{18})\z'){return [pscustomobject]@{id=[int]$Matches[1];started=[int64]$Matches[2]}}
+    return $null
 }
 function Test-LaunchEnded($Launch){
     if(-not $Launch.runas.HasExited){return $false}
     if(Test-Path -LiteralPath $Launch.marker){
-        $id,$started=([IO.File]::ReadAllText($Launch.marker)).Split(' ')
-        $process=Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
-        return ($null -eq $process -or $process.StartTime.ToFileTimeUtc() -ne [int64]$started)
+        $identity=Read-LaunchMarker $Launch.marker
+        if($null -eq $identity){return $false}
+        $process=Get-Process -Id $identity.id -ErrorAction SilentlyContinue
+        return ($null -eq $process -or $process.StartTime.ToFileTimeUtc() -ne $identity.started)
     }
     $rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
     $possible=@($rows|Where-Object {$_.Name -in @('conhost.exe','powershell.exe') -and (-not $_.CommandLine -or $_.CommandLine.Contains($Launch.command))})
@@ -590,7 +602,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         $ended=Wait-Until {Test-LaunchEnded $launch} (150-$cleanupClock.Elapsed.TotalSeconds) 500
         if($null -eq $ended){$cleanupProblems.Add('a non-elevated test process could not be shown to have exited')}
     }
-    $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker})|Where-Object {$_})
+    $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker;$_.marker+'.tmp'})|Where-Object {$_})
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
