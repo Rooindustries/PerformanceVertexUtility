@@ -20,7 +20,7 @@ function Run-Helper([string]$body,[int]$timeout=15000){
  $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
  $process=[RooIndustriesJobChild]::Start($start)
- try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw $process.Error};return $process.Output}finally{$process.Dispose()}
+ try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json

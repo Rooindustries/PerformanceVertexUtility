@@ -14,15 +14,18 @@ public sealed class RooIndustriesJobChild : IDisposable
     private IntPtr job;
     private readonly StringBuilder output = new StringBuilder();
     private readonly StringBuilder error = new StringBuilder();
-    private readonly ManualResetEvent outputDone = new ManualResetEvent(false);
-    private readonly ManualResetEvent errorDone = new ManualResetEvent(false);
+    private volatile bool outputEnded;
+    private volatile bool errorEnded;
     private int consumed;
+    private int id;
+    private int exitCode;
+    private bool disposed;
 
     public Process Process { get; private set; }
     public StreamWriter Input { get; private set; }
-    public int Id { get { return Process.Id; } }
-    public bool HasExited { get { return Process.HasExited; } }
-    public int ExitCode { get { return Process.ExitCode; } }
+    public int Id { get { return id; } }
+    public bool HasExited { get { return disposed || Process.HasExited; } }
+    public int ExitCode { get { return disposed ? exitCode : Process.ExitCode; } }
     public string Output { get { lock (output) return output.ToString(); } }
     public string Error { get { lock (error) return error.ToString(); } }
 
@@ -31,6 +34,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         get
         {
             Accounting info;
+            if (job == IntPtr.Zero) return false;
             if (!QueryInformationJobObject(job, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be read.");
             return info.ActiveProcesses != 0;
@@ -90,6 +94,7 @@ public sealed class RooIndustriesJobChild : IDisposable
             try
             {
                 child.Process = Process.GetProcessById(info.ProcessId);
+                child.id = info.ProcessId;
                 GC.KeepAlive(child.Process.Handle);
                 if (ResumeThread(info.Thread) == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), start.FileName + " could not be resumed.");
             }
@@ -102,9 +107,9 @@ public sealed class RooIndustriesJobChild : IDisposable
             child.Input = new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[1], true), FileAccess.Write, 4096, false), Console.InputEncoding);
             pipes[1] = IntPtr.Zero;
             if (!start.RedirectStandardInput) child.Input.Dispose();
-            Pump(pipes[2], start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, child.outputDone, start.RedirectStandardOutput ? null : Console.Out);
+            Pump(pipes[2], start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, start.RedirectStandardOutput ? TextWriter.Null : Console.Out, () => child.outputEnded = true);
             pipes[2] = IntPtr.Zero;
-            Pump(pipes[4], start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, child.errorDone, start.RedirectStandardError ? null : Console.Error);
+            Pump(pipes[4], start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, start.RedirectStandardError ? TextWriter.Null : Console.Error, () => child.errorEnded = true);
             pipes[4] = IntPtr.Zero;
             return child;
         }
@@ -126,7 +131,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Stopwatch clock = Stopwatch.StartNew();
         while (true)
         {
-            bool ended = outputDone.WaitOne(0);
+            bool ended = outputEnded;
             lock (output)
             {
                 string text = output.ToString(consumed, output.Length - consumed);
@@ -142,7 +147,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     public bool TryFinish(int milliseconds)
     {
         Stopwatch clock = Stopwatch.StartNew();
-        while (Running || !outputDone.WaitOne(0) || !errorDone.WaitOne(0))
+        while (Running || !outputEnded || !errorEnded)
         {
             if (clock.ElapsedMilliseconds > milliseconds) return false;
             Thread.Sleep(20);
@@ -164,25 +169,29 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public void Kill() { End(); }
 
-    public bool WaitForExit(int milliseconds) { return Process.WaitForExit(milliseconds); }
+    public bool WaitForExit(int milliseconds) { return disposed || Process.WaitForExit(milliseconds); }
 
     public void Dispose()
     {
         if (job != IntPtr.Zero) { End(); CloseHandle(job); job = IntPtr.Zero; }
         if (Input != null) Input.Dispose();
-        if (Process != null) Process.Dispose();
+        if (Process == null || disposed) return;
+        if (Process.HasExited) exitCode = Process.ExitCode;
+        Process.Dispose();
+        disposed = true;
     }
 
     private void End()
     {
+        if (job == IntPtr.Zero) return;
         TerminateJobObject(job, 1);
         Stopwatch clock = Stopwatch.StartNew();
         while (Running && clock.ElapsedMilliseconds < 30000) Thread.Sleep(20);
-        outputDone.WaitOne(5000);
-        errorDone.WaitOne(5000);
+        clock.Restart();
+        while ((!outputEnded || !errorEnded) && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
     }
 
-    private static void Pump(IntPtr handle, Encoding encoding, StringBuilder target, ManualResetEvent done, TextWriter echo)
+    private static void Pump(IntPtr handle, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
     {
         StreamReader reader = new StreamReader(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle, true), FileAccess.Read, 4096, false), encoding);
         Thread thread = new Thread(() =>
@@ -194,11 +203,11 @@ public sealed class RooIndustriesJobChild : IDisposable
                 while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     lock (target) target.Append(buffer, 0, count);
-                    if (echo != null) echo.Write(buffer, 0, count);
+                    echo.Write(buffer, 0, count);
                 }
             }
             catch (IOException) { }
-            finally { reader.Dispose(); done.Set(); }
+            finally { reader.Dispose(); ended(); }
         });
         thread.IsBackground = true;
         thread.Start();

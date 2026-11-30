@@ -47,7 +47,7 @@ static class AliasOwnershipChecks
         using var child = RooIndustriesJobChild.Start(start);
         var exited = child.TryFinish(4000);
         if (!exited) child.Kill();
-        check(exited && child.ExitCode == 0, name + " finishes in the disposable probe within four seconds: " + child.Error);
+        check(exited && child.ExitCode == 0, name + " finishes in the disposable probe within four seconds: " + child.Output + child.Error);
         return child.Output;
     }
 

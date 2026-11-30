@@ -938,7 +938,7 @@ $mutex.ReleaseMutex()
 '@
     $child=Start-ClaimsChild $body @{heldPath=$held;releasedPath=$released;hold=$Milliseconds}
     $null=Wait-Until {(Test-Path -LiteralPath $held) -or $child.process.HasExited} 30 20
-    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 5|Out-Null;throw 'The gate holder did not take the governor gate.'}
+    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 5|Out-Null;throw ('The gate holder did not take the governor gate: '+$child.job.Output+$child.job.Error)}
     return [pscustomobject]@{child=$child;held=$held;released=$released;deadline=[DateTime]::UtcNow.AddMilliseconds($Milliseconds+60000)}
 }
 
@@ -948,7 +948,7 @@ function Watch-ClaimsDuringHold($Holder,[Diagnostics.Process]$Probe,[string]$Fie
     $seen=New-Object System.Collections.Generic.List[string]
     while(-not (Test-Path -LiteralPath $Holder.released)){
         $seen.Add([string](Read-Field $Probe $Field))
-        if(-not (Test-Path -LiteralPath $Holder.released) -and (-not $Holder.child.job.Running -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 5|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
+        if(-not (Test-Path -LiteralPath $Holder.released) -and (-not $Holder.child.job.Running -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 5|Out-Null;throw ('The gate holder ended before it released the governor gate: '+$Holder.child.job.Output+$Holder.child.job.Error)}else{Start-Sleep -Milliseconds 200}
     }
     return @($seen|Select-Object -Unique)
 }

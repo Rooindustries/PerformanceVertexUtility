@@ -72,7 +72,7 @@ static class Fixture
             if (!launcher.WaitForExit(10000)) launcher.Kill();
             Directory.Delete(root, true);
         }
-        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up");
+        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + launcher.Output + launcher.Error));
     }
 
     public static void Launcher(string root, string eventName)
@@ -101,7 +101,7 @@ static class Fixture
                     using (child)
                     {
                         if (!child.WaitForExit(5000)) child.Kill();
-                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + ErrorText(child, "The inheritance child"));
+                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + Said(child, "The inheritance child"));
                     }
                 }
                 catch (Exception error) { failures.Add(error); }
@@ -125,18 +125,18 @@ static class Fixture
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         return RooIndustriesJobChild.Start(start);
     }
-    static string ErrorText(RooIndustriesJobChild process, string label)
+    static string Said(RooIndustriesJobChild process, string label)
     {
         process.Finish(10000, label);
-        return process.Error;
+        return process.Output + process.Error;
     }
     static void WaitFor(string path, RooIndustriesJobChild launcher)
     {
         var clock = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
-            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + ErrorText(launcher, "The launcher"));
-            if (clock.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("The inheritance fixture did not report readiness.");
+            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + Said(launcher, "The launcher"));
+            if (clock.Elapsed > TimeSpan.FromSeconds(10)) launcher.Stop("The inheritance fixture did not report readiness");
             Thread.Sleep(20);
         }
     }

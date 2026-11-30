@@ -182,6 +182,7 @@ static class ChildEnvironmentChecks
                     foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "Get-InstalledAppInventory.ps1") }) inventory.ArgumentList.Add(argument);
                     using var listing = RooIndustriesJobChild.Start(inventory);
                     listing.Finish(300000, "The installed app inventory");
+                    if (listing.ExitCode != 0) throw new InvalidOperationException("The installed app inventory failed: " + listing.Output + listing.Error);
                     var found = JsonDocument.Parse(listing.Output).RootElement.GetProperty("apps").EnumerateArray().FirstOrDefault(app => app.GetProperty("displayName").GetString() == inventoryName);
                     check(found.ValueKind == JsonValueKind.Object && string.Equals(found.GetProperty("installLocation").GetString(), folder, StringComparison.OrdinalIgnoreCase), "The installed app inventory reports an install location of %TEMP%\\name as the user's real temp folder, not the protected temp of the script (" + (found.ValueKind == JsonValueKind.Object ? found.GetProperty("installLocation").GetString() : "app not found: " + listing.Error) + ")");
                 }
@@ -204,6 +205,7 @@ static class ChildEnvironmentChecks
                 using (var child = RooIndustriesJobChild.Start(shell))
                 {
                     child.Finish(120000, "The variable expansion script");
+                    if (child.ExitCode != 0) throw new InvalidOperationException("The variable expansion script failed: " + child.Output + child.Error);
                     var (answer, problem) = (child.Output.Trim(), child.Error.Trim());
                     check(answer == string.Join("|", Path.Combine(realTemp, "x"), Path.Combine(realTemp, "y"), Path.Combine(profile, "AppData", "Local", "z")), "A script the Host starts expands %TEMP% and %TMP% in uninstall data to the user's real temp folder, not its own protected temp: " + answer + " " + problem);
                 }
@@ -426,7 +428,7 @@ static class ChildEnvironmentChecks
                     for (var waited = Stopwatch.StartNew(); ready is null && waited.Elapsed < TimeSpan.FromSeconds(90) && !runner.HasExited; Thread.Sleep(100))
                         try { if (File.Exists(watchPath)) ready = OperationFiles.Read<ProtectedWatchReady>(watchPath); }
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
-                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json") + ")" : ""));
+                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json: " + runner.Output + runner.Error) + ")" : ""));
                     var own = ProcessEnvironmentReader.Read(runner.Id);
                     ChildEnv.Report(check, kind + " own environment", env, own, Verify(env, own, expectedImage));
                     var seen = ProcessEnvironmentReader.Read(ready!.Watcher.ProcessId);
@@ -435,7 +437,8 @@ static class ChildEnvironmentChecks
                     ChildEnv.Report(check, kind + " session watcher child", env, seen, failures);
                     using var watcher = Process.GetProcessById(ready.Watcher.ProcessId);
                     launcher!.Kill();
-                    check(runner.WaitForExit(90000), "The " + kind + " session ended after its launcher exited");
+                    var ended = runner.WaitForExit(90000);
+                    check(ended, "The " + kind + " session ended after its launcher exited" + (ended ? "" : ": " + runner.Output + runner.Error));
                     check(watcher.WaitForExit(60000), "The recovery watcher exited after the " + kind + " session ended");
                 }
                 finally

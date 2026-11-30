@@ -28,7 +28,7 @@ try {
     $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     foreach($reader in $readers){
         $ready=Join-Path $root ($reader+'.ready')
-        $race=". '$common'; [IO.File]::WriteAllText('$($ready.Replace("'","''"))','ready')"
+        $race="`$ErrorActionPreference='Stop'; . '$common'; [IO.File]::WriteAllText('$($ready.Replace("'","''"))','ready')"
         $race+="; `$end=(Get-Date).AddSeconds(4); `$count=0; `$refused=0; `$why=''; while((Get-Date) -lt `$end){`$count++"
         $race+="; try{Write-RooIndustriesOperationJson @{value=`$count} '$($path.Replace("'","''"))'}"
         $race+="catch{`$refused++; `$why=`$_.Exception.Message}}; [string]`$count+'|'+`$refused+'|'+`$why"
@@ -38,6 +38,7 @@ try {
         $writer=[RooIndustriesJobChild]::Start($raceStart)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
+        if(-not (Test-Path -LiteralPath $ready)){$writer.Stop("The concurrent writer for $reader did not start")}
         Assert (Test-Path -LiteralPath $ready) "The concurrent writer started for $reader"
         $reads=0;$failures=0;$failure=''
         if($reader -eq 'Read-SetupJson'){
@@ -49,6 +50,7 @@ try {
             try{$null=& $reader $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
         }
         $writer.Finish(60000,"The concurrent writer for $reader")
+        if($writer.ExitCode -ne 0){throw ("The concurrent writer for $reader failed: "+$writer.Output+$writer.Error)}
         $writes,$refused,$why=$writer.Output.Trim() -split '\|',3
         $writer.Dispose()
         $writer=$null

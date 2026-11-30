@@ -1009,8 +1009,8 @@ try {
     $residentStart.RedirectStandardOutput = $true
     $residentStart.RedirectStandardError = $true
     $residentProc = [RooIndustriesJobChild]::Start($residentStart)
-    $residentProc.Finish(120000, 'The bounded resident host')
-    if ($null -eq $residentProc.ExitCode -or $residentProc.ExitCode -eq 0) {
+    try { $residentProc.Finish(120000, 'The bounded resident host') } finally { $residentProc.Dispose() }
+    if ($residentProc.ExitCode -eq 0) {
         Add-Pass "Bounded resident host process exited cleanly: pid=$($residentProc.Id)"
     } else {
         $errText = $residentProc.Error

@@ -152,6 +152,7 @@ static partial class DataFolderChecks
             using var writer = H.Job(["--child-writer", strayRoot, "9000", "6"]);
             child.Finish(60000, "The data folder protection");
             writer.Finish(30000, "The folder writer");
+            if (writer.ExitCode != 0) throw new InvalidOperationException("The folder writer failed: " + writer.Output + writer.Error);
             var childOutput = child.Output + child.Error;
             var writerOutput = writer.Output;
             check(child.ExitCode == 0 && childOutput.Contains("SECURED"), "A writer that recreates the data folder six times while it is being protected does not stop the migration: " + childOutput.Trim() + " / " + writerOutput.Trim());

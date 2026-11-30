@@ -435,7 +435,7 @@ static class PathSpellingChecks
         using var child = RooIndustriesJobChild.Start(start);
         var exited = child.TryFinish(30000);
         if (!exited) child.Kill();
-        check(exited && child.ExitCode == 0, name + ": the protected-root probe finishes: " + child.Error);
+        check(exited && child.ExitCode == 0, name + ": the protected-root probe finishes: " + child.Output + child.Error);
         return child.Output;
     }
 
