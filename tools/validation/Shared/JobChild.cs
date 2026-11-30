@@ -60,10 +60,10 @@ public sealed class RooIndustriesJobChild : IDisposable
             Security inherit = new Security();
             inherit.Length = Marshal.SizeOf(typeof(Security));
             inherit.InheritHandle = 1;
-            for (int index = 0; index < 6; index += 2)
-                if (!CreatePipe(out pipes[index], out pipes[index + 1], ref inherit, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child pipes could not be created.");
-            foreach (int ours in new[] { 1, 2, 4 })
-                if (!SetHandleInformation(pipes[ours], 1, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child pipes could not be prepared.");
+            if (!CreatePipe(out pipes[0], out pipes[1], ref inherit, 0) || !SetHandleInformation(pipes[1], 1, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The child input pipe could not be created.");
+            Outbound(out pipes[2], out pipes[3], ref inherit);
+            Outbound(out pipes[4], out pipes[5], ref inherit);
             IntPtr[] inherited = { pipes[0], pipes[3], pipes[5] };
             handleList = Marshal.AllocHGlobal(IntPtr.Size * inherited.Length);
             for (int index = 0; index < inherited.Length; index++) Marshal.WriteIntPtr(handleList, index * IntPtr.Size, inherited[index]);
@@ -191,26 +191,34 @@ public sealed class RooIndustriesJobChild : IDisposable
         while ((!outputEnded || !errorEnded) && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
     }
 
-    private static void Pump(IntPtr handle, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
+    private static void Outbound(out IntPtr read, out IntPtr write, ref Security inherit)
     {
-        StreamReader reader = new StreamReader(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle, true), FileAccess.Read, 4096, false), encoding);
-        Thread thread = new Thread(() =>
+        string name = @"\\.\pipe\RooIndustriesJobChild-" + Guid.NewGuid().ToString("N");
+        write = IntPtr.Zero;
+        read = CreateNamedPipeW(name, 0x1 | 0x40000000 | 0x80000, 0, 1, 4096, 4096, 0, IntPtr.Zero);
+        if (read == new IntPtr(-1)) { read = IntPtr.Zero; throw new Win32Exception(Marshal.GetLastWin32Error(), "The child output pipe could not be created."); }
+        write = CreateFileW(name, 0x40000000, 0, ref inherit, 3, 0, IntPtr.Zero);
+        if (write == new IntPtr(-1)) { write = IntPtr.Zero; throw new Win32Exception(Marshal.GetLastWin32Error(), "The child output pipe could not be opened."); }
+    }
+
+    private static async void Pump(IntPtr handle, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
+    {
+        FileStream stream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle, true), FileAccess.Read, 4096, true);
+        Decoder decoder = encoding.GetDecoder();
+        byte[] bytes = new byte[4096];
+        char[] chars = new char[encoding.GetMaxCharCount(bytes.Length)];
+        try
         {
-            char[] buffer = new char[4096];
-            try
+            int count;
+            while ((count = await stream.ReadAsync(bytes, 0, bytes.Length)) > 0)
             {
-                int count;
-                while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    lock (target) target.Append(buffer, 0, count);
-                    echo.Write(buffer, 0, count);
-                }
+                int length = decoder.GetChars(bytes, 0, count, chars, 0);
+                lock (target) target.Append(chars, 0, length);
+                echo.Write(chars, 0, length);
             }
-            catch (IOException) { }
-            finally { reader.Dispose(); ended(); }
-        });
-        thread.IsBackground = true;
-        thread.Start();
+        }
+        catch (IOException) { }
+        finally { stream.Dispose(); ended(); }
     }
 
     private static string Arguments(ProcessStartInfo start)
@@ -306,6 +314,8 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting value, uint size, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateJobObject(IntPtr job, uint code);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateNamedPipeW(string name, uint openMode, uint pipeMode, uint instances, uint outSize, uint inSize, uint timeout, IntPtr attributes);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateFileW(string name, uint access, uint share, ref Security attributes, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref Security attributes, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref StartupEx startup, out ProcessInformation information);
