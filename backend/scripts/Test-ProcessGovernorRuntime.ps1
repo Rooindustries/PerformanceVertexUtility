@@ -586,6 +586,15 @@ try {
             Add-Failure "Governor restrained the probe in front or with no foreground window: polls $(@($inFront | ForEach-Object { $_.pollIndex }) -join ','), priority with no foreground $noForegroundPriority"
         }
     }
+    if ($stage -eq 'done') {
+        $frontBackup = Get-Content -LiteralPath $session.backupManifestPath -Raw | ConvertFrom-Json
+        $savedBusy = @(@($frontBackup.snapshots) | Where-Object { $_.processId -eq $busyId })
+        if ($savedBusy.Count -eq 0) {
+            Add-Pass 'Governor backup keeps no restraint it already released, so an earlier version''s undo has nothing to write'
+        } else {
+            Add-Failure "Governor backup still holds $($savedBusy.Count) released restraint(s) of the probe"
+        }
+    }
     [void](& $undoCase $session)
     $busy.process.Refresh()
     if ($stage -eq 'done' -and [string]$busy.process.PriorityClass -eq 'BelowNormal') {

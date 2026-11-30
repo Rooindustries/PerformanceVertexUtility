@@ -1102,7 +1102,7 @@ public sealed class RooIndustriesProcessGovernor
                     {
                         if (IsBlockedChange(change)) continue;
                         string state = AsString(change, "state");
-                        if (StringEquals(state, "pending") || StringEquals(state, "unchanged") || StringEquals(state, "restored") || StringEquals(state, "leftAsSet")) continue;
+                        if (StringEquals(state, "pending") || StringEquals(state, "unchanged")) continue;
                         string control = AsString(change, "control");
                         live.Refresh();
                         current = SnapshotProcess(live);
@@ -1112,10 +1112,15 @@ public sealed class RooIndustriesProcessGovernor
                         else if (StringEquals(control, "ioPriority")) { original = snapshot.originalIoPriority; observed = current.ioPriority; }
                         else if (StringEquals(control, "gpuPriority")) { original = snapshot.originalGpuPriority; observed = current.gpuPriority; }
                         else continue;
-                        if (String.IsNullOrWhiteSpace(original) || StringEquals(observed, original)) continue;
+                        if (String.IsNullOrWhiteSpace(original)) continue;
+                        if (StringEquals(observed, original))
+                        {
+                            change["state"] = "unchanged";
+                            continue;
+                        }
                         if (!StringEquals(observed, AsString(change, "proposedValue")))
                         {
-                            change["state"] = "leftAsSet";
+                            change["state"] = "unchanged";
                             restoredControls.Add(Dict("control", control, "conflict", true, "observedValue", observed));
                             continue;
                         }
@@ -1126,7 +1131,7 @@ public sealed class RooIndustriesProcessGovernor
                         live.Refresh();
                         if (!StringEquals(SnapshotControl(SnapshotProcess(live), control), original))
                             throw new InvalidOperationException("Windows readback differs from the restored " + control + ".");
-                        change["state"] = "restored";
+                        change["state"] = "unchanged";
                         restoredControls.Add(Dict("control", control, "restoredValue", original));
                     }
                 }

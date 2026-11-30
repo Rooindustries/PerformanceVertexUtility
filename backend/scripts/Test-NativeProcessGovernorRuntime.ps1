@@ -624,6 +624,13 @@ try {
         } else {
             Add-Failure "Native governor restrained the probe in front or with no foreground window: polls $(@($frontLate | ForEach-Object { $_.pollIndex }) -join ','), priority $frontNoForeground then $($frontProbe.process.PriorityClass)"
         }
+        $frontBackup = Get-Content -LiteralPath $frontSession.backupManifestPath -Raw | ConvertFrom-Json
+        $stillOwned = @(@($frontBackup.snapshots) | Where-Object { $_.processId -eq $frontProbe.process.Id } | ForEach-Object { @($_.appliedControls) } | Where-Object { $_.state -notin @('pending','unchanged') })
+        if ($stillOwned.Count -eq 0) {
+            Add-Pass 'Native backup marks every released control with a state an earlier version''s restore also skips'
+        } else {
+            Add-Failure "Native backup still marks released controls as owned: $(@($stillOwned | ForEach-Object { "$($_.control)=$($_.state)" }) -join ', ')"
+        }
         $frontUndo = & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $frontSession.backupManifestPath -WorkerPath $workerPath | ConvertFrom-Json
         $frontProbe.process.Refresh()
         if ([string]$frontProbe.process.PriorityClass -eq 'BelowNormal' -and $frontUndo.status -eq 'completed') {
