@@ -96,7 +96,10 @@ function Read-RooIndustriesOperationJson {
                 }
                 $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
                 $recovered = $settled -and $attempt -lt 40
-                $recovered = $recovered -and (Restore-RooIndustriesOperationTemporary $full $ExpectedSha256)
+                if ($recovered) {
+                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
+                    $recovered = $recovered -or [IO.File]::Exists($full)
+                }
                 if ($settled -and -not $recovered) { throw }
                 Start-Sleep -Milliseconds 5
             } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {

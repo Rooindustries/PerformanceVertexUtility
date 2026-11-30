@@ -287,7 +287,7 @@ public static class OperationFiles
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && Recover(path, TimeSpan.FromSeconds(5), accept)) { }
+            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);

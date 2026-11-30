@@ -837,9 +837,11 @@ public static class PolicyRootSecurity
     public static bool SavedBeforeProtection(string file)
     {
         var full = Normalize(file);
-        if (!File.Exists(full)) return false;
+        var temporaries = OperationFiles.Temporaries(full).Where(File.Exists).ToArray();
+        string[] saved = File.Exists(full) ? [full] : temporaries;
+        if (saved.Length == 0) return false;
         for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
-            if (Marked(MarkerName(directory))) return !WrittenAfterProtection(file);
+            if (Marked(MarkerName(directory))) return saved.Any(path => !WrittenAfterProtection(path));
         return false;
     }
 

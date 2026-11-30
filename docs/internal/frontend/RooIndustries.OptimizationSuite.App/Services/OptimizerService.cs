@@ -185,11 +185,8 @@ public sealed partial class OptimizerService
         return OperationFiles.WriteStarted<JsonElement>(path) ? path : null;
     }
 
-    public static async Task<T?> ReadJournalAsync<T>(string path)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return await JsonSerializer.DeserializeAsync<T>(stream, Json);
-    }
+    public static Task<T?> ReadJournalAsync<T>(string path) =>
+        Task.Run(() => RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(path).Deserialize<T>(Json));
 
     private async Task<string> NewOperationDirectoryAsync(string kind)
     {
