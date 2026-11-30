@@ -101,7 +101,7 @@ function Get-OrphanOpen([Diagnostics.Process]$Probe){
 }
 
 function Wait-OrphanSettled([Diagnostics.Process]$Probe,[string]$Before){
-    $owned={$o=@(Get-OrphanOpen $Probe);$o.Count -eq 1 -and $o[0].ruleHash -ne $Before -and $o[0].status -eq 'active'}
+    $owned={$o=@(Get-OrphanOpen $Probe);$o.Count -eq 1 -and -not (Test-SameText $o[0].ruleHash $Before) -and $o[0].status -eq 'active'}
     return Wait-Until $owned 40 250
 }
 
@@ -256,7 +256,7 @@ function Test-ScenarioCrashAfterRestore {
     Core 'process-restore' @{journalPath=$record.journalPath} $empty|Out-Null
     $statePath=Join-Path $script:policyRoot 'host.json'
     $state=(Read-RooIndustriesOperationJson $statePath).data
-    foreach($instance in @($state.instances|Where-Object {$_.journalPath -eq $record.journalPath})){$instance.status='conflict';$instance.error='Windows did not accept the requested value.'}
+    foreach($instance in @($state.instances|Where-Object {(Test-SamePath $_.journalPath $record.journalPath)})){$instance.status='conflict';$instance.error='Windows did not accept the requested value.'}
     Write-RooIndustriesOperationJson $state $statePath
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal' -and (Read-RooIndustriesOperationJson $record.journalPath).data.status -eq 'restored') 'The journal is restored while the governor record still says conflict, as after a crash between the two writes'
     Enable-ScheduledTask -TaskName $synced.taskName|Out-Null
@@ -467,14 +467,14 @@ function Test-ScenarioIdleExit {
     $request=Join-Path $script:policyRoot 'worker-request.json'
     $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
     $restart=Wait-ScenarioTaskFinished $task 90
-    $info=Get-ScheduledTaskInfo -TaskName $task
-    $from=$info.LastRunTime.ToUniversalTime()
+    $seenAt=[DateTime]::UtcNow
+    $launched=$script:taskObserved.ToUniversalTime()
     $all=@(Get-GovernorRuns $request)
-    $observed={$_.started -ge $from.AddSeconds(-1) -and $_.started -lt $from.AddSeconds(59)}
-    $runs=@($all|Where-Object {$_.request -eq $request}|Where-Object $observed)
+    $observed={$_.started -ge $launched -and $_.started -le $seenAt -and ($_.started-$launched).TotalSeconds -lt 3}
+    $runs=@($all|Where-Object {Test-SamePath $_.request $request}|Where-Object $observed)
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
-    $ran=[ordered]@{at=$info.LastRunTime.ToString('o');taskResult=$info.LastTaskResult}
+    $ran=[ordered]@{launched=$launched.ToString('o');seen=$seenAt.ToString('o')}
     Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;runs=$all;state=$writes})
     $clean=$null -ne $restart -and $runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
@@ -604,7 +604,7 @@ function Test-ScenarioRuleFileUnreadable {
     $summary=Core 'policy-summary'
     $state=Get-GovernorState
     Note 'damaged' ([ordered]@{unreadableRules=$summary.unreadableRules;rulesError=$summary.rulesError;rules=$summary.rules;errors=$state.errors;status=$state.status})
-    Assert (@($summary.unreadableRules).Count -eq 1 -and @($summary.unreadableRules)[0] -like ('*'+$ruleB.ruleId+'.json*') -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
+    Assert (@($summary.unreadableRules).Count -eq 1 -and (Test-HasText @($summary.unreadableRules)[0] ($ruleB.ruleId+'.json')) -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Normal') 'The app of the damaged rule is given its original setting back'
     Worker 'Pause'|Out-Null
     $resumed=$null;$resumeError=$null
@@ -612,7 +612,7 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'resumeWithDamagedFile' ([ordered]@{error=$resumeError;running=$(if($resumed){$resumed.worker.hostRunning})})
     Assert ($null -eq $resumeError -and $resumed.worker.hostRunning -eq $true) 'Start governor works while one rule file is damaged'
     Assert ($null -ne (Wait-Field $a 'cpuPriority' 'AboveNormal' 25)) 'The readable rule is applied again after the restart'
-    $ruleA=@(Core 'rules-list'|Where-Object {$_.name -eq 'Rule A'})[0]
+    $ruleA=@(Core 'rules-list'|Where-Object {Test-SameText $_.name 'Rule A'})[0]
     $ruleA.enabled=$false
     $off=$null;$offError=$null
     try {$off=Save-Rule $ruleA} catch {$offError=$_.Exception.Message}
@@ -650,7 +650,7 @@ function Test-ScenarioPinnedUnreadable {
     $rule.executableHash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     $snapshot=Core 'process-status' @{processId=$probe.Id}
     Note 'pinnedIdentity' $snapshot.identity
-    Assert ($snapshot.identity.processId -eq $probe.Id -and $snapshot.identity.executablePath -ieq $path -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The pinned rule names the exact running fixture before read access is denied'
+    Assert ($snapshot.identity.processId -eq $probe.Id -and (Test-SamePath $snapshot.identity.executablePath $path) -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The pinned rule names the exact running fixture before read access is denied'
     $script:pinnedPath=$path
     $script:cleanups.Add({Set-ClaimsReadDenied $script:pinnedPath $false})
     Set-ClaimsReadDenied $path $true
@@ -658,9 +658,9 @@ function Test-ScenarioPinnedUnreadable {
     try {$opened=[IO.File]::OpenRead($path);$opened.Dispose()} catch {$denied=$true}
     Assert $denied 'The exact pinned executable denies an actual byte read before the governor starts'
     $synced=Use-Rule $rule
-    $saved=@(Core 'rules-list'|Where-Object {$_.ruleId -eq $rule.ruleId})
+    $saved=@(Core 'rules-list'|Where-Object {Test-SameText $_.ruleId $rule.ruleId})
     Note 'pinnedInputs' @{worker=$synced.worker;rule=$saved;summary=(Core 'policy-summary')}
-    Assert ($synced.worker.hostRunning -eq $true -and $saved.Count -eq 1 -and $saved[0].enabled -eq $true -and $saved[0].executablePath -ieq $path -and $saved[0].executableHash -ceq $rule.executableHash) 'The live worker reads the exact enabled pinned rule from this fixture root'
+    Assert ($synced.worker.hostRunning -eq $true -and $saved.Count -eq 1 -and $saved[0].enabled -eq $true -and (Test-SamePath $saved[0].executablePath $path) -and (Test-Exact $saved[0].executableHash $rule.executableHash)) 'The live worker reads the exact enabled pinned rule from this fixture root'
     Start-Sleep -Seconds 15
     $beat=Get-Heartbeat
     $issues=@((Get-GovernorState).issues|Where-Object {$_.processId -eq $probe.Id})

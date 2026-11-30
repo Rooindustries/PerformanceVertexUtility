@@ -63,21 +63,21 @@ function Test-ScenarioLauncherSpaces {
     Assert ($null -ne $seconds) 'A process started later gets the rule too'
     $task=Get-ScheduledTask -TaskName $synced.taskName
     $expected=New-RooIndustriesElevatedTaskAction $DotNetPath @((Join-Path $hostDirectory 'Optimizer.Host.dll'),'policy-run',(Join-Path $script:policyRoot 'worker-request.json')) $hostDirectory
-    Assert ($task.Actions[0].Execute -eq $expected.Execute -and $task.Actions[0].Arguments -ceq $expected.Arguments -and $task.Actions[0].WorkingDirectory -eq $expected.WorkingDirectory) 'The task action is the one the clean launcher function builds for those folders'
+    Assert ((Test-SamePath $task.Actions[0].Execute $expected.Execute) -and [string]::Equals($task.Actions[0].Arguments,$expected.Arguments,[StringComparison]::Ordinal) -and (Test-SamePath $task.Actions[0].WorkingDirectory $expected.WorkingDirectory)) 'The task action is the one the clean launcher function builds for those folders'
     $worker=Get-CimInstance Win32_Process -Filter ('ProcessId='+$synced.worker.state.host.processId)
     $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$worker.ParentProcessId)
     $console=Get-CimInstance Win32_Process -Filter ('ProcessId='+$parent.ParentProcessId)
     Note 'workerChain' ([ordered]@{worker=$worker.CommandLine;parent=$parent.CommandLine;console=$console.CommandLine;session=$worker.SessionId})
-    Assert ($worker.CommandLine.Contains((Join-Path $hostDirectory 'Optimizer.Host.dll')) -and $worker.CommandLine.Contains((Join-Path $script:policyRoot 'worker-request.json'))) 'The governor process received its exact host path and request path'
-    Assert ($parent.Name -eq 'cmd.exe' -and $parent.CommandLine -like '*/d /e:on /v:off /c set *SystemRoot=*&call *Start-RooIndustriesHelper.cmd*' -and $console.Name -eq 'conhost.exe' -and $console.CommandLine -like '*--headless*') 'The governor runs under the launcher in a headless console'
+    Assert ((Test-HasText $worker.CommandLine (Join-Path $hostDirectory 'Optimizer.Host.dll')) -and (Test-HasText $worker.CommandLine (Join-Path $script:policyRoot 'worker-request.json'))) 'The governor process received its exact host path and request path'
+    Assert ((Test-SameText $parent.Name 'cmd.exe') -and $parent.CommandLine -like '*/d /e:on /v:off /c set *SystemRoot=*&call *Start-RooIndustriesHelper.cmd*' -and (Test-SameText $console.Name 'conhost.exe') -and (Test-HasText $console.CommandLine '--headless')) 'The governor runs under the launcher in a headless console'
     $context=New-GameContext
     $session=New-GameSession $context
     Start-GameSession $session|Out-Null
-    $sessionTask=@(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {$_.Description.EndsWith(' | '+$session.root)})
+    $sessionTask=@(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {$_.Description.EndsWith(' | '+$session.root,[StringComparison]::OrdinalIgnoreCase)})
     Assert ($sessionTask.Count -eq 1) 'The protected game session registered its task for a session folder with those characters'
     $sessionExpected=New-RooIndustriesElevatedTaskAction (Join-Path $hostDirectory 'session\RooIndustries.SessionHost.exe') @('run',(Join-Path $session.root 'worker-request.json')) (Join-Path $hostDirectory 'session')
-    Assert ($sessionTask[0].Actions[0].Arguments -ceq $sessionExpected.Arguments) 'The session task action is the one the clean launcher function builds'
-    $sessionWorker=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {$_.CommandLine.Contains((Join-Path $session.root 'worker-request.json'))})
+    Assert (Test-Exact $sessionTask[0].Actions[0].Arguments $sessionExpected.Arguments) 'The session task action is the one the clean launcher function builds'
+    $sessionWorker=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {Test-HasText $_.CommandLine (Join-Path $session.root 'worker-request.json')})
     Note 'sessionWorker' @($sessionWorker|ForEach-Object {$_.CommandLine})
     Assert ($sessionWorker.Count -eq 1) 'The protected session helper is running with its exact request path'
     $stopped=& (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $session.root -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply
@@ -88,7 +88,7 @@ function Test-ScenarioLauncherCleansEnvironment {
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
     Initialize-EnvironmentOracle
     $own=[RooIndustriesGovernorEnvOracle]::Names([Diagnostics.Process]::GetCurrentProcess().Handle)
-    Assert ($own -contains 'PATH' -and $own -contains 'SystemRoot') 'The environment reader sees the names of a known process'
+    Assert ((Test-Listed $own 'PATH') -and (Test-Listed $own 'SystemRoot')) 'The environment reader sees the names of a known process'
     $profiler=Join-Path $script:scenarioRoot 'no-such-profiler.dll'
     Use-UserEnvironment
     $pipe='roo-industries-no-listener-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
@@ -101,7 +101,7 @@ function Test-ScenarioLauncherCleansEnvironment {
         $script:tasks.Add($task)
         Start-ScheduledTask -TaskName $task
         $found=$null
-        $null=Wait-Until {$script:envProcess=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $Path})[0];$null -ne $script:envProcess} 20 200
+        $null=Wait-Until {$script:envProcess=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})[0];$null -ne $script:envProcess} 20 200
         if($null -eq $script:envProcess){throw ('The '+$Name+' probe did not start.')}
         $script:probes.Add($script:envProcess)
         return $script:envProcess
@@ -111,13 +111,13 @@ function Test-ScenarioLauncherCleansEnvironment {
     $directProcess=Start-ProbeTask 'direct' (New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$direct+'" 900') -WorkingDirectory (Split-Path $direct -Parent)) $direct
     $directNames=@([RooIndustriesGovernorEnvOracle]::Names($directProcess.Handle))
     Note 'directLaunchEnvironment' @($directNames|Where-Object {Test-ClearedName $_})
-    Assert ($directNames -contains 'CORECLR_ENABLE_PROFILING' -and $directNames -contains 'CORECLR_PROFILER_PATH' -and $directNames -contains 'DOTNET_DiagnosticPorts') 'Without the launcher a task started for this user inherits the profiler and diagnostic port settings'
+    Assert ((Test-Listed $directNames 'CORECLR_ENABLE_PROFILING') -and (Test-Listed $directNames 'CORECLR_PROFILER_PATH') -and (Test-Listed $directNames 'DOTNET_DiagnosticPorts')) 'Without the launcher a task started for this user inherits the profiler and diagnostic port settings'
     $launcherProcess=Start-ProbeTask 'launcher' (New-RooIndustriesElevatedTaskAction $viaLauncher @('900') (Split-Path $viaLauncher -Parent)) $viaLauncher
     $launcherNames=@([RooIndustriesGovernorEnvOracle]::Names($launcherProcess.Handle))
     Note 'launcherEnvironment' @($launcherNames|Where-Object {Test-ClearedName $_})
     $launcherEntries=@([RooIndustriesGovernorEnvOracle]::Entries($launcherProcess.Handle))
-    Note 'launcherPinned' @($launcherEntries|Where-Object {$_ -like '*EnableDiagnostics*'})
-    Assert (@($launcherNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and $launcherNames -contains 'PATH') 'Through the launcher the same task starts the program with no variable that starts with a .NET prefix (apart from the pinned diagnostics switches), and the rest of its environment is intact'
+    Note 'launcherPinned' @($launcherEntries|Where-Object {Test-HasText $_ 'EnableDiagnostics'})
+    Assert (@($launcherNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and (Test-Listed $launcherNames 'PATH')) 'Through the launcher the same task starts the program with no variable that starts with a .NET prefix (apart from the pinned diagnostics switches), and the rest of its environment is intact'
     Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$launcherEntries -notcontains ($_+'=0')}).Count -eq 0) 'Through the launcher diagnostics are switched off for the program under both name prefixes'
     $path=Copy-Probe
     $probe=Start-Probe $path
@@ -127,7 +127,7 @@ function Test-ScenarioLauncherCleansEnvironment {
     $workerNames=@([RooIndustriesGovernorEnvOracle]::Names($worker.Handle))
     Note 'workerEnvironment' @($workerNames|Where-Object {Test-ClearedName $_})
     $workerEntries=@([RooIndustriesGovernorEnvOracle]::Entries($worker.Handle))
-    Assert (@($workerNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and $workerNames -contains 'PATH') 'The running governor process has no variable that starts with a .NET prefix in its environment, apart from the pinned diagnostics switches'
+    Assert (@($workerNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and (Test-Listed $workerNames 'PATH')) 'The running governor process has no variable that starts with a .NET prefix in its environment, apart from the pinned diagnostics switches'
     Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$workerEntries -notcontains ($_+'=0')}).Count -eq 0) 'The running governor process has diagnostics switched off'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'And it still enforces the rule'
     $env:CORECLR_ENABLE_PROFILING='1'
@@ -166,13 +166,13 @@ function Test-ScenarioLauncherRefusals {
 }
 
 function Test-ClearedName([string]$Name) {
-    if($script:RooIndustriesPinnedVariables -contains $Name){return $false}
+    if(Test-Listed $script:RooIndustriesPinnedVariables $Name){return $false}
     foreach($prefix in $script:RooIndustriesClearedPrefixes){if($Name.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){return $true}}
     return $false
 }
 
 function Get-UserEnvironmentValue($Key,[string]$Name) {
-    $state=[pscustomobject]@{present=($Key.GetValueNames() -contains $Name);kind=$null;value=$null}
+    $state=[pscustomobject]@{present=(Test-Listed $Key.GetValueNames() $Name);kind=$null;value=$null}
     if($state.present){$state.kind=$Key.GetValueKind($Name);$state.value=$Key.GetValue($Name,$null,'DoNotExpandEnvironmentNames')}
     return $state
 }
@@ -201,7 +201,7 @@ function Use-UserEnvironment {
                 foreach($name in $changes.Keys){
                     $entry=$changes[$name]
                     $observed=& $readValue $key $name
-                    if(($observed|ConvertTo-Json -Depth 4 -Compress) -cne ($entry.after|ConvertTo-Json -Depth 4 -Compress)){$drift.Add($name);continue}
+                    if(-not (Same $observed $entry.after)){$drift.Add($name);continue}
                     if($entry.before.present){$key.SetValue($name,$entry.before.value,$entry.before.kind)}elseif($observed.present){$key.DeleteValue($name)}
                 }
             } finally {$key.Close()}
@@ -209,7 +209,7 @@ function Use-UserEnvironment {
                 [uint32]$currentShellProcessId=0
                 [void][RooIndustriesGovernorEnvOracle]::GetWindowThreadProcessId([RooIndustriesGovernorEnvOracle]::GetShellWindow(),[ref]$currentShellProcessId)
                 $shellAfter=@([RooIndustriesGovernorEnvOracle]::Entries($shellProcess)|Sort-Object -CaseSensitive)
-                Assert ($currentShellProcessId -eq $shellProcessId -and ($shellAfter|ConvertTo-Json -Compress) -ceq ($shellEnvironment|ConvertTo-Json -Compress)) 'The desktop shell environment is unchanged by this scenario'
+                Assert ($currentShellProcessId -eq $shellProcessId -and (Same $shellAfter $shellEnvironment)) 'The desktop shell environment is unchanged by this scenario'
             }
             if($drift.Count){throw ('Environment cleanup kept values changed outside this scenario: '+($drift -join ', '))}
         } finally {if($shellProcess -ne [IntPtr]::Zero){[void][RooIndustriesGovernorEnvOracle]::CloseHandle($shellProcess)}}
@@ -225,11 +225,11 @@ function Set-UserEnvironment([System.Collections.IDictionary]$Values,[string[]]$
             $observed=Get-UserEnvironmentValue $key $name
             if($script:userEnvironmentChanges.ContainsKey($name)){
                 $entry=$script:userEnvironmentChanges[$name]
-                if(($observed|ConvertTo-Json -Depth 4 -Compress) -cne ($entry.after|ConvertTo-Json -Depth 4 -Compress)){throw ('Environment value changed outside this scenario: '+$name)}
+                if(-not (Same $observed $entry.after)){throw ('Environment value changed outside this scenario: '+$name)}
             }else{$script:userEnvironmentChanges[$name]=[pscustomobject]@{before=$observed;after=$observed}}
         }
         foreach($name in $Remove){
-            if($key.GetValueNames() -contains $name){$key.DeleteValue($name)}
+            if(Test-Listed $key.GetValueNames() $name){$key.DeleteValue($name)}
             $script:userEnvironmentChanges[$name].after=[pscustomobject]@{present=$false;kind=$null;value=$null}
         }
         foreach($name in $Values.Keys){
@@ -258,12 +258,13 @@ function Start-ScenarioTask([string]$Name,$Action) {
 }
 
 function Wait-ScenarioTaskFinished([string]$Task,[double]$Seconds=90) {
-    return Wait-Until {$info=Get-ScheduledTaskInfo -TaskName $Task;(Get-ScheduledTask -TaskName $Task).State -eq 'Ready' -and $info.LastRunTime -ne $script:taskStarted -and $info.LastTaskResult -ne 267009} $Seconds 250
+    $finished={$info=Get-ScheduledTaskInfo -TaskName $Task;$script:taskObserved=$info.LastRunTime;$info.LastRunTime -ne $script:taskStarted -and $info.LastTaskResult -ne 267009}
+    return Wait-Until {(& $finished) -and (Get-ScheduledTask -TaskName $Task).State -eq 'Ready'} $Seconds 250
 }
 
 function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     $script:foundProbe=$null
-    $null=Wait-Until {$script:foundProbe=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $Path})[0];$null -ne $script:foundProbe} $Seconds 200
+    $null=Wait-Until {$script:foundProbe=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})[0];$null -ne $script:foundProbe} $Seconds 200
     if($null -ne $script:foundProbe){$script:probes.Add($script:foundProbe)}
     return $script:foundProbe
 }
@@ -335,8 +336,8 @@ function Test-ScenarioLauncherClearsByPrefix {
     Note 'launcherRemainingPrefixedNames' @($launcherNames|Where-Object {Test-ClearedName $_})
     Assert (@($launcherNames|Where-Object {Test-ClearedName $_}).Count -eq 0) 'Through the launcher the program has no variable whose name starts with DOTNET_, COMPlus_, CORECLR_, COR_ or COREHOST_, whatever the name or value'
     Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$launcherEntries -cnotcontains ($_+'=0')}).Count -eq 0) 'Through the launcher all eight diagnostics switches are present and hold 0'
-    Note 'launcherNamesLostToLineBreakValue' @('PATH','SystemRoot','ComSpec','TEMP'|Where-Object {$launcherNames -notcontains $_})
-    Assert ($launcherNames -notcontains 'DOTNET_ROO_INDUSTRIES_FAKE_LINE' -and $launcherNames -notcontains 'DOTNET_ROO_INDUSTRIES_VALUE_NEWLINE') 'A value with line breaks cannot make the launcher keep or create a variable'
+    Note 'launcherNamesLostToLineBreakValue' @('PATH','SystemRoot','ComSpec','TEMP'|Where-Object {-not (Test-Listed $launcherNames $_)})
+    Assert (-not (Test-Listed $launcherNames 'DOTNET_ROO_INDUSTRIES_FAKE_LINE') -and -not (Test-Listed $launcherNames 'DOTNET_ROO_INDUSTRIES_VALUE_NEWLINE')) 'A value with line breaks cannot make the launcher keep or create a variable'
     $created=@(Get-TrapFiles $trap)
     Note 'filesCreatedByLauncher' $created
     Assert ($created.Count -eq 0) 'The launcher created no file at any path named by a planted variable name or value'
@@ -400,7 +401,7 @@ function Test-ScenarioLauncherFailsClosed {
     $exit=([IO.File]::ReadAllText($wrapped.code)).Trim()
     Note 'failClosedExitCode' $exit
     Assert ($exit -eq '91') 'The launcher exits with its own code 91 when it cannot clear a prefixed variable'
-    Assert ($null -eq @(Get-Process -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $dirty})[0]) 'The helper was not started'
+    Assert ($null -eq @(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $dirty})[0]) 'The helper was not started'
     Assert (@(Get-ChildItem -LiteralPath $folder -Filter 'RooIndustriesHelperEnvironment-*' -ErrorAction SilentlyContinue).Count -eq 0) 'No listing file is left behind'
     $names=@(Get-PrefixedUserNames)
     Set-UserEnvironment ([ordered]@{}) -Remove $names
@@ -450,26 +451,26 @@ function Test-ScenarioLauncherOwnEnvironment {
             $answer=$child.StandardOutput.ReadToEnd();$problem=$child.StandardError.ReadToEnd();$child.WaitForExit()
             $resolved=if($child.ExitCode -eq 0){$answer|ConvertFrom-Json}else{$null}
             Note ('direct-'+$poison.label) @{exitCode=$child.ExitCode;result=$resolved;error=$problem}
-            Assert ($child.ExitCode -eq 0 -and $resolved.root -ieq $realRoot) ('A direct script ignores '+$poison.label+' process folder values')
+            Assert ($child.ExitCode -eq 0 -and (Test-SamePath $resolved.root $realRoot)) ('A direct script ignores '+$poison.label+' process folder values')
         }
         $productProfile=if($poison.label -eq 'bad-nonempty'){Join-Path $marker 'product-missing-profile'}else{$poison.USERPROFILE}
         $info=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $output 'LauncherFixture.dll')+'" "'+(Join-Path $script:claimsProfile ('launcher-'+$poison.label+'.hive'))+'" "'+$script:claimsLocal+'"'))
         $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.CreateNoWindow=$true
-        foreach($name in @('USERPROFILE','LOCALAPPDATA')){$value=if($name -eq 'USERPROFILE'){$productProfile}else{$poison[$name]};if($null -eq $value){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$value}}
+        foreach($name in @('USERPROFILE','LOCALAPPDATA')){$value=if(Test-SameText $name 'USERPROFILE'){$productProfile}else{$poison[$name]};if($null -eq $value){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$value}}
         foreach($name in @('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP')){$info.EnvironmentVariables[$name]=Join-Path $marker $name}
         $child=[Diagnostics.Process]::Start($info);$script:probes.Add($child)
         $answer=$child.StandardOutput.ReadToEnd();$problem=$child.StandardError.ReadToEnd();$child.WaitForExit()
         Assert ($child.ExitCode -eq 0) ('The actual Windows control launcher starts PowerShell with '+$poison.label+' input: '+$problem)
         $result=$answer|ConvertFrom-Json;$values=$result.variables
         Note ('product-launch-'+$poison.label) $result
-        $missingPoison=@('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP'|Where-Object {[string]$result.beforeVariables.$_ -cne [string]$info.EnvironmentVariables[$_]})
+        $missingPoison=@('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP'|Where-Object {-not (Test-Exact $result.beforeVariables.$_ $info.EnvironmentVariables[$_])})
         Assert ($missingPoison.Count -eq 0) 'Every planted Windows and temp value reaches the native parent before its actual launcher runs'
-        Assert ($result.beforeUserProfile -ceq $productProfile) ('The native parent received the exact '+$poison.label+' USERPROFILE value')
-        $wrong=@($expected.Keys|Where-Object {[string]$values.$_ -ine [string]$expected[$_]})
+        Assert (Test-Exact $result.beforeUserProfile $productProfile) ('The native parent received the exact '+$poison.label+' USERPROFILE value')
+        $wrong=@($expected.Keys|Where-Object {-not (Test-SameText $values.$_ $expected[$_])})
         Note ('wrong-own-values-'+$poison.label) $wrong
         Assert ($wrong.Count -eq 0) ('The real control helper rebuilds every Windows, user folder and temp value for '+$poison.label+' input')
         Assert (@($values.PSObject.Properties|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_)' -and $_.Name -notmatch '(?i)^DOTNET_ROOT$|^(DOTNET|COMPlus)_EnableDiagnostics(?:_IPC|_Debugger|_Profiler)?$'}).Count -eq 0) 'Only the existing development runtime path and disabled diagnostics pins remain among .NET-prefixed names'
-        Assert ($result.exitCode -eq 0 -and $values.USERPROFILE -ieq $profile -and $values.LOCALAPPDATA -ieq $local -and ($result.output|ConvertFrom-Json).address.kind -eq 'filesystem' -and $values.TEMP -ieq (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp')) ('The product launcher rebuilds folders before PowerShell starts for '+$poison.label+' input')
+        Assert ($result.exitCode -eq 0 -and (Test-SamePath $values.USERPROFILE $profile) -and (Test-SamePath $values.LOCALAPPDATA $local) -and ($result.output|ConvertFrom-Json).address.kind -eq 'filesystem' -and (Test-SamePath $values.TEMP (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp'))) ('The product launcher rebuilds folders before PowerShell starts for '+$poison.label+' input')
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $marker 'product-missing-profile'))) 'The real product launch never creates the missing planted profile'
 }
@@ -495,7 +496,7 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     }
     $probeEntries=@([RooIndustriesGovernorEnvOracle]::Entries($probeProcess.Handle))
     $probeValues=@{};foreach($entry in $probeEntries){$split=$entry.IndexOf('=',1);$probeValues[$entry.Substring(0,$split)]=$entry.Substring($split+1)}
-    $delivered=@($planted.Keys|Where-Object {$probeValues.ContainsKey($_) -and [string]$probeValues[$_] -ceq [string]$planted[$_]})
+    $delivered=@($planted.Keys|Where-Object {$probeValues.ContainsKey($_) -and (Test-Exact $probeValues[$_] $planted[$_])})
     Note 'markerNamesTheTaskDelivers' $delivered
     Note 'markerNamesWindowsSetItself' @($planted.Keys|Where-Object {$delivered -cnotcontains $_})
     Assert (@('windir','SystemRoot','ComSpec','PATHEXT'|Where-Object {$delivered -cnotcontains $_}).Count -eq 0) 'The task hands a program the marker values for windir, SystemRoot, ComSpec and PATHEXT (so the check below can fail)'
@@ -505,7 +506,7 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     $extensionProcess=Wait-ProbeProcess $extensionProbe
     Assert ($null -ne $extensionProcess) 'The actual action overrides disabled command extensions and starts under every planted native value'
     $extensionValues=@{};foreach($entry in @([RooIndustriesGovernorEnvOracle]::Entries($extensionProcess.Handle))){$split=$entry.IndexOf('=',1);$extensionValues[$entry.Substring(0,$split)]=$entry.Substring($split+1)}
-    Assert ($extensionValues.SystemRoot -ieq [Environment]::GetFolderPath('Windows')) 'The native launcher repairs SystemRoot before the program starts'
+    Assert (Test-SamePath $extensionValues.SystemRoot ([Environment]::GetFolderPath('Windows'))) 'The native launcher repairs SystemRoot before the program starts'
     $windows=[Environment]::GetFolderPath('Windows')
     $system=[Environment]::GetFolderPath('System')
     $profile=[Environment]::GetFolderPath('UserProfile')
@@ -513,12 +514,12 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     $dataTemp=Join-Path (Get-RooIndustriesLocalDataRoot) 'temp'
     function Assert-OwnEnvironment([string]$Who,$Process){
         $values=@{};foreach($entry in @([RooIndustriesGovernorEnvOracle]::Entries($Process.Handle))){$split=$entry.IndexOf('=',1);$values[$entry.Substring(0,$split)]=$entry.Substring($split+1)}
-        $wrong=@($expected.Keys|Where-Object {-not $values.ContainsKey($_) -or [string]$values[$_] -ine [string]$expected[$_]})
+        $wrong=@($expected.Keys|Where-Object {-not $values.ContainsKey($_) -or -not (Test-SameText $values[$_] $expected[$_])})
         Note ($Who+'WrongOwnValues') $wrong
         Assert ($wrong.Count -eq 0) ('The '+$Who+' process reports the Windows API values for '+(($expected.Keys) -join ', ')+', not the values the user set')
         $tempOk=@('TEMP','TMP')|Where-Object {$values.ContainsKey($_) -and (@((Join-Path $windows 'Temp'),$dataTemp) -contains [string]$values[$_])}
         Assert (@($tempOk).Count -eq 2) ('The '+$Who+' process uses the Windows temp folder or the protected data folder temp, not the TEMP and TMP the user set')
-        $markers=@($values.Keys|Where-Object {[string]$values[$_] -like ('*'+$marker+'*')})
+        $markers=@($values.Keys|Where-Object {Test-HasText $values[$_] $marker})
         Assert ($markers.Count -eq 0) ('No marker value is left anywhere in the '+$Who+' process environment')
         Assert (@($values.Keys|Where-Object {Test-ClearedName $_ }).Count -eq 0) ('The '+$Who+' process has no .NET-prefixed variable')
     }
@@ -532,7 +533,7 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     Start-GameSession $session|Out-Null
     $sessionRequest=Join-Path $session.root 'worker-request.json'
     $sessionHost=$null
-    $null=Wait-Until {$script:sessionHostProcess=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {$_.CommandLine.Contains($sessionRequest)})[0];$null -ne $script:sessionHostProcess} 30 250
+    $null=Wait-Until {$script:sessionHostProcess=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {Test-HasText $_.CommandLine $sessionRequest})[0];$null -ne $script:sessionHostProcess} 30 250
     if($null -eq $script:sessionHostProcess){throw 'The protected session helper did not start.'}
     Assert-OwnEnvironment 'protected session helper' (Get-Process -Id $script:sessionHostProcess.ProcessId)
     $stopped=& (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $session.root -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply

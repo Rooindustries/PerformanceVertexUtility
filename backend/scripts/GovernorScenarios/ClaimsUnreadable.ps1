@@ -238,7 +238,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     $snapshot=@($backup.snapshots)[0]
     Note 'backupAfterKill' $backup
     Assert ($backup.actionId -eq 'performance.gameTune.startSession' -and $backup.dryRun -eq $false -and @($backup.snapshots).Count -eq 1 -and $snapshot.processId -eq $probe.Id -and $snapshot.originalPriorityClass -eq 'Normal' -and $snapshot.proposedPriorityClass -eq 'AboveNormal') 'backup.json holds the original CPU priority of the probe although the apply never ran'
-    Assert ($session.restorable -eq $true -and $session.sessionStatus -eq 'running' -and [IO.Path]::GetFileName($session.backupManifestPath) -eq 'backup.json') 'session.json says the session is running and restorable and points at that backup'
+    Assert ($session.restorable -eq $true -and $session.sessionStatus -eq 'running' -and (Test-SameText ([IO.Path]::GetFileName($session.backupManifestPath)) 'backup.json')) 'session.json says the session is running and restorable and points at that backup'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-GameTuneSession.ps1') -SessionPath $session.sessionPath -BackupPath $session.backupManifestPath -StateRoot $state -ConfirmApply)
     Note 'undoAfterKill' @{status=$stopped.status;restorable=$stopped.restorable;errors=@($stopped.errors|ForEach-Object {$_.message})}
     Assert ($stopped.status -eq 'completed' -and $stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo finds the killed session through its backup and ends restored'
@@ -329,7 +329,7 @@ $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -E
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'governorLog' $text
-    Assert ($text -like '*Could not read the saved rules*host.json*') 'The unreadable host.json is logged'
+    Assert ((Test-HasText $text 'Could not read the saved rules') -and (Test-HasText $text 'host.json')) 'The unreadable host.json is logged'
 }
 
 function Test-ScenarioClaimsGatePolicySession {
