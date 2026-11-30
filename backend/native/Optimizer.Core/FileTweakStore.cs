@@ -109,16 +109,21 @@ public class FileTweakStore : ITweakStore
         }
         else if (fixture.Keys.TryGetValue(before.NativeKey.ToUpperInvariant(), out var key)) key.Values.Remove(address.ValueName!.ToUpperInvariant());
     }
-    public bool Reversible(TweakRead current, RegistryValueData? after)
+    public bool[] Reversible(TweakMutation[] changes)
     {
-        try
+        var fixture = Load();
+        var answers = new bool[changes.Length];
+        for (var index = 0; index < changes.Length; index++)
         {
-            var fixture = Load();
-            Write(fixture, current, after, []);
-            Write(fixture, current, current.Value, []);
-            return true;
+            try
+            {
+                Write(fixture, changes[index].Before, changes[index].After, []);
+                Write(fixture, changes[index].Before, changes[index].Before.Value, []);
+                answers[index] = true;
+            }
+            catch (Exception) { fixture = Load(); }
         }
-        catch (Exception) { return false; }
+        return answers;
     }
     protected virtual void BeforeCommit(TweakFixture fixture) { }
     protected virtual void AfterCommit() { }

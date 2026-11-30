@@ -26,11 +26,13 @@ static class NoWayBackChecks
             if (scenario == "delete") data.Keys[(@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 4, BitConverter.GetBytes(0u));
             OperationFiles.Write(path, data);
             bool Zero() => fixture.Windows.Read(address).Value?.Bytes.SequenceEqual(BitConverter.GetBytes(0u)) == true;
+            var reviewed = "";
             async Task<WindowsTweaksViewModel> Pick(string option)
             {
                 App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
                 var row = model.Rows.Single(item => item.Id == news.Id); row.Selected = row.Choices.Single(choice => choice.Id == option);
-                await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                await model.ReviewCommand.ExecuteAsync(null); reviewed = model.Detail;
+                model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
                 return model;
             }
             async Task<string> Undo(WindowsTweaksViewModel model)
@@ -57,15 +59,16 @@ static class NoWayBackChecks
                 "Picking " + (scenario == "delete" ? "Remove this override on a value Windows lets PVU delete but not write back" : "Off on a value Windows won't let PVU write")
                 + ", applying and undoing leaves the value as it was with nothing held (" + undone + ")");
             var row = model.Rows.Single(item => item.Id == news.Id);
-            check(!row.CanApplyChoice(picked), "The page never offers that choice");
+            check(row.CanApplyChoice(picked) && reviewed.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
+                "The page still shows that choice, and its review says it is not supported here: " + reviewed);
             var refused = false;
             try { fixture.Engine.Preview("my-settings", [new(news.Id, picked)]); } catch (InvalidDataException) { refused = true; }
             check(refused, "A direct review of that choice is refused");
             foreach (var preset in presets.Where(preset => preset.Selections.Contains(new(news.Id, picked))))
             {
-                refused = false;
-                try { fixture.Engine.PreviewPreset("preset-" + preset.Id, preset.Id); } catch (InvalidDataException) { refused = true; }
-                check(refused, "Preset " + preset.Id + " is refused rather than applying that choice");
+                var message = "";
+                try { fixture.Engine.PreviewPreset("preset-" + preset.Id, preset.Id); } catch (InvalidDataException error) { message = error.Message; }
+                check(message == "None of this preset's settings are available on this PC.", "Preset " + preset.Id + " skips that choice and, with nothing left, applies nothing");
             }
             check(OperationFiles.HashFile(path) == before && (scenario == "write" ? fixture.Windows.Read(address).Value is null : Zero()), "Refused reviews leave the value untouched");
         }

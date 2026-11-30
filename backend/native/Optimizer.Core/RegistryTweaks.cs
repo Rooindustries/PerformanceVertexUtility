@@ -87,17 +87,27 @@ public sealed class RegistryTweakStore : ITweakStore
         if (address.KeyPath.Contains("{office-major-version}", StringComparison.Ordinal)) address = address with { KeyPath = address.KeyPath.Replace("{office-major-version}", OfficeMajor().ToString(), StringComparison.Ordinal) };
         return RegistryNative.ReadTweak(address);
     }
-    public bool Reversible(TweakRead current, RegistryValueData? after)
+    public bool[] Reversible(TweakMutation[] changes)
     {
+        var answers = new bool[changes.Length];
+        var transaction = RegistryTransaction.Begin();
         try
         {
-            using var transaction = RegistryTransaction.Begin();
-            RegistryNative.SetTweak(current.Address, current.NativeKey, after, transaction);
-            RegistryNative.SetTweak(current.Address, current.NativeKey, current.Value, transaction);
+            for (var index = 0; index < changes.Length; index++)
+            {
+                var before = changes[index].Before;
+                try
+                {
+                    RegistryNative.SetTweak(before.Address, before.NativeKey, changes[index].After, transaction);
+                    RegistryNative.SetTweak(before.Address, before.NativeKey, before.Value, transaction);
+                    answers[index] = true;
+                }
+                catch (Exception) { transaction.Dispose(); transaction = RegistryTransaction.Begin(); }
+            }
             transaction.Rollback();
-            return true;
         }
-        catch (Exception) { return false; }
+        finally { transaction.Dispose(); }
+        return answers;
     }
     private RegistryAddress PendingAddress => _stateAddress with { ValueName = "Pending" };
     public TweakState? ReadState()

@@ -81,8 +81,7 @@ public sealed class TweakEngine
                     var controls = resolvedOptions.SelectMany(option => option.Controls ?? []).Select(change => change.Address).Distinct().ToDictionary(address => address, InspectControl);
                     var reads = readings.Values.DistinctBy(read => read.Id).ToArray();
                     if (readings.Values.Any(read => !read.Same(reads.Single(item => item.Id == read.Id)))) throw new InvalidDataException("A setting changed while being read.");
-                    var available = resolvedOptions.Where(option => (option.Controls ?? []).All(control => controls[control.Address].Allows(control.Value)) &&
-                        option.Changes.All(change => Reversible(new TweakClaim(definition.Id, option.Id, readings[change.Address], Desired(change), change.Token, change.Bits)))).Select(option => option.Id).ToArray();
+                    var available = resolvedOptions.Where(option => (option.Controls ?? []).All(control => controls[control.Address].Allows(control.Value))).Select(option => option.Id).ToArray();
                     var matches = resolvedOptions.Where(option => supported && available.Contains(option.Id) && option.Changes.All(change => TweakComposition.Matches(new(definition.Id, option.Id, readings[change.Address], Desired(change), change.Token, change.Bits), readings[change.Address].Value)) && (option.Controls ?? []).All(change => (change.Address.Kind != "windows-features" || controls[change.Address].Allows(change.Value)) && ControlComposition.Matches(new(definition.Id, option.Id, controls[change.Address], controls[change.Address].Expand(change.Value, allowPending: true), change.Patch), controls[change.Address].Value))).Select(option => option.Id).ToArray();
                     supported &= available.Length > 0;
                     return new TweakSettingStatus(definition.Id, definition.Name, supported, matches, reads, supported ? null : "No choice applies to this Windows version, edition or installed product.", available, controls.Values.ToArray());
@@ -129,8 +128,12 @@ public sealed class TweakEngine
         }
         else if (preset.OptionalSelections is { } optional)
             choices = choices.Where(choice => { if (!optional.Contains(choice)) return true; var resolved = _catalog.Resolve(choice); return Supported(resolved.Definition) && Supported(resolved.Option); }).ToArray();
-        if (choices.Length == 0) throw new InvalidDataException("None of this preset's settings are available on this PC.");
-        return Plan(profileId, choices, operationId, created, revision) with { PresetId = presetId, Skipped = preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).Distinct().ToArray() };
+        while (true)
+        {
+            if (choices.Length == 0) throw new InvalidDataException("None of this preset's settings are available on this PC.");
+            try { return Plan(profileId, choices, operationId, created, revision) with { PresetId = presetId, Skipped = preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).Distinct().ToArray() }; }
+            catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && choices.Any(choice => refused.Contains(choice.SettingId))) { choices = choices.Where(choice => !refused.Contains(choice.SettingId)).ToArray(); }
+        }
     }
 
     public TweakApplyResult Apply(string previewPath, string reviewHash, bool acceptDataLoss = false)
@@ -217,6 +220,7 @@ public sealed class TweakEngine
         var next = new List<TweakHeldValue>();
         var changes = new List<TweakMutation>();
         var left = new List<string>();
+        var probed = new List<(TweakMutation Change, string[] Settings)>();
         foreach (var id in held.Keys.Concat(wanted.Keys).Distinct().Order(StringComparer.Ordinal))
         {
             held.TryGetValue(id, out var original);
@@ -239,11 +243,14 @@ public sealed class TweakEngine
                 continue;
             }
             left.AddRange(after.LeftAsChanged ?? []);
-            if (asks && !Reversible(observed, after.Value))
-                throw new InvalidDataException(Name(desired!.First(claim => !oldClaims.Contains(claim, ReferenceEqualityComparer.Instance)).SettingId) + " is not supported on this Windows build or edition.");
+            if (asks && !TweakRead.SameValue(observed.Value, after.Value))
+                probed.Add((new(observed, after.Value), desired!.Where(claim => !oldClaims.Contains(claim, ReferenceEqualityComparer.Instance)).Select(claim => claim.SettingId).ToArray()));
             if (!TweakRead.SameValue(observed.Value, after.Value)) changes.Add(new(observed, after.Value));
             if (desired is not null) next.Add(new(original?.Original ?? observed, after.Applied ?? after.Value, after.RestoreValue, after.Composed));
         }
+        bool[] answers = probed.Count == 0 ? [] : _store.Reversible(probed.Select(item => item.Change).ToArray());
+        var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Distinct(StringComparer.Ordinal).ToArray();
+        if (refused.Length > 0) throw new InvalidDataException(Name(refused[0]) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (selections.Length > 0) CheckIncompatible(state, changes, next, profiles, controls, Capture);
         return new()
@@ -333,12 +340,6 @@ public sealed class TweakEngine
         return read.GetAwaiter().GetResult();
     }
     private string Name(string id) => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? id;
-    private bool Reversible(TweakRead read, RegistryValueData? after) => TweakRead.SameValue(read.Value, after) || _store.Reversible(read, after);
-    private bool Reversible(TweakClaim claim)
-    {
-        try { return Reversible(claim.Target, TweakComposition.Resolve(claim.Target, null, [], [claim]).Value); }
-        catch (InvalidDataException) { return false; }
-    }
     private TweakRead Read(RegistryAddress address) { var result = _store.Read(Local(address)); result.Validate(); return result; }
     private static RegistryValueData? Desired(TweakAssignment change) => change.Dword is { } value ? new(change.Address.ValueName!, 4, BitConverter.GetBytes(value)) : change.Value;
     private TweakState? State()
@@ -379,6 +380,7 @@ public sealed class TweakEngine
             state.History = state.History.Skip(Math.Max(1, state.History.Length / 2)).ToArray();
         }
     }
+    private const string NoWayBack = "no-way-back";
     public static TweakState NextState(TweakPlan plan, string reviewHash, TweakState? previous) => new()
     {
         SchemaVersion = 1, Context = plan.Context, Revision = plan.AfterRevision, Profiles = plan.Profiles, Held = plan.Held,

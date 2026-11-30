@@ -11,23 +11,31 @@ static class RegistryTweakChecks
     public const string Root = @"Software\RooIndustriesTweakTests\ec3d917cb672498785218eb3d0aa790f";
     [DllImport("advapi32.dll")] static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr className, IntPtr classLength, IntPtr reserved, IntPtr subKeys,
         IntPtr maxSubKey, IntPtr maxClass, IntPtr values, IntPtr maxValueName, IntPtr maxValue, IntPtr security, out long written);
-    public static void WayBack(Action<bool, string> check, Action<Action, string> reject)
+    public static void WayBack(string files, Action<bool, string> check, Action<Action, string> reject)
     {
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         using (var existing = hive.OpenSubKey(Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
         var parentExisted = false;
         using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
         var locked = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Locked", "value", "Locked");
+        var store = new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" });
+        var first = Enumerable.Range(0, 64).Select(index => locked with { KeyPath = Root + @"\Open" + index, ValueName = "First" })
+            .First(address => string.CompareOrdinal(store.Read(address).Id, store.Read(locked).Id) > 0 && string.CompareOrdinal(store.Read(address with { ValueName = "Second" }).Id, store.Read(locked).Id) > 0);
+        var second = first with { ValueName = "Second" };
+        TweakDefinition On(string id, RegistryAddress target) => new(id, id, "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
+            [new("on", "On", [new(target, 1)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var setting = new TweakDefinition("locked", "locked", "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
             [new("zero", "Zero", [new(locked, 0)]), new("remove", "Remove this override", [new(locked, null)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
-        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting], []), new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" }));
+        var preset = new TweakPreset("way-back", "Way back", [new("locked", "remove"), new("first", "on"), new("second", "on")]);
+        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting, On("first", first), On("second", second)], [preset]), store);
         (string?, RegistryValueKind, long) Locked()
         {
             using var key = hive.OpenSubKey(locked.KeyPath)!;
             if (RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) != 0) throw new InvalidDataException("The fixture key time is unreadable.");
             return (key.GetValue("Locked")?.ToString(), key.GetValueKind("Locked"), written);
         }
-        string[] Offered() => engine.Detect().Settings.Single().AvailableChoices ?? [];
+        object? Open(string name) { using var key = hive.OpenSubKey(first.KeyPath); return key?.GetValue(name); }
+        string[] Offered() => engine.Detect().Settings.Single(status => status.Id == "locked").AvailableChoices ?? [];
         var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
         void Deny(bool add)
         {
@@ -40,18 +48,28 @@ static class RegistryTweakChecks
         {
             using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue("Locked", 1, RegistryValueKind.DWord);
             var writable = Locked();
-            check(Offered() is ["zero", "remove"] && Locked() == writable, "A writable value offers both choices and their way-back check leaves its data, type and key write time unchanged");
+            check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1 && Locked() == writable,
+                "Review of a delete Windows allows both ways passes, and its way-back check leaves the data, type and key write time unchanged");
             Deny(true);
             try
             {
                 var refused = Locked();
-                check(Offered().Length == 0 && Locked() == refused, "A value Windows won't write offers neither the delete it couldn't undo nor the write, and the refused check leaves nothing behind");
+                check(Offered() is ["zero", "remove"], "The page still shows both choices for a value Windows won't write");
                 reject(() => engine.Preview("locked", [new("locked", "remove")]), "Review refuses a delete whose undo Windows would refuse");
                 reject(() => engine.Preview("locked", [new("locked", "zero")]), "Review refuses a write Windows would refuse");
-                check(Locked() == refused, "Refused reviews leave the value, its type and its key write time unchanged");
+                var plan = engine.PreviewPreset("preset", "way-back");
+                check(plan.Skipped is ["locked"] && plan.Changes.Length == 2 && plan.Selections.Length == 2,
+                    "A preset skips the refused choice and still checks the two values after it in the same key: " + string.Join(", ", plan.Skipped ?? []));
+                check(Locked() == refused && Open("First") is null && Open("Second") is null, "Refused reviews and the preset review leave every value, type and key write time unchanged");
+                var path = Path.Combine(files, plan.OperationId + ".json"); OperationFiles.Write(path, plan);
+                engine.Apply(path, OperationFiles.HashFile(path));
+                check(Equals(Open("First"), 1) && Equals(Open("Second"), 1) && Locked() == refused, "Applying that preset writes the two allowed values and leaves the refused one alone");
+                var undo = engine.Preview("preset", []); path = Path.Combine(files, undo.OperationId + ".json"); OperationFiles.Write(path, undo);
+                engine.Apply(path, OperationFiles.HashFile(path));
+                check(Open("First") is null && Open("Second") is null, "Undo of the preset removes both values");
             }
             finally { Deny(false); }
-            check(Offered() is ["zero", "remove"], "Both choices come back once Windows allows the write again");
+            check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1, "Review passes again once Windows allows the write");
         }
         finally { Remove(hive, parentExisted, check); }
     }

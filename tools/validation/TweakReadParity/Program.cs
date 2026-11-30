@@ -341,6 +341,6 @@ sealed class PerAddressStore(ITweakStore inner) : ITweakStore
     public TweakAssignment[] Resolve(TweakAssignment assignment) => inner.Resolve(assignment);
     public void CheckRequirement(string requirement) => inner.CheckRequirement(requirement);
     public TweakControlRead ReadControl(ControlAddress address) => inner.ReadControl(address);
-    public bool Reversible(TweakRead current, RegistryValueData? after) => inner.Reversible(current, after);
+    public bool[] Reversible(TweakMutation[] changes) => inner.Reversible(changes);
     public TweakState Commit(TweakPlan plan, string reviewHash) => throw new InvalidOperationException("Read-only parity store.");
 }
