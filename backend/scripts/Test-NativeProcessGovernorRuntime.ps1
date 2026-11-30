@@ -560,8 +560,10 @@ try {
     try {
         [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the background probe')
         $frontStage = 'release'
+        Wait-RooIndustriesValidationActive $frontRun.state $frontProbe.process.Id $true $frontWorker 'it saved the restraint'
+        $frontProbe.process.PriorityClass = $frontOriginal
         $frontAt.front = Set-RooIndustriesValidationForeground $frontProbe
-        [void](Wait-RooIndustriesValidationPriority $frontProbe.process $frontOriginal $frontWorker 'it released the probe in front')
+        Wait-RooIndustriesValidationActive $frontRun.state $frontProbe.process.Id $false $frontWorker 'it released the probe in front'
         $frontStage = 'background again'
         $frontAt.back = Set-RooIndustriesValidationForeground $frontHolder
         [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the probe after it left the front')
