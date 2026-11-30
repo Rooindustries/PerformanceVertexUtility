@@ -49,10 +49,16 @@ public static class OperationFiles
 
     public static (T Value, string Hash) ReadHashed<T>(string path)
     {
+        var bytes = ReadBytes<T>(path);
+        return (Deserialize<T>(bytes), Hash(bytes));
+    }
+
+    public static byte[] ReadBytes<T>(string path)
+    {
         using var file = OpenShared(path, bytes => Accepts<T>(bytes, null));
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
-        return (Deserialize<T>(bytes), Hash(bytes));
+        return bytes;
     }
 
     public static T Deserialize<T>(byte[] bytes)

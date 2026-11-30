@@ -149,6 +149,31 @@ function Test-ScenarioSameSizeRuleEdit {
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
 }
 
+function Test-ScenarioRuleRestoredDuringRead {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Restored during read'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The first version of the rule is applied'
+    $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
+    $pause=Join-Path $script:policyRoot 'rule-read-pause.request'
+    [IO.File]::WriteAllText($pause,'15000')
+    $rule.controls.cpuPriority='BelowNormal'
+    Save-Rule $rule|Out-Null
+    $second=[IO.File]::ReadAllBytes($file)
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) 'The governor read the second version and paused before parsing it'
+    $paused=[Diagnostics.Stopwatch]::StartNew()
+    $rule.controls.cpuPriority='Idle'
+    Save-Rule $rule|Out-Null
+    Assert ($paused.Elapsed.TotalSeconds -lt 13) 'A third version was saved while the governor was still paused'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
+    $copy=$file+'.restore.tmp'
+    [IO.File]::WriteAllBytes($copy,$second)
+    [IO.File]::Replace($copy,$file,$null)
+    Assert ([Linq.Enumerable]::SequenceEqual([byte[]]$second,[IO.File]::ReadAllBytes($file))) 'The second version is back on disk byte for byte'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 20)) 'The governor enforces the restored second version'
+}
+
 function Test-ScenarioLockContention {
     $path=Copy-Probe
     $probe=Start-Probe $path
