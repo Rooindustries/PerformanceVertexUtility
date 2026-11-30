@@ -27,6 +27,7 @@ $probes = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $script:governor = $null
 $emptyDesktop = $null
 $gate = $null
+$gateName = 'Global\RooIndustriesGovernorGate-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $faultShim = @'
 function global:Invoke-RooIndustriesFaultSample {
     param([int]$SampleIntervalMilliseconds = 500, [switch]$IncludeCommandLine)
@@ -55,6 +56,14 @@ function global:Invoke-RooIndustriesFaultState {
 }
 function global:Invoke-RooIndustriesFaultReadback {
     param([System.Diagnostics.Process]$Process, [string]$Control)
+    $late = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "late-$($Process.Id)"
+    if (Test-Path -LiteralPath $late) {
+        [IO.File]::AppendAllText($late, 'x')
+        if ((Get-Item -LiteralPath $late).Length -ge 2) {
+            Remove-Item -LiteralPath $late
+            $Process.PriorityClass = 'AboveNormal'
+        }
+    }
     $flag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "race-$($Process.Id)"
     if (Test-Path -LiteralPath $flag) {
         Remove-Item -LiteralPath $flag
@@ -276,13 +285,15 @@ try {
     $planned = Start-BusyProbe 'RooIndustriesGovernorPlannedProbe.exe' 300
     $raced = Start-BusyProbe 'RooIndustriesGovernorRacedProbe.exe' 300
     $unread = Start-BusyProbe 'RooIndustriesGovernorUnreadProbe.exe' 300
+    $late = Start-BusyProbe 'RooIndustriesGovernorLateProbe.exe' 300
     $undoOriginal = [string]$unread.PriorityClass
-    $case = Start-Case 'undo' 12 -Candidates @('RooIndustriesGovernorPlannedProbe.exe','RooIndustriesGovernorRacedProbe.exe','RooIndustriesGovernorUnreadProbe.exe')
-    [void](Wait-Case { @($planned, $raced, $unread | Where-Object { -not (Test-Priority $_ 'BelowNormal') }).Count -eq 0 })
+    $case = Start-Case 'undo' 12 -Candidates @('RooIndustriesGovernorPlannedProbe.exe','RooIndustriesGovernorRacedProbe.exe','RooIndustriesGovernorUnreadProbe.exe','RooIndustriesGovernorLateProbe.exe')
+    [void](Wait-Case { @($planned, $raced, $unread, $late | Where-Object { -not (Test-Priority $_ 'BelowNormal') }).Count -eq 0 })
     $session = Complete-Case $case
     $planned.PriorityClass = 'AboveNormal'
     [IO.File]::WriteAllText((Join-Path $case.faults "race-$($raced.Id)"), '')
     [IO.File]::WriteAllText((Join-Path $case.faults "unreadable-$($unread.Id)"), '')
+    [IO.File]::WriteAllText((Join-Path $case.faults "late-$($late.Id)"), '')
     $undo = Invoke-Undo $case $session
     $raced.Refresh()
     $racedValue = [string]$raced.PriorityClass
@@ -293,6 +304,9 @@ try {
     Test-Case ($racedValue -eq 'AboveNormal' -and (Test-Kept $undo.result $raced.Id 'AboveNormal')) `
         'Governor undo that meets a value another program set during the write keeps it and names it' `
         "Governor undo did not keep and name a value another program set during the write: priority ${racedValue}, $($undo.result.summary)"
+    Test-Case ((Test-Priority $late 'AboveNormal') -and (Test-Kept $undo.result $late.Id 'AboveNormal') -and @($undo.result.skippedItems | Where-Object { $_.processId -eq $late.Id }).Count -eq 0) `
+        'Governor undo that meets a value another program set while it checked its write keeps it and names it' `
+        "Governor undo did not keep and name a value another program set while it checked its write: priority $($late.PriorityClass), $($undo.result.summary)"
     Test-Case ((Test-Priority $unread 'BelowNormal') -and $unreadSkip.Count -eq 1 -and $undo.restorable -eq $true -and @($undo.result.leftAsSetItems | Where-Object { $_.processId -eq $unread.Id }).Count -eq 0) `
         'Governor undo left a value it could not read alone, said why and kept the restore available' `
         "Governor undo treated a value it could not read as settled: priority $($unread.PriorityClass), skipped $($unreadSkip.Count), restorable $($undo.restorable)"
@@ -301,7 +315,7 @@ try {
     Test-Case ((Test-Priority $unread $undoOriginal) -and $retry.result.status -eq 'rolledBack' -and $retry.restorable -eq $false -and (Test-Priority $planned 'AboveNormal') -and (Test-Priority $raced 'AboveNormal')) `
         'Governor undo run again once the value could be read finished and kept the other programs'' values' `
         "Governor undo run again ended $($retry.result.status), restorable $($retry.restorable): $($retry.result.summary)"
-    foreach ($probe in @($planned, $raced, $unread)) { Stop-RooIndustriesValidationProcess $probe }
+    foreach ($probe in @($planned, $raced, $unread, $late)) { Stop-RooIndustriesValidationProcess $probe }
 
     $busy.process.PriorityClass = $original
     [void](Set-RooIndustriesValidationForeground $holder)
@@ -321,18 +335,20 @@ try {
     $keptProbe = Start-BusyProbe 'RooIndustriesGovernorKeptProbe.exe' 20
     $racedProbe = Start-BusyProbe 'RooIndustriesGovernorRacedProbe.exe' 20
     $unreadProbe = Start-BusyProbe 'RooIndustriesGovernorUnreadProbe.exe' 20
+    $lateProbe = Start-BusyProbe 'RooIndustriesGovernorLateProbe.exe' 20
     $calmOriginal = [string]$keptProbe.PriorityClass
-    $case = Start-Case 'calm' 45 -Candidates @('RooIndustriesGovernorKeptProbe.exe','RooIndustriesGovernorRacedProbe.exe','RooIndustriesGovernorUnreadProbe.exe')
-    [void](Wait-Case { @($keptProbe, $racedProbe, $unreadProbe | Where-Object { -not ((Test-Priority $_ 'BelowNormal') -and (Test-Held $case $_.Id)) }).Count -eq 0 })
+    $case = Start-Case 'calm' 45 -Candidates @('RooIndustriesGovernorKeptProbe.exe','RooIndustriesGovernorRacedProbe.exe','RooIndustriesGovernorUnreadProbe.exe','RooIndustriesGovernorLateProbe.exe')
+    [void](Wait-Case { @($keptProbe, $racedProbe, $unreadProbe, $lateProbe | Where-Object { -not ((Test-Priority $_ 'BelowNormal') -and (Test-Held $case $_.Id)) }).Count -eq 0 })
     $keptProbe.PriorityClass = 'AboveNormal'
     [IO.File]::WriteAllText((Join-Path $case.faults "race-$($racedProbe.Id)"), '')
+    [IO.File]::WriteAllText((Join-Path $case.faults "late-$($lateProbe.Id)"), '')
     $unreadFlag = Join-Path $case.faults "unreadable-$($unreadProbe.Id)"
     [IO.File]::WriteAllText($unreadFlag, '')
     [void](Wait-Case { (Test-Path -LiteralPath "$unreadFlag.reads") -and (Get-Item -LiteralPath "$unreadFlag.reads").Length -ge 3 })
     $unreadHeld = (Test-Priority $unreadProbe 'BelowNormal') -and (Test-Held $case $unreadProbe.Id) -and (Test-Saved (Get-RooIndustriesValidationSession $case.state).backupManifestPath $unreadProbe.Id)
     Remove-Item -LiteralPath $unreadFlag
     $unreadReleased = Wait-Case { Test-Priority $unreadProbe $calmOriginal }
-    [void](Wait-Case { -not (Test-Held $case $keptProbe.Id) -and -not (Test-Held $case $racedProbe.Id) })
+    [void](Wait-Case { -not (Test-Held $case $keptProbe.Id) -and -not (Test-Held $case $racedProbe.Id) -and -not (Test-Held $case $lateProbe.Id) })
     $session = Complete-Case $case
     Test-Case ((Test-Priority $keptProbe 'AboveNormal') -and (Test-Kept $session.result $keptProbe.Id 'AboveNormal') -and -not (Test-Saved $session.backupManifestPath $keptProbe.Id)) `
         'Governor calm restore kept the priority another program set beforehand and named it' `
@@ -340,6 +356,9 @@ try {
     Test-Case ((Test-Priority $racedProbe 'AboveNormal') -and (Test-Kept $session.result $racedProbe.Id 'AboveNormal') -and -not (Test-Saved $session.backupManifestPath $racedProbe.Id)) `
         'Governor calm restore kept the priority another program set during the write and named it' `
         "Governor calm restore did not keep and name the priority another program set during the write: priority $($racedProbe.PriorityClass), $($session.result.summary)"
+    Test-Case ((Test-Priority $lateProbe 'AboveNormal') -and (Test-Kept $session.result $lateProbe.Id 'AboveNormal') -and @($session.errors).Count -eq 0) `
+        'Governor calm restore kept the priority another program set while it checked its write, with no error' `
+        "Governor calm restore did not settle a value another program set while it checked its write: priority $($lateProbe.PriorityClass), errors $(@($session.errors).Count), $($session.result.summary)"
     Test-Case ($unreadHeld -and $unreadReleased -and @($session.result.leftAsSetItems | Where-Object { $_.processId -eq $unreadProbe.Id }).Count -eq 0) `
         'Governor kept the restraint it could not read, retried it and released it once it could' `
         "Governor gave up a restraint it could not read: held while unreadable $unreadHeld, released after $unreadReleased"
@@ -351,7 +370,7 @@ try {
     Test-Case (Test-Priority $keptProbe 'BelowNormal') `
         'Governor undo after a finished restore left the value another program set later' `
         "Governor undo after a finished restore overwrote the value another program set later: $($keptProbe.PriorityClass)"
-    foreach ($probe in @($keptProbe, $racedProbe, $unreadProbe)) { Stop-RooIndustriesValidationProcess $probe }
+    foreach ($probe in @($keptProbe, $racedProbe, $unreadProbe, $lateProbe)) { Stop-RooIndustriesValidationProcess $probe }
 
     $gpuProbe = Start-BusyProbe 'RooIndustriesGovernorGpuProbe.exe' 20
     $gpuOriginal = [string]$gpuProbe.PriorityClass
@@ -399,13 +418,14 @@ try {
 
     $busy.process.PriorityClass = $original
     [void](Set-RooIndustriesValidationForeground $holder)
-    $case = Start-Case 'gate' 75 4
+    $case = Start-Case 'gate' 110 4
     [void](Wait-Case { (Get-RooIndustriesValidationPollCount $case.state) -ge 1 })
-    $gate = [Threading.Mutex]::new($false, 'Global\RooIndustriesGovernorGate-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $gate = [Threading.Mutex]::new($false, $gateName)
     [void]$gate.WaitOne()
     [void](Set-RooIndustriesValidationForeground $busy)
-    $gateReached = Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '3.sample-start') }
+    $firstMiss = Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '3.sample-start') }
     $gateLeft = Set-RooIndustriesValidationForeground $holder
+    $secondMiss = Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '4.sample-start') }
     $gate.ReleaseMutex()
     $gate.Dispose()
     $gate = $null
@@ -413,10 +433,74 @@ try {
     $session = Complete-Case $case
     $gateChanged = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex) | Select-Object -First 1
     $clockStart = if ($gateChanged) { (Get-At $gateChanged.changedAtUtc).AddSeconds(-1 * [double]$gateChanged.sustainedSeconds) } else { [DateTime]::MinValue }
-    Test-Case ($gateReached -and $gateChanged -and $clockStart -ge $gateLeft -and [double]$gateChanged.sustainedSeconds -ge 4) `
-        'Governor counted no busy time across a poll that could not take the rule lock while the app was in front' `
-        "Governor counted busy time from before a poll that could not take the rule lock while the app was in front: lock poll reached $gateReached, restrained $($gateChanged.changedAtUtc) after $($gateChanged.sustainedSeconds) seconds, left $($gateLeft.ToString('o'))"
+    Test-Case ($firstMiss -and $secondMiss -and $gateChanged -and $clockStart -ge $gateLeft -and [double]$gateChanged.sustainedSeconds -ge 4) `
+        'Governor counted no busy time across two polls that could not take the rule lock' `
+        "Governor counted busy time from before two polls that could not take the rule lock: both missed $($firstMiss -and $secondMiss), restrained $($gateChanged.changedAtUtc) after $($gateChanged.sustainedSeconds) seconds, left $($gateLeft.ToString('o'))"
     [void](Invoke-Undo $case $session)
+
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $gate = [Threading.Mutex]::new($false, $gateName)
+    [void]$gate.WaitOne()
+    $case = Start-Case 'focus' 15
+    $focusWaited = Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '1.sample-end') }
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $gate.ReleaseMutex()
+    $gate.Dispose()
+    $gate = $null
+    $session = Complete-Case $case
+    $focusChanged = @($session.changedItems | Where-Object { $_.processId -eq $busyId })
+    Test-Case ($focusWaited -and $focusChanged.Count -eq 0 -and (Test-Priority $busy.process $original)) `
+        'Governor decided with the app in front when focus moved to it while the rule lock was held' `
+        "Governor restrained an app that came to the front while the rule lock was held: restraints at polls $(@($focusChanged | ForEach-Object { $_.pollIndex }) -join ',')"
+    [void](Invoke-Undo $case $session)
+
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $gate = [Threading.Mutex]::new($false, $gateName)
+    [void]$gate.WaitOne()
+    $case = Start-Case 'focusback' 15
+    [void](Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '1.sample-start') })
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $backWaited = Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '1.sample-end') }
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $gate.ReleaseMutex()
+    $gate.Dispose()
+    $gate = $null
+    $session = Complete-Case $case
+    $backFirst = @($session.changedItems | Where-Object { $_.processId -eq $busyId -and $_.pollIndex -eq 1 })
+    Test-Case ($backWaited -and $backFirst.Count -eq 0) `
+        'Governor counted no busy time from a sample that ended with the app in front, though it left while the rule lock was held' `
+        "Governor counted busy time from a sample that ended with the app in front: restrained in poll 1 ($($backFirst.Count))"
+    [void](Invoke-Undo $case $session)
+
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $calmWindow = Start-RooIndustriesValidationWindowProbe $root 'RooIndustriesGovernorCalmWindowProbe.exe' -Busy
+    $probes.Add($calmWindow.process) | Out-Null
+    $calmWindow.process.Refresh()
+    $calmWindowOriginal = [string]$calmWindow.process.PriorityClass
+    $case = Start-Case 'count' 60 -Candidates @('RooIndustriesGovernorCalmWindowProbe.exe')
+    [void](Wait-Case { (Test-Priority $calmWindow.process 'BelowNormal') -and (Test-Held $case $calmWindow.process.Id) })
+    $countFlag = Join-Path $case.faults "unreadable-$($calmWindow.process.Id)"
+    [IO.File]::WriteAllText($countFlag, '')
+    [void](Set-RooIndustriesValidationForeground $calmWindow)
+    [void](Wait-Case { (Test-Path -LiteralPath "$countFlag.reads") -and (Get-Item -LiteralPath "$countFlag.reads").Length -ge 3 })
+    $count = Get-RooIndustriesValidationPollCount $case.state
+    [void](Wait-Case { (Get-RooIndustriesValidationPollCount $case.state) -ge $count + 1 })
+    $calmSample = @(Get-ChildItem -LiteralPath $case.faults -Filter '*.sample-start' -File).Count + 1
+    [void](Set-RooIndustriesValidationForeground $holder)
+    [IO.File]::WriteAllText((Join-Path $root 'RooIndustriesGovernorCalmWindowProbe.exe.calm'), '')
+    Remove-Item -LiteralPath $countFlag
+    $beforeCalmSample = -not (Test-Path -LiteralPath (Join-Path $case.faults "$calmSample.sample-start"))
+    [void](Wait-Case { Test-Priority $calmWindow.process $calmWindowOriginal })
+    $session = Complete-Case $case
+    $calmRestore = @($session.restoredItems | Where-Object { $_.processId -eq $calmWindow.process.Id } | Sort-Object pollIndex) | Select-Object -First 1
+    Test-Case ($beforeCalmSample -and $calmRestore -and $calmRestore.pollIndex -ge $calmSample + 1) `
+        "Governor waited for two calm samples after the app left the front, restoring in poll $($calmRestore.pollIndex)" `
+        "Governor counted refused releases in front as calm samples: first calm sample $calmSample ($beforeCalmSample), restored in poll $($calmRestore.pollIndex)"
+    [void](Invoke-Undo $case $session)
+    Stop-RooIndustriesValidationProcess $calmWindow.process
 
     $busy.process.PriorityClass = $original
     [void](Set-RooIndustriesValidationForeground $holder)

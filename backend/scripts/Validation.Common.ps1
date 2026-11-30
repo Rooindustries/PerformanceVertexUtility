@@ -113,8 +113,8 @@ function Start-RooIndustriesValidationWindowProbe {
 param([string]$Root, [string]$Name, [int]$Busy)
 Add-Type -AssemblyName System.Windows.Forms
 if ($Busy -eq 1) {
-    Add-Type -TypeDefinition 'public static class RooIndustriesSpin { public static void Start() { var thread = new System.Threading.Thread(() => { double value = 0; while (true) { value += System.Math.Sqrt(144); } }); thread.IsBackground = true; thread.Start(); } }'
-    [RooIndustriesSpin]::Start()
+    Add-Type -TypeDefinition 'public static class RooIndustriesSpin { public static void Start(string calm) { var thread = new System.Threading.Thread(() => { double value = 0; while (!System.IO.File.Exists(calm)) { for (int i = 0; i < 100000; i++) { value += System.Math.Sqrt(144); } } }); thread.IsBackground = true; thread.Start(); } }'
+    [RooIndustriesSpin]::Start((Join-Path $Root ($Name + '.calm')))
 }
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $Name

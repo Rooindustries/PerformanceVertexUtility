@@ -197,16 +197,7 @@ function Invoke-GovernorActiveRestore {
     if (-not $release -and -not $minimumElapsed) {
         return $false
     }
-    if (-not $release -and $cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) {
-        if ($Active.PSObject.Properties['lowCpuSampleCount']) {
-            $Active.lowCpuSampleCount = 0
-        } else {
-            $Active | Add-Member -NotePropertyName lowCpuSampleCount -NotePropertyValue 0
-        }
-        return $false
-    }
-
-    $lowSampleCount = [int](Get-RooIndustriesPropertyValue $Active 'lowCpuSampleCount' 0) + 1
+    $lowSampleCount = if ($cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) { 0 } else { [int](Get-RooIndustriesPropertyValue $Active 'lowCpuSampleCount' 0) + 1 }
     if ($Active.PSObject.Properties['lowCpuSampleCount']) {
         $Active.lowCpuSampleCount = $lowSampleCount
     } else {
@@ -444,7 +435,7 @@ try {
         $foregroundBeforeSample = $foregroundPid
         $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $sampledAt = Get-Date
-        $foregroundPid = Read-GovernorForeground $foregroundPid $ForegroundProcessId
+        $foregroundAfterSample = Read-GovernorForeground $foregroundPid $ForegroundProcessId
         $pollWouldRestrain = New-Object System.Collections.Generic.List[object]
         $pollChanged = New-Object System.Collections.Generic.List[object]
         $pollSkipped = New-Object System.Collections.Generic.List[object]
@@ -453,7 +444,9 @@ try {
         $pollPressureCandidateSeen = $false
 
         $gate = Enter-RooIndustriesGovernorGate
+        $foregroundPid = Read-GovernorForeground $foregroundAfterSample $ForegroundProcessId
         if ($null -eq $gate) {
+            $overThresholdSince.Clear()
             $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy, so this poll changed nothing.' 'warning' 'performance.governor' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
         }
         try {
@@ -496,7 +489,7 @@ try {
 
                     $now = Get-Date
                     if ($pressureMet) { $pollPressureCandidateSeen = $true }
-                    if ($pressureMet -and $processId -ne $foregroundBeforeSample) {
+                    if ($pressureMet -and $processId -ne $foregroundBeforeSample -and $processId -ne $foregroundAfterSample) {
                         if (-not $overThresholdSince.ContainsKey($key)) {
                             $sampleSeconds = [double](Get-RooIndustriesPropertyValue $sample 'sampleIntervalSeconds' 0)
                             if ($sampleSeconds -lt 0) { $sampleSeconds = 0 }

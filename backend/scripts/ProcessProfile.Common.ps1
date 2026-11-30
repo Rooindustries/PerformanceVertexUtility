@@ -1583,7 +1583,11 @@ function Invoke-RooIndustriesProcessControlChange {
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
-        if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
+        $before = $null
+        if ($action -like 'restore*') {
+            $before = Get-RooIndustriesProcessControlReadback $Process $control
+            if (-not (Test-RooIndustriesControlValueEqual $control $before (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
+        }
         if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
             $directionReason = Get-RooIndustriesPriorityDirectionReason $Change (Get-RooIndustriesProcessControlReadback $Process $control)
             if ($directionReason) { throw $directionReason }
@@ -1616,7 +1620,10 @@ function Invoke-RooIndustriesProcessControlChange {
             }
         }
         $actual = Get-RooIndustriesProcessControlReadback $Process $control
-        if (-not (Test-RooIndustriesControlValueEqual $control $actual $value)) { throw "Windows kept a different value for $control (requested $value, read back $actual)." }
+        if (-not (Test-RooIndustriesControlValueEqual $control $actual $value)) {
+            if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control $actual $before)) { throw $script:RooIndustriesChangedExternally }
+            throw "Windows kept a different value for $control (requested $value, read back $actual)."
+        }
         $Change.outcome = 'applied'
     } catch {
         $Change.outcome = 'failed'
