@@ -13,7 +13,7 @@ static class KillApplyChecks
 
     static TweakCatalog Catalog()
     {
-        TweakDefinition Setting(string id, ControlAddress address, object value) => new(id, id, "Fixture", "Disposable service", 10240, 26200, ["*"], "none",
+        TweakDefinition Setting(string id, ControlAddress address, object value) => new(id, id, "Fixture", "Disposable service", 10240, null, ["*"], "none",
             [new("set", "Set", [], Controls: [new(address, ControlValues.From(value))])], [new("Roo Industries", "kill fixture", "isolated Windows execution")]);
         return new TweakCatalog(1, "kill-apply", [Setting("start", Running, true), Setting("automatic", Startup, 2)], []);
     }

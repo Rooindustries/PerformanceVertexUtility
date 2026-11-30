@@ -338,14 +338,14 @@ static class FeatureRestartChecks
             _flag = new("CurrentUser", "Registry64", root + @"\Settings", "value", "Flag");
             _files = files; _hive = hive;
             static Dictionary<string, string> Map(params string[] pairs) => pairs.Select(pair => pair.Split('=')).ToDictionary(pair => pair[0], pair => pair[1]);
-            static TweakDefinition Setting(string id, params (string Id, ControlAddress Address, object Value, bool Patch)[] options) => new(id, id, "Fixture", "Disposable feature restart setting", 10240, 26200, ["*"], "none",
+            static TweakDefinition Setting(string id, params (string Id, ControlAddress Address, object Value, bool Patch)[] options) => new(id, id, "Fixture", "Disposable feature restart setting", 10240, null, ["*"], "none",
                 options.Select(option => new TweakOption(option.Id, option.Id, [], Controls: [new(option.Address, ControlValues.From(option.Value), option.Patch)])).ToArray(), [new("Roo Industries", "feature restart fixture", "simulated Windows servicing")]);
             _catalog = new(1, "feature-restart", [
                 Setting("platform", ("on", Features, Map("HypervisorPlatform=Enabled"), true), ("off", Features, Map("HypervisorPlatform=Disabled"), true)),
                 Setting("machine", ("on", Features, Map("VirtualMachinePlatform=Enabled"), true), ("off", Features, Map("VirtualMachinePlatform=Disabled"), true)),
                 Setting("pair", ("swap", Features, Map("HypervisorPlatform=Enabled", "TelnetClient=Disabled"), true)),
                 Setting("service", ("set", Service, 2, false)),
-                new("flag", "flag", "Fixture", "Disposable registry setting", 10240, 26200, ["*"], "none", [new("one", "One", [new(_flag, 1)])], [new("Roo Industries", "feature restart fixture", "disposable registry value")])], []);
+                new("flag", "flag", "Fixture", "Disposable registry setting", 10240, null, ["*"], "none", [new("one", "One", [new(_flag, 1)])], [new("Roo Industries", "feature restart fixture", "disposable registry value")])], []);
         }
         public void Boot(params (string Name, int State)[] features)
         {
