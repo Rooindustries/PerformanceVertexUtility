@@ -1380,7 +1380,10 @@ function Test-RooIndustriesRestoreInstanceEnded {
 }
 
 function Confirm-RooIndustriesRestoreControl {
-    param([System.Diagnostics.Process]$Process, $Check, $Snapshot, $Entry, $Change = $null, [string]$Feature = '')
+    param(
+        [System.Diagnostics.Process]$Process, $Check, $Snapshot, $Entry, $Change = $null, [string]$Feature = '',
+        [System.Diagnostics.Stopwatch]$LockWait = [System.Diagnostics.Stopwatch]::new()
+    )
     $control = [string](Get-RooIndustriesPropertyValue $Check 'control' '')
     $candidateConfirmed = $false
     $candidateRestored = $false
@@ -1441,13 +1444,16 @@ function Confirm-RooIndustriesRestoreControl {
                 if ($pass -eq 1) {
                     $name = 'Local\RooProcessControls-' + $Process.Id.ToString([Globalization.CultureInfo]::InvariantCulture) + '-' + $created.ToString([Globalization.CultureInfo]::InvariantCulture)
                     $instanceMutex = [Threading.Mutex]::new($false, $name)
-                    try { $instanceHeld = $instanceMutex.WaitOne(3000) }
+                    $left = [Math]::Max(0, 3000 - [int]$LockWait.ElapsedMilliseconds)
+                    $LockWait.Start()
+                    try { $instanceHeld = $instanceMutex.WaitOne($left) }
                     catch {
                         $failure = $_.Exception
                         while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
                         if ($failure -isnot [Threading.AbandonedMutexException]) { throw }
                         $instanceHeld = $true
                     }
+                    finally { $LockWait.Stop() }
                     if (-not $instanceHeld) { throw 'Another operation controls this process instance.' }
                 }
             }

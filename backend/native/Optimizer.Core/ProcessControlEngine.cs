@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace RooIndustries.Optimizer;
@@ -10,10 +11,14 @@ public sealed class ProcessControlEngine
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly ProcessTarget? _retained;
     private readonly TimeSpan _instanceWait;
+    private readonly Dictionary<string, Stopwatch> _waited = [];
     public static readonly TimeSpan UserWait = TimeSpan.FromSeconds(3);
     public ProcessControlEngine(Func<RunningProcess, bool> excluded, TimeSpan instanceWait = default) { _excluded = excluded; _instanceWait = instanceWait; }
-    private ProcessControlEngine(Func<RunningProcess, bool> excluded, ProcessTarget retained, TimeSpan instanceWait) { _excluded = excluded; _retained = retained; _instanceWait = instanceWait; }
-    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(_excluded, retained, _instanceWait);
+    private ProcessControlEngine(ProcessControlEngine source, ProcessTarget retained)
+    {
+        _excluded = source._excluded; _retained = retained; _instanceWait = source._instanceWait; _waited = source._waited;
+    }
+    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(this, retained);
     private ProcessTarget Open(int processId, IEnumerable<string>? writable = null, IEnumerable<string>? readControls = null)
     {
         if (_retained is null) return new(processId, writable, readControls);
@@ -469,9 +474,14 @@ public sealed class ProcessControlEngine
 
     private IDisposable InstanceLease(RunningProcess identity)
     {
-        var mutex = new Mutex(false, BrandCompatibility.ProcessMutexPrefix + identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc);
+        var name = BrandCompatibility.ProcessMutexPrefix + identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc;
+        var mutex = new Mutex(false, name);
+        var waited = _instanceWait == TimeSpan.Zero ? null : _waited.TryGetValue(name, out var known) ? known : _waited[name] = new Stopwatch();
+        var left = waited is null || waited.Elapsed >= _instanceWait ? TimeSpan.Zero : _instanceWait - waited.Elapsed;
         bool held;
-        try { held = mutex.WaitOne(_instanceWait); } catch (AbandonedMutexException) { held = true; }
+        waited?.Start();
+        try { held = mutex.WaitOne(left); } catch (AbandonedMutexException) { held = true; }
+        finally { waited?.Stop(); }
         if (!held) { mutex.Dispose(); throw new InstanceBusyException(); }
         return new MutexLease(mutex);
     }
