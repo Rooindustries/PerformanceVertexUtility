@@ -1,7 +1,4 @@
-#if NETCOREAPP
-#nullable disable
-#endif
-#pragma warning disable 649
+#pragma warning disable 649, 8600, 8601, 8602, 8603, 8604, 8618, 8625
 using System;
 using System.Collections;
 using System.Collections.Generic;
