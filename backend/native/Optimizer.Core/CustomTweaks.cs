@@ -36,7 +36,7 @@ public static class CustomTweaks
             var keys = settings[i].Options.SelectMany(Parts).Select(part => part.Key).Distinct().ToArray();
             if (keys.Length == 1) index.TryAdd(keys[0], i);
         }
-        foreach (var entry in entries.OrderBy(entry => entry.Id, StringComparer.Ordinal).Select(entry => entry with { MaximumBuild = null }))
+        foreach (var entry in entries.OrderBy(entry => entry.Id, StringComparer.Ordinal).Select(entry => entry.MaximumBuild == 26200 ? entry with { MaximumBuild = null } : entry))
         {
             new TweakCatalog(1, "custom-validation", [entry], []).Validate();
             foreach (var option in entry.Options)

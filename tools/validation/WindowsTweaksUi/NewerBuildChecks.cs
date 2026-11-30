@@ -10,9 +10,10 @@ static class NewerBuildChecks
     public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
     {
         using var document = JsonDocument.Parse("""
-        {"switches":{"newer":{"Type":"Registry","Header":"Newer build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Newer","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}}}}
+        {"switches":{"newer":{"Type":"Registry","Header":"Newer build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Newer","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}},
+          "removed":{"Type":"Registry","Header":"Removed build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Removed","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}}}}
         """);
-        var saved = CustomTweaks.ParseConstructor(document.RootElement).Select(entry => entry with { MaximumBuild = 26200 }).ToArray();
+        var saved = CustomTweaks.ParseConstructor(document.RootElement).Select(entry => entry with { MaximumBuild = entry.Name == "Removed build switch" ? 22620 : 26200 }).ToArray();
         catalog = CustomTweaks.Merge(catalog, saved);
         var newest = catalog.CheckedThroughBuild!.Value;
         var (expected, _, _) = await Load(root, catalog, newest);
@@ -20,6 +21,8 @@ static class NewerBuildChecks
         {
             var (offered, model, fixture) = await Load(root, catalog, build);
             check(offered.Keys.Order().SequenceEqual(expected.Keys.Order()), "Every setting row is listed on Windows build " + build);
+            check(offered[catalog.Settings.Single(setting => setting.Name == "Removed build switch").Id] == "unavailable",
+                "A saved custom switch that stops at build 22620 stays unavailable on Windows build " + build);
             foreach (var group in catalog.Settings.GroupBy(setting => setting.Category))
                 check(group.All(setting => offered[setting.Id] == expected[setting.Id]) && group.Any(setting => offered[setting.Id] != "unavailable"),
                     group.Key + " settings on Windows build " + build + " are offered as on build " + newest);
