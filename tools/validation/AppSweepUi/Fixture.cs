@@ -54,7 +54,11 @@ namespace RooIndustries.OptimizationSuite.Services
 
     public static class OptimizerService
     {
-        public static Task<T?> ReadJournalAsync<T>(string path) => throw new InvalidOperationException("Unexpected journal read.");
+        public static async Task<T?> ReadJournalAsync<T>(string path)
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return await JsonSerializer.DeserializeAsync<T>(stream, OperationFiles.Json);
+        }
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
             : "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
     }
