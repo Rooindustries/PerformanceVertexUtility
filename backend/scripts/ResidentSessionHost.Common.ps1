@@ -197,22 +197,34 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     }
     public static string FileKey(string path) {
         using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-            if (file.IsInvalid)
-                throw new System.ComponentModel.Win32Exception(
-                    Marshal.GetLastWin32Error(), "The file " + path + " could not be opened");
-            FileIdInformation information;
-            if (!GetFileInformationByHandleEx(file, 18, out information, 24))
-                throw new System.ComponentModel.Win32Exception();
+            if (file.IsInvalid) throw Failure("CreateFile", path);
             var name = new System.Text.StringBuilder(32768);
             var length = GetFinalPathNameByHandle(file, name, name.Capacity, 1);
-            if (length == 0 || length >= name.Capacity) throw new System.ComponentModel.Win32Exception();
+            if (length == 0) throw Failure("GetFinalPathNameByHandle(VOLUME_NAME_GUID)", path);
+            if (length >= name.Capacity)
+                throw new InvalidOperationException(
+                    "GetFinalPathNameByHandle(VOLUME_NAME_GUID) returned a path too long for " + path);
             var full = name.ToString();
             var end = full.IndexOf('\\', 4);
-            if (!full.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) || end < 0)
-                throw new InvalidOperationException("The volume of " + path + " could not be read");
-            var id = information.idHigh.ToString("X16") + information.idLow.ToString("X16");
-            return full.Substring(0, end) + ":" + information.volume.ToString("X16") + ":" + id;
+            var volume = full.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) && end > 0 ? full.Substring(0, end) : "";
+            FileIdInformation information;
+            if (!GetFileInformationByHandleEx(file, 18, out information, 24))
+                throw Failure("GetFileInformationByHandleEx(FileIdInfo)", path);
+            return ComposeFileKey(path, volume, information.volume, information.idLow, information.idHigh);
         }
+    }
+    public static string ComposeFileKey(string path, string volume, ulong serial, ulong idLow, ulong idHigh) {
+        if (string.IsNullOrEmpty(volume))
+            throw new InvalidOperationException(
+                "GetFinalPathNameByHandle(VOLUME_NAME_GUID) gave no volume name for " + path);
+        if (serial == 0) throw new InvalidOperationException("The volume serial number of " + path + " is unavailable");
+        if ((idLow == 0 && idHigh == 0) || (idLow == ulong.MaxValue && idHigh == ulong.MaxValue))
+            throw new InvalidOperationException("The file ID of " + path + " is unavailable");
+        return volume + ":" + serial.ToString("X16") + ":" + idHigh.ToString("X16") + idLow.ToString("X16");
+    }
+    static Exception Failure(string call, string path) {
+        var code = Marshal.GetLastWin32Error();
+        return new System.ComponentModel.Win32Exception(code, call + " failed for " + path + " (Win32 " + code + ")");
     }
     public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
     public double CpuSeconds {

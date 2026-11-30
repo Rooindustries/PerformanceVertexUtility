@@ -832,6 +832,44 @@ try {
         }
     }
 
+    $sharedHost = '\\localhost\' + $hostExe.Substring(0, 1) + '$' + $hostExe.Substring(2)
+    $shared = Test-Path -LiteralPath $sharedHost
+    $inspectorHandle = [RooIndustriesGovernorHandle]::Open($inspector.Id, $false)
+    $inspectorCreated = [string]$inspectorHandle.CreationFileTime
+    $inspectorHandle.Dispose()
+    $viaShare = Invoke-Footprint $policyRoot $inspector.Id 5 $inspectorCreated -Program $sharedHost
+    $shareMessage = @($viaShare.result.errors | ForEach-Object { $_.message }) -join ' '
+    $call = 'GetFinalPathNameByHandle(VOLUME_NAME_GUID)'
+    $explained = $shareMessage.Contains($sharedHost) -and $shareMessage.Contains($call) -and $shareMessage -match 'Win32 \d+'
+    if ($shared -and $viaShare.result.status -eq 'failed' -and $null -eq $viaShare.result.budgetEvaluation -and $explained) {
+        Add-Pass "A program whose volume name cannot be read is refused with the file, call and code: $shareMessage"
+    } else {
+        Add-Failure "A program whose volume name could not be read was not refused clearly: shared=$shared $shareMessage"
+    }
+
+    $volumeName = '\\?\Volume{00000000-0000-0000-0000-000000000001}'
+    $unavailable = @(
+        @($hostExe, $volumeName, 1, 0, 0, 'file ID'),
+        @($request, $volumeName, 1, 0, 0, 'file ID'),
+        @($hostExe, $volumeName, 1, [uint64]::MaxValue, [uint64]::MaxValue, 'file ID'),
+        @($hostExe, '', 1, 7, 0, 'volume name'),
+        @($hostExe, $volumeName, 0, 7, 0, 'serial number')
+    )
+    $answers = foreach ($parts in $unavailable) {
+        try {
+            $key = [RooIndustriesGovernorHandle]::ComposeFileKey($parts[0], $parts[1], $parts[2], $parts[3], $parts[4])
+            "matched $key"
+        } catch {
+            $text = $_.Exception.InnerException.Message
+            if ($text.Contains($parts[0]) -and $text.Contains($parts[5])) { 'refused' } else { "unclear $text" }
+        }
+    }
+    if (@($answers | Where-Object { $_ -ne 'refused' }).Count -eq 0) {
+        Add-Pass 'An unavailable file ID, volume name or serial number never identifies a file; the refusal names it'
+    } else {
+        Add-Failure "An unavailable file identity was accepted or not explained: $($answers -join '; ')"
+    }
+
     Assert-GovernorStarted (Start-Governor) 'before the worker fails ahead of disabling its task'
     $realWorker = ${function:Invoke-GovernorWorker}
     ${function:Invoke-GovernorWorker} = {
