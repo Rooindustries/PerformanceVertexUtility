@@ -181,7 +181,8 @@ function Test-ScenarioGameSessionStopWaitsForGovernor {
 }
 
 function Assert-UndoWaitedOnce($Undo,[Diagnostics.Process]$Process,[string]$Label){
-    $reasons=@(@($Undo.result.skippedItems)+@($Undo.result.result.skippedItems)|ForEach-Object {[string]$_.reason})
+    $items=if($null -ne $Undo.result.result){$Undo.result.result.skippedItems}else{$Undo.result.skippedItems}
+    $reasons=@($items|ForEach-Object {[string]$_.reason})
     $busy=@($reasons|ForEach-Object {[regex]::Matches($_,'Another operation controls this process instance').Count}|Measure-Object -Sum).Sum
     $kept=(Read-Field $Process 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $Process 'ioPriority') -eq 2
     Note ($Label+' undo held past the wait') ([ordered]@{seconds=$Undo.seconds;busy=$busy;reasons=$reasons})
