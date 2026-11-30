@@ -386,7 +386,10 @@ try {
             } catch { $null }
         }
         if ($ended) { $stopped = $controller.WaitForExit(60000) -and $controller.ExitCode -eq 0 }
-        else { $stopped = Stopped $controller }
+        else {
+            Stop-RooIndustriesValidationProcess $controller
+            $stopped = $controller.HasExited
+        }
         $cpu = CpuRecord $path
         $landed = $stopped -and $cpu.outcome -ceq 'failed' -and $cpu.proposedValue -ceq 'AboveNormal'
         $landed = $landed -and (Priority $game) -eq 'AboveNormal' -and (Memory $game) -eq 5
