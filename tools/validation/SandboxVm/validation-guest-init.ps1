@@ -25,10 +25,33 @@ try {
     $report.Add('INFO guest-secrets created by the guest on its first start: ' + $(if ($secrets.Count) { $secrets -join ', ' } else { 'none' }))
     $cache = @((Get-Item -LiteralPath 'HKLM:\SECURITY\Cache').Property | Where-Object { $_ -ne 'NL$Control' })
     Check 'cached-sign-ins' ($cache.Count -eq 0) "$($cache.Count) cached sign-ins"
+    Set-Content -LiteralPath 'C:\Windows\Temp\validation-guest-sign-in.ps1' -Value @'
+$report = 'C:\Windows\Temp\validation-guest-init.txt'
+try {
+    $deadline = (Get-Date).AddMinutes(5)
+    while (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId)) {
+        if ((Get-Date) -gt $deadline) { throw 'the desktop did not start' }
+        Start-Sleep -Seconds 2
+    }
+    $frameworks = @(Get-AppxPackage -AllUsers | Where-Object { $_.IsFramework -and $_.InstallLocation -like "$env:ProgramFiles\WindowsApps\*" })
+    foreach ($package in $frameworks) { Add-AppxPackage -Register (Join-Path $package.InstallLocation 'AppxManifest.xml') -DisableDevelopmentMode -ErrorAction Stop }
+    $mine = @(Get-AppxPackage | Where-Object { $_.PackageFullName -in $frameworks.PackageFullName })
+    Add-Content -LiteralPath $report -Value ('CHECK {0} guest-first-sign-in the guest signed in once; {1} of {2} framework packages registered for it' -f $(if ($mine.Count -eq $frameworks.Count) { 'PASS' } else { 'FAIL' }), $mine.Count, $frameworks.Count)
+} catch {
+    Add-Content -LiteralPath $report -Value ('CHECK FAIL guest-first-sign-in ' + ($_ | Out-String).Trim())
+} finally {
+    Unregister-ScheduledTask -TaskName RooIndustriesValidationFirstSignIn -Confirm:$false
+    Stop-Computer -Force
+}
+'@
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\validation-guest-sign-in.ps1'
+    $principal = New-ScheduledTaskPrincipal -UserId ValidationGuest -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName RooIndustriesValidationFirstSignIn -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User ValidationGuest) -Principal $principal | Out-Null
+    $signIn = $true
 } catch {
     Check 'start' $false ($_ | Out-String).Trim()
 } finally {
     Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RooIndustriesValidationGuestInit' -Name Start -Value 4
     Set-Content -LiteralPath 'C:\Windows\Temp\validation-guest-init.txt' -Value $report
-    Stop-Computer -Force
+    if ($signIn) { Restart-Computer -Force } else { Stop-Computer -Force }
 }

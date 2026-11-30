@@ -131,7 +131,7 @@ try {
     $exclude = New-Object System.Collections.Generic.List[string]
     $keep = @{
         '' = 'Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users'
-        'Program Files' = 'dotnet', 'WindowsPowerShell', 'Common Files', 'Windows NT'
+        'Program Files' = 'dotnet', 'WindowsPowerShell', 'Common Files', 'Windows NT', 'WindowsApps'
         'Program Files (x86)' = 'Common Files', 'WindowsPowerShell', 'Windows NT'
         'ProgramData' = 'Microsoft'
         'Users' = 'Default', 'Public'
@@ -140,6 +140,11 @@ try {
         foreach ($item in Get-ChildItem -LiteralPath ($env:SystemDrive + '\' + $folder) -Force -ErrorAction SilentlyContinue) {
             if ($item.Name -notin $keep[$folder]) { $exclude.Add(('\' + $folder + '\' + $item.Name).Replace('\\', '\')) }
         }
+    }
+    $windowsApps = Join-Path $env:SystemDrive 'Program Files\WindowsApps'
+    $frameworks = @(Get-AppxPackage -AllUsers | Where-Object { $_.IsFramework -and $_.InstallLocation -and (Split-Path -Parent $_.InstallLocation) -eq $windowsApps } | ForEach-Object { Split-Path -Leaf $_.InstallLocation })
+    if (Test-Path -LiteralPath $windowsApps) {
+        foreach ($item in Get-ChildItem -LiteralPath $windowsApps -Force -ErrorAction Stop) { if ($item.Name -notin $frameworks) { $exclude.Add('\Program Files\WindowsApps\' + $item.Name) } }
     }
     foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'ServiceProfiles') -Directory -Force -ErrorAction SilentlyContinue) { $exclude.Add('\Windows\ServiceProfiles\' + $item.Name + '\AppData\*') }
     foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users\Public') -Directory -Force -ErrorAction SilentlyContinue) { $exclude.Add('\Users\Public\' + $item.Name + '\*') }
@@ -160,6 +165,11 @@ try {
     $shadow = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }
     if ($shadow.ReturnValue -ne 0) { throw "The shadow copy failed: $($shadow.ReturnValue)" }
     $shadowId = $shadow.ShadowID
+    [void][IO.Directory]::CreateDirectory($hives)
+    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') {
+        & reg.exe save ('HKLM\' + $hive) (Join-Path $hives $hive) /y | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not save the $hive hive." }
+    }
     $device = (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId }).DeviceObject
     & cmd.exe /c mklink /D $snap ($device + '\') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the shadow copy.' }
@@ -167,8 +177,6 @@ try {
     Step 'Capturing the operating system image'
     & dism.exe /Capture-Image /ImageFile:$wim /CaptureDir:$snap /Name:RooIndustriesValidation /Compress:none /ConfigFile:$config | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The image capture failed: $LASTEXITCODE" }
-    & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
-    if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
     Remove-OwnedTree $snap
     Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance
     $shadowId = $null
@@ -203,6 +211,8 @@ try {
         Check ('copied-from-pc-' + ($folder -replace '\\', '-')) ($count -eq 0) "$count files copied from the PC"
     }
     Remove-OwnedTree $wim
+    $packages = @(Get-ChildItem -LiteralPath (Join-Path $v 'Program Files\WindowsApps') -Force -ErrorAction SilentlyContinue | ForEach-Object Name)
+    Check 'framework-packages' ((@($packages | Sort-Object) -join '|') -eq (@($frameworks | Sort-Object) -join '|')) ("$($packages.Count) of this PC's $($frameworks.Count) framework packages, and nothing else, under Program Files\WindowsApps")
     foreach ($folder in 'Windows\Temp', 'Windows\Logs', 'Windows\Installer', 'Windows\System32\winevt\Logs', 'Windows\System32\config\systemprofile\AppData\Local\Temp', 'Windows\System32\config\systemprofile\AppData\Roaming', 'Windows\ServiceProfiles\LocalService\AppData\Local\Temp', 'Windows\ServiceProfiles\NetworkService\AppData\Local\Temp') {
         [void][IO.Directory]::CreateDirectory((Join-Path $v $folder))
     }
@@ -261,9 +271,14 @@ try {
     $profiles = @(Get-ChildItem -LiteralPath "$software\Microsoft\Windows NT\CurrentVersion\ProfileList" | Where-Object { $_.PSChildName -like 'S-1-5-21-*' } | ForEach-Object PSChildName)
     foreach ($profile in $profiles) { [RooIndustriesOfflineHive]::Delete('RooIndustriesVmSOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $profile) }
     Check 'host-profiles' (@(Get-ChildItem -LiteralPath "$software\Microsoft\Windows NT\CurrentVersion\ProfileList" | Where-Object { $_.PSChildName -like 'S-1-5-21-*' }).Count -eq 0) "removed $($profiles.Count) profile entries"
+    $identities = @(@('Microsoft\IdentityCRL', 'WOW6432Node\Microsoft\IdentityCRL') | Where-Object { Test-Path -LiteralPath "$software\$_" })
+    foreach ($key in $identities) { [RooIndustriesOfflineHive]::Delete('RooIndustriesVmSOFTWARE\' + $key) }
+    Check 'sign-in-state' (-not (Test-Path -LiteralPath "$software\Microsoft\IdentityCRL") -and -not (Test-Path -LiteralPath "$software\WOW6432Node\Microsoft\IdentityCRL")) "removed $($identities.Count) Microsoft account sign-in stores"
     $winlogon = "$software\Microsoft\Windows NT\CurrentVersion\Winlogon"
     foreach ($name in 'DefaultPassword', 'AutoAdminLogon', 'DefaultUserName', 'DefaultDomainName', 'AltDefaultUserName', 'AltDefaultDomainName', 'AutoLogonSID', 'LastUsedUsername') { Remove-ItemProperty -LiteralPath $winlogon -Name $name -ErrorAction SilentlyContinue }
     Check 'saved-sign-in' (-not (Get-ItemProperty -LiteralPath $winlogon).DefaultPassword) 'no saved sign-in password'
+    New-Item -Path "$software\Policies\Microsoft\Windows\OOBE" -Force | Out-Null
+    New-ItemProperty -LiteralPath "$software\Policies\Microsoft\Windows\OOBE" -Name DisablePrivacyExperience -Value 1 -PropertyType DWord -Force | Out-Null
     New-Item -Path "$software\RooIndustriesValidationGuest" -Force | Out-Null
     New-ItemProperty -LiteralPath "$software\RooIndustriesValidationGuest" -Name Guest -Value 1 -PropertyType DWord -Force | Out-Null
     $system = 'HKLM:\RooIndustriesVmSYSTEM'
@@ -323,7 +338,7 @@ try {
     $guestReport = Join-Path $v 'Windows\Temp\validation-guest-init.txt'
     $guest = if (Test-Path -LiteralPath $guestReport) { @(Get-Content -LiteralPath $guestReport) } else { @() }
     $listing.AddRange([string[]]$guest)
-    Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' }).Count -eq 1 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator and checked itself'
+    Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' -or $_ -like 'CHECK PASS guest-first-sign-in *' }).Count -eq 2 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator, signed in once and checked itself'
     Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password')).Length -eq 0) 'the first start removed it'
     $rootAccess = (Get-Acl -LiteralPath ($v + '\')).GetSecurityDescriptorSddlForm('Owner, Access') -ceq (Get-Acl -LiteralPath ($env:SystemDrive + '\')).GetSecurityDescriptorSddlForm('Owner, Access')
     Check 'root-permissions' $rootAccess 'the image root has the owner and permissions of this PC''s system drive root'

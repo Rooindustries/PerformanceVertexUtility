@@ -114,6 +114,7 @@ try {
     Set-VM -VM $vm -Notes $token -StaticMemory -ProcessorCount ([Environment]::ProcessorCount) -AutomaticCheckpointsEnabled $false -CheckpointType Disabled
     Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
     Set-VMFirmware -VM $vm -EnableSecureBoot Off
+    Set-VMVideo -VM $vm -HorizontalResolution 1920 -VerticalResolution 1080 -ResolutionType Single
     $kept = '84EAAE65-2F2E-45F5-9BB5-0E857DC8EB47', '9F8233AC-BE49-4C79-8EE3-E7E1985B2077', '2497F4DE-E9FA-4204-80E4-4B75C46419C0'
     Get-VMIntegrationService -VM $vm | Where-Object { $_.Id.Split('\')[-1] -notin $kept } | Disable-VMIntegrationService
     $drives = @(Get-VMHardDiskDrive -VM $vm)
