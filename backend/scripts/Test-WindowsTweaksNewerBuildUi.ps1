@@ -15,9 +15,7 @@ $releaseOut=Join-Path $work 'release\'
 $fixture=Join-Path $work 'windows.json'
 $points=Join-Path $work 'restore-points.json'
 $switches=Join-Path $work 'newer-build-switch.json'
-$settings=Join-Path (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite') 'settings'
-$customFiles=@('custom-windows-settings.json','custom-windows-settings.json.previous.json')
-$saved=@{}
+$data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $dot=' '+[char]0x00B7+' '
@@ -69,7 +67,20 @@ function Invoke-Host([string]$Command,[hashtable]$Request){
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
 }
 function Find-ReleaseText([string]$File,[string]$Text){
-    [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut $File))).Contains($Text)
+    $latin=[Text.Encoding]::GetEncoding(28591)
+    $bytes=$latin.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut $File)))
+    $wide=$latin.GetString([Text.Encoding]::Unicode.GetBytes($Text))
+    $narrow=$latin.GetString([Text.Encoding]::UTF8.GetBytes($Text))
+    $bytes.Contains($wide) -or $bytes.Contains($narrow)
+}
+function Invoke-ReleaseRestorePreview([bool]$Fresh,[string]$Fixture){
+    $request=@{schemaVersion=1;repoRoot=$appRoot;allowFreshRestorePoint=$Fresh}
+    $request.outputPath=Join-Path $work ('restore-preview-'+[guid]::NewGuid().ToString('N')+'.json')
+    if($Fixture){$request.fixturePath=$Fixture}
+    $hostDll=Join-Path $releaseOut 'Optimizer.Host.dll'
+    $output=(($request|ConvertTo-Json)|& $DotNetPath $hostDll 'restore-point-preview' '-') -join ' '
+    $answer=$output|ConvertFrom-Json
+    $answer.status+' '+$answer.error.type+' '+$answer.error.message
 }
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
     $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
@@ -155,17 +166,15 @@ try {
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
     $backend=$backend|Where-Object Name -notin 'native','bin','state'
     $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
-    foreach($name in $customFiles){
-        $path=Join-Path $settings $name
-        if(Test-Path -LiteralPath $path){$saved[$name]=[IO.File]::ReadAllBytes($path)}
-    }
+    New-Item -ItemType File -Force -Path (Join-Path $work 'roo-industries-fixture.marker')|Out-Null
+    New-Item -ItemType Directory -Force -Path $data|Out-Null
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
     $appProject=Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App'
     $appProject=Join-Path $appProject 'RooIndustries.OptimizationSuite.App.csproj'
     $quiet=@('-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
-    $hooks=@('-p:RooIndustriesTestHooks=true')+$quiet
+    $hooks=@('-p:RooIndustriesTestHooks=true','-p:GovernorTestHooks=true')+$quiet
     $hostOut=Join-Path $appRoot 'backend\bin\optimizer'
     & $DotNetPath publish $hostProject -c Debug --self-contained false -o $hostOut @hooks
     if($LASTEXITCODE -ne 0){throw 'The helper test build failed'}
@@ -180,12 +189,22 @@ try {
     Check (-not $hookInCore) 'A release build carries no restore-point fixture hook'
     $hookInApp=Find-ReleaseText 'RooIndustries.OptimizationSuite.App.dll' 'ROO_INDUSTRIES_TEST_TWEAK_FIXTURE'
     Check (-not $hookInApp) 'A release build carries no tweak fixture hook'
+    $hookInData=Find-ReleaseText 'Optimizer.Core.dll' 'ROO_INDUSTRIES_TEST_DATA_ROOT'
+    Check (-not $hookInData) 'A release build carries no test data folder hook'
+    $missing=Join-Path $work 'no-fixture.json'
+    foreach($fresh in $false,$true){
+        $plain=Invoke-ReleaseRestorePreview $fresh ''
+        $fixed=Invoke-ReleaseRestorePreview $fresh $missing
+        $ignored='A release helper ignores a tweak fixture on a restore-point preview, fresh '+$fresh
+        Check ($fixed -eq $plain) ($ignored+': '+$fixed)
+    }
     Invoke-Host 'tweak-fixture-create' @{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}
     $values=@{Section='User';Path='Software\RooIndustriesNewerBuildUi';Name='Newer'}
     $values+=@{ValueOn='1';ValueOff='0';ValueKind='DWord'}
     $switch=@{Type='Registry';Header='Newer build switch';Params=$values}
     [IO.File]::WriteAllText($switches,(@{switches=@{newer=$switch}}|ConvertTo-Json -Depth 5),$utf8)
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
@@ -271,11 +290,6 @@ try {
     }
 } finally {
     Stop-App
-    foreach($name in $customFiles){
-        $path=Join-Path $settings $name
-        if($saved.ContainsKey($name)){[IO.File]::WriteAllBytes($path,$saved[$name])}
-        elseif(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}
-    }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 if($failures.Count){throw ('Newer build UI checks failed: '+($failures -join '; '))}
