@@ -159,7 +159,11 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     }
     public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
         var opened = OpenProcess(0x00101000u | (terminate ? 1u : 0u), false, id);
-        if (opened.IsInvalid) return null;
+        if (opened.IsInvalid) {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 87) return null;
+            throw new System.ComponentModel.Win32Exception(error);
+        }
         try { return new RooIndustriesGovernorHandle(opened, id); }
         catch { opened.Dispose(); throw; }
     }
@@ -195,27 +199,39 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
 '@
 }
 
-function Open-RooIndustriesResidentGovernor {
-    param([string]$PolicyRoot, [int]$ProcessId = 0, [string]$CreationFileTime = '', [switch]$Terminate)
-    if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
+function Test-RooIndustriesGovernorCommandLine {
+    param([string]$CommandLine, [string]$PolicyRoot)
     $request = [IO.Path]::GetFullPath((Join-Path $PolicyRoot 'worker-request.json'))
-    $ids = if ($ProcessId -gt 0) { @($ProcessId) } else {
-        $rows = @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%policy-run%'" -ErrorAction SilentlyContinue)
-        @($rows | ForEach-Object { [int]$_.ProcessId })
-    }
-    foreach ($id in $ids) {
-        $governor = $null
-        try { $governor = [RooIndustriesGovernorHandle]::Open($id, [bool]$Terminate) } catch { $governor = $null }
-        if ($null -eq $governor) { continue }
-        $tokens = @([regex]::Matches($governor.CommandLine, '"([^"]*)"|(\S+)') | ForEach-Object {
-            if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
-        })
-        $named = $tokens.Count -ge 3 -and $tokens[-2] -ceq 'policy-run' -and $tokens[-1] -ieq $request
-        $same = -not $CreationFileTime -or [string]$governor.CreationFileTime -eq $CreationFileTime
-        if ($named -and $same -and -not $governor.Exited) { return $governor }
-        $governor.Dispose()
-    }
+    $tokens = @([regex]::Matches($CommandLine, '"([^"]*)"|(\S+)') | ForEach-Object {
+        if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
+    })
+    return $tokens.Count -ge 3 -and $tokens[-2] -ceq 'policy-run' -and $tokens[-1] -ieq $request
+}
+
+function Open-RooIndustriesResidentGovernor {
+    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [switch]$Terminate)
+    $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
+    if ($null -eq $governor) { return $null }
+    $named = Test-RooIndustriesGovernorCommandLine $governor.CommandLine $PolicyRoot
+    if ($named -and [string]$governor.CreationFileTime -eq $CreationFileTime -and -not $governor.Exited) { return $governor }
+    $governor.Dispose()
     return $null
+}
+
+function Get-RooIndustriesResidentGovernors {
+    param([string]$PolicyRoot, [switch]$Terminate)
+    $found = New-Object System.Collections.Generic.List[object]
+    foreach ($row in @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%policy-run%'" -ErrorAction Stop)) {
+        if (-not (Test-RooIndustriesGovernorCommandLine ([string]$row.CommandLine) $PolicyRoot)) { continue }
+        $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
+        if ($null -eq $governor) { continue }
+        if ((Test-RooIndustriesGovernorCommandLine $governor.CommandLine $PolicyRoot) -and -not $governor.Exited) {
+            $found.Add($governor)
+        } else {
+            $governor.Dispose()
+        }
+    }
+    return ,$found.ToArray()
 }
 
 function Get-RooIndustriesGovernorMeasurement {

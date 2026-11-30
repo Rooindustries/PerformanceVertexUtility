@@ -19,15 +19,19 @@ try {
 
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
-    $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime
-    if ($null -eq $process -and $ProcessId -gt 0) { throw 'That process is not the governor of these rules.' }
+    $process = $null
+    if ($ProcessId -gt 0) {
+        if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
+        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime
+        if ($null -eq $process) { throw 'That process is not the governor of these rules.' }
+    }
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
     $samples = New-Object System.Collections.Generic.List[object]
     $warnings = @()
     if ($null -eq $process) {
-        $message = 'No saved-rules governor is running, so there is nothing to measure.'
-        $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_RUNNING' $message 'warning' 'backend.footprint'))
+        $message = 'No governor process was named, so nothing was measured.'
+        $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_NAMED' $message 'warning' 'backend.footprint'))
     } else {
         $before = Get-RooIndustriesGovernorMeasurement $process
     }

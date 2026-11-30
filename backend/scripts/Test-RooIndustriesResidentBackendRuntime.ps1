@@ -109,7 +109,7 @@ function Start-Governor {
     if ($reported) {
         $id = [int]$reported.processId
         $created = [string]$reported.creationTimeFileTimeUtc
-        $script:governor = Open-RooIndustriesResidentGovernor $policyRoot $id $created -Terminate
+        try { $script:governor = Open-RooIndustriesResidentGovernor $policyRoot $id $created } catch { Write-Host "Open: $_" }
     }
     $named = $sync.status -ne 'completed' -or [string]$sync.data.taskName -eq (Get-FixtureTaskName)
     $running = $sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true
@@ -151,6 +151,7 @@ function Invoke-Footprint {
 
 function Measure-Governor {
     param([string]$Label)
+    if ($null -eq $script:governor) { return 'refused' }
     $id = $script:governor.ProcessId
     $run = Invoke-Footprint $policyRoot $id $window ([string]$script:governor.CreationFileTime)
     $footprint = $run.result
@@ -169,30 +170,57 @@ function Measure-Governor {
         Add-Failure "$Label was not measured for the whole window: $seen"
     }
     Test-BudgetEvaluation $footprint.budgetEvaluation $Label
+    return 'measured'
+}
+
+function Assert-Measured {
+    param([string]$Label)
+    if ((Measure-Governor $Label) -eq 'refused') { Add-Failure "${Label}: there is no verified governor to measure" }
+}
+
+function Get-FixtureTask {
+    $name = Get-FixtureTaskName
+    return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $name })
 }
 
 function Remove-Governor {
     $removed = $null
+    $problems = New-Object System.Collections.Generic.List[string]
     try { $removed = Invoke-GovernorWorker 'Remove' } catch { Write-Host "Removal: $($_.Exception.Message)" }
-    $name = Get-FixtureTaskName
-    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
-        try { Unregister-ScheduledTask -TaskName $name -Confirm:$false } catch { Write-Host "Task: $_" }
-    }
-    if ($null -eq $script:governor) { $script:governor = Open-RooIndustriesResidentGovernor $policyRoot -Terminate }
-    $ended = $null -eq $script:governor -or $script:governor.Terminate()
-    $left = Open-RooIndustriesResidentGovernor $policyRoot
-    $taskGone = $null -eq (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)
-    if ($taskGone -and $ended -and $null -eq $left) {
-        Add-Pass 'The rules task is unregistered and its governor has exited'
+    try {
+        if (@(Get-FixtureTask).Count -gt 0) {
+            Unregister-ScheduledTask -TaskName (Get-FixtureTaskName) -Confirm:$false -ErrorAction Stop
+        }
+    } catch { $problems.Add("task: $($_.Exception.Message)") }
+    try {
+        foreach ($found in @(Get-RooIndustriesResidentGovernors $policyRoot -Terminate)) {
+            try {
+                if (-not $found.Terminate()) { $problems.Add("governor $($found.ProcessId) did not end") }
+            } finally { $found.Dispose() }
+        }
+    } catch { $problems.Add("governors: $($_.Exception.Message)") }
+    try {
+        $tasksLeft = @(Get-FixtureTask).Count
+        $left = @(Get-RooIndustriesResidentGovernors $policyRoot)
+        foreach ($found in $left) { $found.Dispose() }
+        if ($tasksLeft -gt 0 -or $left.Count -gt 0) { $problems.Add("still present: tasks=$tasksLeft governors=$($left.Count)") }
+    } catch { $problems.Add("check: $($_.Exception.Message)") }
+    $clean = $problems.Count -eq 0
+    if ($clean) {
         $script:governorStarted = $false
         if ($script:governor) { $script:governor.Dispose() }
         $script:governor = $null
-    } else {
-        $seen = "taskGone=$taskGone ended=$ended other=$($null -ne $left)"
-        Add-Failure "Cleanup left the rules task or its governor behind: $seen"
     }
-    if ($left) { $left.Dispose() }
-    return $removed
+    return [pscustomobject]@{ removed = $removed; clean = $clean; problems = @($problems.ToArray()) }
+}
+
+function Assert-Clean {
+    param([object]$Cleanup)
+    if ($Cleanup.clean) {
+        Add-Pass 'A fresh query shows the rules task unregistered and no governor of these rules running'
+    } else {
+        Add-Failure "Cleanup could not show the rules task and its governor gone: $($Cleanup.problems -join '; ')"
+    }
 }
 
 $requiredFiles = @(
@@ -284,9 +312,11 @@ try {
     } else {
         Add-Failure 'The governor did not apply its rule within 30 seconds'
     }
-    Measure-Governor 'Resident governor holding a rule on a running app, beside another governor'
+    Assert-Measured 'Resident governor holding a rule on a running app, beside another governor'
     Stop-RooIndustriesValidationProcess $probe
-    $removed = Remove-Governor
+    $cleanup = Remove-Governor
+    Assert-Clean $cleanup
+    $removed = $cleanup.removed
     if ($removed.status -eq 'completed' -and -not $removed.data.registered -and $removed.data.worker.hostRunning -eq $false) {
         Add-Pass 'Removing the rules task through the worker stopped the governor'
     } else {
@@ -294,12 +324,13 @@ try {
     }
 
     Assert-GovernorStarted (Start-Governor) 'with its app closed'
-    Measure-Governor 'Resident governor with a saved rule and its app closed'
+    Assert-Measured 'Resident governor with a saved rule and its app closed'
     $lastCreated = [string]$script:governor.CreationFileTime
     $statePath = Join-Path $policyRoot 'host.json'
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
-    try { $removed = Remove-Governor } finally { $hold.Dispose() }
-    if ($removed.status -ne 'completed') {
+    try { $cleanup = Remove-Governor } finally { $hold.Dispose() }
+    Assert-Clean $cleanup
+    if ($cleanup.removed.status -ne 'completed') {
         Add-Pass 'With the governor state file held open, the worker reported that it could not remove the task'
     } else {
         Add-Failure 'The worker removed the task even though the governor state file was held open'
@@ -308,51 +339,61 @@ try {
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
     try {
         $start = Start-Governor
-        $registered = $null -ne (Get-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction SilentlyContinue)
+        $registered = @(Get-FixtureTask).Count -gt 0
         if ($start.sync.status -ne 'completed' -and $registered) {
             Add-Pass 'With the state file held open, Sync failed after registering the rules task'
         } else {
             Add-Failure "Sync did not fail after registering the task: status=$($start.sync.status) registered=$registered"
         }
-        $removed = Remove-Governor
+        $cleanup = Remove-Governor
     } finally { $hold.Dispose() }
-    $stray = Open-RooIndustriesResidentGovernor $policyRoot
-    $taskLeft = $null -ne (Get-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction SilentlyContinue)
-    if ($removed.status -ne 'completed' -and -not $taskLeft -and $null -eq $stray) {
-        Add-Pass 'After Sync and Remove both failed, cleanup still removed the task and its governor'
+    $tasksLeft = @(Get-FixtureTask).Count
+    $strays = @(Get-RooIndustriesResidentGovernors $policyRoot)
+    foreach ($stray in $strays) { $stray.Dispose() }
+    if ($cleanup.removed.status -ne 'completed' -and $tasksLeft -eq 0 -and $strays.Count -eq 0) {
+        Add-Pass 'After Sync and Remove both failed, a fresh query shows the task and its governor gone'
     } else {
-        Add-Failure "After Sync and Remove failed, cleanup left: task=$taskLeft governor=$($null -ne $stray)"
+        Add-Failure "After Sync and Remove failed, cleanup left: tasks=$tasksLeft governors=$($strays.Count)"
     }
-    if ($stray) { $stray.Dispose() }
 
+    $realWorker = ${function:Invoke-GovernorWorker}
     $other = Start-Process -FilePath $probeExe -WindowStyle Hidden -PassThru
     $decoys.Add($other)
-    $otherHandle = [RooIndustriesGovernorHandle]::Open($other.Id, $false)
-    $earlier = [string]($otherHandle.CreationFileTime - 600000000)
-    $otherHandle.Dispose()
-    $realWorker = ${function:Invoke-GovernorWorker}
-    ${function:Invoke-GovernorWorker} = {
-        param([string]$Action)
-        $hostIdentity = [pscustomobject]@{ processId = $other.Id; creationTimeFileTimeUtc = $earlier }
-        $worker = [pscustomobject]@{ hostRunning = ($Action -eq 'Sync'); state = [pscustomobject]@{ host = $hostIdentity } }
-        $data = [pscustomobject]@{ registered = ($Action -eq 'Sync'); taskName = (Get-FixtureTaskName); worker = $worker }
-        return [pscustomobject]@{ status = 'completed'; data = $data }
-    }
-    try {
-        $start = Start-Governor
-        $null = Remove-Governor
-    } finally { ${function:Invoke-GovernorWorker} = $realWorker }
-    $other.Refresh()
-    if (-not $start.started -and -not $other.HasExited) {
-        Add-Pass 'When the reported governor ID now belongs to another app, that app is neither adopted nor ended'
-    } else {
-        Add-Failure "An app that reused the reported governor ID was adopted or ended: exited=$($other.HasExited)"
-    }
-
     $impostorExe = Join-Path (Join-Path $tempRoot 'impostor') 'Optimizer.Host.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $impostorExe -Parent) -Force
     Copy-Item -LiteralPath $probeExe -Destination $impostorExe
     $impostorArguments = 'policy-run "' + (Join-Path $policyRoot 'worker-request.json') + '"'
+    foreach ($case in @('another app', 'a stale receipt')) {
+        $target = if ($case -eq 'another app') { $other } else {
+            Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
+        }
+        if ($target -ne $other) { $decoys.Add($target) }
+        $targetHandle = [RooIndustriesGovernorHandle]::Open($target.Id, $false)
+        $earlier = [string]($targetHandle.CreationFileTime - 600000000)
+        $targetHandle.Dispose()
+        ${function:Invoke-GovernorWorker} = {
+            param([string]$Action)
+            $hostIdentity = [pscustomobject]@{ processId = $target.Id; creationTimeFileTimeUtc = $earlier }
+            $state = [pscustomobject]@{ host = $hostIdentity }
+            $worker = [pscustomobject]@{ hostRunning = ($Action -eq 'Sync'); state = $state }
+            $data = [pscustomobject]@{ registered = ($Action -eq 'Sync'); taskName = (Get-FixtureTaskName); worker = $worker }
+            return [pscustomobject]@{ status = 'completed'; data = $data }
+        }
+        try {
+            $start = Start-Governor
+            $outcome = Measure-Governor "Governor reported with $case"
+            $cleanup = Remove-Governor
+        } finally { ${function:Invoke-GovernorWorker} = $realWorker }
+        $target.Refresh()
+        $endedAsExpected = if ($case -eq 'another app') { -not $target.HasExited } else { $target.HasExited }
+        if (-not $start.started -and $outcome -eq 'refused' -and $cleanup.clean -and $endedAsExpected) {
+            Add-Pass "When Sync reports $case, nothing is measured and cleanup ends only governors of these rules"
+        } else {
+            $seen = "adopted=$($start.started) measurement=$outcome clean=$($cleanup.clean) exited=$($target.HasExited)"
+            Add-Failure "When Sync reported $case, it was measured or the wrong process was ended: $seen"
+        }
+    }
+
     $impostor = Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
     $decoys.Add($impostor)
     $replaced = Invoke-Footprint $policyRoot $impostor.Id 5 $lastCreated
@@ -362,6 +403,42 @@ try {
         Add-Failure "A replacement process was measured as the governor: status=$($replaced.result.status)"
     }
     Stop-RooIndustriesValidationProcess $impostor
+
+    Assert-GovernorStarted (Start-Governor) 'before it is replaced'
+    $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
+    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
+    if ($first) { $first.Dispose() }
+    $replacement = Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($replacement)
+    $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
+    try { $cleanup = Remove-Governor } finally { $hold.Dispose() }
+    $replacement.Refresh()
+    if ($script:governorStarted -eq $false -and $cleanup.clean -and $replacement.HasExited) {
+        Add-Pass 'When the first governor exited and another of these rules is running, cleanup ends the one running now'
+    } else {
+        Add-Failure "Cleanup left a running governor of these rules: clean=$($cleanup.clean) exited=$($replacement.HasExited)"
+    }
+
+    Assert-GovernorStarted (Start-Governor) 'before the task and process queries fail'
+    function Get-ScheduledTask {
+        [CmdletBinding()]
+        param([string]$TaskName, [string]$TaskPath)
+        Write-Error -Message 'The task service is unavailable.' -Category ResourceUnavailable
+    }
+    function Get-CimInstance {
+        [CmdletBinding()]
+        param([Parameter(Position = 0)][string]$ClassName, [string]$Filter)
+        Write-Error -Message 'The process list is unavailable.' -Category ResourceUnavailable
+    }
+    try { $blind = Remove-Governor } finally {
+        Remove-Item -LiteralPath Function:\Get-ScheduledTask, Function:\Get-CimInstance
+    }
+    if (-not $blind.clean) {
+        Add-Pass 'When the task and process queries fail, cleanup reports that it could not show them gone'
+    } else {
+        Add-Failure 'Cleanup reported success although the task and process queries failed'
+    }
+    Assert-Clean (Remove-Governor)
 
     $shortSource = 'public static class Q { public static void Main() { System.Threading.Thread.Sleep(15000); } }'
     $shortExe = Join-Path (Join-Path $tempRoot 'short') 'Optimizer.Host.exe'
@@ -469,7 +546,10 @@ try {
 } catch {
     Add-Failure "Resident backend runtime validation failed: $($_.Exception.Message)"
 } finally {
-    if ($governorStarted) { $null = Remove-Governor }
+    if ($governorStarted) {
+        $final = Remove-Governor
+        if (-not $final.clean) { Add-Failure "Final cleanup could not show the task and governor gone: $($final.problems -join '; ')" }
+    }
     if ($probe) { try { Stop-RooIndustriesValidationProcess $probe } catch { } }
     foreach ($decoy in $decoys) { try { Stop-RooIndustriesValidationProcess $decoy } catch { } }
     if (-not $cleanupDone) {
