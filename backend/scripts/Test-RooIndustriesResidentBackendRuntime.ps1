@@ -140,6 +140,7 @@ function Invoke-Footprint {
     $arguments = Join-RooIndustriesWindowsArguments $arguments
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden `
         -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -PassThru
+    $null = $proc.Handle
     if ($Ready) {
         $null = Wait-Ready $Ready $proc
         if ($script:onReady) { & $script:onReady }
@@ -324,6 +325,24 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
         string sddl, int revision, out IntPtr descriptor, IntPtr size);
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool SetKernelObjectSecurity(IntPtr handle, int information, IntPtr descriptor);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivilege state, int length,
+        IntPtr previous, IntPtr returned);
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TokenPrivilege { public int count; public long luid; public int attributes; }
+    public static void RemoveDebugPrivilege() {
+        IntPtr token;
+        if (!OpenProcessToken(new IntPtr(-1), 0x28, out token)) throw new Win32Exception();
+        try {
+            var privilege = new TokenPrivilege { count = 1, attributes = 4 };
+            if (!LookupPrivilegeValue(null, "SeDebugPrivilege", out privilege.luid)) throw new Win32Exception();
+            if (!AdjustTokenPrivileges(token, false, ref privilege, 0, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+        } finally { CloseHandle(token); }
+    }
     IntPtr process;
     public readonly int Id;
     public RooIndustriesSuspendedProcess(string executable, string arguments) {
@@ -534,6 +553,7 @@ try {
     $suspended.Add($open)
     $suspended.Add($denied)
     $denied.DenyTermination()
+    [RooIndustriesSuspendedProcess]::RemoveDebugPrivilege()
     $refused = $false
     try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
     $partial = Remove-Governor
