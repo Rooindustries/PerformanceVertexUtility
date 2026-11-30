@@ -106,7 +106,7 @@ function Start-Governor {
     $sync = Invoke-GovernorWorker 'Sync'
     $reported = $sync.data.worker.state.host
     $script:governor = $null
-    $named = [string]$sync.data.taskName -eq (Get-FixtureTaskName)
+    $named = [string]::Equals([string]$sync.data.taskName, (Get-FixtureTaskName), [StringComparison]::Ordinal)
     $running = $sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true
     if ($running -and $named -and $reported) {
         $id = [int]$reported.processId
@@ -141,9 +141,10 @@ function Invoke-Footprint {
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden `
         -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -PassThru
     $null = $proc.Handle
+    $readySeen = $false
     if ($Ready) {
-        $null = Wait-Ready $Ready $proc
-        if ($script:onReady) { & $script:onReady }
+        $readySeen = Wait-Ready $Ready $proc
+        if ($readySeen -and $script:onReady) { & $script:onReady }
     }
     $proc.WaitForExit()
     $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
@@ -153,7 +154,7 @@ function Invoke-Footprint {
     } else {
         Add-Failure "A $($footprint.status) footprint result is missing required fields: $($missing -join ', ')"
     }
-    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint }
+    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen }
 }
 
 function Wait-Ready {
@@ -211,7 +212,8 @@ function Start-ManualGovernor {
 
 function Get-FixtureTask {
     $name = Get-FixtureTaskName
-    return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $name })
+    $tasks = @(Get-ScheduledTask -ErrorAction Stop)
+    return @($tasks | Where-Object { [string]::Equals($_.TaskName, $name, [StringComparison]::Ordinal) })
 }
 
 function Remove-Governor {
@@ -220,6 +222,7 @@ function Remove-Governor {
     try { $removed = Invoke-GovernorWorker 'Remove' } catch { Write-Host "Removal: $($_.Exception.Message)" }
     try {
         if (@(Get-FixtureTask).Count -gt 0) {
+            Stop-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction Stop
             Unregister-ScheduledTask -TaskName (Get-FixtureTaskName) -Confirm:$false -ErrorAction Stop
         }
     } catch { $problems.Add("task: $($_.Exception.Message)") }
@@ -332,13 +335,33 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivilege state, int length,
         IntPtr previous, IntPtr returned);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr information, int length, out int needed);
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct TokenPrivilege { public int count; public long luid; public int attributes; }
-    public static void RemoveDebugPrivilege() {
+    public static int DebugPrivilegeAttributes() {
+        IntPtr token;
+        if (!OpenProcessToken(new IntPtr(-1), 0x8, out token)) throw new Win32Exception();
+        try {
+            long luid;
+            if (!LookupPrivilegeValue(null, "SeDebugPrivilege", out luid)) throw new Win32Exception();
+            int needed;
+            GetTokenInformation(token, 3, IntPtr.Zero, 0, out needed);
+            var buffer = Marshal.AllocHGlobal(needed);
+            try {
+                if (!GetTokenInformation(token, 3, buffer, needed, out needed)) throw new Win32Exception();
+                var count = Marshal.ReadInt32(buffer);
+                for (var i = 0; i < count; i++)
+                    if (Marshal.ReadInt64(buffer, 4 + i * 12) == luid) return Marshal.ReadInt32(buffer, 12 + i * 12);
+                return -1;
+            } finally { Marshal.FreeHGlobal(buffer); }
+        } finally { CloseHandle(token); }
+    }
+    public static void SetDebugPrivilege(int attributes) {
         IntPtr token;
         if (!OpenProcessToken(new IntPtr(-1), 0x28, out token)) throw new Win32Exception();
         try {
-            var privilege = new TokenPrivilege { count = 1, attributes = 4 };
+            var privilege = new TokenPrivilege { count = 1, attributes = attributes };
             if (!LookupPrivilegeValue(null, "SeDebugPrivilege", out privilege.luid)) throw new Win32Exception();
             if (!AdjustTokenPrivileges(token, false, ref privilege, 0, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
         } finally { CloseHandle(token); }
@@ -373,6 +396,40 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
         WaitForSingleObject(process, 5000);
         CloseHandle(process);
         process = IntPtr.Zero;
+    }
+}
+public sealed class RooIndustriesFileHold : IDisposable {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint code, IntPtr input,
+        int inputLength, IntPtr output, int outputLength, out int returned, IntPtr overlapped);
+    readonly Microsoft.Win32.SafeHandles.SafeFileHandle file;
+    readonly System.Threading.ManualResetEvent opened = new System.Threading.ManualResetEvent(false);
+    readonly IntPtr overlapped;
+    public RooIndustriesFileHold(string path) {
+        file = CreateFile(path, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (file.IsInvalid) throw new Win32Exception();
+        overlapped = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(System.Threading.NativeOverlapped)));
+        var native = new System.Threading.NativeOverlapped();
+        native.EventHandle = opened.SafeWaitHandle.DangerousGetHandle();
+        Marshal.StructureToPtr(native, overlapped, false);
+        int returned;
+        var granted = DeviceIoControl(file, 0x00090000, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, overlapped);
+        var error = Marshal.GetLastWin32Error();
+        if (granted || error != 997) {
+            file.Dispose();
+            Marshal.FreeHGlobal(overlapped);
+            throw new Win32Exception(error, "The exclusive file lock was not granted");
+        }
+    }
+    public bool WaitForOpen(int milliseconds) { return opened.WaitOne(milliseconds); }
+    public void Dispose() {
+        file.Dispose();
+        opened.WaitOne(5000);
+        Marshal.FreeHGlobal(overlapped);
+        opened.Dispose();
     }
 }
 '@
@@ -413,6 +470,8 @@ try {
     $footprintErr = Join-Path $tempRoot 'footprint-error.txt'
 
     $decoyRoot = Join-Path $tempRoot 'other-rules'
+    $null = New-Item -ItemType Directory -Path $decoyRoot -Force
+    [IO.File]::WriteAllText((Join-Path $decoyRoot 'worker-request.json'), '{}')
     $decoyArguments = 'policy-run "' + (Join-Path $decoyRoot 'worker-request.json') + '"'
     $decoyExe = Join-Path (Join-Path $tempRoot 'decoy') 'Optimizer.Host.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $decoyExe -Parent) -Force
@@ -553,10 +612,21 @@ try {
     $suspended.Add($open)
     $suspended.Add($denied)
     $denied.DenyTermination()
-    [RooIndustriesSuspendedProcess]::RemoveDebugPrivilege()
+    $tokenBefore = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
     $refused = $false
-    try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
-    $partial = Remove-Governor
+    try {
+        if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege(0) }
+        try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
+        $partial = Remove-Governor
+    } finally {
+        if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege($tokenBefore -band 2) }
+    }
+    $tokenAfter = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
+    if ($tokenBefore -eq $tokenAfter) {
+        Add-Pass "The test's debug privilege is back as it was after the denial case: before=$tokenBefore after=$tokenAfter"
+    } else {
+        Add-Failure "The denial case changed the test's debug privilege: before=$tokenBefore after=$tokenAfter"
+    }
     $named = @($partial.problems | Where-Object { $_ -like "process $($denied.Id):*" }).Count -gt 0
     if ($refused -and -not $partial.clean -and $named -and $open.Exited) {
         Add-Pass 'When one governor of these rules cannot be opened, cleanup still ends the others and reports that one'
@@ -566,6 +636,111 @@ try {
     }
     $denied.Dispose()
     Assert-Clean (Remove-Governor)
+
+    $softHyphen = [string][char]0xAD
+    $imageTwinExe = Join-Path (Join-Path $tempRoot ('ho' + $softHyphen + 'st')) 'Optimizer.Host.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path $imageTwinExe -Parent) -Force
+    Copy-Item -LiteralPath $probeExe -Destination $imageTwinExe
+    $imageTwin = Start-Process -FilePath $imageTwinExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($imageTwin)
+    $requestTwinRoot = Join-Path $tempRoot ('process' + $softHyphen + '-rules')
+    $null = New-Item -ItemType Directory -Path $requestTwinRoot -Force
+    Copy-Item -LiteralPath (Join-Path $policyRoot 'worker-request.json') -Destination $requestTwinRoot
+    $requestTwinArguments = 'policy-run "' + (Join-Path $requestTwinRoot 'worker-request.json') + '"'
+    $requestTwin = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, $requestTwinArguments
+    $suspended.Add($requestTwin)
+    $twins = Remove-Governor
+    $imageTwin.Refresh()
+    if ($twins.clean -and -not $imageTwin.HasExited -and -not $requestTwin.Exited) {
+        Add-Pass "A program or request in a folder whose name differs only by a soft hyphen is not this fixture's governor"
+    } else {
+        $seen = "clean=$($twins.clean) imageTwinEnded=$($imageTwin.HasExited) requestTwinEnded=$($requestTwin.Exited)"
+        Add-Failure "A look-alike folder was treated as this fixture's governor: $seen"
+    }
+    Stop-RooIndustriesValidationProcess $imageTwin
+    $requestTwin.Dispose()
+
+    $lockedExe = Join-Path (Join-Path $tempRoot 'locked') 'Optimizer.Host.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path $lockedExe -Parent) -Force
+    Copy-Item -LiteralPath $probeExe -Destination $lockedExe
+    $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($locked)
+    $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+    $lockedFile = [IO.FileInfo]$lockedExe
+    $lockedFolder = [IO.DirectoryInfo](Split-Path $lockedExe -Parent)
+    $fileRule = [Security.AccessControl.FileSystemAccessRule]::new($everyone, 'ReadAttributes', 'Deny')
+    $folderRule = [Security.AccessControl.FileSystemAccessRule]::new($everyone, 'ListDirectory', 'Deny')
+    $fileAcl = $lockedFile.GetAccessControl('Access')
+    $fileAcl.AddAccessRule($fileRule)
+    $lockedFile.SetAccessControl($fileAcl)
+    $folderAcl = $lockedFolder.GetAccessControl('Access')
+    $folderAcl.AddAccessRule($folderRule)
+    $lockedFolder.SetAccessControl($folderAcl)
+    try {
+        $unreadable = $false
+        try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
+        $unresolved = Remove-Governor
+    } finally {
+        $folderAcl = $lockedFolder.GetAccessControl('Access')
+        $null = $folderAcl.RemoveAccessRule($folderRule)
+        $lockedFolder.SetAccessControl($folderAcl)
+        $fileAcl = $lockedFile.GetAccessControl('Access')
+        $null = $fileAcl.RemoveAccessRule($fileRule)
+        $lockedFile.SetAccessControl($fileAcl)
+    }
+    $locked.Refresh()
+    $named = @($unresolved.problems | Where-Object { $_ -like "process $($locked.Id):*" }).Count -gt 0
+    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.HasExited) {
+        Add-Pass 'A candidate whose program file cannot be opened is left alone and fails cleanup as unresolved'
+    } else {
+        $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
+        Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
+    }
+    Stop-RooIndustriesValidationProcess $locked
+    Assert-Clean (Remove-Governor)
+
+    Assert-GovernorStarted (Start-Governor) 'before its task launches again'
+    $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
+    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
+    if ($first) { $first.Dispose() }
+    $taskName = Get-FixtureTaskName
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $running = (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State -eq 'Running'
+        if ($running) { Start-Sleep -Milliseconds 200 }
+    } while ($running -and [DateTime]::UtcNow -lt $deadline)
+    $launcher = Join-Path $PSScriptRoot 'Start-RooIndustriesHelper.cmd'
+    $hold = New-Object RooIndustriesFileHold -ArgumentList $launcher
+    try {
+        Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        $paused = $hold.WaitForOpen(30000)
+        $early = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
+        foreach ($found in $early.governors) { $found.Dispose() }
+        $launchCleanup = Remove-Governor
+    } finally { $hold.Dispose() }
+    $request = [IO.Path]::GetFullPath((Join-Path $policyRoot 'worker-request.json'))
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $launching = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $line = [string]$_.CommandLine
+            $fromLauncher = $line.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            $fromLauncher -and $line.IndexOf($request, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        $late = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
+        $lateCount = @($late.governors).Count
+        foreach ($found in $late.governors) { $found.Dispose() }
+        $settled = $launching.Count -eq 0 -or $lateCount -gt 0
+        if (-not $settled) { Start-Sleep -Milliseconds 200 }
+    } while (-not $settled -and [DateTime]::UtcNow -lt $deadline)
+    $earlyCount = @($early.governors).Count
+    if ($paused -and $earlyCount -eq 0 -and $launchCleanup.clean -and $launching.Count -eq 0 -and $lateCount -eq 0) {
+        Add-Pass 'A task launch held before it starts the governor is stopped by cleanup and never starts one'
+    } else {
+        $seen = "paused=$paused early=$earlyCount clean=$($launchCleanup.clean)"
+        $seen += " launching=$($launching.Count) late=$lateCount"
+        Add-Failure "A task launch held before the governor started outlived cleanup: $seen"
+    }
+    if ($lateCount -gt 0 -or $launching.Count -gt 0) { $null = Remove-Governor }
 
     Assert-GovernorStarted (Start-Governor) 'before the task and process queries fail'
     function Get-ScheduledTask {
@@ -589,6 +764,18 @@ try {
     Assert-Clean (Remove-Governor)
 
     $runner = Start-ManualGovernor
+    $script:onReady = { Stop-RooIndustriesValidationProcess $runner }
+    try {
+        $silent = Invoke-Footprint $policyRoot $runner.Id 40 'not-its-start-time' (Join-Path $tempRoot 'silent-ready.txt')
+    } finally { $script:onReady = $null }
+    $runner.Refresh()
+    if (-not $silent.readySeen -and -not $runner.HasExited -and $silent.result.status -eq 'failed') {
+        Add-Pass 'When the sampler never signals a first reading, the governor is not stopped and the case fails'
+    } else {
+        $seen = "signal=$($silent.readySeen) ended=$($runner.HasExited)"
+        Add-Failure "The governor was stopped without a first-reading signal: $seen"
+    }
+    if ($runner.HasExited) { $runner = Start-ManualGovernor }
     $runnerHandle = [RooIndustriesGovernorHandle]::Open($runner.Id, $false)
     $runnerCreated = [string]$runnerHandle.CreationFileTime
     $runnerHandle.Dispose()
@@ -598,7 +785,7 @@ try {
     } finally { $script:onReady = $null }
     $message = @($failed.result.errors | ForEach-Object { $_.message }) -join ' '
     $exited = $failed.result.status -eq 'failed' -and $message -like '*exited during the measurement*'
-    if ($exited -and $null -eq $failed.result.budgetEvaluation) {
+    if ($failed.readySeen -and $exited -and $null -eq $failed.result.budgetEvaluation) {
         Add-Pass 'A governor that exits after the first reading fails the measurement instead of passing it'
     } else {
         Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message"

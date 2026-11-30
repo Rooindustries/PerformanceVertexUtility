@@ -132,6 +132,16 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     static extern IntPtr CommandLineToArgvW(string line, out int count);
     [DllImport("kernel32.dll")]
     static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(
+        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct FileInformation {
+        public uint attributes; public long created, accessed, written;
+        public uint volume, sizeHigh, sizeLow, links, indexHigh, indexLow;
+    }
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, IntPtr buffer, int size, out int returned);
     [DllImport("ntdll.dll")]
@@ -150,7 +160,10 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
         CreationFileTime = created;
         var name = new System.Text.StringBuilder(32768);
         var size = name.Capacity;
-        ImagePath = QueryFullProcessImageName(handle, 0, name, ref size) ? name.ToString() : "";
+        if (!QueryFullProcessImageName(handle, 0, name, ref size))
+            throw new System.ComponentModel.Win32Exception(
+                Marshal.GetLastWin32Error(), "The program path could not be read");
+        ImagePath = name.ToString();
         var buffer = Marshal.AllocHGlobal(65536);
         try {
             int returned;
@@ -181,6 +194,17 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
             for (var i = 0; i < count; i++) parts[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size));
             return parts;
         } finally { LocalFree(list); }
+    }
+    public static string FileKey(string path) {
+        using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid)
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "The file " + path + " could not be opened");
+            FileInformation information;
+            if (!GetFileInformationByHandle(file, out information)) throw new System.ComponentModel.Win32Exception();
+            var index = information.indexHigh.ToString("X8") + information.indexLow.ToString("X8");
+            return information.volume.ToString("X8") + ":" + index;
+        }
     }
     public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
     public double CpuSeconds {
@@ -214,16 +238,22 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
 '@
 }
 
+function Test-RooIndustriesSameFile {
+    param([string]$Left, [string]$Right)
+    $leftKey = [RooIndustriesGovernorHandle]::FileKey($Left)
+    return [string]::Equals($leftKey, [RooIndustriesGovernorHandle]::FileKey($Right), [StringComparison]::Ordinal)
+}
+
 function Test-RooIndustriesGovernorArguments {
     param([string]$CommandLine, [string]$PolicyRoot)
-    $request = [IO.Path]::GetFullPath((Join-Path $PolicyRoot 'worker-request.json'))
     $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
-    return $parts.Count -eq 3 -and $parts[1] -ceq 'policy-run' -and $parts[2] -ieq $request
+    if ($parts.Count -ne 3 -or -not [string]::Equals($parts[1], 'policy-run', [StringComparison]::Ordinal)) { return $false }
+    return Test-RooIndustriesSameFile $parts[2] (Join-Path $PolicyRoot 'worker-request.json')
 }
 
 function Test-RooIndustriesGovernorIdentity {
     param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
-    $image = $Governor.ImagePath -ieq [IO.Path]::GetFullPath($HostExecutable)
+    $image = Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable
     return $image -and (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot) -and -not $Governor.Exited
 }
 
@@ -231,8 +261,10 @@ function Open-RooIndustriesResidentGovernor {
     param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate)
     $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
     if ($null -eq $governor) { return $null }
-    $same = [string]$governor.CreationFileTime -eq $CreationFileTime
-    if ($same -and (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable)) { return $governor }
+    try {
+        $same = [string]::Equals([string]$governor.CreationFileTime, $CreationFileTime, [StringComparison]::Ordinal)
+        if ($same -and (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable)) { return $governor }
+    } catch { $governor.Dispose(); throw }
     $governor.Dispose()
     return $null
 }
@@ -246,11 +278,10 @@ function Get-RooIndustriesResidentGovernors {
             if (-not (Test-RooIndustriesGovernorArguments ([string]$row.CommandLine) $PolicyRoot)) { continue }
             $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
             if ($null -eq $governor) { continue }
-            if (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable) {
-                $found.Add($governor)
-            } else {
-                $governor.Dispose()
-            }
+            $ours = $false
+            try { $ours = Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable }
+            finally { if (-not $ours) { $governor.Dispose() } }
+            if ($ours) { $found.Add($governor) }
         } catch {
             $errors.Add("process $($row.ProcessId): $($_.Exception.Message)")
         }
