@@ -219,6 +219,28 @@ try {
         "Governor counted refused releases in front as calm samples: first calm sample $calmSample ($beforeCalmSample), restored in poll $($calmRestore.pollIndex)"
     [void](Invoke-Undo $case $session)
     Stop-RooIndustriesValidationProcess $calmWindow.process
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $case = Start-Case 'startread' 25 3 0 2000
+    [void](Wait-Case { Test-Path -LiteralPath (Join-Path $case.faults '2.sample-start') })
+    [void](Set-RooIndustriesValidationForeground $holder)
+    [void](Wait-Case { (Get-RooIndustriesValidationPollCount $case.state) -ge 2 })
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $startMark = Join-Path $case.faults '3.sample-start'
+    $frontAtStart = -not (Test-Path -LiteralPath $startMark)
+    [void](Wait-Case { Test-Path -LiteralPath $startMark })
+    $leaveAt = (Get-Item -LiteralPath $startMark).LastWriteTimeUtc.AddMilliseconds(1950)
+    while ([DateTime]::UtcNow -lt $leaveAt) { Start-Sleep -Milliseconds 5 }
+    $startLeft = Set-RooIndustriesValidationForeground $holder
+    $insideSample = -not (Test-Path -LiteralPath (Join-Path $case.faults '3.sample-end'))
+    [void](Wait-Case { Test-Priority $busy.process 'BelowNormal' })
+    $session = Complete-Case $case
+    $startChanged = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex) | Select-Object -First 1
+    $startClock = if ($startChanged) { (Get-At $startChanged.changedAtUtc).AddSeconds(-1 * [double]$startChanged.sustainedSeconds) } else { [DateTime]::MaxValue }
+    Test-Case ($frontAtStart -and $insideSample -and $startChanged -and $startClock -ge $startLeft) `
+        "Governor counted no busy time from a sample begun in front and left just before its end, restraining in poll $($startChanged.pollIndex)" `
+        "Governor counted busy time from a sample begun in front: in front at its start $frontAtStart, left inside it $insideSample, left $($startLeft.ToString('o')), restrained $($startChanged.changedAtUtc) after $($startChanged.sustainedSeconds) seconds"
+    [void](Invoke-Undo $case $session)
 } catch {
     Add-Failure "Governor foreground validation failed: $($_.Exception.Message)"
 } finally {

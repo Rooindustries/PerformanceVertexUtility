@@ -79,11 +79,36 @@ function global:Invoke-RooIndustriesFaultChange {
     }
     & (Get-Command -Name Invoke-RooIndustriesProcessControlChange -CommandType Function) @PSBoundParameters
     if (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "crash-after-$step-$($Process.Id)")) { [Environment]::Exit(9) }
+    if (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "unverified-$step-$($Process.Id)")) {
+        $Change.outcome = 'failed'
+        throw "Windows could not read back $($Change.control)."
+    }
+}
+function global:Invoke-RooIndustriesFaultWrite {
+    param([object]$Value, [string]$Path)
+    foreach ($snapshot in @($Value.snapshots)) {
+        if ($null -eq $snapshot) { continue }
+        $intent = @(@($snapshot.controlChanges) | Where-Object { $null -ne $_ -and $_.outcome -eq 'applyIntent' }).Count -gt 0
+        if ($intent -and (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "crash-before-intent-$($snapshot.processId)"))) { [Environment]::Exit(9) }
+    }
+    & (Get-Command -Name Write-RooIndustriesProcessGovernorJsonFile -CommandType Function) @PSBoundParameters
+}
+function global:Invoke-RooIndustriesFaultIdentity {
+    param([object]$Entry)
+    $flag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "pause-$($Entry.processId)"
+    if (Test-Path -LiteralPath $flag) {
+        Remove-Item -LiteralPath $flag
+        [IO.File]::WriteAllText("$flag.paused", '')
+        while (-not (Test-Path -LiteralPath "$flag.resume")) { Start-Sleep -Milliseconds 50 }
+    }
+    & (Get-Command -Name Get-RooIndustriesProcessGovernorLiveIdentity -CommandType Function) @PSBoundParameters
 }
 Set-Alias -Name Get-RooIndustriesGovernorCpuSample -Value Invoke-RooIndustriesFaultSample -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlState -Value Invoke-RooIndustriesFaultState -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlReadback -Value Invoke-RooIndustriesFaultReadback -Scope Global
 Set-Alias -Name Invoke-RooIndustriesProcessControlChange -Value Invoke-RooIndustriesFaultChange -Scope Global
+Set-Alias -Name Write-RooIndustriesProcessGovernorJsonFile -Value Invoke-RooIndustriesFaultWrite -Scope Global
+Set-Alias -Name Get-RooIndustriesProcessGovernorLiveIdentity -Value Invoke-RooIndustriesFaultIdentity -Scope Global
 '@
 
 function Invoke-WithFaults {

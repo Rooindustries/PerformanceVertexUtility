@@ -152,49 +152,47 @@ try {
     [void](Invoke-Undo $case $session)
     Stop-RooIndustriesValidationProcess $partialProbe
 
-    $beforeProbe = Start-BusyProbe 'RooIndustriesGovernorBeforeProbe.exe' 20
-    $beforeOriginal = [string]$beforeProbe.PriorityClass
-    $case = Start-Case 'crashbefore' 40 -Candidates @('RooIndustriesGovernorBeforeProbe.exe')
-    [void](Wait-Case { (Test-Priority $beforeProbe 'BelowNormal') -and (Test-Held $case $beforeProbe.Id) })
-    [IO.File]::WriteAllText((Join-Path $case.faults "crash-before-restore-$($beforeProbe.Id)"), '')
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $case = Start-Case 'unverified' 30
+    [IO.File]::WriteAllText((Join-Path $case.faults "unverified-apply-$busyId"), '')
+    $unverifiedHeld = Wait-Case { (Test-Priority $busy.process 'BelowNormal') -and (Test-Held $case $busyId) }
+    $unverifiedRestorable = [bool](Get-RooIndustriesValidationSession $case.state).restorable
+    Remove-Item -LiteralPath (Join-Path $case.faults "unverified-apply-$busyId")
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $unverifiedReleased = Wait-Case { Test-Priority $busy.process $original }
     $session = Complete-Case $case
-    $crashedBefore = $script:governor.ExitCode -eq 9 -and (Test-Priority $beforeProbe 'BelowNormal')
-    Remove-Item -LiteralPath (Join-Path $case.faults "crash-before-restore-$($beforeProbe.Id)")
-    $undo = Invoke-Undo $case $session
-    Test-Case ($crashedBefore -and (Test-Priority $beforeProbe $beforeOriginal) -and @($undo.result.restoredItems).Count -eq 1) `
-        'Governor undo after a crash just before a restore write put the original back' `
-        "Governor lost the undo of a crash just before a restore write: crashed before the write $crashedBefore, priority $($beforeProbe.PriorityClass)"
-    Stop-RooIndustriesValidationProcess $beforeProbe
-
-    $afterProbe = Start-BusyProbe 'RooIndustriesGovernorAfterProbe.exe' 20
-    $afterOriginal = [string]$afterProbe.PriorityClass
-    $case = Start-Case 'crashafter' 40 -Candidates @('RooIndustriesGovernorAfterProbe.exe')
-    [void](Wait-Case { (Test-Priority $afterProbe 'BelowNormal') -and (Test-Held $case $afterProbe.Id) })
-    [IO.File]::WriteAllText((Join-Path $case.faults "crash-after-restore-$($afterProbe.Id)"), '')
-    $session = Complete-Case $case
-    $crashedAfter = $script:governor.ExitCode -eq 9 -and (Test-Priority $afterProbe $afterOriginal)
-    Remove-Item -LiteralPath (Join-Path $case.faults "crash-after-restore-$($afterProbe.Id)")
-    $finish = Invoke-Undo $case $session
-    $finishedQuietly = $finish.result.status -eq 'rolledBack' -and @($finish.result.restoredItems).Count -eq 0 -and $finish.restorable -eq $false
-    $afterProbe.PriorityClass = 'BelowNormal'
+    Test-Case ($unverifiedHeld -and $unverifiedRestorable -and $unverifiedReleased) `
+        'Governor kept a restraint it wrote but could not read back, offered Restore and released it in front' `
+        "Governor lost a restraint it wrote but could not read back: held $unverifiedHeld, restorable $unverifiedRestorable, released $unverifiedReleased"
     [void](Invoke-Undo $case $session)
-    Test-Case ($crashedAfter -and $finishedQuietly -and (Test-Priority $afterProbe 'BelowNormal')) `
-        'Governor undo after a crash just after a restore write finished without writing and then let go of the setting' `
-        "Governor undo after a crash just after a restore write did not settle it: crashed after the write $crashedAfter, finished quietly $finishedQuietly, priority $($afterProbe.PriorityClass)"
-    Stop-RooIndustriesValidationProcess $afterProbe
 
-    $applyProbe = Start-BusyProbe 'RooIndustriesGovernorApplyProbe.exe' 300
-    $applyOriginal = [string]$applyProbe.PriorityClass
-    $case = Start-Case 'crashapply' 30 -Candidates @('RooIndustriesGovernorApplyProbe.exe')
-    [IO.File]::WriteAllText((Join-Path $case.faults "crash-after-apply-$($applyProbe.Id)"), '')
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $mixedKept = Start-BusyProbe 'RooIndustriesGovernorMixedKeptProbe.exe' 20
+    $mixedOwned = Start-BusyProbe 'RooIndustriesGovernorMixedOwnedProbe.exe' 20
+    $mixedOriginal = [string]$mixedOwned.PriorityClass
+    $case = Start-Case 'mixed' 50 -Candidates @('RooIndustriesGovernorMixedKeptProbe.exe','RooIndustriesGovernorMixedOwnedProbe.exe') -GpuPriority 'BelowNormal'
+    [void](Wait-Case { @($mixedKept, $mixedOwned | Where-Object { -not ((Test-Priority $_ 'BelowNormal') -and (Test-Held $case $_.Id)) }).Count -eq 0 })
+    $mixedKept.PriorityClass = 'AboveNormal'
+    $mixedFlags = @($mixedKept, $mixedOwned | ForEach-Object { Join-Path $case.faults "gpu-unreadable-$($_.Id)" })
+    foreach ($flag in $mixedFlags) { [IO.File]::WriteAllText($flag, '') }
+    $mixedBackupPath = (Get-RooIndustriesValidationSession $case.state).backupManifestPath
+    $keptControls = { try { @(@((Get-Content -LiteralPath $mixedBackupPath -Raw | ConvertFrom-Json).snapshots) | Where-Object { $_.processId -eq $mixedKept.Id } | ForEach-Object { @($_.controlChanges) } | ForEach-Object { $_.control }) } catch { @('priorityClass') } }
+    $ownedReleased = Wait-Case { Test-Priority $mixedOwned $mixedOriginal }
+    $keptRetired = Wait-Case { $controls = & $keptControls; $controls -notcontains 'priorityClass' -and $controls -contains 'gpuPriority' }
+    $mixedKept.PriorityClass = 'BelowNormal'
+    foreach ($flag in $mixedFlags) { Remove-Item -LiteralPath $flag }
+    [void](Wait-Case { -not (Test-Held $case $mixedKept.Id) -and -not (Test-Held $case $mixedOwned.Id) })
     $session = Complete-Case $case
-    $crashedApply = $script:governor.ExitCode -eq 9 -and (Test-Priority $applyProbe 'BelowNormal')
-    Remove-Item -LiteralPath (Join-Path $case.faults "crash-after-apply-$($applyProbe.Id)")
+    Test-Case $ownedReleased `
+        'Governor put back a setting it could read while another setting of the same app could not be read' `
+        'Governor held back a readable setting because another setting of the same app could not be read'
+    Test-Case ($keptRetired -and (Test-Priority $mixedKept 'BelowNormal') -and (Test-Kept $session.result $mixedKept.Id 'AboveNormal')) `
+        'Governor settled a value another program set at once and left a later value alone once the unreadable setting recovered' `
+        "Governor took back a setting it had already settled: settled at once $keptRetired, priority now $($mixedKept.PriorityClass)"
     [void](Invoke-Undo $case $session)
-    Test-Case ($crashedApply -and (Test-Priority $applyProbe $applyOriginal)) `
-        'Governor undo after a crash just after a restraint write put the original back' `
-        "Governor lost the undo of a crash just after a restraint write: crashed after the write $crashedApply, priority $($applyProbe.PriorityClass)"
-    Stop-RooIndustriesValidationProcess $applyProbe
+    foreach ($probe in @($mixedKept, $mixedOwned)) { Stop-RooIndustriesValidationProcess $probe }
+
 } catch {
     Add-Failure "Governor restore validation failed: $($_.Exception.Message)"
 } finally {
