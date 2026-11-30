@@ -20,6 +20,7 @@ public static class TimerControl
 
 #if GOVERNOR_TEST_HOOKS
     private static Func<SafeProcessHandle, int, int>? WorkerStartedForTest { get; set; }
+    private static Func<int>? CommandLineFailureForTest { get; set; }
 #endif
 
     internal static bool AllowElevatedWorker
@@ -220,7 +221,7 @@ public static class TimerControl
                     if (!WaitForWorker(worker, 10000)) throw new TimeoutException("The identified timer worker has not stopped; its recovery state was retained.");
                 }
                 var stopped = State(roots);
-                if (stopped?.Launch.SessionId != state.Launch.SessionId || !stopped.Released || stopped.ReleaseStatus is null or < 0) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
+                if (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.Released && stopped.ReleaseStatus is null or < 0) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             }
             Retire(roots, state.Launch.SessionId);
         }
@@ -237,7 +238,10 @@ public static class TimerControl
         if (identified != ProcessStopResult.Running) return false;
         using (worker)
         {
-            if (CommandLine(worker) is not { } command || !SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
+            string command;
+            try { command = CommandLine(worker); }
+            catch (Win32Exception) when (WaitForWorker(worker, 0)) { return false; }
+            if (!SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
             found?.Invoke();
             if (ProcessStop.End(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error) throw new Win32Exception(error);
             return true;
@@ -256,22 +260,22 @@ public static class TimerControl
         try { return Enumerable.Range(0, count).Select(index => Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, index * IntPtr.Size)) ?? "").ToArray(); }
         finally { LocalFree(list); }
     }
-    private static string? CommandLine(SafeProcessHandle process)
+    private static string CommandLine(SafeProcessHandle process)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (CommandLineFailureForTest is { } failure) throw new Win32Exception(failure());
+#endif
+        var status = NtQueryInformationProcess(process.DangerousGetHandle(), 60, IntPtr.Zero, 0, out var size);
+        if (size == 0 || size > 1 << 20) throw new Win32Exception(RtlNtStatusToDosError(status));
+        var buffer = Marshal.AllocHGlobal((int)size + 2);
         try
         {
-            NtQueryInformationProcess(process.DangerousGetHandle(), 60, IntPtr.Zero, 0, out var size);
-            if (size == 0 || size > 1 << 20) return null;
-            var buffer = Marshal.AllocHGlobal((int)size + 2);
-            try
-            {
-                if (NtQueryInformationProcess(process.DangerousGetHandle(), 60, buffer, size, out _) < 0) return null;
-                var length = (ushort)Marshal.ReadInt16(buffer);
-                return Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length / 2);
-            }
-            finally { Marshal.FreeHGlobal(buffer); }
+            status = NtQueryInformationProcess(process.DangerousGetHandle(), 60, buffer, size, out _);
+            if (status < 0) throw new Win32Exception(RtlNtStatusToDosError(status));
+            var length = (ushort)Marshal.ReadInt16(buffer);
+            return Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length / 2);
         }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException) { return null; }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
     public static void RunWorker(string launchPath)
     {
@@ -434,6 +438,7 @@ public static class TimerControl
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string line, out int count);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr information, uint length, out uint returned);
+    [DllImport("ntdll.dll")] private static extern int RtlNtStatusToDosError(int status);
     [StructLayout(LayoutKind.Sequential)] private struct TimerPower { public uint Version, ControlMask, StateMask; }
     [DllImport("kernel32.dll", EntryPoint = "GetCurrentProcess")] private static extern IntPtr CurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetProcessInformation(IntPtr process, int informationClass, ref TimerPower value, uint size);

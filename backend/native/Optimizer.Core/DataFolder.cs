@@ -177,7 +177,7 @@ public static class DataFolder
         }
         catch
         {
-            ResumeFrom(marker, new(tasks.ToArray(), record.Timer, operations));
+            ResumeFrom(marker, Load(marker) ?? new(tasks.ToArray(), record.Timer, operations));
             throw;
         }
         record = new(tasks.ToArray(), timer, operations);

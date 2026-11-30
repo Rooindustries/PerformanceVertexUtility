@@ -145,7 +145,7 @@ function Get-Process([int]$Id,$ErrorAction) {
 
     $iss=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'))
     $text=[regex]::Match($iss,"(?s)function CloseSavedSettingsCopy.*?-Command `"(.*?)`"',").Groups[1].Value
-    $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
+    $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("' + StopSource + '",'SAVED-STOP').Replace('{#AppExe}','saved-settings-copy.exe').Replace("''","'")
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
     $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks)'
@@ -154,7 +154,15 @@ if($Order -in 'refused','unreadable'){Add-Type -Path $Fixture;[void][RooIndustri
 if($StopSource){Add-Type -Path $StopSource,$StopHooks}
 Set-StopHooks 0 $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
 $candidates=@($Target)+@(if($Other){$Other})
-function Get-CimInstance{foreach($id in $candidates){CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$id)}}
+function Get-CimInstance{
+    foreach($id in $candidates){
+        $row=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$id)
+        if($id -ne $Target -or $Order -notin 'no start time','no image'){$row;continue}
+        $image=if($Order -eq 'no image'){$null}else{$row.ExecutablePath}
+        $start=if($Order -eq 'no start time'){$null}else{$row.CreationDate}
+        [pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$image;CreationDate=$start}
+    }
+}
 function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     if($Id){return Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue}
     foreach($id in $candidates){
@@ -169,17 +177,39 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
     $counted=$iss.Contains('(Code >= 4096)')
     function Closed([long]$Code){if(-not $counted){return $Code -gt 0};$Code -ge 4096 -and ($Code-4096)%256 -gt 0 -and [Math]::Floor(($Code-4096)/256) -eq 0}
-    foreach($order in 'closed','ends at kill','refused','not confirmed','unreadable'){
+    foreach($order in 'closed','ends at kill','no start time','no image','refused','not confirmed','unreadable'){
         $copy=Start-Held $copyExe @('wait');$other=$null
         if($order -eq 'refused'){Deny $copy 0x101410}
         if($order -eq 'unreadable'){$other=$copy;Deny $other 0;$copy=Start-Held $copyExe @('wait')}
+        if($order -eq 'no image'){$other=Start-Held $copyExe @('wait')}
         $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture)+$stopArgs
         $ErrorActionPreference='Continue'
         try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null;$code=$LASTEXITCODE}
         finally{$ErrorActionPreference='Stop'}
-        $wanted=$order -in 'closed','ends at kill'
-        Expect ((Closed $code) -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
+        $wanted=$order -in 'closed','ends at kill','no start time','no image'
+        $ended=-not $wanted -or ($copy.WaitForExit(5000) -and (-not $other -or $other.WaitForExit(5000)))
+        Expect ((Closed $code) -eq $wanted -and $ended) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
     }
+
+    $long=Join-Path $base 'image spelling folder with a long name'
+    [IO.Directory]::CreateDirectory($long)|Out-Null
+    $spelled=Join-Path $long 'spelling-probe.exe';Copy-Item -LiteralPath $standIn -Destination $spelled
+    $files=New-Object -ComObject Scripting.FileSystemObject
+    if($files.GetFolder($long).ShortPath -ieq $long){& fsutil.exe file setshortname $long RIPSPELL|Out-Null}
+    $short=Join-Path $files.GetFolder($long).ShortPath 'spelling-probe.exe'
+    $drive=@([char[]]'RSTUVWXYZ'|Where-Object {-not (Test-Path -LiteralPath ($_+':\'))})[0]
+    & subst.exe ($drive+':') $long|Out-Null
+    try{
+        Check ($short -ine $spelled -and (Test-Path -LiteralPath ($drive+':\spelling-probe.exe'))) 'The probe image has a short-name path and a substituted-drive path'
+        foreach($case in @(@('short name',$short,$spelled),@('substituted drive',($drive+':\spelling-probe.exe'),$spelled),@('long name, short expected',$spelled,$short))){
+            $probe=Start-Held $case[1] @('wait')
+            $created=$probe.get_StartTime().ToUniversalTime().ToFileTimeUtc()
+            $thrown=$null;$result=$null
+            try{$result=Stop-RooIndustriesProcess $probe.Id $created 1 $case[2] 10000}catch{$thrown=$_.Exception}
+            Expect ($null -eq $thrown -and [string]$result -eq 'Stopped' -and $probe.WaitForExit(5000)) ('A process started through a '+$case[0]+' path matches its expected image ('+$thrown.Message+')')
+        }
+    }
+    finally{& subst.exe ($drive+':') /d|Out-Null;$drive=$null}
 
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
     $workerKill=[scriptblock]::Create($workerKill.Extent.Text)
@@ -293,6 +323,7 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
 }
 finally{
     if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+    if($drive){& subst.exe ($drive+':') /d|Out-Null}
     [void][RooIndustriesProcessFixture]::CloseHandle($job)
     foreach($open in $held){[void]$open.WaitForExit(15000);$open.Dispose()}
     if(Test-Path -LiteralPath $base){Remove-Item -LiteralPath $base -Recurse -Force}

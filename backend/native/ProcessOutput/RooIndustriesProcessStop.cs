@@ -58,11 +58,11 @@ namespace RooIndustries.Optimization.ProcessOutput
             long start, exit, kernel, user;
             if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(process, out error);
             error = 0;
-            if (start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
+            if (created >= 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
             if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
-            if (string.Equals(path.ToString(), image, StringComparison.OrdinalIgnoreCase)) return ProcessStopResult.Running;
+            if (SameFile(path.ToString(), image)) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
             error = 13;
             return ProcessStopResult.Error;
@@ -74,6 +74,22 @@ namespace RooIndustries.Optimization.ProcessOutput
             if (!Exited(process)) return ProcessStopResult.Error;
             error = 0;
             return ProcessStopResult.Gone;
+        }
+
+        private static bool SameFile(string live, string expected)
+        {
+            if (string.Equals(live, expected, StringComparison.OrdinalIgnoreCase)) return true;
+            FileIdentity first, second;
+            return Identity(live, out first) && Identity(expected, out second) && first.Volume == second.Volume && first.High == second.High && first.Low == second.Low;
+        }
+
+        private static bool Identity(string path, out FileIdentity identity)
+        {
+            identity = new FileIdentity();
+            using (SafeFileHandle file = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                return !file.IsInvalid && GetFileInformationByHandle(file, out identity);
+            }
         }
 
         private static bool Exited(SafeProcessHandle process)
@@ -90,5 +106,15 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity identity);
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct FileIdentity
+        {
+            public uint Attributes;
+            public long Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, High, Low;
+        }
     }
 }

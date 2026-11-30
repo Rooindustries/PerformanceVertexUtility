@@ -32,7 +32,7 @@ $task=Get-Content -Raw -LiteralPath (Join-Path $run 'task.json')|ConvertFrom-Jso
 Assert-OwnedTaskAbsent $task.name
 $directory=[SourceBoundary.DirectoryReceipt]::new($run);$held=[Collections.Generic.List[object]]::new();$identities=[Collections.Generic.List[object]]::new()
 try {
- foreach($name in 'ownership.ps1','native.ps1','entry.ps1','result.json','task.json'){
+ foreach($name in 'ownership.ps1','RooIndustriesProcessStop.cs','native.ps1','entry.ps1','result.json','task.json'){
   $path=Join-Path $run $name;Assert-PlainAncestry $path
   $h=[RooIndustriesValidationOwnership.Native]::CreateFile($path,2147483648,7,[IntPtr]::Zero,3,0x00200000,[IntPtr]::Zero)
   if($h.IsInvalid){throw 'Execution evidence identity missing; retained'}
@@ -194,6 +194,7 @@ try {
  $null=Assert-SourceSnapshot $source $manifestHash
  $sourceReceipts=@(Get-ChildItem -LiteralPath $source -File -Recurse|ForEach-Object{Get-Receipt $_.FullName})
  $helperReceipt=New-OwnedTextFile (Join-Path $output 'ownership.ps1') ([IO.File]::ReadAllText(__PARENT_HELPER__));Seal-ReadFile $helperReceipt.Identity.path;$helperReceipt.Dispose()
+ $stopReceipt=New-OwnedTextFile (Join-Path $output 'RooIndustriesProcessStop.cs') ([IO.File]::ReadAllText(__PARENT_STOP__));Seal-ReadFile $stopReceipt.Identity.path;$stopReceipt.Dispose()
  $results.manifestMismatchRefused=$false;try{$null=Assert-SourceSnapshot $source ('0'*64)}catch{$results.manifestMismatchRefused=$true}
  foreach($path in @($source)+@(Get-ChildItem -LiteralPath $source -Recurse|ForEach-Object{$_.FullName})){Assert-ProtectedFrame $path}
  $results.dllSddl=(Get-Acl $dll).Sddl
@@ -266,7 +267,9 @@ helper_path = execution + '\\ownership.ps1'
 (args.out / 'frame.json').write_text(json.dumps({'frame': frame, 'execution': execution, 'helperHash': hashlib.sha256(helper_file.read_bytes()).hexdigest()}, indent=2))
 w.invoke(args.host, args.expected_machine, w.REMOTE_GUARDS + "\nif([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne " + p(args.expected_sid) + "){throw 'Target SID differs'};New-ProtectedFrame " + p(frame) + ';New-ProtectedFrame ' + p(execution))
 subprocess.run(['scp', *w.SSH_OPTIONS, str(helper_file), args.host + ':' + helper_path.replace('\\', '/')], check=True, capture_output=True)
-script = REMOTE.replace('__EXPECTED_SID__', p(args.expected_sid)).replace('__EXPECTED_MACHINE__', p(args.expected_machine)).replace('__SECOND_SID__', p(args.second_sid)).replace('__GUARDS__', w.REMOTE_GUARDS).replace('__FRAME__', p(frame)).replace('__PARENT_HELPER__', p(helper_path))
+stop_source = ROOT / 'backend/native/ProcessOutput/RooIndustriesProcessStop.cs'
+subprocess.run(['scp', *w.SSH_OPTIONS, str(stop_source), args.host + ':' + (execution + '\\RooIndustriesProcessStop.cs').replace('\\', '/')], check=True, capture_output=True)
+script = REMOTE.replace('__PARENT_STOP__', p(execution + '\\RooIndustriesProcessStop.cs')).replace('__EXPECTED_SID__', p(args.expected_sid)).replace('__EXPECTED_MACHINE__', p(args.expected_machine)).replace('__SECOND_SID__', p(args.second_sid)).replace('__GUARDS__', w.REMOTE_GUARDS).replace('__FRAME__', p(frame)).replace('__PARENT_HELPER__', p(helper_path))
 script = script.replace('. ' + p(helper_path), "if((Get-FileHash -LiteralPath " + p(helper_path) + " -Algorithm SHA256).Hash -ine '" + hashlib.sha256(helper_file.read_bytes()).hexdigest() + "'){throw 'Fixture helper bytes differ'}; . " + p(helper_path), 1)
 for key, value in {'__ASSEMBLY__': ASSEMBLY, '__CHILD__': CHILD}.items():
     script = script.replace(key, p(value))

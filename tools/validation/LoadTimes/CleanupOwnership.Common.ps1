@@ -83,7 +83,9 @@ function Stop-OwnedProcess($Receipt) {
 function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
     if(-not$Identity -or -not$Identity.creationTimeFileTimeUtc -or -not$Identity.imagePath){throw 'Incomplete process ownership receipt; retained'}
     if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-        Add-Type -Path (Join-Path $PSScriptRoot '..\..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs')
+        $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+        if(-not [IO.File]::Exists($source)){$source=Join-Path $PSScriptRoot '..\..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+        Add-Type -Path $source
     }
     $code=0
     $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)

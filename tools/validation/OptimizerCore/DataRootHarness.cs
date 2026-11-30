@@ -202,7 +202,9 @@ static class DataRootChild
         {
             switch (args[0])
             {
-                case "--timer-worker-fake": Thread.Sleep(TimeSpan.FromMinutes(3)); return;
+                case "--timer-worker-fake":
+                    if (args.Length > 3 && args[2] == "--exit-on-stop") { while (!File.Exists(Path.Combine(args[3], "stop.json"))) Thread.Sleep(20); return; }
+                    Thread.Sleep(TimeSpan.FromMinutes(3)); return;
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
