@@ -22,6 +22,26 @@ function Write-GovernorSessionState {
     Write-RooIndustriesProcessGovernorJsonFile $State (Join-Path $SessionDirectory 'session.json')
 }
 
+function Save-GovernorSessionState {
+    param([object]$State, [string]$SessionDirectory, [hashtable]$ActiveRestraints, [hashtable]$LastRestoreAt, [object]$BackupManifest, [string]$BackupPath, [switch]$Final)
+    try { $lease = Lock-RooIndustriesOperation $BackupPath } catch { if ($Final) { throw }; return }
+    try {
+        $backup = Read-RooIndustriesProcessGovernorBackup $BackupPath $BackupManifest
+        foreach ($key in @($ActiveRestraints.Keys)) {
+            $processId = [int](Get-RooIndustriesPropertyValue $ActiveRestraints[$key] 'processId' 0)
+            if ($null -eq (Find-RooIndustriesGovernorSnapshot $backup $processId)) {
+                $ActiveRestraints.Remove($key)
+                $LastRestoreAt[$key] = Get-Date
+            }
+        }
+        $State.activeRestraints = @($ActiveRestraints.Values)
+        $State.restorable = ($ActiveRestraints.Count -gt 0)
+        Write-GovernorSessionState $State $SessionDirectory
+    } finally {
+        $lease.Dispose()
+    }
+}
+
 function New-GovernorSkippedItem {
     param(
         [object]$Entry,
@@ -153,7 +173,6 @@ function Invoke-GovernorActiveRestore {
         [System.Collections.Generic.List[object]]$PollRestoredItems,
         [System.Collections.Generic.List[object]]$LeftAsSetItems,
         [System.Collections.Generic.List[object]]$Errors,
-        [System.Collections.Generic.List[object]]$Snapshots,
         [object]$BackupManifest,
         [string]$BackupPath,
         [int]$PollIndex,
@@ -178,41 +197,43 @@ function Invoke-GovernorActiveRestore {
         return $false
     }
 
-    $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
-    $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
-        processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
-        processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
-        executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
-        processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
-    })
-    if (-not ($candidate.exists -and $candidate.matches)) {
-        return $false
+    $processId = [int](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $Active 'snapshot' $null) 'processId' 0)
+    try { $lease = Lock-RooIndustriesOperation $BackupPath } catch { return $false }
+    try {
+        $backup = Read-RooIndustriesProcessGovernorBackup $BackupPath $BackupManifest
+        $snapshot = Find-RooIndustriesGovernorSnapshot $backup $processId
+        if ($null -ne $snapshot) {
+            $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
+                processId = $processId
+                processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
+                executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
+                processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
+            })
+            if (-not ($candidate.exists -and $candidate.matches)) {
+                return $false
+            }
+            $currentState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
+            $plan = Get-RooIndustriesGovernorRestorePlan $snapshot $currentState
+            $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $candidate.process $snapshot {
+                Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath
+            }
+            foreach ($item in $outcome.kept) { $LeftAsSetItems.Add($item) | Out-Null }
+            foreach ($failure in $outcome.failed) {
+                $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $failure.message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
+            }
+            $restoreItem = New-GovernorRestoredItem $snapshot (Get-RooIndustriesGovernorRestoredState @($outcome.restored.ToArray())) @($outcome.restored.ToArray()) $reason $PollIndex
+            if($outcome.restored.Count -gt 0) {
+                if($outcome.kept.Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
+                $RestoredItems.Add($restoreItem) | Out-Null
+                $PollRestoredItems.Add($restoreItem) | Out-Null
+            }
+            if ($outcome.failed.Count -gt 0 -or $outcome.unresolved) { return $false }
+            $backup.snapshots = @(Get-RooIndustriesPropertyArray $backup 'snapshots' | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -ne $processId })
+            Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath
+        }
+    } finally {
+        $lease.Dispose()
     }
-
-    $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $plan = Get-RooIndustriesGovernorRestorePlan $snapshot $currentState
-    $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
-    $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $candidate.process $snapshot {
-        $BackupManifest.snapshots = @($Snapshots.ToArray())
-        Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
-    }
-    foreach ($item in $outcome.kept) { $LeftAsSetItems.Add($item) | Out-Null }
-    foreach ($failure in $outcome.failed) {
-        $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $failure.message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
-    }
-    $restoredState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($outcome.restored.ToArray()) $reason $PollIndex
-    if($outcome.restored.Count -gt 0) {
-        if($outcome.kept.Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
-        $RestoredItems.Add($restoreItem) | Out-Null
-        $PollRestoredItems.Add($restoreItem) | Out-Null
-    }
-    if ($outcome.failed.Count -gt 0 -or $outcome.unresolved) { return $false }
-    for ($index = $Snapshots.Count - 1; $index -ge 0; $index--) {
-        if ([int](Get-RooIndustriesPropertyValue $Snapshots[$index] 'processId' 0) -eq $processId) { $Snapshots.RemoveAt($index) }
-    }
-    $BackupManifest.snapshots = @($Snapshots.ToArray())
-    Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
     $ActiveRestraints.Remove($Key)
     $LastRestoreAt[$Key] = $Now
     return $true
@@ -316,7 +337,6 @@ try {
     $errors = New-Object System.Collections.Generic.List[object]
     $logs = New-Object System.Collections.Generic.List[object]
     $polls = New-Object System.Collections.Generic.List[object]
-    $snapshots = New-Object System.Collections.Generic.List[object]
     $overThresholdSince = @{}
     $decisions = @{}
     $activeRestraints = @{}
@@ -375,7 +395,6 @@ try {
         RestoredItems = $restored
         LeftAsSetItems = $leftAsSet
         Errors = $errors
-        Snapshots = $snapshots
         BackupManifest = $backupManifest
         BackupPath = $backupPath
     }
@@ -529,30 +548,32 @@ try {
                     }
                     # A new restraint cycle captures the user's current originals. An
                     # older cycle must not overwrite values changed between cycles.
-                    for($index=$snapshots.Count-1;$index -ge 0;$index--) {
-                        if([int](Get-RooIndustriesPropertyValue $snapshots[$index] 'processId' 0) -eq $processId){$snapshots.RemoveAt($index)}
-                    }
-                    $snapshots.Add($snapshot) | Out-Null
-                    $backupManifest.snapshots = @($snapshots.ToArray())
-                    Write-RooIndustriesProcessGovernorJsonFile $backupManifest $backupPath
-                    $state.backupManifestPath = $backupPath
-                    $state.restorable = $true
-                    $state.activeRestraints = @($activeRestraints.Values)
-                    Write-GovernorSessionState $state $sessionDirectory
-
+                    try { $lease = Lock-RooIndustriesOperation $backupPath } catch { continue }
                     $appliedControls = New-Object System.Collections.Generic.List[object]
                     $failedControls = New-Object System.Collections.Generic.List[string]
-                    foreach ($change in $entryChanges) {
-                        try {
-                            $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
-                            Write-RooIndustriesProcessGovernorJsonFile $backupManifest $backupPath
-                            Invoke-RooIndustriesProcessControlChange $identity.process $change
-                            $appliedControls.Add($change) | Out-Null
-                        } catch {
-                            $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
-                        } finally {
-                            Write-RooIndustriesProcessGovernorJsonFile $backupManifest $backupPath
+                    try {
+                        $backup = Read-RooIndustriesProcessGovernorBackup $backupPath $backupManifest
+                        $backup.snapshots = @(Get-RooIndustriesPropertyArray $backup 'snapshots' | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -ne $processId }) + @($snapshot)
+                        Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                        $state.backupManifestPath = $backupPath
+                        $state.restorable = $true
+                        $state.activeRestraints = @($activeRestraints.Values)
+                        Write-GovernorSessionState $state $sessionDirectory
+
+                        foreach ($change in $entryChanges) {
+                            try {
+                                $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                                Invoke-RooIndustriesProcessControlChange $identity.process $change
+                                $appliedControls.Add($change) | Out-Null
+                            } catch {
+                                $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
+                            } finally {
+                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                            }
                         }
+                    } finally {
+                        $lease.Dispose()
                     }
                     if ($appliedControls.Count -gt 0) {
                         $appliedState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entryToApply)
@@ -617,12 +638,10 @@ try {
                 $state.changedItems = @($changed.ToArray())
                 $state.skippedItems = @($skipped.ToArray())
                 $state.restoredItems = @($restored.ToArray())
-                $state.activeRestraints = @($activeRestraints.Values)
-                $state.restorable = ($activeRestraints.Count -gt 0)
                 $state.warnings = @($warnings.ToArray())
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
-                Write-GovernorSessionState $state $sessionDirectory
+                Save-GovernorSessionState $state $sessionDirectory $activeRestraints $lastRestoreAt $backupManifest $backupPath
             }
         } finally {
             Exit-RooIndustriesGovernorGate $gate
@@ -696,7 +715,20 @@ try {
     $completedAtUtc = Get-RooIndustriesUtcStamp
     $sessionStatus = if ($errors.Count -gt 0) { 'failed' } else { 'completed' }
     $resultStatus = if ($errors.Count -gt 0) { 'partial' } elseif ($changed.Count -gt 0 -or $restored.Count -gt 0) { 'success' } else { 'success' }
-    $backupMetadata = if (Test-Path -LiteralPath $backupPath) { New-RooIndustriesProcessGovernorBackupMetadata $backupManifest $backupPath } else { $null }
+    $backupMetadata = if (Test-RooIndustriesOperationWriteStarted $backupPath) { New-RooIndustriesProcessGovernorBackupMetadata (Read-RooIndustriesProcessGovernorJsonFile $backupPath) $backupPath } else { $null }
+    $state.sessionStatus = $sessionStatus
+    $state.status = $sessionStatus
+    $state.completedAtUtc = $completedAtUtc
+    $state.pollCount = $pollIndex
+    $state.changedItems = @($changed.ToArray())
+    $state.skippedItems = @($skipped.ToArray())
+    $state.restoredItems = @($restored.ToArray())
+    $state.backupManifestPath = if ($backupMetadata) { $backupPath } else { $null }
+    $state.runtimeEvidence = New-RooIndustriesProcessGovernorRuntimeEvidence -Session $state -StateRoot $resolvedGovernorStateRoot -SessionPath $sessionStatePath -BackupManifestPath $(if ($backupMetadata) { $backupPath } else { $null })
+    $state.warnings = @($warnings.ToArray())
+    $state.errors = @($errors.ToArray())
+    $state.logs = @($logs.ToArray())
+    Save-GovernorSessionState $state $sessionDirectory $activeRestraints $lastRestoreAt $backupManifest $backupPath -Final
     $artifacts = New-Object System.Collections.Generic.List[object]
     $artifacts.Add([pscustomobject]@{ type = 'processGovernorSessionState'; path = $sessionStatePath }) | Out-Null
     if ($backupMetadata) { $artifacts.Add([pscustomobject]@{ type = 'processGovernorSessionBackup'; path = $backupPath }) | Out-Null }
@@ -748,21 +780,6 @@ try {
         errors = @($errors.ToArray())
         logs = @($logs.ToArray())
     }
-    $state.sessionStatus = $sessionStatus
-    $state.status = $sessionStatus
-    $state.completedAtUtc = $completedAtUtc
-    $state.pollCount = $pollIndex
-    $state.changedItems = @($changed.ToArray())
-    $state.skippedItems = @($skipped.ToArray())
-    $state.restoredItems = @($restored.ToArray())
-    $state.activeRestraints = @($activeRestraints.Values)
-    $state.restorable = ($activeRestraints.Count -gt 0)
-    $state.backupManifestPath = if ($backupMetadata) { $backupPath } else { $null }
-    $state.runtimeEvidence = New-RooIndustriesProcessGovernorRuntimeEvidence -Session $state -StateRoot $resolvedGovernorStateRoot -SessionPath $sessionStatePath -BackupManifestPath $(if ($backupMetadata) { $backupPath } else { $null })
-    $state.warnings = @($warnings.ToArray())
-    $state.errors = @($errors.ToArray())
-    $state.logs = @($logs.ToArray())
-    Write-GovernorSessionState $state $sessionDirectory
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {

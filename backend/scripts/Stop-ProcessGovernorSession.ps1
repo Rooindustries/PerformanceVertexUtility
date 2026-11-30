@@ -265,7 +265,7 @@ try {
             $appliedControls = $outcome.restored
             $failedControls = @($outcome.failed | ForEach-Object { "$($_.control): $($_.message)" })
             if ($appliedControls.Count -gt 0) {
-                $afterControls = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entry)
+                $afterControls = Get-RooIndustriesGovernorRestoredState @($appliedControls.ToArray())
                 $restoreItem = [pscustomobject]@{
                     processId = $processId
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -299,8 +299,6 @@ try {
                 }) | Out-Null
             }
         }
-        $lease.Dispose()
-        $lease = $null
     } else {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -384,6 +382,7 @@ try {
         Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
     }
+    if ($null -ne $lease) { $lease.Dispose() }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {

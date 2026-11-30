@@ -60,12 +60,51 @@ function Get-RooIndustriesProcessGovernorSessionFileFromPath {
 function Get-RooIndustriesProcessGovernorLatestSessionFile {
     param([string]$ResolvedGovernorStateRoot)
     if (-not (Test-Path -LiteralPath $ResolvedGovernorStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Directory |
-        Where-Object { Test-RooIndustriesOperationWriteStarted (Join-Path $_.FullName 'session.json') } |
+    $latest = @(Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Directory |
+        ForEach-Object { Get-RooIndustriesOperationSourceFile (Join-Path $_.FullName 'session.json') } |
+        Where-Object { $null -ne $_ }) |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }
-    return Join-Path $latest.FullName 'session.json'
+    return Join-Path $latest.DirectoryName 'session.json'
+}
+
+function Test-RooIndustriesProcessGovernorRestorable {
+    param([string]$SessionPath)
+    try {
+        $session = Read-RooIndustriesProcessGovernorJsonFile $SessionPath
+        $backupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+        $sessionDryRun = Get-RooIndustriesPropertyValue $session 'dryRun' $null
+        if ([string]::IsNullOrWhiteSpace($backupPath) -or $sessionDryRun -isnot [bool] -or $sessionDryRun -or
+            -not [bool](Get-RooIndustriesPropertyValue $session 'restorable' $false)) { return $false }
+        $backup = Read-RooIndustriesProcessGovernorJsonFile $backupPath
+        $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
+        return [string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -ceq 'performance.governor.startSession' -and
+            [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '') -ceq [string](Get-RooIndustriesPropertyValue $session 'sessionId' $null) -and
+            [string](Get-RooIndustriesPropertyValue $backup 'profileId' '') -ceq [string](Get-RooIndustriesPropertyValue $session 'profileId' $null) -and
+            -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $backup 'backupId' '')) -and
+            $backupDryRun -is [bool] -and -not $backupDryRun -and @(Get-RooIndustriesPropertyArray $backup 'snapshots').Count -gt 0
+    } catch { return $false }
+}
+
+function Read-RooIndustriesProcessGovernorBackup {
+    param([string]$Path, [object]$Template)
+    if (Test-RooIndustriesOperationWriteStarted $Path) { return Read-RooIndustriesProcessGovernorJsonFile $Path }
+    return $Template
+}
+
+function Find-RooIndustriesGovernorSnapshot {
+    param([object]$Backup, [int]$ProcessId)
+    return @(Get-RooIndustriesPropertyArray $Backup 'snapshots' | Where-Object {
+        [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -eq $ProcessId -and @(Get-RooIndustriesPropertyArray $_ 'controlChanges').Count -gt 0
+    }) | Select-Object -First 1
+}
+
+function Get-RooIndustriesGovernorRestoredState {
+    param([object[]]$Restored)
+    $state = [ordered]@{ priorityClass = $null; affinityMask = $null; ioPriority = $null; memoryPriority = $null; gpuPriority = $null }
+    foreach ($change in @($Restored)) { $state[[string]$change.control] = $change.proposedValue }
+    return [pscustomobject]$state
 }
 
 function Resolve-RooIndustriesProcessGovernorSessionFile {

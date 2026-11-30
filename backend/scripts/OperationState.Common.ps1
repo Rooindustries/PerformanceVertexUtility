@@ -59,6 +59,12 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     return [IO.File]::Exists($full)
 }
 
+function Get-RooIndustriesOperationSourceFile([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ([IO.File]::Exists($full)) { return Get-Item -LiteralPath $full -Force }
+    return @(Get-RooIndustriesOperationTemporaries $full | Where-Object { Test-RooIndustriesOperationComplete $_.FullName } | Sort-Object LastWriteTimeUtc -Descending) | Select-Object -First 1
+}
+
 function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
     $settled = [DateTime]::UtcNow.AddSeconds(-5)
     $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
@@ -119,11 +125,15 @@ function Lock-RooIndustriesOperation {
     param([Parameter(Mandatory=$true)][string]$Path)
     $full = [IO.Path]::GetFullPath($Path)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
-    for ($attempt = 0; ; $attempt++) {
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
         try {
             return [IO.FileStream]::new($full+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
-        } catch [UnauthorizedAccessException] {
-            if ($attempt -ge 40) { throw }
+        } catch {
+            $failure = $_.Exception
+            if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
+            $busy = $failure -is [UnauthorizedAccessException] -or ($failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32)
+            if (-not $busy -or $wait.ElapsedMilliseconds -ge 3000) { throw }
             Start-Sleep -Milliseconds 25
         }
     }
