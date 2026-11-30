@@ -1111,8 +1111,9 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
   elseif($mode -eq 'identity-ended'){Stop-OwnedProcess $context.owned;$context.process.WaitForExit()}
   if($mode -in @('native-after-read','old-interleaving')){
    $seamSource=if($mode -eq 'old-interleaving'){Require ([IO.Directory]::Exists($OriginalSource)) 'Original b0 export is required for the exact old interleaving.';$OriginalSource}else{$Source}
+   $newActor=${function:New-Actor};$waitActor=${function:Wait-Actor}
    $null=New-Breakpoint $context (Join-Path $seamSource 'backend\scripts\ProcessProfile.Common.ps1') $setterPattern ({
-    if($meter.hits -eq 0){$meter.hits++;$meter.actor=New-Actor $context 'apply' $external $journal;$meter.receipt=Wait-Actor $meter.actor}
+    if($meter.hits -eq 0){$meter.hits++;$meter.actor=& $newActor $context 'apply' $external $journal;$meter.receipt=& $waitActor $meter.actor}
    }.GetNewClosure())
   }
   if($mode -eq 'release-error'){
@@ -1448,7 +1449,7 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    try{Save (Join-Path $directory 'alias-cleanup.json') @{targetCleanupSucceeded=$targetCleanupSucceeded;aliasCreationAttempted=$aliasCreationAttempted;aliasRegistered=$aliasRegistered;originalProcess=$context.owned.Identity;originalEntries=@($aliasEntries.ToArray());finalSameIdEntries=@($aliasFinalEntries.ToArray());aliasPath=$alias;realImage=$realImage;realFolder=$real;errors=@($cleanups.ToArray())}}catch{$cleanups.Add($_.Exception.ToString())|Out-Null}
   }
 
-  Save (Join-Path $directory 'cleanup.json') @{ownedProcess=$context.owned.Identity;denialPhases=@{injected=$denial.applied;restored=$denial.restored;originalAclPending=($null -ne $denial.acl);injectionPhase=$denial.injectionPhase;restorePhase=$denial.restorePhase;ownedIdentity=$context.owned.Identity};originalSetterFailures=$(if($null -ne $meter){@($meter.setterFailures.ToArray())}else{@()});errors=@($cleanups.ToArray());breakpointsRemoved=@($context.breakpoints).Count;ownedOnly=$true;nativeBehaviorSimulated=$false;targetCleanupSucceeded=$targetCleanupSucceeded;aliasCreationAttempted=$aliasCreationAttempted;aliasRegistered=$aliasRegistered;aliasOriginalEntries=@($aliasEntries.ToArray());aliasFinalEntries=@($aliasFinalEntries.ToArray())}
+  Save (Join-Path $directory 'cleanup.json') @{ownedProcess=$context.owned.Identity;denialPhases=@{injected=$denial.applied;restored=$denial.restored;originalAclPending=($null -ne $denial.acl);injectionPhase=$denial.injectionPhase;restorePhase=$denial.restorePhase;ownedIdentity=$context.owned.Identity};originalSetterFailures=$(if($null -ne $meter){@($meter.setterFailures.ToArray())}else{@()});errors=@($cleanups.ToArray());breakpointsRemoved=$context.breakpoints.Count;ownedOnly=$true;nativeBehaviorSimulated=$false;targetCleanupSucceeded=$targetCleanupSucceeded;aliasCreationAttempted=$aliasCreationAttempted;aliasRegistered=$aliasRegistered;aliasOriginalEntries=@($aliasEntries.ToArray());aliasFinalEntries=@($aliasFinalEntries.ToArray())}
  }
  if($bodyError){throw $bodyError};Require ($cleanups.Count -eq 0) 'Original-identity cleanup failed.'
  Save (Join-Path $directory 'done.json') @{passed=$true;sourceCommit=$SourceCommit;kind=$kind;control=$field;scenario=$mode;cleanupPassed=$true}
