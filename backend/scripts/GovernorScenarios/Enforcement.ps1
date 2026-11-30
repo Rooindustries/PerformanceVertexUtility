@@ -132,15 +132,19 @@ function Test-ScenarioSameSizeRuleEdit {
     $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
     $before=Get-Item -LiteralPath $file
     $pause=Join-Path $script:policyRoot 'tick-pause.request'
-    [IO.File]::WriteAllText($pause,'5000')
+    [IO.File]::WriteAllText($pause,'20000')
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that already read the rules'
+    $paused=[Diagnostics.Stopwatch]::StartNew()
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
     [IO.File]::SetLastWriteTimeUtc($file,$before.LastWriteTimeUtc)
     $after=Get-Item -LiteralPath $file
-    Note 'sameSizeEdit' ([ordered]@{length=@($before.Length,$after.Length);written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))})
+    $edited=$paused.Elapsed.TotalSeconds
+    $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
+    Note 'sameSizeEdit' ([ordered]@{seconds=$edited;length=@($before.Length,$after.Length);written=$written})
+    Assert ($edited -lt 18) 'The edit finished while the governor was still inside that check'
     Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
-    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 15)) 'The governor enforces the edited rule after the check ends'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
 }
 
 function Test-ScenarioLockContention {
