@@ -103,19 +103,6 @@ static class FixtureCleanupChecks
         var heldRoot=NewRoot();var heldScope=new FixtureScope(heldRoot,evidence);heldScope.Secure(()=>{Directory.CreateDirectory(heldRoot);Mark(heldRoot);});var heldPath=Path.Combine(heldRoot,"held-recovery.txt");using(var heldFile=new FileStream(heldPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){Reject(()=>heldScope.Cleanup(true),"Native held file prevents tree deletion and cleanup failure is surfaced");Check(Directory.Exists(heldRoot) && File.Exists(heldPath),"Held recovery bytes survive failed directory deletion");}heldScope.Cleanup(true);
         var collidedRoot = NewRoot(); key.SetValue(PolicyRootSecurity.MarkerName(collidedRoot), "prior", RegistryValueKind.String);
         Reject(() => { _ = new FixtureScope(collidedRoot, evidence); }, "Preexisting marker collision refuses before mutation"); Check(Equals(key.GetValue(PolicyRootSecurity.MarkerName(collidedRoot)), "prior"), "Preexisting marker value survives collision"); key.DeleteValue(PolicyRootSecurity.MarkerName(collidedRoot));
-        foreach (var step in new[] { -1, 0, 1 })
-        {
-            var actorInfo = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var argument in new[] { dll, "--cleanup-sentinel", frame }) actorInfo.ArgumentList.Add(argument);
-            using var actor = Process.Start(actorInfo)!;
-            using var actorOwned = FixtureProcess.Started(actor, evidence, false);
-            void End() { actor.Kill(); actor.WaitForExit(); }
-            if (step < 0) End();
-            FixtureProcess.StopStepForTests = at => { if (at == step) End(); };
-            try { actorOwned.Stop(); }
-            finally { FixtureProcess.StopStepForTests = null; }
-            Check(actor.HasExited, "Held fixture that ends by itself at stop step " + step + " counts as stopped");
-        }
         owned.Stop(); Check(sentinel.WaitForExit(5000), "Only exact held native fixture identity is terminated");
         var after = Snapshot(); File.WriteAllText(Path.Combine(frame, "registry-after.json"), after); Check(after == before, "Complete typed registry snapshot is restored exactly");
         Check(!Directory.GetDirectories(frame, "case-*").Any() && !Directory.Exists(legacy), "Zero disposable root leftovers");

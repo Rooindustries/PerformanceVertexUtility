@@ -48,9 +48,26 @@ public static class StandIn {
     Check ($shell -and $inside -and $outsideTool) 'The stand-in app has a PowerShell helper, a helper in its install folder and a tool outside it'
     $ending=@($children|Where-Object {$_.ExecutablePath -ieq $helper -and $_.ProcessId -ne $inside.Id})[0]
     Check ($null -ne $ending) 'The stand-in app has a second helper in its install folder'
+    $waitGone=@'
+Add-Type -Namespace RooIndustriesExitRace -Name Open -MemberDefinition @"
+[DllImport("kernel32.dll",SetLastError=true)] public static extern IntPtr OpenProcess(uint access,bool inherit,int id);
+[DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+"@
+function Wait-Gone([int]$Id){
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    for(;;){
+        $open=[RooIndustriesExitRace.Open]::OpenProcess(0x100000,$false,$Id)
+        if($open -eq [IntPtr]::Zero){return}
+        [void][RooIndustriesExitRace.Open]::CloseHandle($open)
+        if([DateTime]::UtcNow -gt $deadline){throw 'An ended process is still open elsewhere'}
+        Start-Sleep -Milliseconds 50
+    }
+}
+'@
+    . ([scriptblock]::Create($waitGone))
     $race=Join-Path $base 'exit-race.ps1'
-    Set-Content -LiteralPath $race -Encoding ASCII -Value @'
-param([string]$Script,[int]$EndsUnopened,[int]$EndsOpened,[string]$Operations,[string]$HostDirectory)
+    $raceParameters='param([string]$Script,[int]$EndsUnopened,[int]$EndsOpened,[string]$Operations,[string]$HostDirectory)'
+    $raceBody=@'
 function Get-Process([int]$Id,$ErrorAction) {
     $found=Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue
     if($found -and $Id -in $EndsUnopened,$EndsOpened){
@@ -59,11 +76,13 @@ function Get-Process([int]$Id,$ErrorAction) {
         $end.Kill()
         $end.WaitForExit()
         $end.Dispose()
+        if($Id -eq $EndsUnopened){Wait-Gone $Id}
     }
     $found
 }
 & $Script -Action RemoveAll -OperationsRoot $Operations -HostDirectory $HostDirectory -ConfirmApply
 '@
+    Set-Content -LiteralPath $race -Encoding ASCII -Value ($raceParameters,$waitGone,$raceBody)
     $cleanup=Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1'
     $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $raceArgs=@('-EndsUnopened',$ending.ProcessId,'-EndsOpened',$inside.Id,'-Operations',$operations,'-HostDirectory',$hostDirectory)
@@ -85,7 +104,7 @@ function Get-Process([int]$Id,$ErrorAction) {
         if($order -eq 'opened'){[void]$found.Handle}
         if($order -eq 'reused'){$found.Dispose();$found=[Diagnostics.Process]::GetProcessById($other.Id)}
         else{$actor.Kill();[void]$actor.WaitForExit(15000)}
-        if($order -eq 'gone'){[void]$held.Remove($actor);$actor.Dispose()}
+        if($order -eq 'gone'){[void]$held.Remove($actor);$actor.Dispose();Wait-Gone $found.Id}
         function Get-Process([int]$Id,$ErrorAction){$found}
         try{$stopped=Stop-RooIndustriesProcess $actor.Id $started ([TimeSpan]::Zero) 5000}
         finally{Remove-Item -LiteralPath Function:\Get-Process;$found.Dispose()}

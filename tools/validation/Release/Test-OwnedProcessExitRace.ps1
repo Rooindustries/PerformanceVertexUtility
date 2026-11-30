@@ -56,6 +56,16 @@ try {
     try {[RooIndustriesValidationOwnership.Native]::Stop($limited,$created,$owned.Identity.imagePath)}catch{$errorText=$_.Exception.Message}
     Check ($errorText -ne '' -and -not $actor.HasExited) 'A running native actor that cannot be ended is still a failure' $errorText
 } finally {[void][RooIndustriesExitRace.Open]::CloseHandle($limited);Stop-OwnedProcess $owned;$actor.Dispose()}
+function Wait-Gone([int]$Id){
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    for(;;){
+        $open=[RooIndustriesExitRace.Open]::OpenProcess(0x100000,$false,$Id)
+        if($open -eq [IntPtr]::Zero){return}
+        [void][RooIndustriesExitRace.Open]::CloseHandle($open)
+        if([DateTime]::UtcNow -gt $deadline){throw 'An ended process is still open elsewhere'}
+        Start-Sleep -Milliseconds 50
+    }
+}
 function Get-Helper([string]$File,[string]$Name){
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source $File),[ref]$null,[ref]$null)
     $found=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name},$true)
@@ -73,7 +83,9 @@ foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
         $identity=[pscustomobject]@{processId=$actor.Id;created=$started;executable=$actor.Path}
         $snapshot=[Diagnostics.Process]::GetProcessById($actor.Id)
         if($order -eq 'opened'){[void]$snapshot.Handle}
+        $actorId=$actor.Id
         $actor.Kill();[void]$actor.WaitForExit(15000);$actor.Dispose()
+        if($order -eq 'gone'){Wait-Gone $actorId}
         function Get-Process {param([int]$Id,[object]$ErrorAction) $snapshot}
         $errorText=''
         try {if($helper -eq 'StopIdentity'){StopIdentity $identity}else{& $helper $row}}
