@@ -23,8 +23,8 @@ function Worker([string]$WorkerAction,[string]$Folder=$script:policyRoot){
     $text=@(& (Join-Path $scriptsRoot 'Invoke-ProcessPolicyWorker.ps1') -Action $WorkerAction -PolicyRoot $Folder -DotNetPath $DotNetPath -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     $result=$text|ConvertFrom-Json
     if($result.status -ne 'completed'){throw ('Governor '+$WorkerAction+' failed: '+(@($result.errors|ForEach-Object {$_.message}) -join '; '))}
-    if($result.data.taskName -and $script:tasks -notcontains $result.data.taskName){$script:tasks.Add($result.data.taskName)}
-    if($script:roots -notcontains $Folder){$script:roots.Add($Folder)}
+    if($result.data.taskName -and -not (Test-Listed $script:tasks $result.data.taskName)){$script:tasks.Add($result.data.taskName)}
+    if(-not (Test-Listed $script:roots $Folder)){$script:roots.Add($Folder)}
     return $result.data
 }
 
@@ -38,7 +38,37 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
 }
 
-function Same($Left,$Right){return (($Left|ConvertTo-Json -Compress) -eq ($Right|ConvertTo-Json -Compress))}
+function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}
+
+function Test-SameText($Left,$Right){
+    if($null -eq $Left -or $null -eq $Right){return $null -eq $Left -and $null -eq $Right}
+    return [string]::Equals([string]$Left,[string]$Right,[StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-Exact($Left,$Right){
+    if($null -eq $Left -or $null -eq $Right){return $null -eq $Left -and $null -eq $Right}
+    return [string]::Equals([string]$Left,[string]$Right,[StringComparison]::Ordinal)
+}
+
+function Test-FullPath([string]$Path){return $Path -cmatch '^([A-Za-z]:[\\/]|\\\\)'}
+
+function Test-SamePath([string]$Left,[string]$Right){
+    return (Test-FullPath $Left) -and (Test-FullPath $Right) -and (Test-SameText $Left $Right)
+}
+
+function Test-HasText([string]$Text,[string]$Part){return [bool]$Text -and $Text.IndexOf($Part,[StringComparison]::OrdinalIgnoreCase) -ge 0}
+
+function Test-Listed($List,$Value,[switch]$Exact){
+    return @($List|Where-Object {if($Exact){Test-Exact $_ $Value}else{Test-SameText $_ $Value}}).Count -gt 0
+}
+
+function Test-InOneEntry([string]$Text,[string]$First,[string]$Then){
+    foreach($entry in @($Text -split "`r?`n")){
+        $at=$entry.IndexOf($First,[StringComparison]::OrdinalIgnoreCase)
+        if($at -ge 0 -and $entry.IndexOf($Then,$at+$First.Length,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}
+    }
+    return $false
+}
 
 function Initialize-ScenarioFixtures {
     [Diagnostics.Process]::EnterDebugMode()
@@ -132,6 +162,7 @@ public static class RooIndustriesGovernorScenarioOracle {
     public static int Gpu(IntPtr p) { int v; int s=D3DKMTGetProcessSchedulingPriorityClass(p,out v); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); return v; }
     public static void Suspend(IntPtr p) { int s=NtSuspendProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
     public static void Resume(IntPtr p) { int s=NtResumeProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
+    public static long Created(IntPtr p) { long c, e, k, u; if(!GetProcessTimes(p,out c,out e,out k,out u)) throw new System.ComponentModel.Win32Exception(); return c; }
 }
 '@
     }
@@ -163,14 +194,14 @@ function Enter-Scenario([string]$Name){
 function Exit-Scenario {
     $problems=New-Object System.Collections.Generic.List[string]
     for($index=$script:cleanups.Count-1;$index -ge 0;$index--){try {& $script:cleanups[$index]} catch {$problems.Add($_.Exception.Message)}}
-    foreach($variable in @(Get-ChildItem Env: | Where-Object {$_.Name -like 'ROO_INDUSTRIES_TEST_*'})){Remove-Item -LiteralPath ('Env:\'+$variable.Name)}
+    foreach($variable in @(Get-ChildItem Env: | Where-Object {$_.Name.StartsWith('ROO_INDUSTRIES_TEST_',[StringComparison]::OrdinalIgnoreCase)})){Remove-Item -LiteralPath ('Env:\'+$variable.Name)}
     foreach($folder in $script:roots){
         if(Test-Path -LiteralPath (Join-Path $folder 'rules')){try {Worker 'Remove' $folder|Out-Null} catch {$problems.Add('Remove '+$folder+': '+$_.Exception.Message)}}
     }
     foreach($task in $script:tasks){if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}}
     foreach($probe in $script:probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit(10000)|Out-Null;$probe.Dispose()} catch {}}
     $markerPrefix=[IO.Path]::GetFullPath($script:scenarioRoot).TrimEnd('\').ToUpperInvariant()+'\'
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {[string]$_.CommandLine -like ('*'+$script:scenarioRoot+'*')})){
+    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {Test-HasText $_.CommandLine $script:scenarioRoot})){
         $owned=$null
         try {
             try {$owned=Get-Process -Id $process.ProcessId -ErrorAction Stop}
@@ -254,7 +285,7 @@ function Get-TopologyChoice([Diagnostics.Process]$Process){
 }
 
 function Save-Rule($Rule,[string]$Folder=$script:policyRoot){
-    if($script:roots -notcontains $Folder){$script:roots.Add($Folder)}
+    if(-not (Test-Listed $script:roots $Folder)){$script:roots.Add($Folder)}
     return Core 'rule-save' @{rule=$Rule} $Folder
 }
 
@@ -305,7 +336,7 @@ function Start-SystemProcess([string]$Path,[string]$Arguments='600'){
     $script:tasks.Add($task)
     Start-ScheduledTask -TaskName $task
     $found=$null
-    $null=Wait-Until {$script:systemProcess=@(Get-CimInstance Win32_Process -Filter ("Name='"+(Split-Path $Path -Leaf)+"'")|Where-Object {$_.ExecutablePath -eq $Path})[0];$null -ne $script:systemProcess} 20 200
+    $null=Wait-Until {$script:systemProcess=@(Get-CimInstance Win32_Process -Filter ("Name='"+(Split-Path $Path -Leaf)+"'")|Where-Object {Test-SamePath $_.ExecutablePath $Path})[0];$null -ne $script:systemProcess} 20 200
     if($null -eq $script:systemProcess){throw 'The SYSTEM probe did not start.'}
     $found=Get-Process -Id $script:systemProcess.ProcessId
     $script:probes.Add($found)
@@ -317,8 +348,8 @@ function Get-ExposedWriters([string]$Path){
     $writable=[Security.AccessControl.FileSystemRights]'WriteData,AppendData,Delete,DeleteSubdirectoriesAndFiles,WriteAttributes,WriteExtendedAttributes,ChangePermissions,TakeOwnership'
     $found=New-Object System.Collections.Generic.List[string]
     $acl=Get-Acl -LiteralPath $Path
-    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544'){$found.Add($Path+' owner '+$acl.Owner)}
-    foreach($rule in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value})){
+    if(-not (Test-Exact $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value 'S-1-5-32-544')){$found.Add($Path+' owner '+$acl.Owner)}
+    foreach($rule in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and -not (Test-Listed $trusted $_.IdentityReference.Value -Exact)})){
         if(($rule.FileSystemRights -band $writable) -ne 0){$found.Add($Path+' '+$rule.IdentityReference.Value+' '+$rule.FileSystemRights)}
     }
     return @($found)

@@ -6,7 +6,7 @@ function Assert-Refused([scriptblock]$Action,[string]$Expected,[string]$Message)
 }
 
 function Save-ClaimsRule($Rule,[string]$Folder=$script:policyRoot,[string]$Repo=$repoRoot){
-    if($script:roots -notcontains $Folder){$script:roots.Add($Folder)}
+    if(-not (Test-Listed $script:roots $Folder)){$script:roots.Add($Folder)}
     return Core 'rule-save' @{rule=$Rule;repoRoot=$Repo} $Folder
 }
 
@@ -50,7 +50,7 @@ function New-ClaimsProfile([string]$ImageName,[string]$Kind,[string]$IoPriority=
 function Read-ClaimsOutput($Lines){return (@($Lines) -join "`n")|ConvertFrom-Json}
 
 function Remove-ClaimsProfile([string]$Folder){
-    if(-not $script:claimsProfile -or [IO.Path]::GetFullPath($Folder) -cne [IO.Path]::GetFullPath($script:claimsProfile) -or (Split-Path $Folder -Leaf) -notlike 'roo-industries-claims-*'){throw 'Claims cleanup refused an unrecognized fixture root.'}
+    if(-not $script:claimsProfile -or -not (Test-SamePath $Folder $script:claimsProfile) -or -not (Split-Path $Folder -Leaf).StartsWith('roo-industries-claims-',[StringComparison]::OrdinalIgnoreCase)){throw 'Claims cleanup refused an unrecognized fixture root.'}
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
@@ -99,12 +99,12 @@ function Start-ClaimsChild([string]$Body,[hashtable]$Values=@{}){
 Add-Type -Path (Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs')
 $overlay=[RooIndustriesClaimsHive]::new($fixtureHive,$fixtureLocal)
 $machineDrive=(Get-PSDrive HKLM).Root
-if($machineDrive -cne 'HKEY_LOCAL_MACHINE'){throw 'Claims isolation refused an unexpected machine drive.'}
+if(-not [string]::Equals($machineDrive,'HKEY_LOCAL_MACHINE',[StringComparison]::Ordinal)){throw 'Claims isolation refused an unexpected machine drive.'}
 Remove-PSDrive HKLM -Force
 New-PSDrive -Name HKLM -PSProvider Registry -Root 'HKEY_USERS\RooIndustriesClaimsMachine' -Scope Global|Out-Null
 . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
 $actual=Get-RooIndustriesLocalDataRoot
-if([IO.Path]::GetFullPath($actual).TrimEnd('\') -ine [IO.Path]::GetFullPath($fixtureRoot).TrimEnd('\')){throw ('Claims isolation refused: expected '+$fixtureRoot+', resolver returned '+$actual)}
+if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]::GetFullPath($fixtureRoot).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){throw ('Claims isolation refused: expected '+$fixtureRoot+', resolver returned '+$actual)}
 '@}else{''}
     $text+="try {`r`n"+$setup+"`r`n"+$Body+"`r`n} catch { `$failure=`$_;if(`$machineDrive){Remove-PSDrive HKLM -Force;New-PSDrive -Name HKLM -PSProvider Registry -Root `$machineDrive -Scope Global|Out-Null;`$machineDrive=`$null};if(`$overlay){`$overlay.Dispose();`$overlay=`$null};[IO.File]::WriteAllText(`$resultPath,(@{error=`$failure.Exception.Message+' '+`$failure.ScriptStackTrace}|ConvertTo-Json -Compress)) } finally {if(`$machineDrive){Remove-PSDrive HKLM -Force;New-PSDrive -Name HKLM -PSProvider Registry -Root `$machineDrive -Scope Global|Out-Null};if(`$overlay){`$overlay.Dispose()}}`r`n"
     $file=Join-Path $script:scenarioRoot ('child-'+$id+'.ps1')
@@ -1026,7 +1026,7 @@ function Test-ScenarioClaimsGateRaceCpuSelection {
         $previewed=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Invoke-ProcessCpuSets.ps1') -Action Preview -TargetProcessId $probe.Id -CpuSetId $id -OutputPath $preview)
         if($previewed.status -ne 'preview'){throw 'CPU selection preview failed.'}
         $requestPath=Join-Path $script:scenarioRoot ('rule-request-'+$round+'.json')
-        if($script:roots -notcontains $script:claimsRules){$script:roots.Add($script:claimsRules)}
+        if(-not (Test-Listed $script:roots $script:claimsRules)){$script:roots.Add($script:claimsRules)}
         [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$script:claimsRules;confirm=$true;rule=(New-Rule $path @{} -CpuSelection $choice.selection)}|ConvertTo-Json -Depth 32 -Compress),[Text.UTF8Encoding]::new($false))
         $go=Join-Path $script:scenarioRoot ('race-go-'+$round)
         $cpu=Start-ClaimsChild '. (Join-Path $scriptsRoot ''CpuSets.Common.ps1'');Initialize-RooIndustriesCpuSets;$hash=(Get-FileHash -LiteralPath $previewPath -Algorithm SHA256).Hash;Wait-Signal $goPath 60;$output=@(& (Join-Path $scriptsRoot ''Invoke-ProcessCpuSets.ps1'') -Action Apply -InputPath $previewPath -ReviewSha256 $hash -JournalPath $journalPath -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{previewPath=$preview;journalPath=$journal;goPath=$go}
@@ -1196,11 +1196,11 @@ $inventory=(@(& (Join-Path $scriptsRoot 'Get-ProcessInventory.ps1')) -join "`n")
 [IO.File]::WriteAllText($resultPath,(@{inventoryCount=@($inventory.processes).Count;inventoryProbe=@($inventory.processes|Where-Object {$_.pid -eq [int]$probeId});inventoryWarnings=$inventory.warnings;inventoryErrors=$inventory.errors;processCount=$all.Count;mine=@($mine|ForEach-Object {$_.ProcessName});directName=$direct.ProcessName;local=(Get-RooIndustriesLocalAppData);root=(Get-RooIndustriesLocalDataRoot);markers=@((Get-Item 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots').GetValueNames())}|ConvertTo-Json -Compress))
 '@ @{probeId=$probe.Id}
     Note 'childIsolationProof' $result
-    Assert ($result.local -ieq $script:claimsLocal -and $result.root -ieq $script:claimsData) 'The real script resolver reads only the child fixture LocalAppData and rules parent'
-    Assert (@($result.inventoryProbe).Count -eq 1 -and $result.inventoryProbe[0].name -eq 'ClaimsIsolation.exe' -and $result.inventoryProbe[0].canChangePriority) 'The real inventory still sees the exact fixture executable under the overlay'
+    Assert ((Test-SamePath $result.local $script:claimsLocal) -and (Test-SamePath $result.root $script:claimsData)) 'The real script resolver reads only the child fixture LocalAppData and rules parent'
+    Assert (@($result.inventoryProbe).Count -eq 1 -and (Test-SameText $result.inventoryProbe[0].name 'ClaimsIsolation.exe') -and $result.inventoryProbe[0].canChangePriority) 'The real inventory still sees the exact fixture executable under the overlay'
     Assert (@($result.markers|Where-Object {-not $_.StartsWith($script:claimsLocal.TrimEnd('\').ToUpperInvariant()+'\',[StringComparison]::Ordinal)}).Count -eq 0) 'Only markers inside this fixture are visible in the child machine overlay'
     $after=(Get-Item -LiteralPath $key).GetValue('Local AppData',$null,'DoNotExpandEnvironmentNames')
-    Assert ($before -ceq $after) 'The parent process and real user folder registry value are unchanged'
+    Assert (Test-Exact $before $after) 'The parent process and real user folder registry value are unchanged'
     $sentinel=Join-Path $script:scenarioRoot 'unsafe-body.txt'
     $saved=$script:claimsLocal
     try {
@@ -1228,7 +1228,7 @@ function Test-ScenarioCleanupMarkerIsolation {
         $ownPrefix=$script:scenarioRoot.TrimEnd('\').ToUpperInvariant()+'\'
         $remaining=@($markers.GetValueNames()|Where-Object {$_.StartsWith($ownPrefix,[StringComparison]::Ordinal)})
         Note 'cleanupMarkerIsolation' @{outsideName=$name;outsideValue=$markers.GetValue($name);ownRemaining=$remaining}
-        Assert ($markers.GetValue($name) -ceq $sid -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
+        Assert ((Test-Exact $markers.GetValue($name) $sid) -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
     } finally {
         Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
         if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
