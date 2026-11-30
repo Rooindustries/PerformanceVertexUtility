@@ -177,14 +177,16 @@ public sealed partial class OptimizerService
         var path = File.ReadAllText(pointer);
         var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");
-        return File.Exists(path) ? path : null;
+        OperationFiles.Recover(path, TimeSpan.FromSeconds(5), bytes =>
+        {
+            using var saved = JsonDocument.Parse(bytes);
+            return true;
+        });
+        return OperationFiles.WriteStarted<JsonElement>(path) ? path : null;
     }
 
-    public static async Task<T?> ReadJournalAsync<T>(string path)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return await JsonSerializer.DeserializeAsync<T>(stream, Json);
-    }
+    public static Task<T?> ReadJournalAsync<T>(string path) =>
+        Task.Run(() => RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(path).Deserialize<T>(Json));
 
     private async Task<string> NewOperationDirectoryAsync(string kind)
     {
@@ -211,16 +213,8 @@ public sealed partial class OptimizerService
     }
 
     private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
-    private static void WritePointer(string path, string value)
-    {
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, value, new UTF8Encoding(false));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-    }
+    private static void WritePointer(string path, string value) =>
+        RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
     private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";

@@ -95,7 +95,7 @@ try {
             restoreSupported = $true
             fileBackups = @($backupRecords.ToArray())
         }
-        ($rollbackManifest | ConvertTo-Json -Depth 24) | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+        Write-RooIndustriesOperationJson $rollbackManifest $manifestPath
         $rollbackManifestPath = $manifestPath
         foreach ($record in @($backupRecords.ToArray())) {
             Remove-Item -LiteralPath $record.source -Force

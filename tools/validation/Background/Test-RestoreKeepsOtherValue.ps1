@@ -32,10 +32,6 @@ function Test-LeftItem($result,[int]$processId,[string]$control,[string]$value){
  $items=@($result.result.leftAsSetItems|Where-Object {$_.processId -eq $processId -and $_.control -eq $control -and [string]$_.currentValue -eq $value})
  return $items.Count -eq 1 -and [string]$result.result.summary -like '*Left as another program set it*'
 }
-function Assert-UnprovenReason($result,[string]$kind){
- $text=$result|ConvertTo-Json -Depth 40 -Compress
- if($text -notlike '*It resets when that app restarts.*' -or $text -like '*Run Undo again*' -or [string]$result.result.summary -like '*..*'){throw ($kind+' Undo of a value it can''t prove it set must say the value resets when that app restarts, not Run Undo again, and end the summary with one period: '+$text)}
-}
 function Set-ChangeBreakpoint($p,[string]$Command,[string]$Value){
  $race=@{done=$false;process=$p;value=$Value}
  return Set-PSBreakpoint -Command $Command -Action ({if(-not$race.done){$race.done=$true;$race.process.PriorityClass=$race.value}}.GetNewClosure())
@@ -93,7 +89,7 @@ function Invoke-GameScenario([string]$name,[ValidateSet('before','race','back','
    $p.PriorityClass=if($Mode -eq 'original'){'Normal'}else{'BelowNormal'}
    $preview=Invoke-E2EBackend 'Stop-GameTuneSession.ps1' -SessionPath $start.sessionPath|ConvertFrom-Json;Save $directory 'preview' $preview
    $entry=@($preview.preview|Where-Object processId -eq $p.Id)|Select-Object -First 1
-   if($Mode -notin @('original','pending') -and (-not$entry -or @($entry.controlChanges|Where-Object control -eq 'priorityClass').Count -or @($entry.leftAsSet|Where-Object {$_.control -eq 'priorityClass' -and $_.currentValue -eq 'BelowNormal'}).Count -ne 1)){throw 'Game Tune undo preview still proposes overwriting the priority another program set'}
+   if($Mode -ne 'original' -and (-not$entry -or @($entry.controlChanges|Where-Object control -eq 'priorityClass').Count -or @($entry.leftAsSet|Where-Object {$_.control -eq 'priorityClass' -and $_.currentValue -eq 'BelowNormal'}).Count -ne 1)){throw 'Game Tune undo preview still proposes overwriting the priority another program set'}
    if($Mode -in @('back','original')){$breakpoint=Set-ConfirmationChangeBreakpoint $p 'AboveNormal'}
   }
   $undo=Invoke-E2EBackend 'Stop-GameTuneSession.ps1' -SessionPath $start.sessionPath -ConfirmApply|ConvertFrom-Json;Save $directory 'undo' $undo
@@ -118,21 +114,12 @@ function Invoke-GameScenario([string]$name,[ValidateSet('before','race','back','
    Save $directory 'done' @{passed=$true;mode=$Mode;kept='priorityClass AboveNormal on first undo';restored='affinityMask and priorityClass Normal on second undo'}
    return
   }
-  if($Mode -eq 'pending'){
-   if($after.priorityClass -ne 'BelowNormal' -or -not $undo.restorable -or -not $status.restorable -or @($undo.result.leftAsSetItems).Count){throw 'Unverified Game Tune drift must remain pending without kept attribution'}
-   Assert-UnprovenReason $undo 'Game Tune'
-   if($after.affinityMask -ne $before.affinityMask){throw 'Independent affinity did not restore'}
-   $repeat=Invoke-E2EBackend 'Stop-GameTuneSession.ps1' -SessionPath $start.sessionPath -ConfirmApply|ConvertFrom-Json;Save $directory 'repeat' $repeat
-   if(-not $repeat.restorable -or (Read-Fixture $p).priorityClass -ne 'BelowNormal' -or @($repeat.result.leftAsSetItems).Count){throw 'Repeated unverified Undo incorrectly closed recovery'}
-   $p.PriorityClass='Normal'
-   $resolved=Invoke-E2EBackend 'Stop-GameTuneSession.ps1' -SessionPath $start.sessionPath -ConfirmApply|ConvertFrom-Json;Save $directory 'original-resolution' $resolved
-   if($resolved.restorable -or (Read-Fixture $p).priorityClass -ne 'Normal'){throw 'Actual original did not safely resolve pending Game Tune recovery'}
-   Save $directory 'done' @{passed=$true;mode=$Mode;pendingDrift='BelowNormal';resolvedOriginal='Normal'}
-   return
-  }
   if($after.priorityClass -ne 'BelowNormal'){throw ('Game Tune undo overwrote the priority another program set: '+$after.priorityClass)}
   if($after.affinityMask -ne $before.affinityMask){throw ('Game Tune undo did not restore the affinity it changed: '+$after.affinityMask+' instead of '+$before.affinityMask)}
   if(-not(Test-LeftItem $undo $p.Id 'priorityClass' 'BelowNormal')){throw 'Game Tune undo did not name the priority it left as another program set it'}
+  $said='Game Tune restore completed with 1 restored item(s) and 0 skipped item(s). Left as another program set it: '
+  $said+=$p.ProcessName+'.exe CPU priority (BelowNormal).'
+  if($Mode -eq 'pending' -and [string]$undo.result.summary -cne $said){throw ('Game Tune undo said something else: '+$undo.result.summary)}
   $keptName=[string](@($undo.result.leftAsSetItems|Where-Object {$_.processId -eq $p.Id -and $_.control -eq 'priorityClass'})[0].processName)
   if([string]::IsNullOrWhiteSpace($keptName) -or @($status.leftAsSetItems|Where-Object {$_.processId -eq $p.Id -and $_.processName -eq $keptName -and $_.control -eq 'priorityClass' -and $_.currentValue -eq 'BelowNormal'}).Count -ne 1){throw 'Game Tune status lost the persisted kept priority/name'}
   if($undo.status -ne 'completed' -or $undo.result.status -ne 'rolledBack' -or $undo.restorable -or $status.restorable){throw ('Game Tune undo did not finish: '+$undo.status+' '+$undo.result.status+' restorable '+$undo.restorable+' session '+$status.status)}
@@ -216,20 +203,11 @@ function Invoke-ProfileScenario([string]$name,[ValidateSet('before','race','back
    Save $directory 'done' @{passed=$true;mode=$Mode;kept='priorityClass AboveNormal on first restore';restored='priorityClass Normal on second restore'}
    return
   }
-  if($Mode -eq 'pending'){
-   if($keptAfter.priorityClass -ne 'BelowNormal' -or $untouchedAfter.priorityClass -ne 'Normal' -or $undo.result.restorePendingCount -ne 1 -or @($undo.result.leftAsSetItems).Count){throw 'Unverified profile drift must remain pending while its peer restores'}
-   Assert-UnprovenReason $undo 'Profile'
-   $repeat=Invoke-E2EBackend 'Restore-ProcessProfileBackup.ps1' -BackupPath $apply.backup.location -ConfirmApply|ConvertFrom-Json;Save $directory 'repeat' $repeat
-   if($repeat.result.restorePendingCount -ne 1 -or (Read-Fixture $kept.process).priorityClass -ne 'BelowNormal' -or @($repeat.result.leftAsSetItems).Count){throw 'Repeated unverified profile drift incorrectly closed recovery'}
-   $kept.process.PriorityClass='Normal'
-   $resolved=Invoke-E2EBackend 'Restore-ProcessProfileBackup.ps1' -BackupPath $apply.backup.location -ConfirmApply|ConvertFrom-Json;Save $directory 'original-resolution' $resolved
-   if($resolved.result.restorePendingCount -ne 0 -or (Read-Fixture $kept.process).priorityClass -ne 'Normal'){throw 'Actual original did not safely resolve profile recovery'}
-   Save $directory 'done' @{passed=$true;mode=$Mode;pendingDrift='BelowNormal';resolvedOriginal='Normal'}
-   return
-  }
   if($keptAfter.priorityClass -ne 'BelowNormal'){throw ('Profile restore overwrote the priority another program set: '+$keptAfter.priorityClass)}
   if($untouchedAfter.priorityClass -ne 'Normal'){throw ('Profile restore did not put back the untouched priority: '+$untouchedAfter.priorityClass)}
   if(-not(Test-LeftItem $undo $kept.process.Id 'priorityClass' 'BelowNormal')){throw 'Profile restore did not name the priority it left as another program set it'}
+  $said='Restore completed for 2 app(s). Left as another program set it: KeepValueTarget.exe CPU priority (BelowNormal).'
+  if($Mode -eq 'pending' -and [string]$undo.result.summary -cne $said){throw ('Profile restore said something else: '+$undo.result.summary)}
   if($undo.status -ne 'success' -or $undo.result.restorePendingCount -ne 0){throw ('Profile restore did not finish: '+$undo.status+' pending '+$undo.result.restorePendingCount)}
   Save $directory 'done' @{passed=$true;race=($Mode -eq 'race');kept='priorityClass BelowNormal';restored='priorityClass Normal'}
  } catch {Save $directory 'failure' @{error=$_.Exception.ToString();stack=$_.ScriptStackTrace};$failures.Add($name+': '+$_.Exception.Message)|Out-Null}

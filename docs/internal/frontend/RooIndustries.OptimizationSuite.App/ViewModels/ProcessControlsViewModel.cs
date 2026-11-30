@@ -314,6 +314,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private ushort _affinityGroup;
     private Task _readTask = Task.CompletedTask;
     private bool _observing;
+    private bool _finishing;
     private bool _resultShown;
     private bool _signInAtRisk;
     private bool _syncingCpus;
@@ -386,16 +387,28 @@ public partial class ProcessControlsViewModel : ObservableObject
         try
         {
             HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null;
-            _journal = App.Operations.FindLastJournal("process");
-            if (_journal is not null)
-            {
-                var state = OperationFiles.Read<ProcessControlJournal>(_journal);
-                RestoreAvailable = state.Status is not ("restored" or "expired");
-                if (RestoreAvailable) { Status = "A previous process change has recovery data."; Detail = "Restore it before making another direct change. Saved rules are managed separately."; }
-            }
+            ReadSavedChange();
             await RefreshRulesAsync();
         }
         catch (Exception error) { Status = "Saved controls need attention."; Detail = error.Message; }
+    }
+
+    private void ReadSavedChange()
+    {
+        _journal = App.Operations.FindLastJournal("process");
+        if (_journal is null) return;
+        ProcessControlJournal state;
+        try { state = OperationFiles.Read<ProcessControlJournal>(_journal); }
+        catch (System.IO.FileNotFoundException) when (OperationFiles.WriteStarted<ProcessControlJournal>(_journal))
+        {
+            _finishing = RestoreAvailable = true;
+            Status = "A previous process change has recovery data.";
+            Detail = OperationFiles.Finishing;
+            return;
+        }
+        _finishing = false;
+        RestoreAvailable = state.Status is not ("restored" or "expired");
+        if (RestoreAvailable) { Status = "A previous process change has recovery data."; Detail = "Restore it before making another direct change. Saved rules are managed separately."; }
     }
 
     [RelayCommand]
@@ -570,7 +583,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (!CanApply || _review is null) return;
         Busy = true;
         try { using var running = RunningChanges.Begin(); _journal = _review.JournalPath; var result = await App.Operations.ApplyControlsAsync(_review); Invalidate(); ShowResult(result, restoring: false); }
-        catch (Exception error) { Status = "The change was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && File.Exists(_journal); }
+        catch (Exception error) { Status = "The change was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && OperationFiles.WriteStarted<ProcessControlJournal>(_journal); }
         finally { Busy = false; }
     }
 
@@ -724,6 +737,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         var version = _selectionVersion;
         try
         {
+            if (_finishing) ReadSavedChange();
             GovernorSnapshot? governor = null;
             Exception? unreadable = null;
             try { governor = await App.Operations.ReadGovernorAsync(); }

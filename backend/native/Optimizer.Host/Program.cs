@@ -42,7 +42,7 @@ try
         foreach (var receipt in new[] { Path.Combine(OperationsFolder.DefaultRoot, "ultimate-plan.json") }.Concat(Directory.Exists(downloads) ? Directory.EnumerateFiles(downloads, "*.json") : []))
             PolicyRootSecurity.RequireConfirmedEarlierVersion(receipt, request.AcceptEarlierVersion == true);
     }
-    var engine = new ProcessControlEngine(Excluded);
+    var engine = new ProcessControlEngine(Excluded, ProcessControlEngine.UserWait);
     object data;
     switch (action)
     {
@@ -323,14 +323,8 @@ static TweakCatalog ReadTweakCatalog(string root, bool custom = true)
 }
 static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot),
     request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath));
-static void WriteNewTweakPreview(string path, object plan)
-{
-    path = Path.GetFullPath(path);
-    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-    try { OperationFiles.Write(temporary, plan); File.Move(temporary, path); }
-    finally { File.Delete(temporary); }
-}
+static void WriteNewTweakPreview(string path, object plan) =>
+    OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
 
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {

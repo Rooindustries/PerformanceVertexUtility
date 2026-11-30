@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace RooIndustries.Optimizer;
@@ -9,9 +10,15 @@ public sealed class ProcessControlEngine
 {
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly ProcessTarget? _retained;
-    public ProcessControlEngine(Func<RunningProcess, bool> excluded) => _excluded = excluded;
-    private ProcessControlEngine(Func<RunningProcess, bool> excluded, ProcessTarget retained) { _excluded = excluded; _retained = retained; }
-    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(_excluded, retained);
+    private readonly TimeSpan _instanceWait;
+    private readonly Dictionary<string, Stopwatch> _waited = [];
+    public static readonly TimeSpan UserWait = TimeSpan.FromSeconds(3);
+    public ProcessControlEngine(Func<RunningProcess, bool> excluded, TimeSpan instanceWait = default) { _excluded = excluded; _instanceWait = instanceWait; }
+    private ProcessControlEngine(ProcessControlEngine source, ProcessTarget retained)
+    {
+        _excluded = source._excluded; _retained = retained; _instanceWait = source._instanceWait; _waited = source._waited;
+    }
+    internal ProcessControlEngine WithTarget(ProcessTarget retained) => new(this, retained);
     private ProcessTarget Open(int processId, IEnumerable<string>? writable = null, IEnumerable<string>? readControls = null)
     {
         if (_retained is null) return new(processId, writable, readControls);
@@ -64,7 +71,7 @@ public sealed class ProcessControlEngine
 #if GOVERNOR_TEST_HOOKS
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS"), out var applyPause) && applyPause > 0) Thread.Sleep(Math.Min(applyPause, 10000));
 #endif
-        if (File.Exists(journalPath))
+        if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
         {
             var existing = OperationFiles.Read<ProcessControlJournal>(journalPath);
             if (existing.Preview.OperationId != preview.OperationId || !string.Equals(existing.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase))
@@ -127,7 +134,8 @@ public sealed class ProcessControlEngine
         preview.Owner.Verify();
         using var lease = OperationFiles.Lock(journalPath);
         using var instanceLease = InstanceLease(preview.Identity);
-        if (File.Exists(journalPath)) throw new InvalidDataException("This process already has a recovery journal.");
+        if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
+            throw new InvalidDataException("This process already has a recovery journal.");
         using var target = Open(preview.Identity.ProcessId, readControls: preview.Desired.Keys);
         preview.Identity.Verify(target.Identity());
         if (_excluded(preview.Identity)) throw new InvalidOperationException("This application is now excluded by the protection policy.");
@@ -465,11 +473,16 @@ public sealed class ProcessControlEngine
         }
     }
 
-    private static IDisposable InstanceLease(RunningProcess identity)
+    private IDisposable InstanceLease(RunningProcess identity)
     {
-        var mutex = new Mutex(false, BrandCompatibility.ProcessMutexPrefix + identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc);
+        var name = BrandCompatibility.ProcessMutexPrefix + identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc;
+        var mutex = new Mutex(false, name);
+        var waited = _instanceWait == TimeSpan.Zero ? null : _waited.TryGetValue(name, out var known) ? known : _waited[name] = new Stopwatch();
+        var left = waited is null || waited.Elapsed >= _instanceWait ? TimeSpan.Zero : _instanceWait - waited.Elapsed;
         bool held;
-        try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
+        waited?.Start();
+        try { held = mutex.WaitOne(left); } catch (AbandonedMutexException) { held = true; }
+        finally { waited?.Stop(); }
         if (!held) { mutex.Dispose(); throw new InstanceBusyException(); }
         return new MutexLease(mutex);
     }

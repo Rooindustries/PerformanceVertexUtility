@@ -107,14 +107,15 @@ public static class GovernorProbe
         var journals = new Dictionary<string, ProcessControlJournal>(StringComparer.OrdinalIgnoreCase);
         foreach (var instance in tracked)
         {
-            try { if (File.Exists(instance.JournalPath)) journals[instance.JournalPath] = OperationFiles.Read<ProcessControlJournal>(instance.JournalPath); }
+            try { journals[instance.JournalPath] = OperationFiles.Read<ProcessControlJournal>(instance.JournalPath); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (InvalidDataException) { }
             catch (JsonException) { }
         }
-        var unapplied = open.Where(instance => instance.Status == "applying" && !File.Exists(instance.JournalPath)).Select(instance => instance.JournalPath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unapplied = open.Where(instance => instance.Status == "applying")
+            .Where(instance => !OperationFiles.WriteStarted<ProcessControlJournal>(instance.JournalPath))
+            .Select(instance => instance.JournalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         GovernorTaskState? task = null;
         if (!summary.Paused && summary.EnabledRules > 0 && worker.HostRunning is { } alive)
             task = alive ? Cached(policyRoot + "|" + installRoot, Environment.TickCount64, () => ReadTask(policyRoot, installRoot, true)) : ReadTask(policyRoot, installRoot);

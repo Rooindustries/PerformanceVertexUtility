@@ -140,6 +140,13 @@ static partial class DataFolderChecks
             Exception? confirmed = null;
             try { H.Api(typeof(PolicyRootSecurity), "RequireConfirmedEarlierVersion", carried, true); } catch (Exception error) { confirmed = error; }
             check(confirmed is null, "The same undo data is accepted once the user confirmed it");
+            var stranded = OperationFiles.TemporaryPath(carried);
+            File.Move(carried, stranded);
+            Exception? temporary = null;
+            try { H.Api(typeof(PolicyRootSecurity), "RequireConfirmedEarlierVersion", carried, false); } catch (Exception error) { temporary = error; }
+            File.Move(stranded, carried);
+            check(temporary?.GetType().Name == "EarlierVersionException",
+                "Undo data carried from before protection and left under its temporary name still needs confirmation | got: " + temporary?.Message);
             Thread.Sleep(100);
             var fresh = Path.Combine(root, "operations", "cpu-2", "journal.json");
             Directory.CreateDirectory(Path.GetDirectoryName(fresh)!); File.WriteAllText(fresh, "{}");
@@ -353,15 +360,19 @@ static partial class DataFolderChecks
         var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, int> { ["generation"] = 7 }, OperationFiles.Json);
         var lonely = "host.json." + Guid.NewGuid().ToString("N") + ".tmp";
         var stale = "settings.json." + Guid.NewGuid().ToString("N") + ".tmp";
+        var shortName = Path.GetFileName(OperationFiles.TemporaryPath("session.json"));
         try
         {
-            Legacy(root, (@"operations\" + lonely, json), (@"operations\settings.json", "{}"), (@"operations\" + stale, json), (@"operations\scratch.lock", "x"));
+            Legacy(root, (@"operations\" + lonely, json), (@"operations\settings.json", "{}"), (@"operations\" + stale, json), (@"operations\scratch.lock", "x"), (@"operations\" + shortName, json));
             File.SetLastWriteTimeUtc(Path.Combine(root, "operations", lonely), DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(Path.Combine(root, "operations", shortName), DateTime.UtcNow.AddMinutes(-5));
             check(PolicyRootSecurity.Secure(root, DataFolder.Kind), "A data folder holding an interrupted write is migrated");
             check(File.Exists(Path.Combine(root, "operations", lonely)), "A complete write left under its temporary name while its file is missing is carried instead of dropped");
             check(!File.Exists(Path.Combine(root, "operations", stale)) && !File.Exists(Path.Combine(root, "operations", "scratch.lock")), "Temporary files whose file exists and lock files are still dropped");
             var recovered = OperationFiles.Read<Dictionary<string, int>>(Path.Combine(root, "operations", "host.json"));
             check(recovered["generation"] == 7 && File.Exists(Path.Combine(root, "operations", "host.json")), "The next read of the missing file recovers the carried write");
+            var session = OperationFiles.Read<Dictionary<string, int>>(Path.Combine(root, "operations", "session.json"));
+            check(session["generation"] == 7, "A write left under the short temporary name is carried and recovered the same way");
         }
         finally { H.Forget(root, Path.Combine(root, "operations")); H.Delete(root); H.Sweep(id); }
     }

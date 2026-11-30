@@ -200,7 +200,7 @@ try {
             fileBackups = @($backupRecords.ToArray())
             deletedItems = @($deletedRecords.ToArray())
         }
-        ($rollbackManifest | ConvertTo-Json -Depth 24) | Set-Content -LiteralPath $rollbackManifestPath -Encoding UTF8
+        Write-RooIndustriesOperationJson $rollbackManifest $rollbackManifestPath
     }
 
     $result = [pscustomobject]@{

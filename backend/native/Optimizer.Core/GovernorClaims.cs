@@ -305,12 +305,11 @@ internal static class GovernorClaims
     {
         if (!evidence.Wants(OriginalFields)) return;
         var pointer = Path.Combine(evidence.DataRoot, "settings", "process-profile-recovery.json");
-        if (!File.Exists(pointer)) return;
         using var recovery = Open(pointer, "Background priorities", OriginalFields, evidence);
         if (recovery is null) return;
         var path = Text(recovery.RootElement, "path");
         var id = Text(recovery.RootElement, "id");
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path)) return;
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
         if (backup is null) return;
         var root = backup.RootElement;
@@ -429,7 +428,7 @@ internal static class GovernorClaims
     {
         var operations = Path.Combine(dataRoot, "operations");
         if (!Directory.Exists(operations)) return [];
-        return Directory.EnumerateDirectories(operations, pattern).Select(directory => Path.Combine(directory, "journal.json")).Where(File.Exists).ToArray();
+        return Directory.EnumerateDirectories(operations, pattern).Select(directory => Path.Combine(directory, "journal.json")).ToArray();
     }
 
     private static IEnumerable<string> SessionJournals(string dataRoot)
@@ -444,7 +443,7 @@ internal static class GovernorClaims
             var games = Path.Combine(session, "games");
             if (Directory.Exists(games)) paths.AddRange(Directory.EnumerateDirectories(games).SelectMany(Directory.EnumerateDirectories).Select(field => Path.Combine(field, "journal.json")));
         }
-        return paths.Where(File.Exists).ToArray();
+        return paths;
     }
 
     private static JsonDocument? Open(string path, string feature, string[] fields, Evidence evidence)
@@ -466,7 +465,17 @@ internal static class GovernorClaims
                 using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
                 return JsonDocument.Parse(reader.ReadToEnd());
             }
-            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                if (attempt > 0 || !OperationFiles.WriteStarted<JsonElement>(path)) return null;
+                try { OperationFiles.Read<JsonElement>(path); }
+                catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
+                    or InvalidDataException or JsonException)
+                {
+                    evidence.Doubts.Add(new(feature, path, unread.Message, fields));
+                    return null;
+                }
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
             {
                 if (attempt < 20) { Thread.Sleep(50); continue; }

@@ -36,6 +36,31 @@ function Core([string]$CoreAction,[hashtable]$Values=@{},[string]$Folder=$policy
     if($LASTEXITCODE -ne 0 -or $result.status -ne 'completed'){throw $result.error.message}
     return $result.data
 }
+function Get-GovernorChecks([Diagnostics.Process]$Process){
+    $log=Join-Path $policyRoot 'logs\governor.log'
+    $created=$Process.StartTime.ToFileTimeUtc()
+    $lines=if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}else{@()}
+    $records=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}})
+    return @($records|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created}|Sort-Object {[int64]$_.check})
+}
+function Get-NewProcessCheck([Diagnostics.Process]$Process){
+    $records=@(Get-GovernorChecks $Process)
+    $fields=@('cpuPriority','affinity','cpuSets','ioPriority','gpuPriority','memoryPriority','executionQoS','priorityBoost')
+    $done=@();$finish=$null
+    foreach($record in $records){
+        $done+=@($record.applied)
+        if(-not $finish -and @($fields|Where-Object {$done -notcontains $_}).Count -eq 0){$finish=$record}
+    }
+    if(-not $finish){return [ordered]@{complete=$false;records=$records}}
+    $first=$records[0]
+    $inFirst=[int64]$first.check -eq [int64]$first.firstCheck -and [int64]$first.beforeFirstCheckStarted -lt [int64]$first.created
+    $next=@($records|Where-Object {[int64]$_.check -eq [int64]$first.check+1})
+    $gpuNext=$first.refused.gpuPriority.attempt -eq 1 -and $next.Count -eq 1 -and @($next[0].applied) -contains 'gpuPriority'
+    return [ordered]@{complete=$true;records=$records
+        sevenInFirstCheck=($inFirst -and @($first.applied|Where-Object {$_ -ne 'gpuPriority'}).Count -eq 7)
+        gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
+        processorSeconds=[double]$finish.processorSeconds}
+}
 function Start-Limited([string]$Script){
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
@@ -78,6 +103,11 @@ public static class RooIndustriesGovernorOracle {
     public static string CpuSets(IntPtr p) { uint n; GetProcessDefaultCpuSets(p,null,0,out n); var ids=new uint[n]; if(n>0 && !GetProcessDefaultCpuSets(p,ids,n,out n)) throw new System.ComponentModel.Win32Exception(); return string.Join(",",ids); }
     public static int Io(IntPtr p) { int v; int s=NtQueryInformationProcess(p,33,out v,4,IntPtr.Zero); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); return v; }
     public static int Gpu(IntPtr p) { int v; int s=D3DKMTGetProcessSchedulingPriorityClass(p,out v); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); return v; }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Startup { public int cb; public string reserved, desktop, title; public int x, y, w, h, cx, cy, fill, flags; public short show, reserved2; public IntPtr reserved3, input, output, error; }
+    [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr process, thread; public int id, threadId; }
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateProcess(string app, string line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref Startup si, out Started pi);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public static int StartSuspended(string path) { var si=new Startup{cb=Marshal.SizeOf(typeof(Startup))}; Started pi; if(!CreateProcess(path,null,IntPtr.Zero,IntPtr.Zero,false,0x08000004,IntPtr.Zero,null,ref si,out pi)) throw new System.ComponentModel.Win32Exception(); CloseHandle(pi.thread); CloseHandle(pi.process); return pi.id; }
 }
 '@
 function Read-Controls([Diagnostics.Process]$Process){
@@ -168,7 +198,30 @@ try {
     $newSeconds=Wait-Until {Same (Read-Controls $second) $wanted} 10
     Note 'newProcessSecondsToAllEightControls' $newSeconds
     Assert ($null -ne $newSeconds) 'A newly started matching process receives CPU priority, affinity, CPU Sets, I/O, GPU, memory, power mode and boost controls'
-    Assert ($newSeconds -le 1.5) ('A new matching process gets its rules within about a second ('+[Math]::Round($newSeconds,2)+' s)')
+    $null=Wait-Until {($script:newCheck=Get-NewProcessCheck $second).complete} (10-$newSeconds)
+    Note 'newProcessCheck' $newCheck
+    Assert ($newCheck.sevenInFirstCheck -eq $true) 'A new matching process gets seven controls in the first governor check that begins after it starts'
+    Assert ($newCheck.gpuOnTime -eq $true) 'Its GPU priority is tried in that check and set there, or in the very next check if Windows refused it there'
+    $newProcessor=$newCheck.processorSeconds
+    Assert ($null -ne $newProcessor -and $newProcessor -le 1.0) ('The governor gives a new process its rules within 1 s of its own processor time ('+[Math]::Round($newProcessor,3)+' s)')
+    $heldId=[RooIndustriesGovernorOracle]::StartSuspended((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'))
+    $held=[Diagnostics.Process]::GetProcessById($heldId)
+    $probes.Add($held)
+    $heldTries={@(Get-GovernorChecks $held|Where-Object {$null -ne $_.refused.gpuPriority})}
+    $null=Wait-Until {@(& $heldTries|Where-Object {$_.refused.gpuPriority.attempt -eq 4}).Count -gt 0} 30
+    $tries=@(& $heldTries)
+    $byTry=@(1..4|ForEach-Object {$n=$_;,@($tries|Where-Object {$_.refused.gpuPriority.attempt -eq $n})})
+    $t=@($byTry|Where-Object {$_.Count -eq 1}|ForEach-Object {$_[0]})
+    $waits=@($t|ForEach-Object {[int64]$_.refused.gpuPriority.due-[int64]$_.refused.gpuPriority.scheduled})
+    $refusal={[ordered]@{try=$_.refused.gpuPriority.attempt;check=$_.check;started=$_.started;scheduled=$_.refused.gpuPriority.scheduled;due=$_.refused.gpuPriority.due}}
+    Note 'alwaysRefusedGpu' @($tries|ForEach-Object $refusal)
+    $fastOnce=$t.Count -eq 4 -and [int64]$t[1].check -eq [int64]$t[0].check+1
+    Assert $fastOnce 'A process Windows keeps refusing GPU priority for is tried once more in the very next check'
+    $early=@(0..2|Where-Object {$t.Count -eq 4 -and [int64]$t[$_+1].started -lt [int64]$t[$_].refused.gpuPriority.due})
+    $short=@(1..3|Where-Object {$t.Count -eq 4 -and $waits[$_] -lt (1000 -shl $_)})
+    $backoff=$t.Count -eq 4 -and $short.Count -eq 0 -and $waits[2] -gt $waits[1] -and $waits[3] -gt $waits[2] -and $early.Count -eq 0
+    Assert $backoff ('After that each retry is scheduled at least 2, 4 then 8 s ahead, longer each time, and none starts before it is due ('+($waits -join ', ')+' ms)')
+    $held.Kill()
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'Enforcement happened with the desktop app closed'
 
     $workerIdentity=Get-WorkerIdentity
@@ -355,8 +408,9 @@ public static class RooIndustriesGovernorDenied {
     $env:ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS='4000'
     $manual=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
-    Assert ($null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 15)) 'A worker with the restore pause hook applies the rule'
-    $crashInstance=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]
+    $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
+    Assert ($null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} 15)) 'A worker with the restore pause hook applies the rule'
+    $crashInstance=& $crashActive
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null
     $midway=Wait-Until {@((Read-RooIndustriesOperationJson $crashInstance.journalPath).data.changes|Where-Object {$_.status -eq 'restored'}).Count -eq 1} 120 100
