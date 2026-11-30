@@ -95,6 +95,35 @@ function Choose-Preset([string]$Name){
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
 }
+function Get-Sections{
+    $condition=[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)
+    @((Find-Id 'WindowsTweakSections').FindAll($TS::Children,$condition))
+}
+function Get-SectionRows{
+    $counts=[ordered]@{}
+    foreach($section in Get-Sections){
+        $name=$section.Current.Name
+        $section.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Wait-Until {(Find-Id 'WindowsTweakSectionTitle').Current.Name -eq $name} ('the '+$name+' group') 20|Out-Null
+        $condition=[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)
+        $counts[$name]=(Find-Id 'WindowsTweaksList').FindAll($TS::Children,$condition).Count
+    }
+    $counts
+}
+function Start-App([int]$AppBuild){
+    $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
+    $document.context.windowsBuild=$AppBuild
+    [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+    $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    Wait-Until {$w=Get-Window;if($w -and (Find-Id 'WindowsTweaksList')){$w}} 'the Windows tweaks page' 240|Out-Null
+    Wait-Ready|Out-Null
+}
+function Stop-App{
+    if($script:app -and -not $script:app.HasExited){
+        $script:app.CloseMainWindow()|Out-Null
+        if(-not $script:app.WaitForExit(20000)){$script:app.Kill();$script:app.WaitForExit()}
+    }
+}
 try {
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend') | Out-Null
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory|Where-Object Name -notin 'native','bin','state'
@@ -125,9 +154,6 @@ try {
     $appRelease=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut 'RooIndustries.OptimizationSuite.App.dll')))
     Check (-not $appRelease.Contains('ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')) 'A release build carries no tweak fixture hook'
     Invoke-Host 'tweak-fixture-create' @{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}
-    $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
-    $document.context.windowsBuild=$Build
-    [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
     $switch=@{Type='Registry';Header='Newer build switch';Params=@{Section='User';Path='Software\RooIndustriesNewerBuildUi'}}
     $switch.Params.Name='Newer';$switch.Params.ValueOn='1';$switch.Params.ValueOff='0';$switch.Params.ValueKind='DWord'
     [IO.File]::WriteAllText($switches,(@{switches=@{newer=$switch}}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
@@ -136,20 +162,18 @@ try {
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
-    $app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-    Wait-Until {$w=Get-Window;if($w -and (Find-Id 'WindowsTweaksList')){$w}} 'the Windows tweaks page' 240|Out-Null
-    Wait-Ready|Out-Null
-    $sections=(Find-Id 'WindowsTweakSections').FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))
-    Check ($sections.Count -gt 1) ('The page shows its tweak groups on Windows build '+$Build)
-    foreach($section in @($sections)){
-        $section.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-        $listed=Wait-Until {
-            $rows=(Find-Id 'WindowsTweaksList').FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))
-            if($rows.Count -gt 0){$rows.Count}
-        } ('rows in '+$section.Current.Name) 20
-        Check ($listed -gt 0) ($section.Current.Name+' lists settings it can change on Windows build '+$Build)
+    $checked=[int]$catalog.checkedThroughBuild
+    Start-App $checked
+    $expected=Get-SectionRows
+    Stop-App
+    Start-App $Build
+    $seen=Get-SectionRows
+    Check ($seen.Count -gt 1) ('The page shows its tweak groups on Windows build '+$Build)
+    Check (($seen.Values|Measure-Object -Sum).Sum -gt 0) ('The page lists settings it can change on Windows build '+$Build)
+    foreach($name in @($expected.Keys)){
+        Check ($seen[$name] -eq $expected[$name]) ($name+' lists the same settings on build '+$Build+' as on build '+$checked)
     }
-    $sections[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    (Get-Sections)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $advanced=Find-Named 'Show advanced options'
     $advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
@@ -201,10 +225,7 @@ try {
         }|Select-Object -First 200
     }
 } finally {
-    if($app -and -not $app.HasExited){
-        $app.CloseMainWindow()|Out-Null
-        if(-not $app.WaitForExit(20000)){$app.Kill();$app.WaitForExit()}
-    }
+    Stop-App
     foreach($name in $customFiles){
         $path=Join-Path $settings $name
         if($saved.ContainsKey($name)){[IO.File]::WriteAllBytes($path,$saved[$name])}
