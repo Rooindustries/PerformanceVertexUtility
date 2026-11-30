@@ -29,10 +29,31 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
         try { return ValidationError(File.ReadAllText(Path)); }
+        catch (FileNotFoundException) when (Recovered()) { return ValidationError(); }
+        catch (FileNotFoundException) when (Pending()) { return null; }
         catch (FileNotFoundException) { return "The process backup is missing."; }
         catch (DirectoryNotFoundException) { return "The process backup is missing."; }
         catch (ArgumentException) { return "The process backup path is invalid."; }
     }
+
+    private bool Recovered()
+    {
+        var settled = TimeSpan.FromSeconds(5);
+        var generation = Generation ?? "";
+        return RooIndustries.Optimizer.OperationFiles.Recover(Path, settled, bytes => CompleteBackup(Path, generation, bytes))
+            || File.Exists(Path);
+    }
+
+    private bool Pending() => RooIndustries.Optimizer.OperationFiles.Temporaries(Path).Any(file =>
+    {
+        try
+        {
+            var share = FileShare.ReadWrite | FileShare.Delete;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, share);
+            return ValidationError(new StreamReader(stream).ReadToEnd()) is null;
+        }
+        catch (IOException) { return false; }
+    });
 
     private string? ValidationError(string json)
     {

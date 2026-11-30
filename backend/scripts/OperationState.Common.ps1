@@ -33,15 +33,21 @@ function Get-RooIndustriesOperationTemporaries([string]$Full) {
     return @($files | Where-Object { $_.Name -cmatch $shape })
 }
 
-function Test-RooIndustriesOperationComplete([string]$Path) {
+function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha256 = '') {
     $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
     try {
         $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
-        try { $text = [IO.StreamReader]::new($stream).ReadToEnd() }
+        $buffer = [IO.MemoryStream]::new()
+        try { $stream.CopyTo($buffer) }
         finally { $stream.Dispose() }
+        $bytes = $buffer.ToArray()
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '') }
+        finally { $hash.Dispose() }
+        if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { return $false }
+        $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
         if ([string]::IsNullOrWhiteSpace($text)) { return $false }
-        $null = $text | ConvertFrom-Json
-        return $true
+        return $null -ne ($text | ConvertFrom-Json)
     } catch { return $false }
 }
 
@@ -49,14 +55,15 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     if ([IO.File]::Exists($full)) { return $true }
     $started = Get-RooIndustriesOperationTemporaries $full
-    return @($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0
+    if (@($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0) { return $true }
+    return [IO.File]::Exists($full)
 }
 
-function Restore-RooIndustriesOperationTemporary([string]$Full) {
+function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
     $settled = [DateTime]::UtcNow.AddSeconds(-5)
     $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
     foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
-        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName)) { continue }
+        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
         try {
             [IO.File]::Move($candidate.FullName, $Full)
             return $true
@@ -87,8 +94,10 @@ function Read-RooIndustriesOperationJson {
                 if ($attempt -ge 40 -and $pending.Count -gt 0) {
                     throw [IO.FileNotFoundException]::new($finishing, $full)
                 }
-                $settled = $attempt -ge 2 -and $pending.Count -eq 0
-                if ($settled -and ($attempt -ge 40 -or -not (Restore-RooIndustriesOperationTemporary $full))) { throw }
+                $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
+                $recovered = $settled -and $attempt -lt 40
+                $recovered = $recovered -and (Restore-RooIndustriesOperationTemporary $full $ExpectedSha256)
+                if ($settled -and -not $recovered) { throw }
                 Start-Sleep -Milliseconds 5
             } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
                 Start-Sleep -Milliseconds 25

@@ -131,7 +131,7 @@ public static class OperationFiles
             return Accepts<T>(bytes, null);
         }
         catch { return false; }
-    });
+    }) || File.Exists(path);
 
     private static bool Accepts<T>(byte[] bytes, string? expectedHash)
     {
@@ -284,7 +284,7 @@ public static class OperationFiles
         for (var attempt = 0; ; attempt++)
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path))) { Thread.Sleep(5); }
+            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
             catch (FileNotFoundException) when (attempt < 41 && accept is not null && Recover(path, TimeSpan.FromSeconds(5), accept)) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
