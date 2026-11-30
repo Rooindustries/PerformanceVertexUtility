@@ -30,7 +30,7 @@ static class NewerBuildChecks
             check(fixture.Applies == 1 && fixture.Windows.ReadState()?.Profiles.Single().Selections.ToHashSet().SetEquals(preset.Selections) == true
                 && addresses.All(address => fixture.Windows.Read(address).Value is not null), "The " + preset.Name + " preset applies on Windows build " + build);
             await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-            check(fixture.Windows.ReadState()!.Profiles.Length == 0 && addresses.All(address => fixture.Windows.Read(address).Value is null),
+            check(fixture.Windows.ReadState()?.Profiles.Length == 0 && addresses.All(address => fixture.Windows.Read(address).Value is null),
                 "Undo restores the " + preset.Name + " preset on Windows build " + build);
         }
     }
