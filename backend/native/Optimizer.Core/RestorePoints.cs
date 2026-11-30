@@ -27,10 +27,10 @@ public static class RestorePoints
         "Temporarily allow a new restore point and restore the previous policy afterward.", 10240, null, ["*"], "none",
         [new("allow", "Allow creation", [new(new("LocalMachine", "Registry64", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", "value", "SystemRestorePointCreationFrequency"), 0)])],
         [new("Microsoft", "https://learn.microsoft.com/en-us/windows/win32/sr/createrestorepoint-systemrestore", "Restore-point creation frequency")])], []), store);
-    public static RestorePointPreview Preview(bool allowFresh, ITweakStore? store = null)
+    public static RestorePointPreview Preview(bool allowFresh, Func<ITweakStore>? store = null)
     {
         var id = Guid.NewGuid().ToString("N"); var before = List();
-        return new(OperationOwner.Current(), id, "Roo Industries settings " + id, before, allowFresh ? FrequencyEngine(store ?? new RegistryTweakStore()).Preview("restore-point-" + id, [new("restore-point-frequency", "allow")]) : null);
+        return new(OperationOwner.Current(), id, "Roo Industries settings " + id, before, allowFresh ? FrequencyEngine(store?.Invoke() ?? new RegistryTweakStore()).Preview("restore-point-" + id, [new("restore-point-frequency", "allow")]) : null);
     }
     public static RestorePointResult Verify(WindowsRestorePoint[] before, WindowsRestorePoint[] after, string description, long sequence, bool ended)
     {
@@ -50,9 +50,10 @@ public static class RestorePoints
             pause();
         }
     }
-    public static RestorePointResult Create(string previewPath, string hash, string journalPath, ITweakStore? store = null)
+    public static RestorePointResult Create(string previewPath, string hash, string journalPath, Func<ITweakStore>? store = null)
     {
-        store ??= new RegistryTweakStore();
+        ITweakStore? opened = null;
+        ITweakStore Store() => opened ??= store?.Invoke() ?? new RegistryTweakStore();
         var plan = OperationFiles.Read<RestorePointPreview>(previewPath, hash); plan.Owner.Verify();
         if (!Guid.TryParseExact(plan.OperationId, "N", out _) || plan.Description != "Roo Industries settings " + plan.OperationId) throw new InvalidDataException("Invalid restore-point review identity.");
         var directory = Path.GetDirectoryName(Path.GetFullPath(journalPath))!;
@@ -65,7 +66,7 @@ public static class RestorePoints
         {
             if (!journal.FrequencyRestored)
             {
-                RestoreFrequency(plan, journalPath, store);
+                RestoreFrequency(plan, journalPath, Store);
                 journal = journal with { FrequencyRestored = true }; OperationFiles.Write(journalPath, journal);
             }
             var available = result.Point is not null && List().Any(point => point.Sequence == result.Point.Sequence && point.Description == result.Point.Description);
@@ -78,7 +79,7 @@ public static class RestorePoints
             if (plan.Frequency is not null)
             {
                 if (!File.Exists(frequencyFile)) OperationFiles.Write(frequencyFile, plan.Frequency);
-                FrequencyEngine(store).Apply(frequencyFile, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(plan.Frequency, OperationFiles.Json)));
+                FrequencyEngine(Store()).Apply(frequencyFile, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(plan.Frequency, OperationFiles.Json)));
             }
             if (journal.Phase == "prepared")
             {
@@ -99,14 +100,16 @@ public static class RestorePoints
         }
         finally
         {
-            RestoreFrequency(plan, journalPath, store);
+            RestoreFrequency(plan, journalPath, Store);
             journal = journal with { FrequencyRestored = true }; OperationFiles.Write(journalPath, journal);
         }
     }
-    private static void RestoreFrequency(RestorePointPreview plan, string journalPath, ITweakStore store)
+    private static void RestoreFrequency(RestorePointPreview plan, string journalPath, Func<ITweakStore> store)
     {
         if (plan.Frequency is null) return;
-        var engine = FrequencyEngine(store); var state = store.ReadState();
+        var frequencyStore = store();
+        var engine = FrequencyEngine(frequencyStore);
+        var state = frequencyStore.ReadState();
         if (state?.Profiles.Any(profile => profile.Id == plan.Frequency.ProfileId) != true) return;
         var restore = engine.Preview(plan.Frequency.ProfileId, []); var path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "frequency-restore.json");
         OperationFiles.Write(path, restore); engine.Apply(path, OperationFiles.HashFile(path));
