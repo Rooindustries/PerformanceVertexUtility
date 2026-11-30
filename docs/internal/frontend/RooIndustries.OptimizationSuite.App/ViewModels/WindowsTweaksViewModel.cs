@@ -722,6 +722,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             Status = Changes.Count == 0 ? "Selected values already match" : Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
             Detail = restore ? "Shared settings stay active while another profile needs them." : Changes.Count == 0 ? "Save this profile to keep track of these choices." : "Review these values and confirm before applying.";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
+            foreach (var name in _review.Plan.Skipped) Detail += "\n" + name + " is not supported on this Windows build or edition.";
             if (_review.Plan.LeftAsChanged.Length > 0)
             {
                 if (Changes.Count == 0) Status = "Windows already changed these settings";

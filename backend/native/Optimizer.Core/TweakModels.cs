@@ -180,6 +180,6 @@ public interface ITweakStore
         return results;
     }
     Task<Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)>> ReadControlsAsync(IReadOnlyCollection<ControlAddress> addresses) => Task.FromResult(ReadControls(addresses));
-    bool[] Reversible(TweakMutation[] changes);
+    bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes);
     TweakState Commit(TweakPlan plan, string reviewHash);
 }

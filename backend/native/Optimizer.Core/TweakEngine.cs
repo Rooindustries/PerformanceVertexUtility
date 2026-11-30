@@ -113,7 +113,7 @@ public sealed class TweakEngine
     }
 
     public TweakPlan Preview(string profileId, TweakSelection[] selections)
-        => Plan(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
+        => Skipping(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
     public TweakPlan PreviewPreset(string profileId, string presetId)
         => PlanPreset(profileId, presetId, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
     private TweakPlan PlanPreset(string profileId, string presetId, string operationId, DateTime created, string revision)
@@ -128,11 +128,25 @@ public sealed class TweakEngine
         }
         else if (preset.OptionalSelections is { } optional)
             choices = choices.Where(choice => { if (!optional.Contains(choice)) return true; var resolved = _catalog.Resolve(choice); return Supported(resolved.Definition) && Supported(resolved.Option); }).ToArray();
+        if (choices.Length == 0) throw new InvalidDataException("None of this preset's settings are available on this PC.");
+        TweakPlan plan;
+        try { plan = Skipping(profileId, choices, operationId, created, revision); }
+        catch (InvalidDataException error) when (error.Data[NoWayBack] is not null) { throw new InvalidDataException("None of this preset's settings are available on this PC.", error); }
+        return plan with { PresetId = presetId, Skipped = preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).Concat(plan.Skipped).Distinct().ToArray() };
+    }
+    private TweakPlan Skipping(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision)
+    {
+        var previous = State()?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.Selections ?? [];
+        var kept = selections; var skipped = new List<string>();
         while (true)
         {
-            if (choices.Length == 0) throw new InvalidDataException("None of this preset's settings are available on this PC.");
-            try { return Plan(profileId, choices, operationId, created, revision) with { PresetId = presetId, Skipped = preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).Distinct().ToArray() }; }
-            catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && choices.Any(choice => refused.Contains(choice.SettingId))) { choices = choices.Where(choice => !refused.Contains(choice.SettingId)).ToArray(); }
+            try { return Plan(profileId, kept, operationId, created, revision) with { Skipped = skipped.Select(id => _catalog.Settings.First(definition => definition.Id == id).Name).Distinct().ToArray() }; }
+            catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && refused.Except(skipped).Any() && selections.Length > 0)
+            {
+                skipped.AddRange(refused.Except(skipped));
+                kept = kept.Where(choice => !refused.Contains(choice.SettingId)).Concat(previous.Where(choice => refused.Contains(choice.SettingId))).Distinct().ToArray();
+                if (kept.Length == 0 || kept.ToHashSet().SetEquals(previous)) throw;
+            }
         }
     }
 
@@ -150,7 +164,7 @@ public sealed class TweakEngine
         if (state?.Revision != plan.BeforeRevision) throw new InvalidDataException("Settings changed since review. Create a new preview.");
         if (plan.DataLoss.Length > 0 && !acceptDataLoss) throw new InvalidDataException("This review includes irreversible data effects. Explicitly acknowledge the listed data loss before applying.");
         if (plan.Selections.Length > 0 && _catalog.Digest != plan.CatalogHash) throw new InvalidDataException("The setting definitions changed since review.");
-        var current = (plan.PresetId is null ? Plan(plan.ProfileId, plan.Selections, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision)
+        var current = (plan.PresetId is null ? Plan(plan.ProfileId, plan.Selections, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision) with { Skipped = plan.Skipped }
             : PlanPreset(plan.ProfileId, plan.PresetId, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision)) with { CatalogHash = plan.CatalogHash };
         if (JsonSerializer.Serialize(current, OperationFiles.Json) != JsonSerializer.Serialize(plan, OperationFiles.Json))
             throw new InvalidDataException("The reviewed settings or their current values changed. Review again.");
@@ -220,7 +234,10 @@ public sealed class TweakEngine
         var next = new List<TweakHeldValue>();
         var changes = new List<TweakMutation>();
         var left = new List<string>();
-        var probed = new List<(TweakMutation Change, string[] Settings)>();
+        var probed = new List<((TweakRead Target, RegistryValueData?[] Values) Writes, string[] Settings)>();
+        var refusedTargets = new List<string>();
+        var own = (selections.Length > 0 ? profiles.Single(profile => profile.Id == profileId).Claims : []).ToHashSet(ReferenceEqualityComparer.Instance);
+        var owned = (state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.Claims ?? []).ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var id in held.Keys.Concat(wanted.Keys).Distinct().Order(StringComparer.Ordinal))
         {
             held.TryGetValue(id, out var original);
@@ -243,13 +260,23 @@ public sealed class TweakEngine
                 continue;
             }
             left.AddRange(after.LeftAsChanged ?? []);
-            if (asks && observed.KeyExists && !TweakRead.SameValue(observed.Value, after.Value))
-                probed.Add((new(observed, after.Value), desired!.Where(claim => !oldClaims.Contains(claim, ReferenceEqualityComparer.Instance)).Select(claim => claim.SettingId).ToArray()));
+            var kept = new TweakHeldValue(original?.Original ?? observed, after.Applied ?? after.Value, after.RestoreValue, after.Composed);
+            if (selections.Length > 0 && !TweakRead.SameValue(observed.Value, after.Value))
+            {
+                var mine = (desired ?? []).Where(own.Contains).ToArray();
+                var settings = oldClaims.Where(owned.Contains).Concat(mine).Select(claim => claim.SettingId).Distinct(StringComparer.Ordinal).ToArray();
+                RegistryValueData?[]? writes = [after.Value];
+                if (mine.Length > 0)
+                    try { writes = [after.Value, TweakComposition.Resolve(observed with { Value = after.Value }, kept, desired!, desired!.Where(claim => !own.Contains(claim)).ToArray()).Value]; }
+                    catch (InvalidDataException) { writes = null; }
+                if (writes is null || !observed.KeyExists && (writes.Length == 1 || writes[1] is not null)) refusedTargets.AddRange(settings);
+                else if (observed.KeyExists) probed.Add(((observed, writes), settings));
+            }
             if (!TweakRead.SameValue(observed.Value, after.Value)) changes.Add(new(observed, after.Value));
-            if (desired is not null) next.Add(new(original?.Original ?? observed, after.Applied ?? after.Value, after.RestoreValue, after.Composed));
+            if (desired is not null) next.Add(kept);
         }
-        bool[] answers = probed.Count == 0 ? [] : _store.Reversible(probed.Select(item => item.Change).ToArray());
-        var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Distinct(StringComparer.Ordinal).ToArray();
+        bool[] answers = probed.Count == 0 ? [] : _store.Writable(probed.Select(item => item.Writes).ToArray());
+        var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Concat(refusedTargets).Distinct(StringComparer.Ordinal).ToArray();
         if (refused.Length > 0) throw new InvalidDataException((_catalog.Settings.FirstOrDefault(definition => definition.Id == refused[0])?.Name ?? refused[0]) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (selections.Length > 0) CheckIncompatible(state, changes, next, profiles, controls, Capture);

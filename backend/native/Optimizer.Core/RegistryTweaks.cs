@@ -87,17 +87,16 @@ public sealed class RegistryTweakStore : ITweakStore
         if (address.KeyPath.Contains("{office-major-version}", StringComparison.Ordinal)) address = address with { KeyPath = address.KeyPath.Replace("{office-major-version}", OfficeMajor().ToString(), StringComparison.Ordinal) };
         return RegistryNative.ReadTweak(address);
     }
-    public bool[] Reversible(TweakMutation[] changes)
+    public bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes)
     {
         var answers = new bool[changes.Length];
         using var transaction = RegistryTransaction.Begin();
         for (var index = 0; index < changes.Length; index++)
         {
-            var before = changes[index].Before;
+            var (target, values) = changes[index];
             try
             {
-                RegistryNative.SetTweak(before.Address, before.NativeKey, changes[index].After, transaction);
-                RegistryNative.SetTweak(before.Address, before.NativeKey, before.Value, transaction);
+                foreach (var value in values) RegistryNative.SetTweak(target.Address, target.NativeKey, value, transaction, createKeys: false);
                 answers[index] = true;
             }
             catch (Exception) { }
@@ -387,7 +386,7 @@ public static partial class RegistryNative
         }
         finally { current?.Dispose(); }
     }
-    internal static TweakCreatedKey[] SetTweak(RegistryAddress address, string nativeName, RegistryValueData? value, RegistryTransaction transaction)
+    internal static TweakCreatedKey[] SetTweak(RegistryAddress address, string nativeName, RegistryValueData? value, RegistryTransaction transaction, bool createKeys = true)
     {
         TweakRead.ValidateSyntax(address);
         if (address.Kind != "value" || value is not null && (!value.Recoverable || !string.Equals(value.Name, address.ValueName, StringComparison.OrdinalIgnoreCase)))
@@ -406,6 +405,7 @@ public static partial class RegistryNative
                 var next = OpenChild(parent, parts[index], Change, address.View, transaction);
                 if (next is null && value is not null)
                 {
+                    if (!createKeys) throw new FileNotFoundException("The registry key no longer exists.");
                     Check(RegCreateKeyTransacted(parent, parts[index], 0, null, 0, Change | ViewFlag(address.View), IntPtr.Zero,
                         out next, out var disposition, transaction, IntPtr.Zero), "RegCreateKeyTransacted(tweak)");
                     VerifyName(next, expected);
