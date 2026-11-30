@@ -23,6 +23,7 @@ Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class RooIndustriesNewerBuildUi {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
 }
 '@
 $A=[Windows.Automation.AutomationElement]
@@ -216,19 +217,10 @@ try {
             if($inner){return $inner}
         }
     } 'the file picker'
-    $edits=$dialog.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit))
-    $name=@($edits|Where-Object {$_.Current.AutomationId -eq '1148' -or $_.Current.Name -like 'File name*'})[0]
-    if(-not $name){
-        $dialog.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {
-            'DIALOG '+$_.Current.ControlType.ProgrammaticName+' | '+$_.Current.AutomationId+' | '+$_.Current.Name
-        }
-        throw 'The file picker has no file name box'
-    }
-    $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($switches)
-    $open=$dialog.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new(
-        [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'1'),
-        [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button)))
-    Invoke-Element $open
+    $dialogRoot=[RooIndustriesNewerBuildUi]::GetAncestor([IntPtr]::new([long]$dialog.Current.NativeWindowHandle),2)
+    [RooIndustriesNewerBuildUi]::SetForegroundWindow($dialogRoot)|Out-Null
+    [Windows.Forms.SendKeys]::SendWait($switches)
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $status=Wait-Until {$text=Get-Status;if($text -match 'imported|import'){$text}} 'the import'
     Check ($status -eq 'Custom switches imported') ('The custom switch imports on Windows build '+$Build+': '+$status)
     Wait-Ready|Out-Null
