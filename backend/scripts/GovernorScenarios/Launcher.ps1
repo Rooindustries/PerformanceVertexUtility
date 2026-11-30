@@ -268,11 +268,11 @@ function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     return $script:foundProbe
 }
 
-function Read-ChildOutput([Diagnostics.Process]$Child,[int]$Seconds=120) {
+function Read-ChildOutput([Diagnostics.Process]$Child) {
     $reads=@($Child.StandardOutput.ReadToEndAsync(),$Child.StandardError.ReadToEndAsync())
-    if(-not $Child.WaitForExit($Seconds*1000)){
+    if(-not $Child.WaitForExit(120000)){
         $Child.Kill()
-        throw ('The child did not exit within '+$Seconds+' s: '+$reads[1].Result+' '+$reads[0].Result)
+        throw ('The child did not exit within 120 s: '+$reads[1].Result+' '+$reads[0].Result)
     }
     return @($reads[0].Result,$reads[1].Result)
 }
