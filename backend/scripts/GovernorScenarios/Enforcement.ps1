@@ -130,14 +130,16 @@ function Test-ScenarioSameSizeRuleEdit {
     Use-Rule $rule|Out-Null
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
     $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
+    $stamp=(Get-Item -LiteralPath $file).LastWriteTimeUtc.AddMinutes(-5)
+    [IO.File]::SetLastWriteTimeUtc($file,$stamp)
     $before=Get-Item -LiteralPath $file
     $pause=Join-Path $script:policyRoot 'tick-pause.request'
     [IO.File]::WriteAllText($pause,'20000')
-    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that already read the rules'
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that read the rule with that write time'
     $paused=[Diagnostics.Stopwatch]::StartNew()
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
-    [IO.File]::SetLastWriteTimeUtc($file,$before.LastWriteTimeUtc)
+    [IO.File]::SetLastWriteTimeUtc($file,$stamp)
     $after=Get-Item -LiteralPath $file
     $edited=$paused.Elapsed.TotalSeconds
     $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
