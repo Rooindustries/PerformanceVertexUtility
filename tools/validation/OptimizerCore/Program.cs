@@ -46,7 +46,7 @@ if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, s
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
-if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); return; }
+if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); PrunedOperationChecks.Run(Check); return; }
 if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOwnershipChecks.Probe(aliasRoot, aliasPeer); return; }
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
 if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
@@ -247,6 +247,7 @@ FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);
 ProcessIdentityChecks.Run(Check);
 PolicyChecks.Run(Check);
+PrunedOperationChecks.Run(Check);
 GovernorRestoreChecks.Run(Check);
 TemporaryRecordChecks.Run(Check);
 DiscoveryChecks.Run(Check);

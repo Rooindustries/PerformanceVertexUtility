@@ -13,7 +13,7 @@ $policyParent=Join-Path $root 'rules parent'
 $policyRoot=Join-Path $policyParent 'process-rules'
 $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-limited-'+[Guid]::NewGuid().ToString('N')+'.json')
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
-$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null
+$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$decoy=$null
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
 $evidence=[ordered]@{startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{}}
 function Assert([bool]$Condition,[string]$Message){
@@ -528,6 +528,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Start-Sleep -Milliseconds 300
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force
+    $watchOutput=$null
     Note 'requestRace' ([ordered]@{elevated=$watch.elevated;passes=$watch.passes;errors=@($watch.errors);seen=@($watch.seen);rewritten=@($watch.rewritten)})
     Assert ($decoyText -match '"paused":true' -and @($watch.rewritten|Where-Object {$_ -ne $decoy}).Count -eq 0 -and @($watch.rewritten) -contains $decoy) 'The racing watcher does catch and rewrite a request file when one exists (positive control)'
     Assert ($watch.elevated -eq $false -and $raceResumed.paused -eq $false -and $raceResumed.worker.hostRunning -eq $true) 'A non-elevated process racing governor actions finds no governor request it can rewrite'
@@ -575,6 +576,9 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     if($sessionActive){try {& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $sessionRoot -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     foreach($probe in $probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit();$probe.Dispose()} catch {}}
     Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
+    if($watchOutput){$null=Wait-Until {Test-Path -LiteralPath $watchOutput} 150 500}
+    if($watchOutput){Remove-Item -LiteralPath $watchOutput -Force -ErrorAction SilentlyContinue}
+    if($decoy){Remove-Item -LiteralPath $decoy -Force -ErrorAction SilentlyContinue}
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}

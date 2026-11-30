@@ -47,6 +47,14 @@ internal static class NativeFiles
         _ => new IOException(new Win32Exception(error).Message, unchecked((int)(0x80070000 | (uint)error))),
     };
 
+    public static bool Gone(string path)
+    {
+        using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        if (!handle.IsInvalid) return false;
+        var status = RtlGetLastNtStatus();
+        return Marshal.GetLastWin32Error() is 2 or 3 || status == DeletePending;
+    }
+
     public static SafeFileHandle OpenDirectory(string path, bool forDelete = false)
         => Open(path, ReadAttributes | ReadControl | Synchronize | 0x1 | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint);
 
