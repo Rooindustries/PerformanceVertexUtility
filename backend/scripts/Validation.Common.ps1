@@ -196,11 +196,9 @@ function Exit-RooIndustriesValidationEmptyDesktop {
 
 function Get-RooIndustriesValidationPollCount {
     param([string]$StateRoot)
-    $file = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue) | Select-Object -First 1
-    if ($null -eq $file) { return 0 }
-    while ($true) {
-        try { return [int](Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json).pollCount } catch { Start-Sleep -Milliseconds 20 }
-    }
+    $session = Get-RooIndustriesValidationSession $StateRoot
+    if ($null -eq $session) { return 0 }
+    return [int]$session.pollCount
 }
 
 function Wait-RooIndustriesValidationPolls {
@@ -237,4 +235,80 @@ function Get-RooIndustriesValidationFirstPollAfter {
     $poll = @($Polls | Where-Object { [DateTimeOffset]::Parse([string]$_.capturedAtUtc).UtcDateTime -ge $AtUtc }) | Select-Object -First 1
     if ($null -eq $poll) { return [int]::MaxValue }
     return [int]$poll.pollIndex
+}
+
+function Initialize-RooIndustriesValidationJobNative {
+    if ('RooIndustriesValidationJob' -as [type]) { return }
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesValidationJob {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BasicLimits {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref BasicLimits info, int length);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr handle);
+    public static void Lock(IntPtr job, bool locked) {
+        BasicLimits limits = new BasicLimits();
+        limits.LimitFlags = locked ? 0x20u : 0u;
+        limits.PriorityClass = 0x4000;
+        if (!SetInformationJobObject(job, 2, ref limits, Marshal.SizeOf(limits))) { throw new System.ComponentModel.Win32Exception(); }
+    }
+}
+"@
+}
+
+function Lock-RooIndustriesValidationPriority {
+    param([System.Diagnostics.Process]$Process)
+    Initialize-RooIndustriesValidationJobNative
+    $job = [RooIndustriesValidationJob]::CreateJobObject([IntPtr]::Zero, $null)
+    if ($job -eq [IntPtr]::Zero) { throw "Could not create a job object: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+    try {
+        if (-not [RooIndustriesValidationJob]::AssignProcessToJobObject($job, $Process.Handle)) { throw "Could not put process $($Process.Id) in a job: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+        [RooIndustriesValidationJob]::Lock($job, $true)
+    } catch {
+        [void][RooIndustriesValidationJob]::CloseHandle($job)
+        throw
+    }
+    return $job
+}
+
+function Unlock-RooIndustriesValidationPriority {
+    param([IntPtr]$Job)
+    try { [RooIndustriesValidationJob]::Lock($Job, $false) } finally { [void][RooIndustriesValidationJob]::CloseHandle($Job) }
+}
+
+function Get-RooIndustriesValidationSession {
+    param([string]$StateRoot)
+    $file = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue) | Select-Object -First 1
+    if ($null -eq $file) { return $null }
+    while ($true) {
+        try { return Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 20 }
+    }
+}
+
+function Wait-RooIndustriesValidationActive {
+    param([string]$StateRoot, [int]$ProcessId, [bool]$Active, [System.Diagnostics.Process]$Governor, [string]$What)
+    while ($true) {
+        $session = Get-RooIndustriesValidationSession $StateRoot
+        $held = $null -ne $session -and @(@($session.activeRestraints) | Where-Object { $null -ne $_ -and [int]$_.processId -eq $ProcessId }).Count -gt 0
+        if ($held -eq $Active) { return }
+        if ($Governor.HasExited) { throw "The governor session ended before $What." }
+        Start-Sleep -Milliseconds 50
+    }
 }

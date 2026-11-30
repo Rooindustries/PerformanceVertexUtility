@@ -453,22 +453,44 @@ $foregroundRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-go
 $foregroundProbes = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $foregroundGovernor = $null
 $emptyDesktop = $null
-$startForegroundGovernor = {
-    param([string]$ProfilePath, [string]$StateRoot, [string]$OutputPath, [int]$MaxDurationSeconds)
+$utc = { param([string]$Stamp) [DateTimeOffset]::Parse($Stamp).UtcDateTime }
+$startCase = {
+    param([string]$Name, [int]$MaxDurationSeconds, [double]$BusySeconds, [double]$CooldownSeconds, [int]$SampleMilliseconds = 400)
+    $case = [pscustomobject]@{
+        profile = Join-Path $foregroundRoot "$Name-profile.json"
+        state = Join-Path $foregroundRoot "$Name-state"
+        output = Join-Path $foregroundRoot "$Name-output.json"
+    }
+    Write-GovernorValidationProfile `
+        -Path $case.profile `
+        -CandidateNames @('RooIndustriesGovernorBusyProbe.exe','RooIndustriesGovernorKeptProbe.exe') `
+        -ProtectedName 'RooIndustriesGovernorUnusedProbe.exe' `
+        -MaxDurationSeconds $MaxDurationSeconds `
+        -TimeOverThresholdSeconds $BusySeconds `
+        -CooldownAfterRestoreSeconds $CooldownSeconds
     $arguments = @(
         '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'),
-        '-ProfilePath',$ProfilePath,'-SampleIntervalMilliseconds','400','-MaxDurationSeconds',[string]$MaxDurationSeconds,
-        '-StateRoot',$StateRoot,'-OutputPath',$OutputPath,'-ConfirmApply'
+        '-ProfilePath',$case.profile,'-SampleIntervalMilliseconds',[string]$SampleMilliseconds,'-MaxDurationSeconds',[string]$MaxDurationSeconds,
+        '-StateRoot',$case.state,'-OutputPath',$case.output,'-ConfirmApply'
     )
     $powershellPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    return Start-Process -FilePath $powershellPath -ArgumentList (Join-RooIndustriesWindowsArguments $arguments) -WindowStyle Hidden -PassThru
+    $script:foregroundGovernor = Start-Process -FilePath $powershellPath -ArgumentList (Join-RooIndustriesWindowsArguments $arguments) -WindowStyle Hidden -PassThru
+    return $case
 }
-$readForegroundSession = {
-    param([string]$OutputPath)
+$finishCase = {
+    param([object]$Case)
     if (-not $foregroundGovernor.WaitForExit(120000)) { throw 'The governor session did not finish.' }
-    return Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json
+    return Get-Content -LiteralPath $Case.output -Raw | ConvertFrom-Json
 }
-$utc = { param([string]$Stamp) [DateTimeOffset]::Parse($Stamp).UtcDateTime }
+$undoCase = {
+    param([object]$Session)
+    return & (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $Session.sessionPath -ConfirmApply | ConvertFrom-Json
+}
+$keptReported = {
+    param([object]$Result, [int]$ProcessId, [string]$Value)
+    $item = @($Result.leftAsSetItems | Where-Object { $_.processId -eq $ProcessId -and $_.control -eq 'priorityClass' -and [string]$_.currentValue -eq $Value })
+    return $item.Count -eq 1 -and ([string]$Result.summary).Contains(' Left as another program set it: ')
+}
 try {
     New-Item -ItemType Directory -Path $foregroundRoot -Force | Out-Null
     $holder = Start-RooIndustriesValidationWindowProbe $foregroundRoot 'RooIndustriesGovernorHolderProbe.exe'
@@ -480,17 +502,8 @@ try {
     $busyId = $busy.process.Id
 
     $cooldownSeconds = 4
-    $frontProfile = Join-Path $foregroundRoot 'front-profile.json'
-    $frontState = Join-Path $foregroundRoot 'front-state'
-    $frontOutput = Join-Path $foregroundRoot 'front-output.json'
-    Write-GovernorValidationProfile `
-        -Path $frontProfile `
-        -CandidateNames @('RooIndustriesGovernorBusyProbe.exe') `
-        -ProtectedName 'RooIndustriesGovernorUnusedProbe.exe' `
-        -MaxDurationSeconds 55 `
-        -CooldownAfterRestoreSeconds $cooldownSeconds
     [void](Set-RooIndustriesValidationForeground $holder)
-    $foregroundGovernor = & $startForegroundGovernor $frontProfile $frontState $frontOutput 55
+    $case = & $startCase 'front' 55 0.3 $cooldownSeconds
     $at = @{}
     $stage = 'first restraint'
     try {
@@ -504,7 +517,7 @@ try {
         $stage = 'another program'
         $busy.process.PriorityClass = 'AboveNormal'
         $at.otherFront = Set-RooIndustriesValidationForeground $busy
-        Wait-RooIndustriesValidationPolls $frontState ((Get-RooIndustriesValidationPollCount $frontState) + 2) $foregroundGovernor
+        Wait-RooIndustriesValidationActive $case.state $busyId $false $foregroundGovernor 'it ended the restraint of the probe in front'
         $busy.process.Refresh()
         $otherKept = [string]$busy.process.PriorityClass
         $at.otherBack = Set-RooIndustriesValidationForeground $holder
@@ -517,22 +530,23 @@ try {
             if ($foregroundGovernor.HasExited) { throw 'The governor session ended during the cooldown.' }
             Start-Sleep -Milliseconds 50
         }
-        Wait-RooIndustriesValidationPolls $frontState ((Get-RooIndustriesValidationPollCount $frontState) + 2) $foregroundGovernor
+        Wait-RooIndustriesValidationPolls $case.state ((Get-RooIndustriesValidationPollCount $case.state) + 2) $foregroundGovernor
         $busy.process.Refresh()
         $noForegroundPriority = [string]$busy.process.PriorityClass
         Exit-RooIndustriesValidationEmptyDesktop $emptyDesktop
         $emptyDesktop = $null
         [void](Set-RooIndustriesValidationForeground $busy)
+        $busy.process.PriorityClass = 'BelowNormal'
         $stage = 'done'
     } catch {
         Add-Failure "Governor foreground scenario stopped at $stage`: $($_.Exception.Message)"
     } finally {
         if ($emptyDesktop) { Exit-RooIndustriesValidationEmptyDesktop $emptyDesktop; $emptyDesktop = $null }
     }
-    $frontSession = & $readForegroundSession $frontOutput
-    $polls = @($frontSession.polls)
-    $changed = @($frontSession.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
-    $restoredItems = @($frontSession.restoredItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
+    $session = & $finishCase $case
+    $polls = @($session.polls)
+    $changed = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
+    $restoredItems = @($session.restoredItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
     if ($stage -eq 'done') {
         $releaseLimit = Get-RooIndustriesValidationFirstPollAfter $polls $at.front
         $release = @($restoredItems | Where-Object { (& $utc $_.restoredAtUtc) -ge $at.front }) | Select-Object -First 1
@@ -556,6 +570,11 @@ try {
         } else {
             Add-Failure "Governor release in front did not keep another program's priority: in front $otherKept, next restraint from $($overOther.originalPriorityClass)"
         }
+        if ($session.status -eq 'completed' -and (& $keptReported $session.result $busyId 'AboveNormal')) {
+            Add-Pass 'Governor run that kept another program''s priority finished and names the kept value'
+        } else {
+            Add-Failure "Governor run that kept another program's priority ended $($session.status): $($session.result.summary)"
+        }
         $frontPolls = @(Get-RooIndustriesValidationPollsWithin $polls $at.front $at.back)
         $frontPolls += @(Get-RooIndustriesValidationPollsWithin $polls $at.otherFront $at.otherBack)
         $frontPolls += @(Get-RooIndustriesValidationPollsWithin $polls $at.lastFront ([DateTime]::MaxValue))
@@ -566,61 +585,153 @@ try {
             Add-Failure "Governor restrained the probe in front or with no foreground window: polls $(@($inFront | ForEach-Object { $_.pollIndex }) -join ','), priority with no foreground $noForegroundPriority"
         }
     }
-    [void](& (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $frontSession.sessionPath -ConfirmApply)
+    [void](& $undoCase $session)
     $busy.process.Refresh()
-    if ($stage -eq 'done' -and [string]$busy.process.PriorityClass -eq 'AboveNormal') {
-        Add-Pass 'Governor undo after the foreground switches kept the priority another program set'
+    if ($stage -eq 'done' -and [string]$busy.process.PriorityClass -eq 'BelowNormal') {
+        Add-Pass 'Governor undo after a release in front left the value another program set later'
     } elseif ($stage -eq 'done') {
-        Add-Failure "Governor undo after the foreground switches left the probe at $($busy.process.PriorityClass), expected AboveNormal"
+        Add-Failure "Governor undo after a release in front overwrote the value another program set later: $($busy.process.PriorityClass)"
     }
-    $busy.process.PriorityClass = $busyOriginalPriority
 
     $busySeconds = 4
-    $flipProfile = Join-Path $foregroundRoot 'flip-profile.json'
-    $flipState = Join-Path $foregroundRoot 'flip-state'
-    $flipOutput = Join-Path $foregroundRoot 'flip-output.json'
-    Write-GovernorValidationProfile `
-        -Path $flipProfile `
-        -CandidateNames @('RooIndustriesGovernorBusyProbe.exe') `
-        -ProtectedName 'RooIndustriesGovernorUnusedProbe.exe' `
-        -MaxDurationSeconds 45 `
-        -TimeOverThresholdSeconds $busySeconds `
-        -CooldownAfterRestoreSeconds 2
-    [void](Set-RooIndustriesValidationForeground $holder)
-    $foregroundGovernor = & $startForegroundGovernor $flipProfile $flipState $flipOutput 45
-    $stage = 'first restraint'
+    $flipCooldown = 2
+    $busy.process.PriorityClass = $busyOriginalPriority
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $case = & $startCase 'flip' 50 $busySeconds $flipCooldown
+    $stage = 'alt-tab'
     try {
-        [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the busy background probe')
-        $stage = 'release'
-        $flipFront = Set-RooIndustriesValidationForeground $busy
-        [void](Wait-RooIndustriesValidationPriority $busy.process $busyOriginalPriority $foregroundGovernor 'it released the probe in front')
-        $stage = 'alt-tab'
         foreach ($probe in @($holder, $busy, $holder, $busy, $holder)) {
-            Wait-RooIndustriesValidationPolls $flipState ((Get-RooIndustriesValidationPollCount $flipState) + 1) $foregroundGovernor
+            Wait-RooIndustriesValidationPolls $case.state ((Get-RooIndustriesValidationPollCount $case.state) + 1) $foregroundGovernor
             $lastLeft = Set-RooIndustriesValidationForeground $probe
         }
         [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the probe after the alt-tab')
+        $stage = 'release'
+        $flipFront = Set-RooIndustriesValidationForeground $busy
+        [void](Wait-RooIndustriesValidationPriority $busy.process $busyOriginalPriority $foregroundGovernor 'it released the probe in front')
+        $stage = 'background again'
+        $flipLeft = Set-RooIndustriesValidationForeground $holder
+        [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the probe again after it left the front')
         $stage = 'done'
     } catch {
         Add-Failure "Governor alt-tab scenario stopped at $stage`: $($_.Exception.Message)"
     }
-    $flipSession = & $readForegroundSession $flipOutput
+    $session = & $finishCase $case
     if ($stage -eq 'done') {
-        $flipRelease = @($flipSession.restoredItems | Where-Object { $_.processId -eq $busyId -and (& $utc $_.restoredAtUtc) -ge $flipFront }) | Select-Object -First 1
-        $flipAgain = @($flipSession.changedItems | Where-Object { $_.processId -eq $busyId -and $flipRelease -and $_.pollIndex -gt $flipRelease.pollIndex } | Sort-Object pollIndex) | Select-Object -First 1
-        $earliest = $lastLeft.AddSeconds($busySeconds - 0.4)
-        if ($flipRelease -and $flipAgain -and (& $utc $flipAgain.changedAtUtc) -ge $earliest -and [double]$flipAgain.sustainedSeconds -ge $busySeconds -and (& $utc $flipAgain.changedAtUtc) -ge (& $utc $flipRelease.restoredAtUtc).AddSeconds(2)) {
-            Add-Pass "Governor kept the alt-tabbed probe free until it was busy for $busySeconds seconds after leaving the front: restrained again after $([math]::Round(((& $utc $flipAgain.changedAtUtc) - $lastLeft).TotalSeconds, 1)) seconds"
+        $flipChanged = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
+        $first = $flipChanged | Select-Object -First 1
+        $firstAt = & $utc $first.changedAtUtc
+        if ($firstAt -ge $lastLeft.AddSeconds($busySeconds) -and [double]$first.sustainedSeconds -ge $busySeconds) {
+            Add-Pass "Governor kept the alt-tabbed probe free until it was busy for $busySeconds seconds after leaving the front: restrained after $([math]::Round(($firstAt - $lastLeft).TotalSeconds, 1)) seconds"
         } else {
-            Add-Failure "Governor restrained the alt-tabbed probe before it was busy for $busySeconds seconds after leaving the front: released $($flipRelease.restoredAtUtc), left $($lastLeft.ToString('o')), restrained $($flipAgain.changedAtUtc) after $($flipAgain.sustainedSeconds) seconds"
+            Add-Failure "Governor restrained the alt-tabbed probe before it was busy for $busySeconds seconds after leaving the front: left $($lastLeft.ToString('o')), restrained $($first.changedAtUtc) after $($first.sustainedSeconds) seconds"
+        }
+        $flipRelease = @($session.restoredItems | Where-Object { $_.processId -eq $busyId -and (& $utc $_.restoredAtUtc) -ge $flipFront }) | Select-Object -First 1
+        $flipAgain = @($flipChanged | Where-Object { $flipRelease -and $_.pollIndex -gt $flipRelease.pollIndex }) | Select-Object -First 1
+        $earliest = $flipLeft.AddSeconds($busySeconds)
+        if ($flipRelease) {
+            $cooldownOver = (& $utc $flipRelease.restoredAtUtc).AddSeconds($flipCooldown)
+            if ($cooldownOver -gt $earliest) { $earliest = $cooldownOver }
+        }
+        if ($flipRelease -and $flipAgain -and (& $utc $flipAgain.changedAtUtc) -ge $earliest -and [double]$flipAgain.sustainedSeconds -ge $busySeconds) {
+            Add-Pass 'Governor released the alt-tabbed probe in front and waited for the full busy time and the cooldown before restraining it again'
+        } else {
+            Add-Failure "Governor restrained the probe again too early: released $($flipRelease.restoredAtUtc), left $($flipLeft.ToString('o')), restrained $($flipAgain.changedAtUtc) after $($flipAgain.sustainedSeconds) seconds"
         }
     }
-    [void](& (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $flipSession.sessionPath -ConfirmApply)
+    $busy.process.PriorityClass = 'AboveNormal'
+    $undo = & $undoCase $session
     $busy.process.Refresh()
-    if ([string]$busy.process.PriorityClass -eq $busyOriginalPriority) {
-        Add-Pass "Governor undo after the alt-tab put back the probe's own priority $busyOriginalPriority"
-    } else {
-        Add-Failure "Governor undo after the alt-tab left the probe at $($busy.process.PriorityClass), expected $busyOriginalPriority"
+    if ($stage -eq 'done' -and $undo.result.status -eq 'rolledBack' -and $undo.restorable -eq $false -and [string]$busy.process.PriorityClass -eq 'AboveNormal' -and (& $keptReported $undo.result $busyId 'AboveNormal')) {
+        Add-Pass 'Governor undo that keeps another program''s priority finishes and names the kept value'
+    } elseif ($stage -eq 'done') {
+        Add-Failure "Governor undo that keeps another program's priority ended $($undo.result.status), restorable $($undo.restorable), priority $($busy.process.PriorityClass): $($undo.result.summary)"
+    }
+
+    $busy.process.PriorityClass = $busyOriginalPriority
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $sampleMilliseconds = 3000
+    $case = & $startCase 'sample' 30 0.3 0 $sampleMilliseconds
+    $stage = 'leave during a sample'
+    try {
+        Wait-RooIndustriesValidationPolls $case.state ((Get-RooIndustriesValidationPollCount $case.state) + 1) $foregroundGovernor
+        $nextSampleAt = [DateTime]::UtcNow.AddSeconds(1.5)
+        while ([DateTime]::UtcNow -lt $nextSampleAt) { Start-Sleep -Milliseconds 20 }
+        $sampleLeft = Set-RooIndustriesValidationForeground $holder
+        [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the probe after it left the front')
+        $stage = 'done'
+    } catch {
+        Add-Failure "Governor busy-time scenario stopped at $stage`: $($_.Exception.Message)"
+    }
+    $session = & $finishCase $case
+    if ($stage -eq 'done') {
+        $polls = @($session.polls)
+        $straddled = @($polls | Where-Object { (& $utc $_.capturedAtUtc) -lt $sampleLeft } | Select-Object -Last 1)
+        $sampleRestraint = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex) | Select-Object -First 1
+        $firstAfter = Get-RooIndustriesValidationFirstPollAfter $polls $sampleLeft
+        if ($straddled.Count -eq 1 -and ($sampleLeft - (& $utc $straddled[0].capturedAtUtc)).TotalMilliseconds -lt $sampleMilliseconds -and $sampleRestraint -and $sampleRestraint.pollIndex -ge $firstAfter) {
+            Add-Pass "Governor counted no busy time from the sample the probe left the front in: restrained in poll $($sampleRestraint.pollIndex), first sample begun after leaving was poll $firstAfter"
+        } else {
+            Add-Failure "Governor counted busy time from a sample begun while the probe was in front: left $($sampleLeft.ToString('o')) during poll $($straddled[0].pollIndex) begun $($straddled[0].capturedAtUtc), restrained in poll $($sampleRestraint.pollIndex), first sample after leaving poll $firstAfter"
+        }
+    }
+    [void](& $undoCase $session)
+
+    $busy.process.PriorityClass = $busyOriginalPriority
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $case = & $startCase 'final' 1 0.3 0
+    $stage = 'restraint'
+    try {
+        [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the busy background probe')
+        $finalFront = Set-RooIndustriesValidationForeground $busy
+        $stage = 'done'
+    } catch {
+        Add-Failure "Governor final-sample scenario stopped at $stage`: $($_.Exception.Message)"
+    }
+    $session = & $finishCase $case
+    $busy.process.Refresh()
+    if ($stage -eq 'done') {
+        $lastPoll = @($session.polls) | Select-Object -Last 1
+        $finalRelease = @($session.restoredItems | Where-Object { $_.processId -eq $busyId -and $_.pollIndex -eq $lastPoll.pollIndex })
+        if ([string]$busy.process.PriorityClass -eq $busyOriginalPriority -and $finalRelease.Count -eq 1 -and $session.restorable -eq $false -and (& $utc $lastPoll.capturedAtUtc) -ge $finalFront) {
+            Add-Pass "Governor released the probe brought to the front during its final sample: poll $($lastPoll.pollIndex)"
+        } else {
+            Add-Failure "Governor left the probe brought to the front during its final sample restrained: priority $($busy.process.PriorityClass), restorable $($session.restorable), last poll $($lastPoll.pollIndex) begun $($lastPoll.capturedAtUtc), switched $($finalFront.ToString('o'))"
+        }
+    }
+    [void](& $undoCase $session)
+
+    $keptExe = Join-Path $foregroundRoot 'RooIndustriesGovernorKeptProbe.exe'
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $keptExe -Force
+    $keptArguments = @('-NoProfile','-WindowStyle','Hidden','-Command','$end=(Get-Date).AddSeconds(20); while ((Get-Date) -lt $end) { [Math]::Sqrt(144) | Out-Null }; Start-Sleep -Seconds 60')
+    $keptProbe = Start-Process -FilePath $keptExe -ArgumentList (Join-RooIndustriesWindowsArguments $keptArguments) -WindowStyle Hidden -PassThru
+    $foregroundProbes.Add($keptProbe) | Out-Null
+    $keptProbe.Refresh()
+    $keptOriginal = [string]$keptProbe.PriorityClass
+    $case = & $startCase 'calm' 35 0.3 0
+    $stage = 'restraint'
+    try {
+        [void](Wait-RooIndustriesValidationPriority $keptProbe 'BelowNormal' $foregroundGovernor 'it restrained the busy background probe')
+        $keptProbe.PriorityClass = 'AboveNormal'
+        $stage = 'calm restore'
+        Wait-RooIndustriesValidationActive $case.state $keptProbe.Id $false $foregroundGovernor 'it ended the restraint once the probe calmed down'
+        $stage = 'done'
+    } catch {
+        Add-Failure "Governor calm-restore scenario stopped at $stage`: $($_.Exception.Message)"
+    }
+    $session = & $finishCase $case
+    $keptProbe.Refresh()
+    if ($stage -eq 'done' -and $session.status -eq 'completed' -and $session.result.status -eq 'success' -and [string]$keptProbe.PriorityClass -eq 'AboveNormal' -and (& $keptReported $session.result $keptProbe.Id 'AboveNormal')) {
+        Add-Pass 'Governor calm restore that kept another program''s priority finished and names the kept value'
+    } elseif ($stage -eq 'done') {
+        Add-Failure "Governor calm restore that kept another program's priority ended $($session.status)/$($session.result.status), priority $($keptProbe.PriorityClass): $($session.result.summary)"
+    }
+    $keptProbe.PriorityClass = 'BelowNormal'
+    [void](& $undoCase $session)
+    $keptProbe.Refresh()
+    if ($stage -eq 'done' -and [string]$keptProbe.PriorityClass -eq 'BelowNormal') {
+        Add-Pass 'Governor undo after a finished restore left the value another program set later'
+    } elseif ($stage -eq 'done') {
+        Add-Failure "Governor undo after a finished restore overwrote the value another program set later: $($keptProbe.PriorityClass), original $keptOriginal"
     }
 } catch {
     Add-Failure "Governor foreground scenario failed: $($_.Exception.Message)"

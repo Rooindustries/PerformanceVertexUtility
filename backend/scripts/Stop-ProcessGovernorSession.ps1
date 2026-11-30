@@ -224,6 +224,7 @@ try {
     $skipped = New-Object System.Collections.Generic.List[object]
     $alreadyClosed = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
+    $leftAsSet = New-Object System.Collections.Generic.List[object]
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -258,6 +259,10 @@ try {
             $live = $identity.process
             $entrySkipStart = $skipped.Count
             foreach ($control in @(Get-RooIndustriesPreviewControlChanges $entry | Where-Object { $_.blocked })) {
+                if ([string]$control.blockedReason -ceq $script:RooIndustriesChangedExternally) {
+                    $leftAsSet.Add((New-RooIndustriesLeftAsSetItem $entry ([pscustomobject]@{ control = $control.control; currentValue = $control.currentValue; originalValue = $control.proposedValue }))) | Out-Null
+                    continue
+                }
                 $skipped.Add([pscustomobject]@{ processId = $processId; processName = $entry.processName; control = $control.control; reason = $control.blockedReason; skippedAtUtc = Get-RooIndustriesUtcStamp }) | Out-Null
             }
             $entryControlChanges = @(Get-RooIndustriesGovernorApplicableControlChanges @(Get-RooIndustriesPreviewControlChanges $entry))
@@ -340,7 +345,7 @@ try {
     $closedText = if ($alreadyClosed.Count -gt 0) { ' Already closed or restarted, so nothing remained to restore: ' + (($alreadyClosed | ForEach-Object { $_.processName + ' (PID ' + $_.processId + ')' }) -join ', ') + '.' } else { '' }
     $skippedOut = @($skipped.ToArray()) + @($alreadyClosed.ToArray())
     $summary = if ($ConfirmApply) {
-        "Process governor restore completed with $($restored.Count) restored item(s) and $($skipped.Count) skipped item(s)." + $closedText
+        "Process governor restore completed with $($restored.Count) restored item(s) and $($skipped.Count) skipped item(s)." + $closedText + (Format-RooIndustriesLeftAsSetText @($leftAsSet.ToArray()))
     } else {
         'Process governor restore preview completed. No process changes were applied.'
     }
@@ -354,6 +359,7 @@ try {
         changedItems = @($changed.ToArray())
         skippedItems = $skippedOut
         restoredItems = @($restored.ToArray())
+        leftAsSetItems = @($leftAsSet.ToArray())
         artifacts = @([pscustomobject]@{ type = 'processGovernorSessionBackup'; path = $resolvedBackupPath })
     }
     $envelope = [pscustomobject]@{

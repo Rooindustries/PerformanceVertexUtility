@@ -413,6 +413,15 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         Capture("governor-action-apply", App.Live.GovernorText, governorActions);
         Verify(governorActions.GovernorDetail.Contains("Peer: CPU AboveNormal → Normal", StringComparison.Ordinal),
             "Governor confirmed action retains actual applied control rows");
+        var keptText = " Left as another program set it: Peer CPU priority (AboveNormal).";
+        App.Live.GovernorText = JsonSerializer.Serialize(new { actionId = "performance.governor.startSession", dryRun = false, status = "completed",
+            sessionStatus = "completed", restorable = false, errors = Array.Empty<object>(),
+            result = new { status = "success", summary = "Process governor completed after 6 poll(s) with 1 restraint(s), 0 restore(s), 0 skip(s), and 0 active restraint(s)." + keptText,
+                leftAsSetItems = new[] { new { processId = 123, processName = "Peer", control = "priorityClass", currentValue = "AboveNormal", outcome = "leftAsSet", reason = "Left as another program set it." } } } });
+        await governorActions.StartGovernorCommand.ExecuteAsync(null);
+        Capture("governor-action-kept", App.Live.GovernorText, governorActions);
+        Verify(governorActions.GovernorStatus == "Last run finished" && governorActions.GovernorDetail.Contains(keptText, StringComparison.Ordinal),
+            "A governor run that kept another program's value finishes and names the kept value");
         var governorSession = Path.Combine(fixtures, "governor-session.json");
         var governorBackup = Path.Combine(fixtures, "governor-backup.json");
         File.WriteAllText(governorBackup, JsonSerializer.Serialize(new { actionId = "performance.governor.startSession", dryRun = false,

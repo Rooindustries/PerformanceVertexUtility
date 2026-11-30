@@ -162,29 +162,42 @@ function Get-GovernorProcessKey {
     return "$processId|$processName|$processPath"
 }
 
+function Read-GovernorForeground {
+    param([Nullable[int]]$Current, [int]$Override)
+    $read = Get-RooIndustriesForegroundProcessId $Override
+    if ($null -eq $read) { return $Current }
+    return $read
+}
+
 function Invoke-GovernorActiveRestore {
     param(
         [string]$Key,
         [object]$Active,
         [object]$Process,
+        [object]$Decision,
         [object]$Config,
         [hashtable]$ActiveRestraints,
         [hashtable]$LastRestoreAt,
         [System.Collections.Generic.List[object]]$RestoredItems,
         [System.Collections.Generic.List[object]]$PollRestoredItems,
+        [System.Collections.Generic.List[object]]$LeftAsSetItems,
         [System.Collections.Generic.List[object]]$Errors,
+        [System.Collections.Generic.List[object]]$Snapshots,
+        [object]$BackupManifest,
+        [string]$BackupPath,
         [int]$PollIndex,
-        [string]$Reason,
-        [datetime]$Now,
-        [switch]$Release
+        [string]$CalmReason,
+        [datetime]$Now
     )
+    $release = [bool]$Decision.foregroundMatched
+    $reason = if ($release) { $Decision.skipReasons -join ' ' } else { $CalmReason }
     $restrainedAt = [datetime](Get-RooIndustriesPropertyValue $Active 'restrainedAtLocal' $Now)
     $minimumElapsed = (($Now - $restrainedAt).TotalSeconds -ge [double]$Config.minimumRestraintSeconds)
     $cpuPercent = [double](Get-RooIndustriesPropertyValue $Process 'cpuPercent' 0)
-    if (-not $Release -and -not $minimumElapsed) {
+    if (-not $release -and -not $minimumElapsed) {
         return $false
     }
-    if (-not $Release -and $cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) {
+    if (-not $release -and $cpuPercent -gt [double]$Config.restoreCpuThresholdPercent) {
         if ($Active.PSObject.Properties['lowCpuSampleCount']) {
             $Active.lowCpuSampleCount = 0
         } else {
@@ -199,7 +212,7 @@ function Invoke-GovernorActiveRestore {
     } else {
         $Active | Add-Member -NotePropertyName lowCpuSampleCount -NotePropertyValue $lowSampleCount
     }
-    if (-not $Release -and $lowSampleCount -lt 2) {
+    if (-not $release -and $lowSampleCount -lt 2) {
         return $false
     }
 
@@ -220,7 +233,7 @@ function Invoke-GovernorActiveRestore {
     $restoreFailed = $false
     foreach ($change in $restoreChanges) {
         if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)) {
-            $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONFLICT' ([string]$change.blockedReason) 'warning' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $false 'Inspect the external process-control change before restoring it.' $null))|Out-Null
+            $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot ([pscustomobject]@{ control = $change.control; currentValue = $change.currentValue; originalValue = $change.proposedValue }))) | Out-Null
             continue
         }
         try {
@@ -232,13 +245,19 @@ function Invoke-GovernorActiveRestore {
         }
     }
     $restoredState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($appliedRestoreControls.ToArray()) $Reason $PollIndex
+    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($appliedRestoreControls.ToArray()) $reason $PollIndex
     if($appliedRestoreControls.Count -gt 0) {
         if(@($restoreChanges|Where-Object {$_.blocked}).Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
         $RestoredItems.Add($restoreItem) | Out-Null
         $PollRestoredItems.Add($restoreItem) | Out-Null
     }
     if ($restoreFailed) { return $false }
+    $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
+    for ($index = $Snapshots.Count - 1; $index -ge 0; $index--) {
+        if ([int](Get-RooIndustriesPropertyValue $Snapshots[$index] 'processId' 0) -eq $processId) { $Snapshots.RemoveAt($index) }
+    }
+    $BackupManifest.snapshots = @($Snapshots.ToArray())
+    Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
     $ActiveRestraints.Remove($Key)
     $LastRestoreAt[$Key] = $Now
     return $true
@@ -347,6 +366,8 @@ try {
     $decisions = @{}
     $activeRestraints = @{}
     $lastRestoreAt = @{}
+    $leftFront = @{}
+    $leftAsSet = New-Object System.Collections.Generic.List[object]
 
     $backupManifest = [pscustomobject]@{
         schemaVersion = 1
@@ -393,6 +414,17 @@ try {
     }
     Write-GovernorSessionState $state $sessionDirectory
     Add-RooIndustriesProcessGovernorLogFileEntry $sessionDirectory (New-RooIndustriesLog 'Confirmed process governor session state initialized.')
+    $restoreArguments = @{
+        Config = $config
+        ActiveRestraints = $activeRestraints
+        LastRestoreAt = $lastRestoreAt
+        RestoredItems = $restored
+        LeftAsSetItems = $leftAsSet
+        Errors = $errors
+        Snapshots = $snapshots
+        BackupManifest = $backupManifest
+        BackupPath = $backupPath
+    }
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $pollIndex = 0
@@ -401,8 +433,8 @@ try {
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
         $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $sampledAt = Get-Date
-        $foregroundRead = Get-RooIndustriesForegroundProcessId $ForegroundProcessId
-        if ($null -ne $foregroundRead) { $foregroundPid = $foregroundRead }
+        $foregroundPid = Read-GovernorForeground $foregroundPid $ForegroundProcessId
+        $foregroundReadAt = Get-Date
         $pollWouldRestrain = New-Object System.Collections.Generic.List[object]
         $pollChanged = New-Object System.Collections.Generic.List[object]
         $pollSkipped = New-Object System.Collections.Generic.List[object]
@@ -435,21 +467,16 @@ try {
                         $skipReason = ($decision.skipReasons -join ' ')
                         if ([string]::IsNullOrWhiteSpace($skipReason)) { $skipReason = 'Process is protected from governor restraint.' }
                         $overThresholdSince.Remove($key)
+                        if ($decision.foregroundMatched) { $leftFront[$key] = $null }
                         if ($decision.foregroundMatched -and $activeRestraints.ContainsKey($key)) {
-                            Invoke-GovernorActiveRestore `
+                            Invoke-GovernorActiveRestore @restoreArguments `
                                 -Key $key `
                                 -Active $activeRestraints[$key] `
                                 -Process $proc `
-                                -Config $config `
-                                -ActiveRestraints $activeRestraints `
-                                -LastRestoreAt $lastRestoreAt `
-                                -RestoredItems $restored `
+                                -Decision $decision `
                                 -PollRestoredItems $pollRestored `
-                                -Errors $errors `
                                 -PollIndex $pollIndex `
-                                -Reason $skipReason `
-                                -Now (Get-Date) `
-                                -Release | Out-Null
+                                -Now (Get-Date) | Out-Null
                         }
                         $skip = New-GovernorSkippedProcessItem $proc $decision $skipReason $pollIndex
                         $skipped.Add($skip) | Out-Null
@@ -458,6 +485,7 @@ try {
                     }
 
                     if (-not $decision.candidateMatched) { continue }
+                    if ($leftFront.ContainsKey($key) -and $null -eq $leftFront[$key]) { $leftFront[$key] = $foregroundReadAt }
 
                     $now = Get-Date
                     if ($pressureMet) {
@@ -465,7 +493,10 @@ try {
                         if (-not $overThresholdSince.ContainsKey($key)) {
                             $sampleSeconds = [double](Get-RooIndustriesPropertyValue $sample 'sampleIntervalSeconds' 0)
                             if ($sampleSeconds -lt 0) { $sampleSeconds = 0 }
-                            $overThresholdSince[$key] = $sampledAt.AddSeconds(-1 * $sampleSeconds)
+                            $sampleStartedAt = $sampledAt.AddSeconds(-1 * $sampleSeconds)
+                            if (-not $leftFront.ContainsKey($key) -or $sampleStartedAt -ge [datetime]$leftFront[$key]) {
+                                $overThresholdSince[$key] = $sampleStartedAt
+                            }
                         }
                     } else {
                         if ($overThresholdSince.ContainsKey($key)) { $overThresholdSince.Remove($key) }
@@ -473,18 +504,14 @@ try {
                     $sustainedSeconds = if ($overThresholdSince.ContainsKey($key)) { [math]::Max(0.0, ($sampledAt - [datetime]$overThresholdSince[$key]).TotalSeconds) } else { 0 }
 
                     if ($activeRestraints.ContainsKey($key)) {
-                        Invoke-GovernorActiveRestore `
+                        Invoke-GovernorActiveRestore @restoreArguments `
                             -Key $key `
                             -Active $activeRestraints[$key] `
                             -Process $proc `
-                            -Config $config `
-                            -ActiveRestraints $activeRestraints `
-                            -LastRestoreAt $lastRestoreAt `
-                            -RestoredItems $restored `
+                            -Decision $decision `
                             -PollRestoredItems $pollRestored `
-                            -Errors $errors `
                             -PollIndex $pollIndex `
-                            -Reason 'Process CPU usage stayed below restore threshold after minimum restraint duration.' `
+                            -CalmReason 'Process CPU usage stayed below restore threshold after minimum restraint duration.' `
                             -Now $now | Out-Null
                         continue
                     }
@@ -656,6 +683,7 @@ try {
         $finalSample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $finalPollIndex = $pollIndex + 1
         $finalPollStartedAtUtc = Get-RooIndustriesUtcStamp
+        $foregroundPid = Read-GovernorForeground $foregroundPid $ForegroundProcessId
         $finalProcessByKey = @{}
         foreach ($proc in @(Get-RooIndustriesPropertyArray $finalSample 'processes')) {
             $finalProcessByKey[(Get-GovernorProcessKey $proc)] = $proc
@@ -664,20 +692,16 @@ try {
         $finalPollSkipped = New-Object System.Collections.Generic.List[object]
         foreach ($key in @($activeRestraints.Keys)) {
             if ($finalProcessByKey.ContainsKey([string]$key)) {
-                $finalNow = Get-Date
-                Invoke-GovernorActiveRestore `
+                $finalProcess = $finalProcessByKey[[string]$key]
+                Invoke-GovernorActiveRestore @restoreArguments `
                     -Key ([string]$key) `
                     -Active $activeRestraints[$key] `
-                    -Process $finalProcessByKey[[string]$key] `
-                    -Config $config `
-                    -ActiveRestraints $activeRestraints `
-                    -LastRestoreAt $lastRestoreAt `
-                    -RestoredItems $restored `
+                    -Process $finalProcess `
+                    -Decision (Get-RooIndustriesProcessGovernorDecision $finalProcess $profile $protectedCatalog $foregroundPid $config) `
                     -PollRestoredItems $finalPollRestored `
-                    -Errors $errors `
                     -PollIndex $finalPollIndex `
-                    -Reason 'Process CPU usage stayed below restore threshold in the final calm sample.' `
-                    -Now $finalNow | Out-Null
+                    -CalmReason 'Process CPU usage stayed below restore threshold in the final calm sample.' `
+                    -Now (Get-Date) | Out-Null
             } else {
                 $active = $activeRestraints[$key]
                 $skip = [pscustomobject]@{
@@ -725,10 +749,11 @@ try {
         status = $resultStatus
         startedAtUtc = $startedAtUtc
         completedAtUtc = $completedAtUtc
-        summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($restored.Count) restore(s), $($skipped.Count) skip(s), and $($activeRestraints.Count) active restraint(s)."
+        summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($restored.Count) restore(s), $($skipped.Count) skip(s), and $($activeRestraints.Count) active restraint(s)." + (Format-RooIndustriesLeftAsSetText @($leftAsSet.ToArray()))
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
+        leftAsSetItems = @($leftAsSet.ToArray())
         artifacts = @($artifacts.ToArray())
     }
     $envelope = [pscustomobject]@{

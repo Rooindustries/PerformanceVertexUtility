@@ -424,8 +424,11 @@ public sealed class RooIndustriesProcessGovernor
                         Dictionary<string, object> released = RestoreSnapshot(held, restoredItems.Count + 1);
                         released["pollIndex"] = pollIndex;
                         restoredItems.Add(released);
-                        active.Remove(itemKey);
-                        appliedKeys.Remove(itemKey);
+                        if (!AsBool(released, "blocked", false))
+                        {
+                            active.Remove(itemKey);
+                            appliedKeys.Remove(itemKey);
+                        }
                         WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
                     }
                     AddSkipOnce(skippedItems, pollSkipped, skipKeys, process, decision.reason, decision.reasonCodes, pollIndex, "protected");
@@ -580,6 +583,7 @@ public sealed class RooIndustriesProcessGovernor
                 restoredItems.Add(restored);
             }
             active.Clear();
+            WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
         }
 
         string completedAtUtc = UtcNow();
@@ -1098,7 +1102,7 @@ public sealed class RooIndustriesProcessGovernor
                     {
                         if (IsBlockedChange(change)) continue;
                         string state = AsString(change, "state");
-                        if (StringEquals(state, "pending") || StringEquals(state, "unchanged")) continue;
+                        if (StringEquals(state, "pending") || StringEquals(state, "unchanged") || StringEquals(state, "restored") || StringEquals(state, "leftAsSet")) continue;
                         string control = AsString(change, "control");
                         live.Refresh();
                         current = SnapshotProcess(live);
@@ -1111,8 +1115,7 @@ public sealed class RooIndustriesProcessGovernor
                         if (String.IsNullOrWhiteSpace(original) || StringEquals(observed, original)) continue;
                         if (!StringEquals(observed, AsString(change, "proposedValue")))
                         {
-                            blocked = true;
-                            blockedReason = "A process control changed externally; conflicting controls were preserved.";
+                            change["state"] = "leftAsSet";
                             restoredControls.Add(Dict("control", control, "conflict", true, "observedValue", observed));
                             continue;
                         }

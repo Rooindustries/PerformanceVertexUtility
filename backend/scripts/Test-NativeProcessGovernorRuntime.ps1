@@ -410,6 +410,15 @@ try {
     } else {
         Add-Failure 'Native confirmed session did not write session state and backup under the temp state root'
     }
+    $busyProbe.PriorityClass = 'BelowNormal'
+    $exitUndo = & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $session.backupManifestPath -WorkerPath $workerPath | ConvertFrom-Json
+    $busyProbe.Refresh()
+    if ([string]$busyProbe.PriorityClass -eq 'BelowNormal' -and $exitUndo.status -eq 'completed') {
+        Add-Pass 'Native undo after the session restored at exit left the value another program set later'
+    } else {
+        Add-Failure "Native undo after the session restored at exit overwrote the value another program set later: $($busyProbe.PriorityClass), status $($exitUndo.status)"
+    }
+    $busyProbe.PriorityClass = [string]$beforeBusy.priorityClass
 
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $probes.Add($regularProbe) | Out-Null
@@ -525,21 +534,26 @@ try {
     $probes.Add($frontProbe.process) | Out-Null
     $frontProbe.process.Refresh()
     $frontOriginal = [string]$frontProbe.process.PriorityClass
-    $frontPolicy = Join-Path $tempRoot 'front-policy.json'
-    $frontState = Join-Path $tempRoot 'front-state'
-    $frontOutput = Join-Path $tempRoot 'front-output.json'
-    Write-NativeGovernorPolicy `
-        -Path $frontPolicy `
-        -CandidateNames @('RooIndustriesNativeGovernorFrontProbe.exe') `
-        -ConfirmApply:$true `
-        -AllowLiveApply:$true `
-        -StateRoot $frontState `
-        -MaxDurationSeconds 20 `
-        -PollIntervalMilliseconds 500 `
-        -AffinityMask $affinityTarget
-    [void](Set-RooIndustriesValidationForeground $frontHolder)
-    $frontWorker = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $frontPolicy, '--output', $frontOutput)) -WindowStyle Hidden -PassThru
-    $probes.Add($frontWorker) | Out-Null
+    $startFrontWorker = {
+        param([string]$Name)
+        $policy = Join-Path $tempRoot "$Name-policy.json"
+        $run = [pscustomobject]@{ state = Join-Path $tempRoot "$Name-state"; output = Join-Path $tempRoot "$Name-output.json"; worker = $null }
+        Write-NativeGovernorPolicy `
+            -Path $policy `
+            -CandidateNames @('RooIndustriesNativeGovernorFrontProbe.exe') `
+            -ConfirmApply:$true `
+            -AllowLiveApply:$true `
+            -StateRoot $run.state `
+            -MaxDurationSeconds 25 `
+            -PollIntervalMilliseconds 500 `
+            -AffinityMask $affinityTarget
+        [void](Set-RooIndustriesValidationForeground $frontHolder)
+        $run.worker = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $policy, '--output', $run.output)) -WindowStyle Hidden -PassThru
+        $probes.Add($run.worker) | Out-Null
+        return $run
+    }
+    $frontRun = & $startFrontWorker 'front'
+    $frontWorker = $frontRun.worker
     $frontAt = @{}
     $frontStage = 'first restraint'
     $frontDesktop = $null
@@ -551,16 +565,25 @@ try {
         $frontStage = 'background again'
         $frontAt.back = Set-RooIndustriesValidationForeground $frontHolder
         [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the probe after it left the front')
+        $frontStage = 'another program'
+        $frontProbe.process.PriorityClass = 'AboveNormal'
+        [void](Set-RooIndustriesValidationForeground $frontProbe)
+        Wait-RooIndustriesValidationActive $frontRun.state $frontProbe.process.Id $false $frontWorker 'it ended the restraint of the probe in front'
+        $frontProbe.process.Refresh()
+        $frontOtherKept = [string]$frontProbe.process.PriorityClass
+        [void](Set-RooIndustriesValidationForeground $frontHolder)
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the probe over the other program''s value')
         $frontStage = 'no foreground'
         $frontAt.lastFront = Set-RooIndustriesValidationForeground $frontProbe
-        [void](Wait-RooIndustriesValidationPriority $frontProbe.process $frontOriginal $frontWorker 'it released the probe in front again')
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'AboveNormal' $frontWorker 'it released the probe in front again')
         $frontDesktop = Enter-RooIndustriesValidationEmptyDesktop
-        Wait-RooIndustriesValidationPolls $frontState ((Get-RooIndustriesValidationPollCount $frontState) + 2) $frontWorker
+        Wait-RooIndustriesValidationPolls $frontRun.state ((Get-RooIndustriesValidationPollCount $frontRun.state) + 2) $frontWorker
         $frontProbe.process.Refresh()
         $frontNoForeground = [string]$frontProbe.process.PriorityClass
         Exit-RooIndustriesValidationEmptyDesktop $frontDesktop
         $frontDesktop = $null
         [void](Set-RooIndustriesValidationForeground $frontProbe)
+        $frontProbe.process.PriorityClass = 'BelowNormal'
         $frontStage = 'done'
     } catch {
         Add-Failure "Native foreground scenario stopped at $frontStage`: $($_.Exception.Message)"
@@ -568,7 +591,7 @@ try {
         if ($frontDesktop) { Exit-RooIndustriesValidationEmptyDesktop $frontDesktop }
     }
     Wait-RooIndustriesValidationProcess $frontWorker 60
-    $frontSession = Get-Content -LiteralPath $frontOutput -Raw | ConvertFrom-Json
+    $frontSession = Get-Content -LiteralPath $frontRun.output -Raw | ConvertFrom-Json
     $frontProbe.process.Refresh()
     if ($frontStage -eq 'done') {
         $frontPolls = @($frontSession.polls)
@@ -587,14 +610,65 @@ try {
         } else {
             Add-Failure "Native governor did not treat the probe as background again after it left the front: limit $againLimit, restraints at polls $(@($frontChanged | ForEach-Object { $_.pollIndex }) -join ',')"
         }
+        $overOther = @($frontChanged | Where-Object { $frontAgain -and $_.pollIndex -gt $frontAgain.pollIndex }) | Select-Object -First 1
+        if ($frontOtherKept -eq 'AboveNormal' -and $overOther -and [string]$overOther.originalPriorityClass -eq 'AboveNormal') {
+            Add-Pass 'Native governor release in front kept the priority another program set and could restrain the probe again from it'
+        } else {
+            Add-Failure "Native governor release in front did not keep another program's priority: in front $frontOtherKept, next restraint from $($overOther.originalPriorityClass)"
+        }
         $lastFrontPolls = @(Get-RooIndustriesValidationPollsWithin $frontPolls $frontAt.lastFront ([DateTime]::MaxValue))
         $frontLate = @($frontChanged | Where-Object { $lastFrontPolls -contains [int]$_.pollIndex })
-        if ($frontLate.Count -eq 0 -and $frontNoForeground -eq $frontOriginal -and [string]$frontProbe.process.PriorityClass -eq $frontOriginal) {
+        if ($frontLate.Count -eq 0 -and $frontNoForeground -eq 'AboveNormal' -and [string]$frontProbe.process.PriorityClass -eq 'BelowNormal') {
             Add-Pass 'Native governor left the probe alone in front and while Windows reported no foreground window'
         } else {
             Add-Failure "Native governor restrained the probe in front or with no foreground window: polls $(@($frontLate | ForEach-Object { $_.pollIndex }) -join ','), priority $frontNoForeground then $($frontProbe.process.PriorityClass)"
         }
+        $frontUndo = & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $frontSession.backupManifestPath -WorkerPath $workerPath | ConvertFrom-Json
+        $frontProbe.process.Refresh()
+        if ([string]$frontProbe.process.PriorityClass -eq 'BelowNormal' -and $frontUndo.status -eq 'completed') {
+            Add-Pass 'Native undo after a release in front left the value another program set later'
+        } else {
+            Add-Failure "Native undo after a release in front overwrote the value another program set later: $($frontProbe.process.PriorityClass), status $($frontUndo.status)"
+        }
     }
+    $frontProbe.process.PriorityClass = $frontOriginal
+
+    $lockRun = & $startFrontWorker 'lock'
+    $lockJob = [IntPtr]::Zero
+    $lockStage = 'first restraint'
+    try {
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $lockRun.worker 'it restrained the background probe')
+        $lockJob = Lock-RooIndustriesValidationPriority $frontProbe.process
+        $lockStage = 'failed release'
+        [void](Set-RooIndustriesValidationForeground $frontProbe)
+        Wait-RooIndustriesValidationPolls $lockRun.state ((Get-RooIndustriesValidationPollCount $lockRun.state) + 2) $lockRun.worker
+        Wait-RooIndustriesValidationActive $lockRun.state $frontProbe.process.Id $true $lockRun.worker 'it kept the restraint whose release failed'
+        $frontProbe.process.Refresh()
+        $lockedPriority = [string]$frontProbe.process.PriorityClass
+        Unlock-RooIndustriesValidationPriority $lockJob
+        $lockJob = [IntPtr]::Zero
+        $lockStage = 'retried release'
+        $unlockedAt = [DateTime]::UtcNow
+        [void](Wait-RooIndustriesValidationPriority $frontProbe.process $frontOriginal $lockRun.worker 'it retried the release once Windows allowed it')
+        $lockStage = 'done'
+    } catch {
+        Add-Failure "Native failed-release scenario stopped at $lockStage`: $($_.Exception.Message)"
+    } finally {
+        if ($lockJob -ne [IntPtr]::Zero) { Unlock-RooIndustriesValidationPriority $lockJob }
+    }
+    Wait-RooIndustriesValidationProcess $lockRun.worker 60
+    $lockSession = Get-Content -LiteralPath $lockRun.output -Raw | ConvertFrom-Json
+    if ($lockStage -eq 'done') {
+        $attempts = @($lockSession.restoredItems | Where-Object { $_.processId -eq $frontProbe.process.Id -and $null -ne $_.pollIndex } | Sort-Object pollIndex)
+        $failed = @($attempts | Where-Object { $_.lifecycleState -eq 'restoreBlocked' })
+        $retried = @($attempts | Where-Object { $_.lifecycleState -eq 'restored' -and [DateTimeOffset]::Parse([string]$_.restoredAtUtc).UtcDateTime -ge $unlockedAt })
+        if ($lockedPriority -eq 'BelowNormal' -and $failed.Count -ge 1 -and $retried.Count -eq 1) {
+            Add-Pass "Native governor kept a restraint whose release Windows refused and released it on retry: $($failed.Count) refused attempt(s), released in poll $($retried[0].pollIndex)"
+        } else {
+            Add-Failure "Native governor lost a restraint whose release Windows refused: locked priority $lockedPriority, refused $($failed.Count), released after unlock $($retried.Count)"
+        }
+    }
+    $frontProbe.process.PriorityClass = $frontOriginal
 
     foreach ($probe in @($probes.ToArray())) {
         Stop-ValidationProbe $probe
