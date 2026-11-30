@@ -336,7 +336,8 @@ static TweakCatalog ReadTweakCatalog(string root, bool custom = true)
     return custom ? CustomTweaks.Merge(catalog) : catalog;
 }
 static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot), TweakStore(request));
-static ITweakStore TweakStore(HostRequest request) => request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath);
+static ITweakStore TweakStore(HostRequest request) =>
+    request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath);
 static void WriteNewTweakPreview(string path, object plan) =>
     OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
 

@@ -13,7 +13,8 @@ static class NewerBuildChecks
         {"switches":{"newer":{"Type":"Registry","Header":"Newer build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Newer","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}},
           "removed":{"Type":"Registry","Header":"Removed build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Removed","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}}}}
         """);
-        var saved = CustomTweaks.ParseConstructor(document.RootElement).Select(entry => entry with { MaximumBuild = entry.Name == "Removed build switch" ? 22620 : 26200 }).ToArray();
+        var saved = CustomTweaks.ParseConstructor(document.RootElement)
+            .Select(entry => entry with { MaximumBuild = entry.Name == "Removed build switch" ? 22620 : 26200 }).ToArray();
         catalog = CustomTweaks.Merge(catalog, saved);
         var newest = catalog.CheckedThroughBuild!.Value;
         var (expected, _, _) = await Load(root, catalog, newest);

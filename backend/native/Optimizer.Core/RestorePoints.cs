@@ -17,7 +17,8 @@ public static class RestorePoints
     public static WindowsRestorePoint[] List()
     {
 #if ROO_INDUSTRIES_TEST_HOOKS
-        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } fixture) return File.Exists(fixture) ? OperationFiles.Read<WindowsRestorePoint[]>(fixture) : [];
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } fixture)
+            return File.Exists(fixture) ? OperationFiles.Read<WindowsRestorePoint[]>(fixture) : [];
 #endif
         return PowerShellControls.Invoke(new { action = "restore-points" }).Deserialize<WindowsRestorePoint[]>(OperationFiles.Json)
             ?? throw new InvalidDataException("Windows restore-point enumeration was incomplete.");
@@ -115,8 +116,10 @@ public static class RestorePoints
 #if ROO_INDUSTRIES_TEST_HOOKS
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } fixture)
         {
-            var points = List(); status = new() { Sequence = info.EventType == 100 ? points.Length + 1 : info.Sequence };
-            if (info.EventType == 101) OperationFiles.Write(fixture, points.Append(new WindowsRestorePoint((uint)info.Sequence, info.Label, DateTime.UtcNow)).ToArray());
+            var points = List();
+            status = new() { Sequence = info.EventType == 100 ? points.Length + 1 : info.Sequence };
+            var point = new WindowsRestorePoint((uint)info.Sequence, info.Label, DateTime.UtcNow);
+            if (info.EventType == 101) OperationFiles.Write(fixture, points.Append(point).ToArray());
             return;
         }
 #endif

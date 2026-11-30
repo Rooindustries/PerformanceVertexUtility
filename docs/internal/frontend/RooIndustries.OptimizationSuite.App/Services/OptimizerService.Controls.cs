@@ -184,7 +184,8 @@ public sealed partial class OptimizerService
     private async Task<T> RunCoreAsync<T>(string action, Dictionary<string, object?> request, CancellationToken cancellationToken = default, TimeSpan? timeout = null, Action<ReadOnlyMemory<byte>>? partial = null)
     {
 #if ROO_INDUSTRIES_TEST_HOOKS
-        if ((action.StartsWith("tweak-", StringComparison.Ordinal) || action.StartsWith("restore-point-", StringComparison.Ordinal)) && Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_FIXTURE") is { Length: > 0 } fixture)
+        var tweakAction = action.StartsWith("tweak-", StringComparison.Ordinal) || action.StartsWith("restore-point-", StringComparison.Ordinal);
+        if (tweakAction && Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_FIXTURE") is { Length: > 0 } fixture)
             request["fixturePath"] = fixture;
 #endif
         var elapsed = Stopwatch.StartNew();
