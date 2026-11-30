@@ -57,7 +57,7 @@ function Find-Named([string]$Name){
 }
 function Get-Status{(Find-Id 'WindowsTweaksStatus').Current.Name}
 function Wait-Ready{
-    Wait-Until {$button=Find-Id 'WindowsImportChoices';$button -and $button.Current.IsEnabled} 'the page to finish loading' 300
+    Wait-Until {$button=Find-Id 'WindowsTweaksRefresh';$button -and $button.Current.IsEnabled} 'the page to finish loading' 300
 }
 function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
@@ -150,6 +150,11 @@ try {
         Check ($listed -gt 0) ($section.Current.Name+' lists settings it can change on Windows build '+$Build)
     }
     $sections[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $advanced=Find-Named 'Show advanced options'
+    $advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
+    $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-Until {$button=Find-Id 'WindowsImportChoices';$button -and $button.Current.IsEnabled} 'the tools'|Out-Null
     $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
     Choose-Preset $preset|Out-Null
     $status=Submit-Review {Invoke-Element (Find-Id 'WindowsTweaksPreview')} 'the preset'
