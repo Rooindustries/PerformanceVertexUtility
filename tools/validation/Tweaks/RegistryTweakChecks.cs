@@ -21,11 +21,11 @@ static class RegistryTweakChecks
         var setting = new TweakDefinition("locked", "locked", "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
             [new("zero", "Zero", [new(locked, 0)]), new("remove", "Remove this override", [new(locked, null)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting], []), new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" }));
-        (object?, RegistryValueKind, long) Locked()
+        (string?, RegistryValueKind, long) Locked()
         {
             using var key = hive.OpenSubKey(locked.KeyPath)!;
             if (RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) != 0) throw new InvalidDataException("The fixture key time is unreadable.");
-            return (key.GetValue("Locked"), key.GetValueKind("Locked"), written);
+            return (key.GetValue("Locked")?.ToString(), key.GetValueKind("Locked"), written);
         }
         string[] Offered() => engine.Detect().Settings.Single().AvailableChoices ?? [];
         var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
