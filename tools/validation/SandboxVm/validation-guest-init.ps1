@@ -8,9 +8,10 @@ try {
     New-LocalUser -Name ValidationGuest -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires | Out-Null
     Add-LocalGroupMember -SID S-1-5-32-544 -Member ValidationGuest
     Add-Type -Namespace RooIndustries -Name UserProfile -MemberDefinition '[DllImport("userenv.dll", CharSet = CharSet.Unicode)] public static extern int CreateProfile(string sid, string name, System.Text.StringBuilder path, uint size);'
-    $profilePath = New-Object Text.StringBuilder 260
-    $created = [RooIndustries.UserProfile]::CreateProfile((Get-LocalUser ValidationGuest).SID.Value, 'ValidationGuest', $profilePath, 260)
-    Check 'profile' ($created -eq 0) ('profile ' + $profilePath.ToString() + ' result ' + $created)
+    $sid = (Get-LocalUser ValidationGuest).SID.Value
+    [void][RooIndustries.UserProfile]::CreateProfile($sid, 'ValidationGuest', (New-Object Text.StringBuilder 260), 260)
+    $registered = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue).ProfileImagePath
+    Check 'profile' ($registered -eq 'C:\Users\ValidationGuest' -and (Test-Path -LiteralPath 'C:\Users\ValidationGuest\NTUSER.DAT')) "the guest account's profile: $registered"
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     foreach ($value in @{ AutoAdminLogon = '1'; DefaultUserName = 'ValidationGuest'; DefaultDomainName = '.'; DefaultPassword = $password }.GetEnumerator()) { Set-ItemProperty -LiteralPath $winlogon -Name $value.Key -Value $value.Value }
     Remove-Variable password
