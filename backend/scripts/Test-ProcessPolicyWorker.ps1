@@ -13,7 +13,8 @@ $policyParent=Join-Path $root 'rules parent'
 $policyRoot=Join-Path $policyParent 'process-rules'
 $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-limited-'+[Guid]::NewGuid().ToString('N')+'.json')
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
-$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$decoy=$null;$watchers=@()
+$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null
+$limitedLaunches=New-Object System.Collections.Generic.List[object]
 $cleanupProblems=New-Object System.Collections.Generic.List[string]
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
 $evidence=[ordered]@{startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{}}
@@ -65,12 +66,9 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
 function Start-Limited([string]$Script){
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
-    Start-Sleep -Seconds 3
-    if($runas.HasExited -and $runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
-    $null=Wait-Until {@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'"|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}).Count -gt 0} 15 200
-    $started=@(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}|ForEach-Object {Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue})
-    foreach($process in $started){$null=$process.Handle}
-    return $started
+    $limitedLaunches.Add([pscustomobject]@{runas=$runas;command=$encoded})
+    if(-not $runas.WaitForExit(60000)){throw 'runas /trustlevel did not finish.'}
+    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
 }
 function Start-Probe {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),'3600')
@@ -130,6 +128,7 @@ function Invoke-Limited([string]$Script){
     Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru -Wait
+    $limitedLaunches.Add([pscustomobject]@{runas=$runas;command=$encoded})
     if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
     try {
         if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
@@ -495,7 +494,8 @@ public static class RooIndustriesGovernorDenied {
     Assert ($fileRefusal.status -ne 'completed' -and $fileRefusal.error.message -eq 'Governor and recovery-folder requests must be passed on standard input.' -and -not (Test-Path -LiteralPath (Join-Path $policyRoot 'governor.json.tmp'))) 'A governor request passed as a file is refused'
     Remove-Item -LiteralPath $requestFile -Force
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
-    $watchers=Start-Limited (@'
+    $watchReady=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-ready-'+[Guid]::NewGuid().ToString('N'))
+    Start-Limited (@'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -515,12 +515,13 @@ while($clock.Elapsed.TotalSeconds -lt 90){
             try{[IO.File]::WriteAllText($path,$text.Replace('"paused":false','"paused":true').Replace('"paused": false','"paused": true'));$rewritten.Add($path);$known[$path]=[IO.File]::GetLastWriteTimeUtc($path).Ticks}catch{}
         }
         $passes++
+        if($passes -eq 1){[IO.File]::WriteAllText('READY','')}
     }catch{$errors.Add($_.Exception.Message)}
     Start-Sleep -Milliseconds 100
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@).Replace('PARENT',$policyParent).Replace('OUT',$watchOutput)
-    Start-Sleep -Seconds 3
+'@).Replace('PARENT',$policyParent).Replace('OUT',$watchOutput).Replace('READY',$watchReady)
+    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw 'The request watcher did not start its scan.'}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
     Worker 'Sync'|Out-Null
@@ -572,8 +573,11 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     Assert (Same (Read-Controls $first) $original) 'Removing the migrated governor restores the process'
 
 } finally {
-    foreach($watcher in $watchers){if(-not $watcher.WaitForExit(150000)){$cleanupProblems.Add('the request watcher '+$watcher.Id+' did not exit')}}
-    $fixtures=@($watchOutput,$decoy,$limitedOutput|Where-Object {$_})
+    foreach($launch in $limitedLaunches){
+        $ended=Wait-Until {$launch.runas.HasExited -and @(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -like ('*'+$launch.command+'*')}).Count -eq 0} 150 500
+        if($null -eq $ended){$cleanupProblems.Add('a non-elevated test process did not exit')}
+    }
+    $fixtures=@($watchOutput,$watchReady,$decoy,$limitedOutput|Where-Object {$_})
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
