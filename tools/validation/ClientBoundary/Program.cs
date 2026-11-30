@@ -60,7 +60,7 @@ try
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
     File.Copy(Path.Combine(repo, "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
     Directory.CreateSymbolicLink(Path.Combine(fixture, "backend", "bin"), Path.Combine(repo, "backend", "bin"));
-    foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1" })
+    foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1" })
         File.Copy(Path.Combine(repo, "backend", "scripts", name), Path.Combine(scripts, name));
     File.WriteAllText(Path.Combine(scripts, "Invoke-CleanupExclusions.ps1"), "param([string]$Action,[string[]]$FileTarget)\n'{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"allowed\":true}}'\n");
     File.WriteAllText(Path.Combine(scripts, "Preview-OfficialUninstall.ps1"), "param([string]$AppId)\nGet-Content -LiteralPath (Join-Path $PSScriptRoot 'official.json') -Raw -Encoding UTF8\n");
@@ -123,6 +123,27 @@ try
     var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
     using var restore = JsonDocument.Parse(restored!);
     Check(restore.RootElement.GetProperty("status").GetString() == "success" && File.ReadAllText(original) == "reviewed original", "Client restores the original bytes through the real restore command");
+    var fixtureMarker = Path.Combine(fixture, "roo-industries-fixture.marker");
+    var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
+    var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
+    File.WriteAllText(restoreBackup, "fixture backup");
+    File.WriteAllText(fixtureMarker, "");
+    try
+    {
+        foreach (var (name, manifestPath, run) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>)[]
+        {
+            ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync),
+            ("shader cache restore", Path.Combine(restoreRoot, "fixture-rollback.json"), service.RestoreShaderCacheCleanupResultAsync),
+        })
+        {
+            var target = Path.Combine(restoreRoot, name.Replace(' ', '-') + ".txt");
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(new { optimizationId = "shader-cache-cleanup", fixtureRoot = restoreRoot, realSystemRollback = false, fileBackups = new[] { new { itemId = "fixture", type = "file", source = target, backupPath = restoreBackup, copied = true } } }));
+            var refused = await run(manifestPath, default);
+            var held = !File.Exists(target) && refused.Value?.Contains("requires AllowDisposableFixtureApply", StringComparison.Ordinal) == true;
+            Check(held, "The app built without test hooks refuses a test fixture rollback through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
+        }
+    }
+    finally { File.Delete(fixtureMarker); }
     Check(await service.RequestUninstallCleanupApplyTextAsync(appId, true, true, true) is null && File.Exists(original), "The earlier app's approval cannot run once another app is reviewed");
     service.DiscardCleanupReview();
     Check(await service.RequestUninstallCleanupApplyTextAsync(appId, true, true, true) is null && File.Exists(later), "Discarded approval cannot be reused to remove newly discovered files");
