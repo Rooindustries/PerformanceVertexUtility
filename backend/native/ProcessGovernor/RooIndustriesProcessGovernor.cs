@@ -322,6 +322,10 @@ public sealed class RooIndustriesProcessGovernor
         string backupPath = null;
         ProcessSelectorPlan selectorPlan = ProcessSelectorPlan.FromPolicy(policy);
         int foregroundProcessId = session.foregroundProcessId > 0 ? session.foregroundProcessId : 0;
+        if (foregroundProcessId <= 0 && protectForegroundProcess)
+        {
+            foregroundProcessId = GetForegroundProcessId();
+        }
 
         if (confirmApply)
         {
@@ -368,14 +372,6 @@ public sealed class RooIndustriesProcessGovernor
             int pollDuplicateSuppressed = 0;
 
             ProcessSnapshotBatch processBatch = SnapshotProcesses(selectorPlan);
-            if (session.foregroundProcessId <= 0 && protectForegroundProcess)
-            {
-                int foregroundRead = GetForegroundProcessId();
-                if (foregroundRead > 0)
-                {
-                    foregroundProcessId = foregroundRead;
-                }
-            }
             if (processBatch.fullEnumeration)
             {
                 fullEnumerationPolls++;
@@ -418,19 +414,6 @@ public sealed class RooIndustriesProcessGovernor
 
                 if (decision.blocked)
                 {
-                    BackupSnapshot held;
-                    if (active.TryGetValue(itemKey, out held))
-                    {
-                        Dictionary<string, object> released = RestoreSnapshot(held, restoredItems.Count + 1);
-                        released["pollIndex"] = pollIndex;
-                        restoredItems.Add(released);
-                        if (!AsBool(released, "blocked", false))
-                        {
-                            active.Remove(itemKey);
-                            appliedKeys.Remove(itemKey);
-                        }
-                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
-                    }
                     AddSkipOnce(skippedItems, pollSkipped, skipKeys, process, decision.reason, decision.reasonCodes, pollIndex, "protected");
                     continue;
                 }
@@ -583,7 +566,6 @@ public sealed class RooIndustriesProcessGovernor
                 restoredItems.Add(restored);
             }
             active.Clear();
-            WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
         }
 
         string completedAtUtc = UtcNow();
@@ -1112,15 +1094,11 @@ public sealed class RooIndustriesProcessGovernor
                         else if (StringEquals(control, "ioPriority")) { original = snapshot.originalIoPriority; observed = current.ioPriority; }
                         else if (StringEquals(control, "gpuPriority")) { original = snapshot.originalGpuPriority; observed = current.gpuPriority; }
                         else continue;
-                        if (String.IsNullOrWhiteSpace(original)) continue;
-                        if (StringEquals(observed, original))
-                        {
-                            change["state"] = "unchanged";
-                            continue;
-                        }
+                        if (String.IsNullOrWhiteSpace(original) || StringEquals(observed, original)) continue;
                         if (!StringEquals(observed, AsString(change, "proposedValue")))
                         {
-                            change["state"] = "unchanged";
+                            blocked = true;
+                            blockedReason = "A process control changed externally; conflicting controls were preserved.";
                             restoredControls.Add(Dict("control", control, "conflict", true, "observedValue", observed));
                             continue;
                         }
@@ -1131,7 +1109,7 @@ public sealed class RooIndustriesProcessGovernor
                         live.Refresh();
                         if (!StringEquals(SnapshotControl(SnapshotProcess(live), control), original))
                             throw new InvalidOperationException("Windows readback differs from the restored " + control + ".");
-                        change["state"] = "unchanged";
+                        change["state"] = "restored";
                         restoredControls.Add(Dict("control", control, "restoredValue", original));
                     }
                 }

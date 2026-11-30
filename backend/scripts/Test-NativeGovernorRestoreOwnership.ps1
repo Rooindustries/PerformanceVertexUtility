@@ -22,7 +22,7 @@ try {
     $lowBit=$originalAffinity -band (-$originalAffinity);$probe.ProcessorAffinity=[IntPtr]::new($lowBit)
     $result=Read-Result (& $worker --restore $backup)
     $probe.Refresh()
-    Assert ($probe.PriorityClass -eq 'High' -and $probe.ProcessorAffinity.ToInt64() -eq $lowBit -and $result.status -eq 'completed') 'Native restore preserves external priority changes and controls the governor never applied'
+    Assert ($probe.PriorityClass -eq 'High' -and $probe.ProcessorAffinity.ToInt64() -eq $lowBit -and $result.status -eq 'failed') 'Native restore preserves external priority changes and controls the governor never applied'
     $probe.PriorityClass='BelowNormal'
     $result=Read-Result (& $worker --restore $backup)
     $probe.Refresh()
