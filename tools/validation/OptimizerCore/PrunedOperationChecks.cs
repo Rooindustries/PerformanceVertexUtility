@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -28,6 +29,12 @@ static class PrunedOperationChecks
                         orders++;
                     }
             Unlisted(check, root);
+            var cleared = Settling(root, clear: true);
+            Console.WriteLine("Write-protected entry marked for deletion, then kept: " + cleared.Result);
+            check(cleared.Result == "S-1-5-32-545 can change journal.json", "An entry marked for deletion during the check and then kept is still checked and reported");
+            var stuck = Settling(root, clear: false);
+            Console.WriteLine("Entry still marked for deletion after " + stuck.Seconds + " s: " + stuck.Result);
+            check(stuck.Result == nameof(UnauthorizedAccessException) && stuck.Seconds >= 2, "An entry still marked for deletion when the check ends is reported, not passed");
         }
         finally
         {
@@ -50,6 +57,7 @@ static class PrunedOperationChecks
         Directory.CreateDirectory(operation);
         File.WriteAllText(journal, "{}");
         SafeFileHandle? holder = null;
+        var deferred = new List<(string Path, Exception Error)>();
         var step = 0;
         void Prune()
         {
@@ -58,16 +66,18 @@ static class PrunedOperationChecks
             else if (step == folderCut) Directory.Delete(operation);
             step++;
         }
-        string? problem = null;
-        try
+        IEnumerable<FileSystemInfo> Hooked()
         {
-            foreach (var entry in PolicyRootSecurity.Entries(new DirectoryInfo(root), ProtectedFolder.Rules, deep: true))
+            foreach (var entry in PolicyRootSecurity.Entries(new DirectoryInfo(root), ProtectedFolder.Rules, deep: true, deferred))
             {
                 Prune();
-                problem ??= PolicyRootSecurity.EntryProblem(entry);
+                yield return entry;
                 Prune();
             }
+            holder?.Dispose();
         }
+        string? problem;
+        try { problem = PolicyRootSecurity.Check(Hooked(), deferred); }
         catch (Exception error) { problem = error.GetType().Name + ": " + error.Message; }
         finally { holder?.Dispose(); }
         if (problem is not null) failures.Add((held ? "held" : "free") + " file " + fileCut + " folder " + folderCut + ": " + problem);
@@ -105,13 +115,44 @@ static class PrunedOperationChecks
         }
     }
 
-    private static SafeFileHandle Pending(string folder)
+    private static (string Result, double Seconds) Settling(string root, bool clear)
     {
-        var handle = NativeFiles.OpenEntry(folder, forDelete: true);
-        var delete = 1u;
-        if (!SetFileInformationByHandle(handle, 4, ref delete, 4)) { handle.Dispose(); throw new Win32Exception(); }
-        if (Directory.GetDirectories(Path.GetDirectoryName(folder)!).Contains(folder, StringComparer.OrdinalIgnoreCase)) _pendingSeen++;
+        var operation = Path.Combine(root, "operations", Guid.NewGuid().ToString("N"));
+        var journal = Path.Combine(operation, "journal.json");
+        Directory.CreateDirectory(operation);
+        File.WriteAllText(journal, "{}");
+        var security = new FileInfo(journal).GetAccessControl();
+        security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Write, AccessControlType.Allow));
+        new FileInfo(journal).SetAccessControl(security);
+        var deferred = new List<(string Path, Exception Error)>();
+        SafeFileHandle? holder = null;
+        IEnumerable<FileSystemInfo> Hooked()
+        {
+            holder = Pending(journal);
+            foreach (var entry in PolicyRootSecurity.Entries(new DirectoryInfo(root), ProtectedFolder.Rules, deep: true, deferred)) yield return entry;
+            if (clear) Disposition(holder, 0);
+        }
+        var clock = Stopwatch.StartNew();
+        string result;
+        try { result = PolicyRootSecurity.Check(Hooked(), deferred) ?? "passed"; }
+        catch (Exception error) { result = error.GetType().Name; }
+        finally { holder?.Dispose(); }
+        var seconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
+        if (Directory.Exists(operation)) Directory.Delete(operation, true);
+        return (result, seconds);
+    }
+
+    private static SafeFileHandle Pending(string path)
+    {
+        var handle = NativeFiles.OpenEntry(path, forDelete: true);
+        Disposition(handle, 1);
+        if (Directory.GetFileSystemEntries(Path.GetDirectoryName(path)!).Contains(path, StringComparer.OrdinalIgnoreCase)) _pendingSeen++;
         return handle;
+    }
+
+    private static void Disposition(SafeFileHandle handle, uint delete)
+    {
+        if (!SetFileInformationByHandle(handle, 4, ref delete, 4)) { handle.Dispose(); throw new Win32Exception(); }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
