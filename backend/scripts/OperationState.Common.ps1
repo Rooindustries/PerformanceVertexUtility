@@ -23,6 +23,50 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
+function Get-RooIndustriesOperationTemporaries([string]$Full) {
+    $directory = [IO.Path]::GetDirectoryName($Full)
+    if (-not [IO.Directory]::Exists($directory)) { return @() }
+    $current = [regex]::Escape((Get-RooIndustriesTemporaryPrefix $Full)) + '[0-9a-f]{8}'
+    $earlier = '(?i:' + [regex]::Escape([IO.Path]::GetFileName($Full)) + ')\.[0-9a-f]{32}'
+    $shape = '^(?:' + $current + '|' + $earlier + ')\.tmp$'
+    $files = Get-ChildItem -LiteralPath $directory -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
+    return @($files | Where-Object { $_.Name -cmatch $shape })
+}
+
+function Test-RooIndustriesOperationComplete([string]$Path) {
+    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    try {
+        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+        try { $text = [IO.StreamReader]::new($stream).ReadToEnd() }
+        finally { $stream.Dispose() }
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        $null = $text | ConvertFrom-Json
+        return $true
+    } catch { return $false }
+}
+
+function Test-RooIndustriesOperationWriteStarted([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ([IO.File]::Exists($full)) { return $true }
+    $started = Get-RooIndustriesOperationTemporaries $full
+    return @($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0
+}
+
+function Restore-RooIndustriesOperationTemporary([string]$Full) {
+    $settled = [DateTime]::UtcNow.AddSeconds(-5)
+    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
+    foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
+        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName)) { continue }
+        try {
+            [IO.File]::Move($candidate.FullName, $Full)
+            return $true
+        } catch {
+            if ([IO.File]::Exists($Full)) { return $true }
+        }
+    }
+    return $false
+}
+
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
     $full = [IO.Path]::GetFullPath($Path)
@@ -35,14 +79,20 @@ function Read-RooIndustriesOperationJson {
         catch {
             $failure = $_.Exception
             if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
-            if ($attempt -ge 40) { throw }
             if ($failure -is [IO.FileNotFoundException]) {
-                $patterns = @(((Get-RooIndustriesTemporaryPrefix $full) + '*.tmp'), ([IO.Path]::GetFileName($full) + '.*.tmp'))
-                $pending = @($patterns | ForEach-Object { Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($full)) -Filter $_ -File -ErrorAction SilentlyContinue } | Where-Object { ([DateTime]::UtcNow - $_.LastWriteTimeUtc).TotalSeconds -lt 5 })
-                if ($attempt -ge 2 -and $pending.Count -eq 0) { throw }
+                $recent = [DateTime]::UtcNow.AddSeconds(-5)
+                $started = Get-RooIndustriesOperationTemporaries $full
+                $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
+                $finishing = 'The last apply is still finishing. Try again in a moment.'
+                if ($attempt -ge 40 -and $pending.Count -gt 0) {
+                    throw [IO.FileNotFoundException]::new($finishing, $full)
+                }
+                $settled = $attempt -ge 2 -and $pending.Count -eq 0
+                if ($settled -and ($attempt -ge 40 -or -not (Restore-RooIndustriesOperationTemporary $full))) { throw }
                 Start-Sleep -Milliseconds 5
-            } elseif ($failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) { Start-Sleep -Milliseconds 25 }
-            else { throw }
+            } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
+                Start-Sleep -Milliseconds 25
+            } else { throw }
         }
     }
     $hash = [Security.Cryptography.SHA256]::Create()

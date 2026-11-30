@@ -305,12 +305,11 @@ internal static class GovernorClaims
     {
         if (!evidence.Wants(OriginalFields)) return;
         var pointer = Path.Combine(evidence.DataRoot, "settings", "process-profile-recovery.json");
-        if (!File.Exists(pointer)) return;
         using var recovery = Open(pointer, "Background priorities", OriginalFields, evidence);
         if (recovery is null) return;
         var path = Text(recovery.RootElement, "path");
         var id = Text(recovery.RootElement, "id");
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path)) return;
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
         if (backup is null) return;
         var root = backup.RootElement;
@@ -470,7 +469,8 @@ internal static class GovernorClaims
             {
                 if (attempt > 0 || !OperationFiles.WriteStarted<JsonElement>(path)) return null;
                 try { OperationFiles.Read<JsonElement>(path); }
-                catch (Exception unread) when (unread is IOException or InvalidDataException or JsonException)
+                catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
+                    or InvalidDataException or JsonException)
                 {
                     evidence.Doubts.Add(new(feature, path, unread.Message, fields));
                     return null;
