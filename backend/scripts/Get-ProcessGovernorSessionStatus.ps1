@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
-    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.governor.sessionStatus'
             schemaVersion = 1
@@ -47,7 +47,7 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+    $session = Read-RooIndustriesProcessGovernorJsonFile $resolvedSessionPath
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'

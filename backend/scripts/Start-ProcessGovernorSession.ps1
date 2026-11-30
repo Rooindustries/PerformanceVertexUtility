@@ -191,55 +191,23 @@ function Invoke-GovernorActiveRestore {
 
     $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
     $plan = Get-RooIndustriesGovernorRestorePlan $snapshot $currentState
-    if (@($plan.changes | Where-Object { $_.blocked }).Count -gt 0) { return $false }
     $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
-    $keptCount = 0
-    foreach ($left in @($plan.leftAsSet)) {
-        $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot $left)) | Out-Null
-        Complete-RooIndustriesGovernorRestoreControl $snapshot $left.control
-        $keptCount++
-    }
-    foreach ($done in @($plan.alreadyOriginal)) { Complete-RooIndustriesGovernorRestoreControl $snapshot $done.control }
-    $BackupManifest.snapshots = @($Snapshots.ToArray())
-    Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
-    $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
-    $restoreFailed = $false
-    foreach ($change in @($plan.changes)) {
-        try {
-            Invoke-RooIndustriesProcessControlChange $candidate.process $change
-            $appliedRestoreControls.Add($change) | Out-Null
-        } catch {
-            $message = $_.Exception.Message
-            $observed = $null
-            if ($message -ceq $script:RooIndustriesChangedExternally) { try { $observed = Get-RooIndustriesProcessControlReadback $candidate.process $change.control } catch { } }
-            $owned = Get-RooIndustriesAppliedControlValue $snapshot $change.control $observed
-            if ([string]::IsNullOrWhiteSpace([string]$observed)) {
-                $restoreFailed = $true
-                $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
-                continue
-            }
-            if (-not (Test-RooIndustriesControlValueEqual $change.control $observed $change.proposedValue)) {
-                if (-not ($owned.known -and $owned.verified) -or (Test-RooIndustriesControlValueEqual $change.control $observed $owned.value)) {
-                    $restoreFailed = $true
-                    $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
-                    continue
-                }
-                $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot ([pscustomobject]@{ control = $change.control; currentValue = $observed; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null
-                $keptCount++
-            }
-        }
-        Complete-RooIndustriesGovernorRestoreControl $snapshot $change.control
+    $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $candidate.process $snapshot {
         $BackupManifest.snapshots = @($Snapshots.ToArray())
         Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
     }
-    $restoredState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($appliedRestoreControls.ToArray()) $reason $PollIndex
-    if($appliedRestoreControls.Count -gt 0) {
-        if($keptCount -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
+    foreach ($item in $outcome.kept) { $LeftAsSetItems.Add($item) | Out-Null }
+    foreach ($failure in $outcome.failed) {
+        $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $failure.message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
+    }
+    $restoredState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
+    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($outcome.restored.ToArray()) $reason $PollIndex
+    if($outcome.restored.Count -gt 0) {
+        if($outcome.kept.Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
         $RestoredItems.Add($restoreItem) | Out-Null
         $PollRestoredItems.Add($restoreItem) | Out-Null
     }
-    if ($restoreFailed) { return $false }
+    if ($outcome.failed.Count -gt 0 -or $outcome.unresolved) { return $false }
     for ($index = $Snapshots.Count - 1; $index -ge 0; $index--) {
         if ([int](Get-RooIndustriesPropertyValue $Snapshots[$index] 'processId' 0) -eq $processId) { $Snapshots.RemoveAt($index) }
     }
@@ -417,6 +385,7 @@ try {
     while ($true) {
         $pollIndex++
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
+        $foregroundPid = Read-GovernorForeground $foregroundPid $ForegroundProcessId
         $foregroundBeforeSample = $foregroundPid
         $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $sampledAt = Get-Date
@@ -589,6 +558,8 @@ try {
                         $changedItem = New-GovernorChangedItem $entryToApply $originalState $appliedState @($appliedControls.ToArray()) $pollIndex $sustainedSeconds
                         $changed.Add($changedItem) | Out-Null
                         $pollChanged.Add($changedItem) | Out-Null
+                    }
+                    if ($appliedControls.Count -gt 0 -or $failedControls.Count -gt 0) {
                         $activeRestraints[$key] = [pscustomobject]@{
                             processId = $processId
                             processName = $processName
