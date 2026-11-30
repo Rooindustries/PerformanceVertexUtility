@@ -300,15 +300,13 @@ public sealed class ProcessPolicyStore
     private FileStream LockRules()
     {
         var clock = Stopwatch.StartNew();
-        for (var denied = 0; ; Thread.Sleep(100))
+        for (; ; Thread.Sleep(100))
         {
             try { return OperationFiles.Lock(Path.Combine(Root, "rules-write")); }
             catch (IOException error) when (error.HResult is SharingViolation or LockViolation)
             {
                 if (clock.Elapsed > RulesLockWait) throw new IOException("Another rule change is still running. Try again in a moment.", error);
-                denied = 0;
             }
-            catch (UnauthorizedAccessException) when (++denied < 5) { }
         }
     }
 

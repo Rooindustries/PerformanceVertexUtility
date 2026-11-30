@@ -57,7 +57,14 @@ function Lock-RooIndustriesOperation {
     param([Parameter(Mandatory=$true)][string]$Path)
     $full = [IO.Path]::GetFullPath($Path)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
-    return [IO.FileStream]::new($full+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            return [IO.FileStream]::new($full+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+        } catch [UnauthorizedAccessException] {
+            if ($attempt -ge 40) { throw }
+            Start-Sleep -Milliseconds 25
+        }
+    }
 }
 
 function Get-RooIndustriesOperationOwner {
