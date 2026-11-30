@@ -233,7 +233,7 @@ function Write-GovernorValidationProfile {
     $restoreCpuThresholdPercent = [math]::Max(0.05, [math]::Round($singleCoreCpuPercent * 0.2, 3))
     $profile = [pscustomobject]@{
         schemaVersion = 1
-        productName = 'Roo Industries Optimization Suite'
+        productName = $script:RooIndustriesProcessProductName
         profileId = 'live-governor-validation'
         name = 'Live Governor Validation'
         profileKind = 'process-governor'

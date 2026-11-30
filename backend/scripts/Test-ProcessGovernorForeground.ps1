@@ -30,22 +30,22 @@ $gate = $null
 $faultShim = @'
 function global:Invoke-RooIndustriesFaultSample {
     param([int]$SampleIntervalMilliseconds = 500, [switch]$IncludeCommandLine)
-    $index = @(Get-ChildItem -LiteralPath $env:ROO_GOVERNOR_FAULTS -Filter '*.sample-start' -File).Count + 1
-    [IO.File]::WriteAllText((Join-Path $env:ROO_GOVERNOR_FAULTS "$index.sample-start"), '')
+    $index = @(Get-ChildItem -LiteralPath $env:ROO_INDUSTRIES_GOVERNOR_FAULTS -Filter '*.sample-start' -File).Count + 1
+    [IO.File]::WriteAllText((Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "$index.sample-start"), '')
     $sample = & (Get-Command -Name Get-RooIndustriesGovernorCpuSample -CommandType Function) @PSBoundParameters
-    [IO.File]::WriteAllText((Join-Path $env:ROO_GOVERNOR_FAULTS "$index.sample-end"), '')
+    [IO.File]::WriteAllText((Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "$index.sample-end"), '')
     $sample
 }
 function global:Invoke-RooIndustriesFaultState {
     param([int]$ProcessId, [string]$FallbackPriorityClass = $null, [System.Diagnostics.Process]$Process = $null, [switch]$ReadGpu)
     $state = & (Get-Command -Name Get-RooIndustriesProcessControlState -CommandType Function) @PSBoundParameters
     $id = if ($null -ne $Process) { $Process.Id } else { $ProcessId }
-    $flag = Join-Path $env:ROO_GOVERNOR_FAULTS "unreadable-$id"
+    $flag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "unreadable-$id"
     if ($state.exists -and (Test-Path -LiteralPath $flag)) {
         $state.priorityClass = $null
         [IO.File]::AppendAllText("$flag.reads", 'x')
     }
-    $gpuFlag = Join-Path $env:ROO_GOVERNOR_FAULTS "gpu-unreadable-$id"
+    $gpuFlag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "gpu-unreadable-$id"
     if ($state.exists -and (Test-Path -LiteralPath $gpuFlag)) {
         $state.gpuPriority = $null
         $state.gpuPriorityAvailable = $false
@@ -55,7 +55,7 @@ function global:Invoke-RooIndustriesFaultState {
 }
 function global:Invoke-RooIndustriesFaultReadback {
     param([System.Diagnostics.Process]$Process, [string]$Control)
-    $flag = Join-Path $env:ROO_GOVERNOR_FAULTS "race-$($Process.Id)"
+    $flag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "race-$($Process.Id)"
     if (Test-Path -LiteralPath $flag) {
         Remove-Item -LiteralPath $flag
         $Process.PriorityClass = 'AboveNormal'
@@ -65,7 +65,7 @@ function global:Invoke-RooIndustriesFaultReadback {
 function global:Invoke-RooIndustriesFaultChange {
     param([System.Diagnostics.Process]$Process, [object]$Change)
     & (Get-Command -Name Invoke-RooIndustriesProcessControlChange -CommandType Function) @PSBoundParameters
-    if ([string]$Change.action -like 'restore*' -and (Test-Path -LiteralPath (Join-Path $env:ROO_GOVERNOR_FAULTS "crash-$($Process.Id)"))) { [Environment]::Exit(9) }
+    if ([string]$Change.action -like 'restore*' -and (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "crash-$($Process.Id)"))) { [Environment]::Exit(9) }
 }
 Set-Alias -Name Get-RooIndustriesGovernorCpuSample -Value Invoke-RooIndustriesFaultSample -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlState -Value Invoke-RooIndustriesFaultState -Scope Global
@@ -78,7 +78,7 @@ function Invoke-WithFaults {
     $quoted = @($Arguments | ForEach-Object { if ($_ -like '-*') { $_ } else { "'" + ($_ -replace "'", "''") + "'" } }) -join ' '
     $command = "`$ErrorActionPreference='Stop'; . '$(Join-Path $root 'fault-shim.ps1')'; & '$Script' $quoted; exit `$LASTEXITCODE"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $env:ROO_GOVERNOR_FAULTS = $Faults
+    $env:ROO_INDUSTRIES_GOVERNOR_FAULTS = $Faults
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded)
     if ($Wait) {
@@ -440,7 +440,7 @@ try {
     if ($emptyDesktop) { Exit-RooIndustriesValidationEmptyDesktop $emptyDesktop }
     if ($script:governor -and -not $script:governor.HasExited) { Stop-RooIndustriesValidationProcess $script:governor }
     foreach ($probe in $probes) { Stop-RooIndustriesValidationProcess $probe }
-    Remove-Item Env:\ROO_GOVERNOR_FAULTS -ErrorAction SilentlyContinue
+    Remove-Item Env:\ROO_INDUSTRIES_GOVERNOR_FAULTS -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
