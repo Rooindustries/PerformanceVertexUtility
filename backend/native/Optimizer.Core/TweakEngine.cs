@@ -250,7 +250,7 @@ public sealed class TweakEngine
         }
         bool[] answers = probed.Count == 0 ? [] : _store.Reversible(probed.Select(item => item.Change).ToArray());
         var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Distinct(StringComparer.Ordinal).ToArray();
-        if (refused.Length > 0) throw new InvalidDataException(Name(refused[0]) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
+        if (refused.Length > 0) throw new InvalidDataException((_catalog.Settings.FirstOrDefault(definition => definition.Id == refused[0])?.Name ?? refused[0]) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (selections.Length > 0) CheckIncompatible(state, changes, next, profiles, controls, Capture);
         return new()
@@ -339,7 +339,6 @@ public sealed class TweakEngine
         }
         return read.GetAwaiter().GetResult();
     }
-    private string Name(string id) => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? id;
     private TweakRead Read(RegistryAddress address) { var result = _store.Read(Local(address)); result.Validate(); return result; }
     private static RegistryValueData? Desired(TweakAssignment change) => change.Dword is { } value ? new(change.Address.ValueName!, 4, BitConverter.GetBytes(value)) : change.Value;
     private TweakState? State()

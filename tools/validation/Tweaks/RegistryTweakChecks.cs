@@ -19,8 +19,9 @@ static class RegistryTweakChecks
         using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
         var locked = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Locked", "value", "Locked");
         var store = new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" });
+        var lockedId = store.Read(locked).Id;
         var first = Enumerable.Range(0, 64).Select(index => locked with { KeyPath = Root + @"\Open" + index, ValueName = "First" })
-            .First(address => string.CompareOrdinal(store.Read(address).Id, store.Read(locked).Id) > 0 && string.CompareOrdinal(store.Read(address with { ValueName = "Second" }).Id, store.Read(locked).Id) > 0);
+            .First(address => string.CompareOrdinal(store.Read(address).Id, lockedId) > 0 && string.CompareOrdinal(store.Read(address with { ValueName = "Second" }).Id, lockedId) > 0);
         var second = first with { ValueName = "Second" };
         var parentKey = Root + @"\Parent";
         var child = locked with { KeyPath = parentKey + @"\Missing", ValueName = "Child" };
