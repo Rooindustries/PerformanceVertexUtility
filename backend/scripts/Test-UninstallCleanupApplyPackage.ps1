@@ -49,6 +49,7 @@ public static class RooIndustriesFixtureProcesses {
         left = new List<string>();
         List<string> changed = new List<string>();
         List<Tuple<string, string, IntPtr>> seen = new List<Tuple<string, string, IntPtr>>();
+        List<Tuple<string, string, int>> unseen = new List<Tuple<string, string, int>>();
         try {
             List<Entry> snapshot = Snapshot();
             HashSet<string> names = Names(root);
@@ -62,7 +63,7 @@ public static class RooIndustriesFixtureProcesses {
                     int error = Marshal.GetLastWin32Error();
                     if (!named) continue;
                     if (error == 87) changed.Add(label + "exited during the final check");
-                    else left.Add(label + "could not be opened: " + new Win32Exception(error).Message);
+                    else unseen.Add(Tuple.Create(label, "could not be opened: " + Describe(error), entry.Id));
                     continue;
                 }
                 bool kept = false;
@@ -73,7 +74,7 @@ public static class RooIndustriesFixtureProcesses {
                     if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
                         int error = Marshal.GetLastWin32Error();
                         if (!named) continue;
-                        state = "its path could not be read: " + new Win32Exception(error).Message;
+                        state = "its path could not be read: " + Describe(error);
                     }
                     else if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) {
                         continue;
@@ -83,7 +84,18 @@ public static class RooIndustriesFixtureProcesses {
                 }
                 finally { if (!kept) CloseHandle(process); }
             }
+            List<Tuple<string, string, IntPtr>> alive = new List<Tuple<string, string, IntPtr>>();
             foreach (Tuple<string, string, IntPtr> item in seen) {
+                if (WaitForSingleObject(item.Item3, 0) == 0) changed.Add(item.Item1 + "exited during the final check");
+                else alive.Add(item);
+            }
+            HashSet<int> present = new HashSet<int>();
+            foreach (Entry entry in Snapshot()) present.Add(entry.Id);
+            foreach (Tuple<string, string, int> item in unseen) {
+                if (present.Contains(item.Item3)) left.Add(item.Item1 + item.Item2);
+                else changed.Add(item.Item1 + "exited during the final check");
+            }
+            foreach (Tuple<string, string, IntPtr> item in alive) {
                 if (WaitForSingleObject(item.Item3, 0) == 0) changed.Add(item.Item1 + "exited during the final check");
                 else left.Add(item.Item1 + item.Item2);
             }
@@ -145,6 +157,9 @@ public static class RooIndustriesFixtureProcesses {
         finally {
             foreach (IntPtr process in held) CloseHandle(process);
         }
+    }
+    private static string Describe(int error) {
+        return new Win32Exception(error).Message;
     }
     private static string LongPath(string path) {
         StringBuilder full = new StringBuilder(32768);
@@ -683,8 +698,16 @@ function global:Get-FileHash {
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
-    Stop-FixtureProcesses
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    $stopped=$false
+    try {
+        Stop-FixtureProcesses
+        $stopped=$true
+    } finally {
+        $removal=if ($stopped) { 'Stop' } else { 'Continue' }
+        if (Test-Path -LiteralPath $tempRoot) {
+            Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction $removal
+        }
+    }
 }
 $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
 Assert (-not $markers -or @($markers.GetValueNames() | Where-Object { $fixtureMarker -and ($_ -replace '\|protected-at$', '') -eq $fixtureMarker }).Count -eq 0) 'Restore tests remove the fixture folder protection marker'
