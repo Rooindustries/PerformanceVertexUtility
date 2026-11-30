@@ -2,6 +2,12 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
 function Assert([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message }; Write-Host "PASS $Message" }
 function Read-Result($Lines) { return ($Lines -join [Environment]::NewLine) | ConvertFrom-Json }
+function Move-ToTemporary([string]$Path,[int]$Seconds) {
+    $temporary=New-RooIndustriesTemporaryPath $Path
+    Move-Item -LiteralPath $Path -Destination $temporary
+    (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds($Seconds)
+    return $temporary
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-cpu-sets-'+[guid]::NewGuid().ToString('N'))
 $scriptPath=Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1'
 $probe=$null; $control=$null
@@ -73,6 +79,10 @@ public static class CpuSetOracle {
     Assert ($applied.status -eq 'applied' -and -not $applied.dryRun -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($selected))) 'Confirmed CPU Set apply is visible through an independent Windows query'
     $again=Read-Result (& $scriptPath @a -ConfirmApply)
     Assert ($again.status -eq 'applied' -and $again.dryRun) 'Duplicate apply verifies state without writing it again'
+    Move-ToTemporary $journalPath -30|Out-Null
+    $stranded=Read-Result (& $scriptPath @a -ConfirmApply)
+    $verified=$stranded.status -eq 'applied' -and $stranded.dryRun
+    Assert $verified 'Apply finds its journal left under a temporary name and only verifies'
     $interrupted=(Read-RooIndustriesOperationJson $journalPath).data;$interrupted.status='apply-intent';Write-RooIndustriesOperationJson $interrupted $journalPath
     $reconciled=Read-Result (& $scriptPath @a -ConfirmApply)
     Assert ($reconciled.status -eq 'applied' -and -not $reconciled.changed) 'A crash after CPU Set mutation is reconciled from actual Windows assignment'
@@ -80,8 +90,17 @@ public static class CpuSetOracle {
     $conflict=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     Assert ($conflict.status -eq 'failed' -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($available[1].id))) 'Restore preserves an external CPU Set change'
     $control.Write([uint32[]]@($selected))
+    $temporary=Move-ToTemporary $journalPath 600
+    $waiting=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
+    $finishing='The last apply is still finishing. Try again in a moment.'
+    $kept=Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($selected)
+    $said=$waiting.status -eq 'failed' -and $waiting.errors[0].message -eq $finishing
+    Assert ($said -and $kept) 'Restore of a journal still being written says so and changes nothing'
+    (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-30)
     $restored=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
-    Assert ($restored.status -eq 'restored' -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original)) 'Restore clears a previously empty default through the Windows API'
+    $back=Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original
+    $cleared=$restored.status -eq 'restored' -and $back
+    Assert $cleared 'Restore reads a journal left under a temporary name and clears an empty default'
     $again=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     Assert ($again.status -eq 'restored' -and $again.dryRun) 'Repeated restore performs no second mutation'
     $postRestore=Read-Result (& $scriptPath @a -ConfirmApply)

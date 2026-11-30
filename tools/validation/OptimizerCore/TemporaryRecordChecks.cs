@@ -34,11 +34,6 @@ static class TemporaryRecordChecks
                 File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(seconds));
                 return temporary;
             }
-            string Priority()
-            {
-                probe.Refresh();
-                return probe.PriorityClass.ToString();
-            }
 
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var inherited = Review("adopt-" + Guid.NewGuid().ToString("N"), "BelowNormal");
@@ -69,7 +64,7 @@ static class TemporaryRecordChecks
             }
             var unsure = Refusal();
             check(unsure?.Contains(OperationFiles.Finishing, StringComparison.Ordinal) == true,
-                "A rule over a control whose Apply once record is still being written is refused: the app cannot tell yet"
+                "A rule over a control whose Apply once record is still being written is refused: the app can't tell yet"
                 + " | got: " + unsure);
             File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
             var held = Refusal();
@@ -82,10 +77,36 @@ static class TemporaryRecordChecks
             engine.Apply(session.Preview, session.Hash, session.Journal);
             Strand(session.Journal, -30);
             var undone = engine.RestoreApplyOnce(once.Journal, parent, null);
-            var after = Priority();
+            probe.Refresh();
+            var after = probe.PriorityClass.ToString();
             check(undone.Status == "restored" && undone.Changes.Single().Status == "restored" && after == "Normal",
-                "Undo of an Apply once change first puts back a game session change saved under a temporary name | got: "
+                "Undo of an Apply once change first puts back a game session change under a temporary name | got: "
                 + undone.Status + " " + undone.Changes.Single().Status + " " + after);
+
+            probe.PriorityClass = ProcessPriorityClass.BelowNormal;
+            var settings = Path.Combine(parent, "settings");
+            var backup = Path.Combine(settings, "process-profile-backup.json");
+            var pointer = Path.Combine(settings, "process-profile-recovery.json");
+            var id = Guid.NewGuid().ToString("N");
+            var snapshot = new
+            {
+                processId = probe.Id, executablePath = Environment.ProcessPath, originalPriorityClass = "Normal",
+                processStartTimeUtc = probe.StartTime.ToUniversalTime().ToString("o"),
+            };
+            var profile = new
+            {
+                actionId = "performance.applyProfile", backupId = id, dryRun = false, snapshots = new[] { snapshot },
+            };
+            OperationFiles.Write(backup, profile);
+            OperationFiles.Write(pointer, new { path = backup, id });
+            foreach (var record in new[] { pointer, backup })
+            {
+                Strand(record, -30);
+                var limited = Refusal();
+                check(limited?.StartsWith("Undo the Background priorities change", StringComparison.Ordinal) == true,
+                    "A rule over a control Background priorities changed is refused with " + Path.GetFileName(record)
+                    + " left under a temporary name | got: " + limited);
+            }
         }
         finally
         {
