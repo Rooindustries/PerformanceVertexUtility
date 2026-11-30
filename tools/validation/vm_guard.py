@@ -5,7 +5,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIST = os.path.join(ROOT, 'tools', 'validation', 'SandboxVm', 'hardware-list.json')
 HOW = ('From an administrator PowerShell run: tools\\validation\\SandboxVm\\Invoke-IsolatedValidation.ps1 -Command python,<this script>,<its arguments>. '
-       'A suite on tools\\validation\\SandboxVm\\hardware-list.json runs on the PC itself only through tools\\validation\\SandboxVm\\Invoke-HardwareSuite.ps1 after a start with the hypervisor off.')
+       'A suite on tools\\validation\\SandboxVm\\hardware-list.json runs on the PC itself only through tools\\validation\\SandboxVm\\Invoke-HardwareSuite.ps1 while no validation VM is running.')
 PRETEND = os.environ.get('ROO_INDUSTRIES_VALIDATION_PRETEND_HOST') == '1'
 
 

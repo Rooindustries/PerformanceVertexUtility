@@ -126,6 +126,7 @@ $mounted = $false
 $loaded = New-Object System.Collections.Generic.List[string]
 $buildVm = $null
 $complete = $false
+try { $building = [IO.File]::Open((Join-Path $env:ProgramData 'RooIndustriesValidationImageBuild.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'Another validation image build is running on this PC.' }
 try {
     Step 'Choosing what the image may hold: the operating system only'
     $exclude = New-Object System.Collections.Generic.List[string]
@@ -165,11 +166,6 @@ try {
     $shadow = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }
     if ($shadow.ReturnValue -ne 0) { throw "The shadow copy failed: $($shadow.ReturnValue)" }
     $shadowId = $shadow.ShadowID
-    [void][IO.Directory]::CreateDirectory($hives)
-    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') {
-        & reg.exe save ('HKLM\' + $hive) (Join-Path $hives $hive) /y | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not save the $hive hive." }
-    }
     $device = (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId }).DeviceObject
     & cmd.exe /c mklink /D $snap ($device + '\') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the shadow copy.' }
@@ -177,6 +173,8 @@ try {
     Step 'Capturing the operating system image'
     & dism.exe /Capture-Image /ImageFile:$wim /CaptureDir:$snap /Name:RooIndustriesValidation /Compress:none /ConfigFile:$config | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The image capture failed: $LASTEXITCODE" }
+    & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+    if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
     Remove-OwnedTree $snap
     Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance
     $shadowId = $null
@@ -264,9 +262,9 @@ try {
     Check 'host-accounts' (@($rids | Where-Object { $_ -ge 1000 }).Count -eq 0) ("removed $removedUsers; built-in accounts left: " + ($rids -join ','))
     Check 'account-password-data' ($hashBytes -eq 0) "password data bytes left on built-in accounts: $hashBytes"
     $secrets = [RooIndustriesOfflineHive]::ClearSubKeys('RooIndustriesVmSECURITY\Policy\Secrets')
-    $cached = [RooIndustriesOfflineHive]::ClearValues('RooIndustriesVmSECURITY\Cache', 'NL$Control')
+    $cached = [RooIndustriesOfflineHive]::ClearValues('RooIndustriesVmSECURITY\Cache', '')
     Check 'saved-secrets' ([RooIndustriesOfflineHive]::SubKeyCount('RooIndustriesVmSECURITY\Policy\Secrets') -eq 0) "removed $secrets"
-    Check 'cached-sign-ins' ([RooIndustriesOfflineHive]::ValueCount('RooIndustriesVmSECURITY\Cache') -le 1) "removed $cached"
+    Check 'cached-sign-ins' ([RooIndustriesOfflineHive]::ValueCount('RooIndustriesVmSECURITY\Cache') -eq 0) "removed $cached"
     $software = 'HKLM:\RooIndustriesVmSOFTWARE'
     $profiles = @(Get-ChildItem -LiteralPath "$software\Microsoft\Windows NT\CurrentVersion\ProfileList" | Where-Object { $_.PSChildName -like 'S-1-5-21-*' } | ForEach-Object PSChildName)
     foreach ($profile in $profiles) { [RooIndustriesOfflineHive]::Delete('RooIndustriesVmSOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $profile) }
@@ -374,6 +372,7 @@ try {
     Set-Content -LiteralPath (Join-Path $target 'ready') -Value $build
     $complete = $true
 } finally {
+    $building.Dispose()
     if ($buildVm) { Stop-VM -VM $buildVm -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -VM $buildVm -Force -ErrorAction SilentlyContinue }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     foreach ($name in @($loaded)) { & reg.exe unload ('HKLM\' + $name) | Out-Null }

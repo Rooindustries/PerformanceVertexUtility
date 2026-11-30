@@ -11,7 +11,7 @@ static class RooIndustriesIsolationGuard
     internal static void Refuse()
     {
         if (!OperatingSystem.IsWindows() || ThrowawayWindows() || HardwareRun()) return;
-        Console.Error.WriteLine("This validation code runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\\validation\\SandboxVm\\Invoke-IsolatedValidation.ps1 -Command dotnet,run,--project,<this project>,--,<its arguments>. A suite on tools\\validation\\SandboxVm\\hardware-list.json runs on the PC itself only through tools\\validation\\SandboxVm\\Invoke-HardwareSuite.ps1 after a start with the hypervisor off.");
+        Console.Error.WriteLine("This validation code runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\\validation\\SandboxVm\\Invoke-IsolatedValidation.ps1 -Command dotnet,run,--project,<this project>,--,<its arguments>. A suite on tools\\validation\\SandboxVm\\hardware-list.json runs on the PC itself only through tools\\validation\\SandboxVm\\Invoke-HardwareSuite.ps1 while no validation VM is running.");
         Environment.Exit(3);
     }
 

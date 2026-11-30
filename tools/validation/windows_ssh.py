@@ -23,8 +23,9 @@ GUARD = runpy.run_path(str(Path(__file__).resolve().with_name('vm_guard.py')))
 HARDWARE = GUARD['pc_driver']()
 HARDWARE_TOKEN = uuid.uuid4().hex + uuid.uuid4().hex
 HARDWARE_PREFIX = (
-    "if((Get-CimInstance Win32_ComputerSystem).HypervisorPresent){throw 'A hypervisor is running on this PC, so hardware measurements would be wrong. "
-    "Run tools\\validation\\SandboxVm\\Switch-HypervisorBoot.ps1 -Off, restart, and run this again; afterwards run Switch-HypervisorBoot.ps1 -On and restart.'}\n"
+    "$vms=@(if(Get-Command Get-VM -ErrorAction SilentlyContinue){Get-VM -Name 'RooIndustriesValidation*'|Where-Object State -ne 'Off'});if($vms.Count){throw ('A validation VM is running ('+($vms.Name -join ', ')+'), so this PC is not as its users have it. Let it finish and run this again.')}\n"
+    "$building=Join-Path $env:ProgramData 'RooIndustriesValidationImageBuild.lock';if([IO.File]::Exists($building)){try{[IO.File]::Open($building,'Open','Read','None').Dispose()}catch [IO.IOException]{throw 'The validation base image is being built, so this PC is not as its users have it. Let the build finish and run this again.'}}\n"
+    "$guard=Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue;'HARDWARE STATE '+(@{vbsStatus=$guard.VirtualizationBasedSecurityStatus;vbsConfigured=@($guard.SecurityServicesConfigured);vbsRunning=@($guard.SecurityServicesRunning);hyperV=[string](Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue).State;hypervisorPresent=(Get-CimInstance Win32_ComputerSystem).HypervisorPresent;vmms=[string](Get-Service vmms -ErrorAction SilentlyContinue).Status}|ConvertTo-Json -Compress)\n"
     f"$hardwareLock=Join-Path $env:ProgramData 'RooIndustriesHardwareRun.lock';[IO.File]::WriteAllText($hardwareLock,'{HARDWARE_TOKEN}');"
     f"$hardwareRun=[IO.File]::Open($hardwareLock,'Open','Read','Read');$env:ROO_INDUSTRIES_HARDWARE_TOKEN='{HARDWARE_TOKEN}'\n"
 )

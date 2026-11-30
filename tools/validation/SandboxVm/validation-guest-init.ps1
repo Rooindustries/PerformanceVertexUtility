@@ -23,8 +23,11 @@ try {
     Check 'no-host-accounts' ($others.Count -eq 0) "$($others.Count) other numbered local accounts"
     $secrets = @(Get-ChildItem -LiteralPath 'HKLM:\SECURITY\Policy\Secrets' | ForEach-Object PSChildName)
     $report.Add('INFO guest-secrets created by the guest on its first start: ' + $(if ($secrets.Count) { $secrets -join ', ' } else { 'none' }))
-    $cache = @((Get-Item -LiteralPath 'HKLM:\SECURITY\Cache').Property | Where-Object { $_ -ne 'NL$Control' })
-    Check 'cached-sign-ins' ($cache.Count -eq 0) "$($cache.Count) cached sign-ins"
+    $cacheKey = Get-Item -LiteralPath 'HKLM:\SECURITY\Cache'
+    $slots = @($cacheKey.Property | Where-Object { $_ -match '^NL\$\d+$' })
+    $used = @($slots | Where-Object { $entry = [byte[]]$cacheKey.GetValue($_); $entry.Length -ge 2 -and ($entry[0] -bor $entry[1]) })
+    Check 'sign-in-cache' ($cacheKey.Property -contains 'NL$Control' -and $slots.Count -gt 0) "Windows rebuilt the sign-in cache on its first start: $($slots.Count) slots"
+    Check 'cached-sign-ins' ($used.Count -eq 0) "$($used.Count) cached sign-ins"
     Set-Content -LiteralPath 'C:\Windows\Temp\validation-guest-sign-in.ps1' -Value @'
 $report = 'C:\Windows\Temp\validation-guest-init.txt'
 try {

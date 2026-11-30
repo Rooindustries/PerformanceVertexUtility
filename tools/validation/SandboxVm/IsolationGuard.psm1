@@ -15,6 +15,6 @@ function Test-HardwareRun {
 }
 
 if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWindows) -and -not (Test-HardwareRun)) {
-    throw 'This validation code runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,<this script>,<its arguments>. A suite on tools\validation\SandboxVm\hardware-list.json runs on the PC itself only through tools\validation\SandboxVm\Invoke-HardwareSuite.ps1 after a start with the hypervisor off.'
+    throw 'This validation code runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,<this script>,<its arguments>. A suite on tools\validation\SandboxVm\hardware-list.json runs on the PC itself only through tools\validation\SandboxVm\Invoke-HardwareSuite.ps1 while no validation VM is running.'
 }
 Export-ModuleMember -Function Test-ThrowawayWindows

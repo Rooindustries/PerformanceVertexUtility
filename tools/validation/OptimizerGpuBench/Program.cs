@@ -60,6 +60,7 @@ static class GpuMeasurement
                     var store = new ProcessPolicyStore(Path.Combine(directory, "policies"));
                     Process? foreground = null, background = null, worker = null;
                     Task<string>? workerOutput = null, workerErrors = null;
+                    Exception? failure = null;
                     try
                     {
                         foreground = Start(foregroundExe, "--foreground", path);
@@ -87,7 +88,7 @@ static class GpuMeasurement
                                 Enabled = true, MatchMode = "path", ExecutablePath = backgroundExe, ExecutableHash = OperationFiles.HashFile(backgroundExe), CpuSelection = null,
                                 Controls = new() { ["gpuPriority"] = JsonSerializer.SerializeToElement(1) },
                             });
-                            var workerRequest = Path.Combine(directory, "worker.json");
+                            var workerRequest = Path.Combine(store.Root, "worker-request.json");
                             OperationFiles.Write(workerRequest, new { schemaVersion = 1, repoRoot = repository, policyRoot = store.Root, confirm = true });
                             worker = Start(dotnet, hostPath, "policy-run", workerRequest);
                             workerOutput = worker.StandardOutput.ReadToEndAsync(); workerErrors = worker.StandardError.ReadToEndAsync();
@@ -133,6 +134,7 @@ static class GpuMeasurement
                         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
                         Console.WriteLine($"GPU block {block + 1}/{blocks}: {(enabled ? "Roo Industries rule" : "normal priority")}, foreground samples {front.Samples.Length}, background dispatches {back.Dispatches}");
                     }
+                    catch (Exception error) { failure = error; throw; }
                     finally
                     {
                         var errors = new List<Exception>();
@@ -140,8 +142,8 @@ static class GpuMeasurement
                             try { store.RequestStop(); } catch (Exception error) { errors.Add(error); }
                         exit.Set(); start.Set();
                         foreach (var process in new[] { worker, foreground, background })
-                            try { End(process); } catch (Exception error) { errors.Add(error); }
-                        if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", errors);
+                            try { End(process, process is not null && process == worker ? new[] { workerOutput!, workerErrors! } : []); } catch (Exception error) { errors.Add(error); }
+                        if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", failure is null ? errors : errors.Prepend(failure));
                     }
                 }
             }
@@ -214,13 +216,13 @@ static class GpuMeasurement
         return Process.Start(start) ?? throw new InvalidOperationException("GPU measurement process did not start.");
     }
     static void Alive(Process process) { if (process.HasExited) throw new InvalidOperationException(Path.GetFileName(process.StartInfo.FileName) + " exited early: " + process.StandardError.ReadToEnd()); }
-    static void End(Process? process)
+    static void End(Process? process, Task<string>[] streams)
     {
         if (process is null) return;
         using (process)
         {
             if (!process.WaitForExit(15000)) { process.Kill(); process.WaitForExit(); }
-            if (process.ExitCode != 0) throw new InvalidOperationException("GPU fixture exit " + process.ExitCode + ": " + process.StandardError.ReadToEnd());
+            if (process.ExitCode != 0) throw new InvalidOperationException("GPU fixture exit " + process.ExitCode + ": " + (streams.Length != 0 ? string.Concat(streams.Select(stream => stream.GetAwaiter().GetResult())) : process.StandardError.ReadToEnd()));
         }
     }
     static object[] Controllers() => Process.GetProcessesByName("ProcessGovernor").Concat(Process.GetProcessesByName("ProcessLasso")).Select(process =>

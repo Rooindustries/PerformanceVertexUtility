@@ -6,7 +6,7 @@ function Assert-ValidationVmHost {
         throw 'Hyper-V is not available on this PC, so validation cannot run in its VM. Windows Home has no Hyper-V. On Pro, Enterprise, Education or Server run Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All as administrator and restart.'
     }
     if (-not (Get-CimInstance Win32_ComputerSystem).HypervisorPresent) {
-        throw 'This PC was started with the hypervisor off, so the validation VM cannot start. Run tools\validation\SandboxVm\Switch-HypervisorBoot.ps1 -On and restart.'
+        throw 'This PC was started with the hypervisor off, so the validation VM cannot start. Start it with the hypervisor on.'
     }
 }
 
