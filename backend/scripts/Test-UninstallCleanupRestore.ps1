@@ -270,6 +270,14 @@ try {
         if ($plainGate.Count -eq 1 -and $plainGate[0].name -eq 'Fixture root is inside temp' -and $plainGate[0].satisfied) {
             Add-Pass 'Without the disposable fixture switch, cleanup fixture preview keeps its earlier temp-root gate'
         } else { Add-Failure 'Without the disposable fixture switch, cleanup fixture preview must keep its earlier temp-root gate' }
+        $plainManifest = Join-Path $plainRoot 'rollback.json'
+        ([pscustomobject]@{ manifestId = 'plain'; fixtureRoot = ''; realSystemRollback = $false; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
+        $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
+        $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+        $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.'
+        if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
+            Add-Pass 'Without the disposable fixture switch, cleanup restore keeps its earlier root gate'
+        } else { Add-Failure 'Without the disposable fixture switch, cleanup restore must keep its earlier root gate' }
     } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
 
     $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))

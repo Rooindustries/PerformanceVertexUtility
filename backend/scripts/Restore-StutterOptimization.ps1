@@ -15,11 +15,12 @@ try {
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
     if ($fixtureRoot -and -not $AllowDisposableFixtureApply) { throw 'A fixture rollback manifest requires AllowDisposableFixtureApply.' }
-    $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
+    $rootIsTemp = $AllowDisposableFixtureApply -and (Test-RooIndustriesFixturePath $fixtureRoot -Recurse)
+    $rootName, $rootReason = if ($AllowDisposableFixtureApply) { 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.' } else { 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.' }
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture restore allowed' $true ([bool]$AllowDisposableFixtureApply) 'Restore is allowed only for disposable temp fixtures.' $null),
-        (New-RooIndustriesStutterGate 'fixture-root-temp' 'Fixture root is a test fixture folder' $true $rootIsTemp 'The restore root must be a marked test fixture folder, without links.' ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
+        (New-RooIndustriesStutterGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)

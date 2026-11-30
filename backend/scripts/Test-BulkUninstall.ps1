@@ -518,7 +518,9 @@ function global:Get-FileHash {
     $caseApp=$case.plan.entries[0].appId
     $fixtureRequest=Join-Path $msiDirectory 'fixture-request.json'
     $request=@{schemaVersion=1;appIds=@($caseApp);inventoryPath=$caseInventory;fixtureRoot=$case.directory}
-    Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $fixtureRequest
+    Write-RooIndustriesOperationJson $request $fixtureRequest
+    $optInRequest=Join-Path $msiDirectory 'opt-in-request.json'
+    Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $optInRequest
     $rollbackSwitch='A fixture rollback manifest requires AllowDisposableFixtureApply.'
     $fixtureRollback=Join-Path $msiDirectory 'fixture-rollback.json'
     Write-RooIndustriesOperationJson @{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=@()} $fixtureRollback
@@ -555,6 +557,8 @@ function global:Get-FileHash {
             {& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply}),
         @('Invoke-OptimizerRequest.ps1 reading a fixture request',$storage,
             {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $fixtureRequest}),
+        @('Invoke-OptimizerRequest.ps1 Preview carrying its own fixture opt-in','Unknown optimizer request field: allowFixtureExecution',
+            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $optInRequest}),
         @('Invoke-RemovalLeftovers.ps1 reading a fixture journal',$disposable,
             {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId}),
         @('Restore-UninstallCleanupExecution.ps1 reading a fixture manifest',$rollbackSwitch,
@@ -575,7 +579,7 @@ function global:Get-FileHash {
     Copy-Item -LiteralPath $a.JournalPath -Destination $rootJournal
     Copy-Item -LiteralPath $case.planPath -Destination $outsidePlan
     $outsideRequest=Join-Path $outside 'request.json'
-    Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $outsideRequest
+    Write-RooIndustriesOperationJson $request $outsideRequest
     $cleanupRollback=Join-Path $outside 'cleanup-rollback.json'
     $rollback=@{manifestId='outside';fixtureRoot=$root;realSystemRollback=$false;fileBackups=@()}
     Write-RooIndustriesOperationJson $rollback $cleanupRollback

@@ -40,7 +40,7 @@ try {
     } else {
         if($Action -eq 'Restore'){throw 'Vendor removal is not reversible. Use a separately reviewed cleanup restore journal when applicable.'}
         if($Action -eq 'Preview') {
-            $scriptName='New-BulkUninstallPlan.ps1';$allowed=@('schemaVersion','appIds','inventoryPath','quiet','includeAllAppxUsers','fixtureRoot','allowFixtureExecution','outputPath')
+            $scriptName='New-BulkUninstallPlan.ps1';$allowed=@('schemaVersion','appIds','inventoryPath','quiet','includeAllAppxUsers','fixtureRoot','outputPath')+@(if($AllowFixtureExecution){'allowFixtureExecution'})
             $args.AppId=[string[]]@($request.appIds);$args.InventoryPath=[string]$request.inventoryPath;$args.Quiet=[bool]$request.quiet;$args.FixtureRoot=[string]$request.fixtureRoot
             $args.IncludeAllAppxUsers=[bool]$request.includeAllAppxUsers
             $args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
