@@ -59,18 +59,10 @@ function WaitChange($fixtures,$script){$deadline=[DateTime]::UtcNow.AddSeconds(1
 function MidApply($fixtures,$name){$count=(Changed $fixtures).Count;$results[$name+'-changedAtCut']=$count;if($count -lt 1 -or $count -ge $fixtures.Count){throw ('The cut did not land mid-apply: '+$count+' of '+$fixtures.Count+' changed')}}
 function KillApply($settings,$fixtures,$name){$app=StartApply $settings ($name+'-apply');$script=ScriptOf $app;WaitChange $fixtures $script;Stop-OwnedProcess $app;Stop-OwnedProcess $script;$null=$app.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000);MidApply $fixtures $name}
 function Offered($settings,$name){$inspect=Service 'inspect' $settings $name;if(-not$inspect.recovery -or -not$inspect.pending -or -not(Test-Path -LiteralPath $inspect.recovery.Path)){throw ('Restore was not offered after relaunch: '+$name)};$inspect}
-function RestoreAll($fixtures,$before,$settings,$name,$keep=@{},[string]$Unconfirmed=''){
+function RestoreAll($fixtures,$before,$settings,$name,$keep=@{},[string]$Summary=''){
  $restore=Service 'restore' $settings $name;$raw=$restore.result.Value|ConvertFrom-Json;$script:firstRestore=$raw
- if($Unconfirmed -and $raw.result.restorePendingCount -eq 1){
-  $cut=@($fixtures|Where-Object {$_.Id -eq @($raw.result.pendingItems)[0].processId})[0]
-  $left=@(foreach($p in $fixtures){if($p.HasExited){continue};$now=Read $p;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){$expected=if($keep.ContainsKey($p.Id) -and $field -eq 'priorityClass'){$keep[$p.Id]}else{$before[$p.Id][$field]};if([string]$now[$field] -cne [string]$expected){$p.ProcessName+' '+$field}}})
-  $want=switch($Unconfirmed){'*'{@($left|Where-Object {$cut -and $_ -like ($cut.ProcessName+' *')})};'kept'{@()};'gpuPriority'{@()};default{@($cut.ProcessName+' '+$Unconfirmed)}}
-  if(-not$cut -or -not$restore.pending -or $left.Count -gt 1 -or ($left -join ',') -cne ($want -join ',') -or ($Unconfirmed -eq 'kept' -and -not$keep.ContainsKey($cut.Id))){throw ('Restore kept more than the one unconfirmed control: '+$name+' left '+($left -join ', '))}
-  Save ($name+'-unconfirmed') @{processId=$cut.Id;left=$left;result=$raw}
-  StopFixtures @($cut);$null=$cut.WaitForExit(15000)
-  $restore=Service 'restore' $settings ($name+'-after-close');$raw=$restore.result.Value|ConvertFrom-Json
- }elseif($Unconfirmed -and $Unconfirmed -ne '*'){throw ('Restore did not keep the unconfirmed control: '+$name+' pending '+$raw.result.restorePendingCount)}
  if($restore.result.Error -or $restore.pending -or $raw.status -ne 'success' -or $raw.result.restorePendingCount -ne 0){throw ('Restore did not finish: '+$name+' '+$restore.result.Error+' '+$raw.result.summary)}
+ if($Summary -and [string]$raw.result.summary -cne $Summary){throw ('Restore said something else: '+$name+' '+$raw.result.summary)}
  $after=@{};foreach($p in $fixtures){if($p.HasExited){continue};$now=Read $p;$after[[string]$p.Id]=$now;$expected=@{};foreach($field in $before[$p.Id].Keys){$expected[$field]=$before[$p.Id][$field]};if($keep.ContainsKey($p.Id)){$expected.priorityClass=$keep[$p.Id]};if(-not(Same $now $expected)){throw ('Restore left '+$p.ProcessName+' different from its original: '+($now|ConvertTo-Json -Compress))}}
  $state=State $settings;if($state.journal -or $state.pointer){throw ('Restore left a journal or pointer: '+$name)}
  Save ($name+'-after') $after;$raw
@@ -182,8 +174,7 @@ try {
      if($point -eq 'backup-before'){
       $inspect=Service 'inspect' $settings ($name+'-relaunch');if($inspect.pending -or $inspect.recovery -or -not(Same $atCut $before[$fixtures[0].Id])){throw 'An apply killed before its backup left changes or blocked Apply'}
      }else{
-      $unconfirmed=if($point -match '^(priorityClass|affinityMask|ioPriority|memoryPriority|gpuPriority)-(written|after)$'){$Matches[1]}elseif($point -eq 'backup-replacing'){'priorityClass'}else{''}
-      $null=Offered $settings ($name+'-relaunch');$null=RestoreAll $fixtures $before $settings ($name+'-restore') @{} $unconfirmed
+      $null=Offered $settings ($name+'-relaunch');$null=RestoreAll $fixtures $before $settings ($name+'-restore') @{} 'Restore completed for 1 app(s).'
       if(-not$fixtures[0].HasExited -and [RooIndustriesBackgroundOracle]::Gpu($fixtures[0]) -ne $gpuBefore){throw ('Restore changed the original GPU priority at '+$point)}
      }
      $results[$name]='passed'
@@ -225,12 +216,12 @@ try {
    if([string]$cut.result.Error -notlike 'This took too long and was stopped.*'){throw ('The cut apply did not report the time limit: '+$cut.result.Error)}
    if(-not$cut.recovery -or -not$cut.pending -or -not$cut.result.RecoveryPath){throw 'The timed-out apply offered no Restore'}
    $inspect=Offered $settings 'timeout-relaunch';if($inspect.recovery.Path -ne $cut.recovery.Path){throw 'Relaunch offered a different Restore'}
-   $results.timeout=RestoreAll $fixtures $before $settings 'timeout-restore' @{} '*'
+   $results.timeout=RestoreAll $fixtures $before $settings 'timeout-restore' @{} ('Restore completed for '+$fixtures.Count+' app(s).')
   } finally {StopFixtures $fixtures}
  }
  if($Cases -contains 'killed'){
   $fixtures=Fixtures 'killed';Profile $fixtures;$before=Before $fixtures;$settings=Settings 'killed'
-  try {KillApply $settings $fixtures 'killed';Save 'killed-state' (State $settings);$null=Offered $settings 'killed-relaunch';$results.killed=RestoreAll $fixtures $before $settings 'killed-restore' @{} '*'}
+  try {KillApply $settings $fixtures 'killed';Save 'killed-state' (State $settings);$null=Offered $settings 'killed-relaunch';$results.killed=RestoreAll $fixtures $before $settings 'killed-restore' @{} ('Restore completed for '+$fixtures.Count+' app(s).')}
   finally {StopFixtures $fixtures}
  }
  if($Cases -contains 'closed'){
@@ -275,7 +266,12 @@ try {
    $target=@($fixtures|Where-Object {$_.Refresh();[string]$_.PriorityClass -eq 'Normal'})[0];$target.PriorityClass='Idle';Save 'unwritten-other-program' (Read $target)
    [IO.File]::WriteAllText($commonPath,$commonText,$utf8)
    $inspect=Offered $settings 'unwritten-relaunch';Save 'unwritten-backup' (Get-Content -Raw -LiteralPath $inspect.recovery.Path|ConvertFrom-Json)
-   $results.unwritten=RestoreAll $fixtures $before $settings 'unwritten-restore' @{$target.Id='Idle'} 'kept'
+   $said='Restore completed for 2 app(s). Left as another program set it: '
+   $said+=$target.ProcessName+'.exe CPU priority (Idle).'
+   $results.unwritten=RestoreAll $fixtures $before $settings 'unwritten-restore' @{$target.Id='Idle'} $said
+   $named=@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass'})
+   $named=$named.Count -eq 1 -and [string]$named[0].currentValue -eq 'Idle' -and $named[0].reason -ceq 'Left as another program set it.'
+   if(-not$named){throw 'Restore did not name the kept priority'}
   }finally{if($app){Stop-OwnedProcess $app};if($script){Stop-OwnedProcess $script};[IO.File]::WriteAllText($commonPath,$commonText,$utf8);StopFixtures $fixtures}
  }
  if($Cases -contains 'other-program'){
@@ -286,7 +282,9 @@ try {
    $saved=@($backup.snapshots|Where-Object {@($_.controlChanges|Where-Object {$_.control -eq 'priorityClass' -and $_.outcome -ceq 'applied'}).Count}|ForEach-Object {$_.processId})
    $target=@($fixtures|Where-Object {$saved -contains $_.Id})[0];if(-not$target){throw 'No priority was saved as applied before the cut'}
    $target.PriorityClass='Idle';Save 'other-program-target' (Read $target)
-   $results['other-program']=RestoreAll $fixtures $before $settings 'other-program-restore' @{$target.Id='Idle'} '*'
+   $said='Restore completed for '+$fixtures.Count+' app(s). Left as another program set it: '
+   $said+=$target.ProcessName+'.exe CPU priority (Idle).'
+   $results['other-program']=RestoreAll $fixtures $before $settings 'other-program-restore' @{$target.Id='Idle'} $said
    if(@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass' -and [string]$_.currentValue -eq 'Idle'}).Count -ne 1){throw 'Restore did not name the priority another program set'}
   } finally {StopFixtures $fixtures}
  }

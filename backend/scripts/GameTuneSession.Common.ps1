@@ -362,9 +362,11 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                         $current = Get-RooIndustriesControlStateValue $identity.currentControlState $control
                         $originalField = switch ($control) { 'priorityClass' { 'originalPriorityClass' }; 'affinityMask' { 'originalAffinityMask' }; 'ioPriority' { 'originalIoPriority' }; 'memoryPriority' { 'originalMemoryPriority' }; 'gpuPriority' { 'originalGpuPriority' }; default { throw 'The saved session contains an unknown control.' } }
                         if ($null -eq (Get-RooIndustriesPropertyValue $snapshot $originalField $null) -or $null -eq (Get-RooIndustriesPropertyValue $change 'proposedValue' $null)) { throw 'The saved session has an incomplete control backup.' }
+                        $written = (Get-RooIndustriesAppliedControlValue $snapshot $control $current).value
                         if ((Test-RooIndustriesGovernorOwnsControl $identity.process $control) -or
                             (-not (Test-RooIndustriesControlValueEqual $control $current (Get-RooIndustriesPropertyValue $snapshot $originalField $null)) -and
-                             -not (Test-RooIndustriesControlValueEqual $control $current (Get-RooIndustriesPropertyValue $change 'proposedValue' $null)))) {
+                             -not (Test-RooIndustriesControlValueEqual $control $current (Get-RooIndustriesPropertyValue $change 'proposedValue' $null)) -and
+                             -not (Test-RooIndustriesControlValueEqual $control $current $written))) {
                             throw 'Another program changed a saved app setting. Its value was kept; review the session before restoring.'
                         }
                     }
