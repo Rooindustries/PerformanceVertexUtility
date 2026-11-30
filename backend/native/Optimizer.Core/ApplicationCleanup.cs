@@ -43,26 +43,38 @@ public sealed record ApplicationCleanupPreview
 public sealed record ApplicationCleanupRegistrations
 {
     public const int Kept = 50;
+    internal const char MappedVersion = '8';
+    private static readonly System.Text.RegularExpressions.Regex MapName = new("^[0-9a-f]{64}\\.registrations\\.json$");
     public required int SchemaVersion { get; init; }
     public required string ReviewHash { get; init; }
     public required Dictionary<string, string> Registrations { get; init; }
 
     public static string DefaultFolder => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews");
 
-    public static string PathFor(string folder, string reviewHash) => Path.Combine(folder, reviewHash.ToUpperInvariant() + ".registrations.json");
+    public static string PathFor(string folder, string reviewHash) => Path.Combine(folder, reviewHash.ToLowerInvariant() + ".registrations.json");
 
     public static void Save(string folder, string reviewHash, Dictionary<string, string> registrations)
     {
+        if (Linked(Directory.CreateDirectory(folder).FullName)) throw new UnauthorizedAccessException(DataFolder.NotProtected);
         OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations });
-        foreach (var old in new DirectoryInfo(folder).EnumerateFiles("*.registrations.json").OrderByDescending(file => file.LastWriteTimeUtc).Skip(Kept)) old.Delete();
+        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name)).OrderByDescending(file => file.LastWriteTimeUtc).Skip(Kept)) old.Delete();
     }
 
     public static Dictionary<string, string>? Read(string folder, string reviewHash)
     {
-        var path = PathFor(folder, reviewHash);
-        if (!File.Exists(path)) return null;
-        var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(path);
-        return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
+        try
+        {
+            if (Linked(folder)) return null;
+            var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(PathFor(folder, reviewHash));
+            return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or System.Text.Json.JsonException or InvalidDataException) { return null; }
+    }
+
+    private static bool Linked(string folder)
+    {
+        using var handle = NativeFiles.OpenDirectory(folder);
+        return NativeFiles.Info(handle).IsLink;
     }
 }
 
@@ -107,10 +119,11 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
                 throw new InvalidDataException("This leftover is protected, shared or has incomplete ownership evidence: " + item.Target);
         var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
         var operationId = Guid.NewGuid().ToString("N");
+        if (registrationsFolder is not null) operationId = operationId[..12] + ApplicationCleanupRegistrations.MappedVersion + operationId[13..];
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(selection);
-            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash, (inventoryHash, registrations), selection).Authority;
+            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash, (inventoryHash, registrations, true), selection).Authority;
         }
         var registryTargets = selection.Where(item => item.Registry is not null).Select(item => item.Registry!).ToArray();
         var fileTargets = selection.Where(item => item.Registry is null).Select(item => item.Target).ToArray();
@@ -162,7 +175,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
-            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, registrations), preview.Selection).Authority;
+            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, registrations, preview.OperationId[12] == ApplicationCleanupRegistrations.MappedVersion), preview.Selection).Authority;
         }
         try
         {
@@ -253,7 +266,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     private CleanupExclusionMatcher Exclusions() => new(currentExclusions?.Invoke() ?? CleanupExclusions.Empty);
 
     private CleanupContext VerifyContext(string source, string appId, string identityHash,
-        (string Hash, Dictionary<string, string>? Registrations)? reviewed = null, LeftoverCandidate[]? selection = null)
+        (string Hash, Dictionary<string, string>? Registrations, bool Mapped)? reviewed = null, LeftoverCandidate[]? selection = null)
     {
         var current = currentContext();
         current.Verify(restoring: reviewed is null);
@@ -261,7 +274,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         if (!string.Equals(source, current.Source, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cleanup belongs to another removal workflow.");
         if (reviewed is { } inventory && (inventory.Registrations is { } registrations
                 ? current.Registrations.Any(pair => !registrations.TryGetValue(pair.Key, out var fingerprint) || fingerprint != pair.Value)
-                : current.InventoryHash != inventory.Hash))
+                : inventory.Mapped || current.InventoryHash != inventory.Hash))
             throw new InvalidDataException("Installed app ownership changed after review. Scan leftovers again.");
         if (selection is not null)
         {
