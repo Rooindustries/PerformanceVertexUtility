@@ -7,6 +7,10 @@ try {
     [IO.File]::WriteAllText($keyFile, '')
     New-LocalUser -Name ValidationGuest -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires | Out-Null
     Add-LocalGroupMember -SID S-1-5-32-544 -Member ValidationGuest
+    Add-Type -Namespace RooIndustries -Name UserProfile -MemberDefinition '[DllImport("userenv.dll", CharSet = CharSet.Unicode)] public static extern int CreateProfile(string sid, string name, System.Text.StringBuilder path, uint size);'
+    $profilePath = New-Object Text.StringBuilder 260
+    $created = [RooIndustries.UserProfile]::CreateProfile((Get-LocalUser ValidationGuest).SID.Value, 'ValidationGuest', $profilePath, 260)
+    Check 'profile' ($created -eq 0) ('profile ' + $profilePath.ToString() + ' result ' + $created)
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     foreach ($value in @{ AutoAdminLogon = '1'; DefaultUserName = 'ValidationGuest'; DefaultDomainName = '.'; DefaultPassword = $password }.GetEnumerator()) { Set-ItemProperty -LiteralPath $winlogon -Name $value.Key -Value $value.Value }
     Remove-Variable password
