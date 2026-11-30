@@ -41,7 +41,14 @@ static class BoundChecks
 
     static OptimizerService Service(string state)
     {
-        var storage = Path.Combine(state, "operations");
+        var service = Leased(Path.Combine(state, "operations"));
+        foreach (var name in new[] { "GovernorTimeout", "TweakPreviewTimeout", "TweakApplyTimeout", "HostReadTimeout" })
+            typeof(OptimizerService).GetProperty(name)?.SetValue(service, Bound);
+        return service;
+    }
+
+    internal static OptimizerService Leased(string storage)
+    {
         Directory.CreateDirectory(storage);
         var service = new OptimizerService(new BackendLocator(), storage);
         var lease = (PolicyRootLease)RuntimeHelpers.GetUninitializedObject(typeof(PolicyRootLease));
@@ -50,8 +57,6 @@ static class BoundChecks
         typeof(PolicyRootLease).GetField("_handle", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, handle);
         typeof(PolicyRootLease).GetField("_opened", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, opened);
         typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, lease);
-        foreach (var name in new[] { "GovernorTimeout", "TweakPreviewTimeout", "TweakApplyTimeout", "HostReadTimeout" })
-            typeof(OptimizerService).GetProperty(name)?.SetValue(service, Bound);
         return service;
     }
 

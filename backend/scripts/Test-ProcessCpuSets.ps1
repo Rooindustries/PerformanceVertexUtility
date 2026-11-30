@@ -49,6 +49,8 @@ try {
     Check $found 'A record another reader publishes while the shared check looks for it is still found'
     $read=Test-Raced 3 { (Read-RooIndustriesOperationJson $record).data.status -eq 'applied' }
     Check $read 'A record another reader publishes while the shared reader looks for it is still read'
+    $recovered=Test-Raced 4 { (Read-RooIndustriesOperationJson $record).data.status -eq 'applied' }
+    Check $recovered 'A record another reader publishes while the shared reader tries to recover it is still read'
     $reviewed=[Text.Encoding]::UTF8.GetBytes('{"status":"reviewed"}')
     $older=Set-Journal $record $reviewed -60
     $newer=New-RooIndustriesTemporaryPath $record

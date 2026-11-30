@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using RooIndustries.OptimizationSuite.Models;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.Optimizer;
@@ -8,7 +9,7 @@ internal static class ProfilePointerChecks
 
     private sealed record Folder(LiveDataService Service, string Settings, string Pointer, string Apply, string Generation, string Backup);
 
-    public static async Task Run(Action<bool, string> check, string fixture)
+    public static async Task Run(Action<bool, string> check, string fixture, string repo)
     {
         var failures = new List<string>();
         var index = 0;
@@ -95,6 +96,44 @@ internal static class ProfilePointerChecks
                 var kept = folder.Service.ProcessProfileRecovery;
                 return Task.FromResult((kept?.Path == folder.Backup && File.Exists(folder.Pointer), kept?.Path ?? "none"));
             });
+
+        await Case("A backup an earlier version left under its temporary name asks before Restore, then the real rollback reads it", async () =>
+        {
+            var folder = Fresh();
+            var rollback = Path.Combine(fixture, "backend", "scripts", "Restore-ProcessProfileBackup.ps1");
+            File.Copy(Path.Combine(repo, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), rollback, true);
+            Directory.CreateDirectory(Path.GetDirectoryName(folder.Backup)!);
+            File.Copy(Path.Combine(repo, "backend", "samples", "process-profile-backup.sample.json"), folder.Backup);
+            File.SetCreationTimeUtc(folder.Backup, DateTime.UtcNow.AddMinutes(-10));
+            const string sample = "sample-process-profile-backup-20260628-100000";
+            OperationFiles.Write(Path.Combine(folder.Settings, "process-profile-operation-generation.json"), new RecoveryOperationGeneration(folder.Generation));
+            OperationFiles.Write(folder.Pointer, new ProcessProfileRecovery(folder.Backup, sample, folder.Generation));
+            var marker = PolicyRootSecurity.MarkerName(folder.Settings);
+            var asked = 0;
+            try
+            {
+                PolicyRootSecurity.Secure(folder.Settings, DataFolder.Kind);
+                var temporary = OperationFiles.TemporaryPath(folder.Backup);
+                File.Move(folder.Backup, temporary);
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+                EarlierVersionConsent.Ask = _ => Task.FromResult(++asked > 1);
+                var recovery = folder.Service.ProcessProfileRecovery!;
+                var declined = await folder.Service.RestoreProcessProfileResultAsync(recovery);
+                var untouched = File.Exists(temporary) && !File.Exists(folder.Backup);
+                var confirmed = await folder.Service.RestoreProcessProfileResultAsync(recovery);
+                var ran = confirmed.Value?.Contains("performance.rollbackProfile", StringComparison.Ordinal) == true && !File.Exists(temporary);
+                return (asked == 2 && declined.Error == EarlierVersion.Refusal && untouched && ran,
+                    "asked " + asked + " | declined: " + declined.Error + " | confirmed: " + confirmed.Error + " " + confirmed.Value?.Length);
+            }
+            finally
+            {
+                EarlierVersionConsent.Ask = null;
+                File.Delete(rollback);
+                using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(marker, false);
+                markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
+        });
 
         check(failures.Count == 0, "Every profile record left under a temporary name keeps Restore" + string.Concat(failures.Select(item => "\n    " + item)));
     }

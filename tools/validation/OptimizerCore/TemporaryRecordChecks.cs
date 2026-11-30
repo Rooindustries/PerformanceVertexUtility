@@ -37,13 +37,14 @@ static class TemporaryRecordChecks
 
 #if GOVERNOR_TEST_HOOKS
             var raced = Path.Combine(parent, "raced", "journal.json");
-            bool Raced(Func<bool> look)
+            bool Raced(int listing, Func<bool> look)
             {
                 OperationFiles.Write(raced, new { status = "applied" });
                 var published = Strand(raced, -30);
+                var seen = 0;
                 OperationFiles.Listing = full =>
                 {
-                    if (!string.Equals(full, raced, StringComparison.OrdinalIgnoreCase) || !File.Exists(published)) return;
+                    if (!string.Equals(full, raced, StringComparison.OrdinalIgnoreCase) || ++seen != listing) return;
                     File.Move(published, raced);
                 };
                 try { return look(); }
@@ -54,10 +55,12 @@ static class TemporaryRecordChecks
                     File.Delete(raced);
                 }
             }
-            check(Raced(() => OperationFiles.WriteStarted<JsonElement>(raced)),
+            check(Raced(1, () => OperationFiles.WriteStarted<JsonElement>(raced)),
                 "A record another reader publishes while the shared check looks for it is still found");
-            check(Raced(() => OperationFiles.Read<JsonElement>(raced).ValueKind == JsonValueKind.Object),
+            check(Raced(1, () => OperationFiles.Read<JsonElement>(raced).ValueKind == JsonValueKind.Object),
                 "A record another reader publishes while the shared reader looks for it is still read");
+            check(Raced(2, () => OperationFiles.Read<JsonElement>(raced).ValueKind == JsonValueKind.Object),
+                "A record another reader publishes while the shared reader tries to recover it is still read");
 #endif
 
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;

@@ -180,7 +180,8 @@ try
         Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     }
     finally { if (!sleeper.HasExited) { sleeper.Kill(); await sleeper.WaitForExitAsync(); } }
-    await ProfilePointerChecks.Run(Check, fixture);
+    await CpuPanelChecks.Run(Check, repo, fixture);
+    await ProfilePointerChecks.Run(Check, fixture, repo);
     Check(RealDataFolderState() == realBefore, "The run left the real data folder and its protection markers exactly as it found them");
 }
 finally
