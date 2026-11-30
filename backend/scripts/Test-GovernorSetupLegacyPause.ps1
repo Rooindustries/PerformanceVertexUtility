@@ -74,6 +74,17 @@ public static class FakeHost {
         Check ((Get-ScheduledTask -TaskName $case.task).State -eq 'Disabled') ('The '+$case.label+' rules folder''s task is suspended')
         Check (-not(Test-Path -LiteralPath (Join-Path $case.written 'governor.json'))) ('Setup writes nothing into the earlier, still user-writable '+$case.label+' rules folder and a stopped state it holds does not pause the rules')
     }
+    $record=Join-Path $setupFolder 'governor-suspended.json'
+    $alone=Join-Path $app 'setup-alone'
+    [IO.Directory]::CreateDirectory($alone)|Out-Null
+    Copy-Item -LiteralPath $script -Destination $alone
+    foreach($copy in @(@{label='Task Scheduler only';path=(Join-Path $alone 'Invoke-GovernorSetup.ps1')},@{label='full';path=$script})){
+        [IO.File]::WriteAllText($record,'')
+        $ErrorActionPreference='Continue'
+        try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy.path -Action Resume -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+        $kept=$null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)
+        Check ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match 'setup file is empty' -and $kept) ('The '+$copy.label+' Resume refuses an empty setup record and keeps setup recovery: '+(($output|Select-Object -Last 2) -join ' / '))
+    }
 } finally {
     Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
     foreach($case in $cases){

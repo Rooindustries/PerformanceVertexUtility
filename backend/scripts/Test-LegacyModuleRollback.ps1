@@ -2074,6 +2074,9 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
         . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
         $writeFailures=New-Object System.Collections.Generic.List[string]
+        $crash={ param($Path) $file=[RooIndustriesTemporaryFile]::Create((New-RooIndustriesTemporaryPath $Path),$Path)
+            $half={ param($Bytes,$Offset,$Count) $this.Real.Write($Bytes,$Offset,[int]($Count/2)); throw 'Simulated crash mid-write' }
+            Add-Member Stream ([pscustomobject]@{Real=$file.Stream}|Add-Member ScriptMethod Write $half -PassThru) -InputObject $file -Force -PassThru }
         function Test-WriteCase([bool]$Condition,[string]$Message) {
             if ($Condition) { Write-Host "PASS $Message" } else { Write-Host "FAIL $Message"; $writeFailures.Add($Message) }
         }
@@ -2083,10 +2086,10 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
         Write-JsonFile @{moduleId='fixture';generation='old'} $existing
         $oldBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($existing))
         & {
-            function Set-Content { param($LiteralPath,$Encoding) $text=@($input) -join "`n"; [IO.File]::WriteAllText($LiteralPath,$text.Substring(0,[int]($text.Length/2))); throw 'Simulated crash mid-write' }
+            function New-RooIndustriesTemporaryFile($Path) { & $crash $Path }
             $message=$null
             try { Write-JsonFile @{moduleId='fixture';generation='new';padding=('x'*200)} $existing } catch { $message=$_.Exception.Message }
-            Test-WriteCase ($message -ceq 'Simulated crash mid-write' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($existing)) -ceq $oldBytes -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'A crash while replacing a backup keeps the old backup intact'
+            Test-WriteCase ($message -clike '*Simulated crash mid-write*' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($existing)) -ceq $oldBytes -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'A crash while replacing a backup keeps the old backup intact'
             $fresh=Join-Path $folder 'fresh.json'
             try { Write-JsonFile @{moduleId='fixture';padding=('x'*200)} $fresh } catch {}
             Test-WriteCase (-not (Test-Path -LiteralPath $fresh) -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'A crash while writing a new backup leaves no backup rather than a torn one'
@@ -2094,6 +2097,14 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
         Write-JsonFile @{moduleId='fixture';generation='new'} $existing
         $saved=Get-Content -LiteralPath $existing -Raw|ConvertFrom-Json
         Test-WriteCase ($saved.generation -ceq 'new' -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'A completed write replaces the backup and leaves no temporary file'
+        $planted=Join-Path $folder 'planted.tmp'
+        [IO.File]::WriteAllText($planted,'another program''s file')
+        & { $script:offered=$false
+            function New-RooIndustriesTemporaryPath { param($Path) if(-not $script:offered){$script:offered=$true;return $planted}; Join-Path $folder ([guid]::NewGuid().ToString('N')+'.tmp') }
+            try { Write-JsonFile @{moduleId='fixture';generation='after-collision'} $existing } catch {}
+        }
+        $kept=[IO.File]::Exists($planted) -and [IO.File]::ReadAllText($planted) -ceq 'another program''s file'
+        Test-WriteCase ($kept -and (Get-Content -LiteralPath $existing -Raw|ConvertFrom-Json).generation -ceq 'after-collision') 'A backup write leaves a file already at its temporary name untouched and still saves'
         $DataRoot=Join-Path $tempRoot 'backup-write-apply'
         function Get-RegistryValueSnapshot { param($Item,[switch]$AllowChangedLayout) [pscustomobject]@{path=$Item.path;name=$Item.name;type=$Item.type;desiredData=$Item.data;pathExists=$true;valueExists=$true;kind='DWord';oldValue=1} }
         function Set-RegistryValueFromManifest { param($Item) $script:writeRegistryWrites++ }
@@ -2103,12 +2114,12 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
         $ConfirmApply=$false
         $PreviewPath=(Invoke-ApplyModule).previewPath
         & {
-            function Set-Content { param($LiteralPath,$Encoding) $text=@($input) -join "`n"; [IO.File]::WriteAllText($LiteralPath,$text.Substring(0,[int]($text.Length/2))); throw 'Simulated crash mid-write' }
+            function New-RooIndustriesTemporaryFile($Path) { & $crash $Path }
             $ConfirmApply=$true
             $message=$null
             try { Invoke-ApplyModule|Out-Null } catch { $message=$_.Exception.Message }
             $torn=@(Get-ChildItem -LiteralPath (Join-Path $DataRoot 'backups') -Recurse -Force -File -ErrorAction SilentlyContinue)
-            Test-WriteCase ($message -ceq 'Simulated crash mid-write' -and $script:writeRegistryWrites -eq 0 -and $torn.Count -eq 0) ('A crash while saving the backup changes nothing and leaves no torn backup ('+$torn.Count+' files)')
+            Test-WriteCase ($message -clike '*Simulated crash mid-write*' -and $script:writeRegistryWrites -eq 0 -and $torn.Count -eq 0) ('A crash while saving the backup changes nothing and leaves no torn backup ('+$torn.Count+' files)')
         }
         Assert ($writeFailures.Count -eq 0) ('Every backup-write case holds ('+$writeFailures.Count+' failed)')
     } }

@@ -65,18 +65,11 @@ function Write-NvidiaRollbackManifest {
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     $resolved = Resolve-RooIndustriesPath $Path $Path
-    Ensure-RooIndustriesDirectory (Split-Path $resolved -Parent)
     $Manifest.exportCompleted = $ExportCompleted
     $Manifest.importAttempted = $ImportAttempted
     $Manifest.importCompleted = $ImportCompleted
     $Manifest.nvpiExecutionAllowedNow = $RealExecution
-    $temporary = $resolved + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        ($Manifest | ConvertTo-Json -Depth 24) | Set-Content -LiteralPath $temporary -Encoding UTF8
-        Move-Item -LiteralPath $temporary -Destination $resolved -Force
-    } finally {
-        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
-    }
+    Write-RooIndustriesOperationJson $Manifest $resolved
 }
 
 function Assert-NvidiaPathsWithoutReparsePoint {

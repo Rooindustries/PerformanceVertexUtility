@@ -49,3 +49,32 @@ function Test-ScenarioCrashAfterLeftAsSetJournal {
     Note 'terminalJournalRecoveredState' $closed
     Assert ($null -ne $completed -and $null -ne $closed -and $closed.errorKind -eq 'leftAsSet' -and $closed.error -ceq 'Left as another program set it.') 'Restart preserves the terminal foreign journal outcome when the state write was interrupted'
 }
+
+function Test-ScenarioRestoreTemporaryRecord {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $sync=Use-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Record left under a temporary name')
+    $active=Wait-Until {@(Get-Open $probe.Id|Where-Object {$_.status -eq 'active'}).Count -eq 1} 10
+    Assert ($null -ne $active -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The rule changes the priority'
+    Disable-ScheduledTask -TaskName $sync.taskName|Out-Null
+    $worker=Get-WorkerProcess
+    $worker.Kill()
+    $worker.WaitForExit()
+    $record=@(Get-Open $probe.Id)[0]
+    $statePath=Join-Path $script:policyRoot 'host.json'
+    $state=(Read-RooIndustriesOperationJson $statePath).data
+    $stranded=@($state.instances|Where-Object {$_.journalPath -eq $record.journalPath})
+    foreach($instance in $stranded){$instance.status='applying'}
+    Write-RooIndustriesOperationJson $state $statePath
+    $temporary=New-RooIndustriesTemporaryPath $record.journalPath
+    Move-Item -LiteralPath $record.journalPath -Destination $temporary
+    (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-30)
+    Core 'policy-run' @{durationSeconds=0}|Out-Null
+    $value=Read-Field $probe 'cpuPriority'
+    $closed=@(Get-Records $probe.Id|Where-Object {$_.journalPath -eq $record.journalPath})[0]
+    Note 'temporaryRecordRestore' @{value=$value;status=$closed.status;error=$closed.error}
+    $restored=$value -eq 'Normal' -and $closed.status -eq 'restored'
+    Assert $restored 'Put settings back reads a record left under its temporary name and puts the priority back'
+    $journal=(Read-RooIndustriesOperationJson $record.journalPath).data
+    Assert ($journal.status -eq 'restored') 'The record is back under its own name and closed as restored'
+}

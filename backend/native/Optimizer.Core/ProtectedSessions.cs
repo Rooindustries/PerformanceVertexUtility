@@ -70,10 +70,10 @@ public sealed record ProtectedSessionBoot([property: JsonRequired] string BootId
 public sealed class ProtectedSessions
 {
     private readonly Func<RunningProcess, bool> _excluded;
-    private readonly ProcessControlEngine _controls;
     private string? _lastStatePath;
     private byte[]? _lastSavedState;
-    public ProtectedSessions(Func<RunningProcess, bool> excluded) { _excluded = excluded; _controls = new(excluded); }
+    public ProtectedSessions(Func<RunningProcess, bool> excluded) { _excluded = excluded; }
+    private ProcessControlEngine Controls() => new(_excluded, ProcessControlEngine.UserWait);
     public static bool IsRestored(ProtectedSessionState state) => state.Status is ("stopped" or "stoppedWithErrors") &&
         state.RegistryStatus == "restored" && state.JobStatus == "cleared" &&
         state.Games.All(game => game.Fields.All(field => field.JournalPath is null || field.Status is "restored" or "expired" or "leftAsIs"));
@@ -139,7 +139,7 @@ public sealed class ProtectedSessions
             SchemaVersion = 1, OperationId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(), Launcher = identity,
             LauncherHash = OperationFiles.HashFile(identity.ExecutablePath), GamePath = gamePath, GameHash = OperationFiles.HashFile(gamePath), GameLength = new FileInfo(gamePath).Length, GameModifiedAtUtc = File.GetLastWriteTimeUtc(gamePath),
             TopologyHash = CpuSelection.Fingerprint(topology), OriginalAffinity = originalAffinity, Controls = new(desired),
-            OriginalLaunchSettings = launch.Read(), LauncherChanges = launcherDesired.Count == 0 ? null : _controls.Preview(launcherId, launcherDesired), AcceptLauncherScope = true,
+            OriginalLaunchSettings = launch.Read(), LauncherChanges = launcherDesired.Count == 0 ? null : Controls().Preview(launcherId, launcherDesired), AcceptLauncherScope = true,
         };
     }
 
@@ -298,7 +298,7 @@ public sealed class ProtectedSessions
                 {
                     var path = Path.Combine(root, "launcher-preview.json"); OperationFiles.Write(path, launcherPlan);
                     state.LauncherJournal = Path.Combine(root, "launcher-journal.json"); Save(root, state);
-                    var result = _controls.Apply(path, OperationFiles.HashFile(path), state.LauncherJournal);
+                    var result = Controls().Apply(path, OperationFiles.HashFile(path), state.LauncherJournal);
                     if (result.Status != "applied") throw new InvalidOperationException("Launcher defaults were not applied: " + JsonSerializer.Serialize(result.Changes, OperationFiles.Json));
                 }
                 state.RegistryStatus = "applyIntent"; Save(root, state);
@@ -419,6 +419,7 @@ public sealed class ProtectedSessions
 
     private void ObserveGames(string root, ProtectedSessionState state, ProcessJob job, LaunchGpuHandles? gpuHandles)
     {
+        var engine = Controls();
         foreach (var old in state.Games.Where(game => !game.Exited)) if (!Alive(old.Identity)) old.Exited = true;
         var running = Processes(state.Preview.GamePath);
         foreach (var processId in running)
@@ -468,7 +469,7 @@ public sealed class ProtectedSessions
                     field.Status = "capturing"; field.Error = null; continue;
                 }
                 var reader = retained ?? target;
-                var controls = retained is null ? _controls : _controls.WithTarget(retained);
+                var controls = retained is null ? engine : engine.WithTarget(retained);
                 field.Observed = reader.Read(field.Name);
                 // A launch value holds until the game changes it itself, as Counter-Strike 2 does with its CPU priority a few seconds in.
                 // From then on the field is kept like a native one, with the game's own value as the original to put back.
@@ -552,7 +553,7 @@ public sealed class ProtectedSessions
     private static ControlRead? SessionOriginal(ProtectedGameState game, JsonElement desired)
     {
         var field = game.Fields.SingleOrDefault(item => item.Name == "ioPriority");
-        if (field?.JournalPath is null || !File.Exists(field.JournalPath)) return null;
+        if (field?.JournalPath is null || !OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
         var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
         game.Identity.Verify(journal.Preview.Identity);
         var change = journal.Changes.SingleOrDefault(item => item.Name == "ioPriority");
@@ -582,6 +583,7 @@ public sealed class ProtectedSessions
 
     private void Release(string root, ProtectedSessionState state, ProcessJob? job, LaunchGpuHandles? gpuHandles)
     {
+        var engine = Controls();
         var errors = new List<string>();
         foreach (var game in state.Games)
         {
@@ -590,7 +592,7 @@ public sealed class ProtectedSessions
             catch (Exception error) { errors.Add(error.Message); }
             foreach (var field in game.Fields.Where(field => field.JournalPath is not null))
                 try {
-                    if (!File.Exists(field.JournalPath))
+                    if (!OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath!))
                     {
                         if (exited) { field.Status = "expired"; field.Error = null; }
                         else if (field.Status is ("pending" or "conflict" or "unavailable") && field.PreviewHash is { } hash)
@@ -612,7 +614,7 @@ public sealed class ProtectedSessions
                     var saved = OperationFiles.Read<ProcessControlJournal>(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
                     if (saved.Preview.Desired.Count != 1 || !saved.Preview.Desired.TryGetValue(field.Name, out var savedDesired) || !ProcessTarget.Equivalent(field.Name, savedDesired, state.Preview.Controls[field.Name])) throw new InvalidDataException("Native recovery belongs to another control.");
                     var retained = field.Name is "gpuPriority" or "ioPriority" ? gpuHandles?.Find(game.Identity) : null;
-                    var result = (retained is null ? _controls : _controls.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;
+                    var result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;
                     var last = result.Changes.Single(change => change.Name == field.Name);
                     if (result.Status == "restored" && last.Status == "unchanged") field.Status = "leftAsIs";
                     field.Observed = last.Observed is { } observed ? ControlRead.From(observed) : null; field.Error = last.Error; if (result.Status is not ("restored" or "expired")) errors.Add("Native restoration needs reconciliation: " + field.Name); }
@@ -633,8 +635,8 @@ public sealed class ProtectedSessions
             foreach (var field in state.Games.SelectMany(game => game.Fields).Where(field => field.Route == "job")) field.Status = "released";
         }
         catch (Exception error) { errors.Add(error.Message); }
-        if (state.LauncherJournal is { } journal && File.Exists(journal))
-            try { var result = _controls.Restore(journal); if (result.Status is not ("restored" or "expired")) errors.Add("Launcher restoration needs reconciliation."); }
+        if (state.LauncherJournal is { } journal && OperationFiles.WriteStarted<ProcessControlJournal>(journal))
+            try { var result = engine.Restore(journal); if (result.Status is not ("restored" or "expired")) errors.Add("Launcher restoration needs reconciliation."); }
             catch (Exception error) { errors.Add(error.Message); }
         state.Errors = state.Errors.Concat(errors).Distinct(StringComparer.Ordinal).ToList();
         state.Status = errors.Count != 0 ? "recoveryRequired" : state.Errors.Count != 0 ? "stoppedWithErrors" : "stopped";

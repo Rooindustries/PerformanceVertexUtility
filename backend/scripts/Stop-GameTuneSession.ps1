@@ -282,9 +282,10 @@ try {
                 foreach ($change in @(Get-RooIndustriesPreviewControlChanges $entry)) {
                     $workItems.Add([pscustomobject]@{ check = $change; change = $change }) | Out-Null
                 }
+                $lockWait = [System.Diagnostics.Stopwatch]::new()
                 foreach ($work in @($workItems.ToArray())) {
                     try {
-                        $verification = Confirm-RooIndustriesRestoreControl $live $work.check $pair.snapshot $entry $work.change -Feature 'Game priority'
+                        $verification = Confirm-RooIndustriesRestoreControl $live $work.check $pair.snapshot $entry $work.change -Feature 'Game priority' -LockWait $lockWait
                         if ($null -eq $verification) { throw 'Restore confirmation returned no result.' }
                         foreach ($flag in @('confirmed', 'restored', 'instanceEnded', 'cleanupFailed')) {
                             $property = $verification.PSObject.Properties[$flag]

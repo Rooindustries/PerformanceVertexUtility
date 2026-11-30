@@ -300,15 +300,13 @@ public sealed class ProcessPolicyStore
     private FileStream LockRules()
     {
         var clock = Stopwatch.StartNew();
-        for (var denied = 0; ; Thread.Sleep(100))
+        for (; ; Thread.Sleep(100))
         {
             try { return OperationFiles.Lock(Path.Combine(Root, "rules-write")); }
             catch (IOException error) when (error.HResult is SharingViolation or LockViolation)
             {
                 if (clock.Elapsed > RulesLockWait) throw new IOException("Another rule change is still running. Try again in a moment.", error);
-                denied = 0;
             }
-            catch (UnauthorizedAccessException) when (++denied < 5) { }
         }
     }
 
@@ -361,17 +359,37 @@ public sealed class ProcessPolicyStore
         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
-    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null)
+    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null)
     {
-        if (!Directory.Exists(RulesDirectory)) return [];
+        var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
-        foreach (var path in Directory.GetFiles(RulesDirectory, "*.json").Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
+        var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                var (rule, hash) = OperationFiles.ReadHashed<SavedProcessRule>(path);
+                var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
+                if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
+                {
+                    RequireNamed(path, known.Rule);
+                    read.Add(path);
+                    found.Add((known.Rule, known.Hash));
+                    continue;
+                }
+#if GOVERNOR_TEST_HOOKS
+                var readPause = Path.Combine(Root, "rule-read-pause.request");
+                if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
+                {
+                    File.Delete(readPause);
+                    Thread.Sleep(Math.Min(held, 60000));
+                }
+#endif
+                var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
                 Validate(rule);
-                if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+                RequireNamed(path, rule);
+                var hash = OperationFiles.Hash(bytes);
+                if (seen is not null) seen[path] = (bytes, rule, hash);
+                read.Add(path);
                 found.Add((rule, hash));
             }
             catch (Exception error)
@@ -382,7 +400,13 @@ public sealed class ProcessPolicyStore
                 else GovernorLog.Write(Root, "Skipped a damaged saved rule while reading the saved rules. " + named);
             }
         }
+        if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
+    }
+
+    private static void RequireNamed(string path, SavedProcessRule rule)
+    {
+        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
     }
 
     public PolicyWorkerStatus Status()
@@ -509,7 +533,7 @@ public sealed class ProcessPolicyStore
     }
 }
 
-public sealed class ProcessPolicyHost
+public sealed partial class ProcessPolicyHost
 {
     public const int TerminalHistory = 50;
     public const string KeepsChanging = "This app keeps changing it back, so the Governor stepped back.";
@@ -522,8 +546,7 @@ public sealed class ProcessPolicyHost
     private readonly ProcessControlEngine _engine;
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly List<string> _pruned = [];
-    private readonly Dictionary<string, (DateTime Written, long Length)> _ruleStamps = new(StringComparer.OrdinalIgnoreCase);
-    private (SavedProcessRule Rule, string Hash)[]? _ruleSnapshot;
+    private readonly Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)> _ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     private long _rulesFailing = -1;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Retry> _retries = new(StringComparer.OrdinalIgnoreCase);
@@ -548,12 +571,14 @@ public sealed class ProcessPolicyHost
         public List<long> Reasserts { get; } = [];
     }
 
-    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity);
+    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity,
+        long Check, long Scheduled);
     private sealed record Gate(string? Kind, string? Message, RunningProcess? Identity, string? Topology);
 
     private static long Now => Monotonic();
     private static long Delay(int attempt) => attempt < 7 ? 1000L << attempt : 300000;
     private static bool Terminal(PolicyInstance instance) => instance.Status is "restored" or "expired";
+    private static bool Recorded(PolicyInstance item) => OperationFiles.WriteStarted<ProcessControlJournal>(item.JournalPath);
     private static string Key(RunningProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
@@ -742,12 +767,13 @@ public sealed class ProcessPolicyHost
 
     public PolicyHostState Tick()
     {
+        BeginCheck();
         Progress();
         _state.Errors = [];
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
         var unreadable = new List<string>();
-        try { rules = ReadRules(unreadable); }
+        try { rules = _store.ReadRules(null, unreadable, _ruleFiles); }
         catch (Exception error)
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
@@ -786,6 +812,7 @@ public sealed class ProcessPolicyHost
 #endif
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
+        Seen(enabled, processes);
         Maintain(enabled, processes);
         CaptureRecords(enabled, processes);
         Forget(processes);
@@ -804,7 +831,7 @@ public sealed class ProcessPolicyHost
             Progress();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {
-                if (instance.Status == "applying" && !File.Exists(instance.JournalPath)) Discard(instance);
+                if (instance.Status == "applying") Discard(instance);
                 else Finish(instance, "expired");
                 continue;
             }
@@ -935,7 +962,7 @@ public sealed class ProcessPolicyHost
     {
         try
         {
-            if (instance.Status == "applying" && !File.Exists(instance.JournalPath)) { Discard(instance); return; }
+            if (instance.Status == "applying" && !Recorded(instance)) { Discard(instance); return; }
             var journal = _engine.Apply(instance.PreviewPath, instance.ReviewHash, instance.JournalPath);
             if (journal.Status is "restored" or "expired") { Finish(instance, journal.Status, journal); return; }
             if (journal.Changes.Any(change => change.Status is "pending" or "restoreIntent" or "restored" or "leftAsSet")) { Restore(instance); return; }
@@ -957,11 +984,9 @@ public sealed class ProcessPolicyHost
 
     private void CaptureRecords((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
     {
-        var self = Environment.ProcessId;
         foreach (var (rule, hash) in enabled)
         {
-            var image = Path.GetFileName(rule.ExecutablePath);
-            foreach (var running in processes.Values.Where(process => process.ProcessId != self && string.Equals(process.ImageName, image, StringComparison.OrdinalIgnoreCase)))
+            foreach (var running in Candidates(rule, processes))
             {
                 Progress();
                 var gate = GetGate(running);
@@ -976,15 +1001,16 @@ public sealed class ProcessPolicyHost
                 var identity = gate.Identity!;
                 if (RuleProblem(rule, hash, gate) is { } problem) { Issue(rule, running, identity.ExecutablePath, problem.Kind, problem.Message, null); continue; }
                 var pending = new List<(string Field, string Key)>();
+                var started = Now;
                 foreach (var field in ProcessPolicyStore.Fields(rule))
                 {
                     if (Held(identity, field)) continue;
                     if (field == "affinity" && gate.Topology != rule.AffinityTopologyHash) { Issue(rule, running, identity.ExecutablePath, "topology", TopologyChanged, field); continue; }
                     var key = rule.RuleId + "|" + hash + "|" + Key(identity) + "|" + field;
-                    if (_retries.TryGetValue(key, out var waiting) && Now < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
+                    if (_retries.TryGetValue(key, out var waiting) && started < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
                     pending.Add((field, key));
                 }
-                if (pending.Count > 0) Apply(rule, hash, identity, pending);
+                if (pending.Count > 0) LogCheck(identity, pending, started, Apply(rule, hash, identity, pending));
             }
         }
     }
@@ -1016,9 +1042,10 @@ public sealed class ProcessPolicyHost
         catch (Exception) { return ProcessTarget.ControlNames; }
     }
 
-    private void Apply(SavedProcessRule rule, string hash, RunningProcess identity, List<(string Field, string Key)> fields)
+    private List<string> Apply(SavedProcessRule rule, string hash, RunningProcess identity, List<(string Field, string Key)> fields)
     {
         var created = new List<(PolicyInstance Instance, string Key)>();
+        var done = new List<string>();
         foreach (var (field, key) in fields)
         {
             try
@@ -1043,7 +1070,7 @@ public sealed class ProcessPolicyHost
             catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { break; }
             catch (Exception error) { Rejected(rule, identity, field, key, error); }
         }
-        if (created.Count == 0) return;
+        if (created.Count == 0) return done;
         try { Save(); }
         catch (Exception error)
         {
@@ -1053,7 +1080,7 @@ public sealed class ProcessPolicyHost
                 _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
                 Rejected(rule, identity, instance.Field!, key, error);
             }
-            return;
+            return done;
         }
         foreach (var (instance, key) in created)
         {
@@ -1068,6 +1095,7 @@ public sealed class ProcessPolicyHost
                     throw new FieldFailure(failed?.Error ?? "Windows did not accept the requested value.", failed?.ErrorKind == "denied");
                 }
                 instance.Status = "active";
+                done.Add(instance.Field!);
                 _watched[instance.JournalPath] = new Watch { Desired = applied.Changes.ToDictionary(change => change.Name, change => change.Desired, StringComparer.Ordinal), NextCheck = Now + Recheck };
                 _retries.Remove(key);
             }
@@ -1080,12 +1108,13 @@ public sealed class ProcessPolicyHost
                 Rejected(rule, identity, instance.Field!, key, error);
             }
         }
+        return done;
     }
 
     private void Rejected(SavedProcessRule rule, RunningProcess identity, string field, string key, Exception error)
     {
         var kind = error is FieldFailure failure ? (failure.Denied ? "denied" : "error") : ProcessFailures.Denied(error) ? "denied" : "error";
-        Fail(key, kind, error.Message, field, Key(identity));
+        Fail(key, kind, error.Message, field, Key(identity), ProcessFailures.GpuStarting(error));
         _state.Issues.Add(new(rule.RuleId, identity.ProcessId, identity.ExecutablePath, error.Message) { Kind = kind, Field = field });
     }
 
@@ -1178,10 +1207,12 @@ public sealed class ProcessPolicyHost
     private void Issue(SavedProcessRule rule, SnapshotProcess running, string? path, string kind, string message, string? field) =>
         _state.Issues.Add(new(rule.RuleId, running.ProcessId, path, message) { Kind = kind, Field = field });
 
-    private void Fail(string key, string kind, string message, string? field, string identity)
+    private void Fail(string key, string kind, string message, string? field, string identity, bool starting = false)
     {
         var attempt = _retries.TryGetValue(key, out var earlier) ? earlier.Attempt + 1 : 0;
-        _retries[key] = new(kind, message, field, Now + Delay(attempt), attempt, identity);
+        var now = Now;
+        var retryAt = attempt == 0 && starting ? now : now + Delay(attempt);
+        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _check, now);
     }
 
     private bool Due(string key, string identity)
@@ -1198,6 +1229,7 @@ public sealed class ProcessPolicyHost
         foreach (var key in _gates.Keys.Where(key => !alive.Contains(key)).ToArray()) _gates.Remove(key);
         foreach (var key in _imagePaths.Keys.Where(key => !alive.Contains(key)).ToArray()) _imagePaths.Remove(key);
         foreach (var key in _owners.Keys.Where(key => !alive.Contains(key)).ToArray()) _owners.Remove(key);
+        foreach (var key in _launches.Keys.Where(key => !alive.Contains(key)).ToArray()) _launches.Remove(key);
         foreach (var pair in _retries.Where(pair => !alive.Contains(pair.Value.Identity)).ToArray()) _retries.Remove(pair.Key);
         foreach (var key in _ruleChecks.Keys.Where(key => !alive.Contains(key[(key.IndexOf('|') + 1)..])).ToArray()) _ruleChecks.Remove(key);
         foreach (var key in _watched.Keys.Where(key => !journals.Contains(key)).ToArray()) _watched.Remove(key);
@@ -1229,32 +1261,18 @@ public sealed class ProcessPolicyHost
 
     private void Discard(PolicyInstance instance)
     {
-        if (File.Exists(instance.JournalPath)) { Restore(instance); return; }
+        if (Recorded(instance)) { Restore(instance); return; }
         _state.Instances.Remove(instance);
         _watched.Remove(instance.JournalPath);
         _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
-    }
-
-    private (SavedProcessRule Rule, string Hash)[] ReadRules(List<string> unreadable)
-    {
-        var files = Directory.Exists(_store.RulesDirectory) ? new DirectoryInfo(_store.RulesDirectory).GetFiles("*.json") : [];
-        if (_ruleSnapshot is not null && files.Length == _ruleStamps.Count &&
-            files.All(file => _ruleStamps.TryGetValue(file.FullName, out var stamp) && stamp == (file.LastWriteTimeUtc, file.Length))) return _ruleSnapshot;
-        _ruleSnapshot = null;
-        _ruleStamps.Clear();
-        var rules = _store.ReadRules(null, unreadable);
-        if (unreadable.Count > 0) return rules;
-        foreach (var file in files) _ruleStamps[file.FullName] = (file.LastWriteTimeUtc, file.Length);
-        _ruleSnapshot = rules;
-        return rules;
     }
 
     private void Restore(PolicyInstance instance, Dictionary<int, SnapshotProcess>? processes = null)
     {
         try
         {
-            if (!File.Exists(instance.JournalPath) && instance.Status == "applying") { Finish(instance, "restored"); return; }
-            if (!File.Exists(instance.JournalPath)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
+            if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
+            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
             processes ??= ProcessSnapshot.Take();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {

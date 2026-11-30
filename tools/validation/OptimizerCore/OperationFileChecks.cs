@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using RooIndustries.Optimizer;
 
@@ -39,9 +42,31 @@ static class OperationFileChecks
             }
             OperationFiles.Write(path, replacement);
             check(OperationFiles.Read<Snapshot>(path).Generation == 2, "A failed replacement can be retried after the reader closes");
+            var deniedPath = Path.Combine(root, "denied");
+            File.WriteAllBytes(deniedPath + ".lock", []);
+            var denied = new FileInfo(deniedPath + ".lock").GetAccessControl();
+            var deny = FileSystemRights.ReadData | FileSystemRights.WriteData;
+            denied.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, deny, AccessControlType.Deny));
+            new FileInfo(deniedPath + ".lock").SetAccessControl(denied);
+            var refused = LockFailure(deniedPath);
+            check(refused is UnauthorizedAccessException && refused.Message == new Win32Exception(5).Message,
+                "A lock file the user may not open still fails with access denied, got " + refused?.GetType().Name);
+            var lockPath = Path.Combine(root, "claim");
+            using (var holder = OperationFiles.Lock(lockPath))
+            {
+                NativeFiles.DeleteHandle(holder.SafeFileHandle);
+                var releasing = LockFailure(lockPath);
+                check(releasing is IOException { HResult: unchecked((int)0x80070020) },
+                    "A lock taken while its holder is releasing it reads as busy, got " + releasing?.GetType().Name);
+            }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
+    }
+    private static Exception? LockFailure(string path)
+    {
+        try { OperationFiles.Lock(path).Dispose(); return null; }
+        catch (Exception error) { return error; }
     }
     private sealed record Snapshot(int Generation, string Marker, int[] Items);
 }

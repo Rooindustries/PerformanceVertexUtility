@@ -306,6 +306,8 @@ try {
         try {
             foreach ($change in $controlChanges) {
                 try {
+                    $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+                    Write-RooIndustriesOperationJson $backupManifest $backupPath
                     Invoke-RooIndustriesProcessControlChange $live $change
                     $appliedControls.Add($change) | Out-Null
                 } catch {

@@ -187,12 +187,6 @@
     "keepLatestCount": 10,
     "minimumDays": 14
   },
-  "ruleLifecycle": {
-    "ruleStore": "process-policy-rules\\rules.json",
-    "auditHistory": "process-policy-audit\\audit.jsonl",
-    "backupManifests": "process-policy-rule-backups",
-    "allowConfirmedApply": false
-  },
   "safety": {
     "confirmedApplyChanges": [
       "PriorityClass",

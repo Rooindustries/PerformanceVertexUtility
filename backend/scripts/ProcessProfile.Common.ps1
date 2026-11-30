@@ -45,7 +45,9 @@ function Read-RooIndustriesJsonFile {
     if (-not (Test-Path -LiteralPath $Path)) {
         throw "JSON file not found: $Path"
     }
-    return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
+    return $text | ConvertFrom-Json
 }
 
 function Ensure-RooIndustriesDirectory {
@@ -1198,15 +1200,37 @@ function Test-RooIndustriesSnapshotReleased {
     return $false
 }
 
+function Get-RooIndustriesOwnedControlValues {
+    param($Record)
+    $outcome = [string](Get-RooIndustriesPropertyValue $Record 'outcome' '')
+    $values = @()
+    if ($outcome -cin 'applied', 'applyIntent', 'failed') { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
+    if ($outcome -cne 'applied') { $values += @(Get-RooIndustriesPropertyValue $Record 'writtenValue' $null) }
+    return @($values | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+}
+
 function Get-RooIndustriesAppliedControlValue {
-    param($Snapshot, [string]$Control)
+    param($Snapshot, [string]$Control, $Current = $null)
     $recorded = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $Control })
-    $verified = $recorded.Count -gt 0 -and [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') -ceq 'applied'
+    $outcome = if ($recorded.Count -gt 0) { [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') } else { '' }
+    if ($recorded.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$Current)) {
+        foreach ($value in @(Get-RooIndustriesOwnedControlValues $recorded[-1])) {
+            if (Test-RooIndustriesControlValueEqual $Control $Current $value) {
+                return [pscustomobject]@{ known = $true; value = $value; verified = $true }
+            }
+        }
+    }
+    $verified = $outcome -cin 'applied', 'applyIntent'
+    $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
+    if ($outcome -cin 'pending', 'failed') {
+        $original = Get-RooIndustriesPropertyValue $Snapshot ('original' + $field) $null
+        $known = -not [string]::IsNullOrWhiteSpace([string]$original)
+        return [pscustomobject]@{ known = $known; value = $original; verified = $known }
+    }
     if ($recorded.Count -gt 0) {
         $value = Get-RooIndustriesPropertyValue $recorded[-1] 'proposedValue' $null
         if (-not [string]::IsNullOrWhiteSpace([string]$value)) { return [pscustomobject]@{ known = $true; value = $value; verified = $verified } }
     }
-    $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
     foreach ($prefix in 'applied', 'proposed') {
         if ($null -eq $field) { break }
         $value = Get-RooIndustriesPropertyValue $Snapshot ($prefix + $field) $null
@@ -1297,7 +1321,7 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
             continue
         }
         $current = Get-RooIndustriesPropertyValue $change 'currentValue' $null
-        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control
+        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $current
         $savedOriginal = Get-RooIndustriesPropertyValue $change 'proposedValue' $null
         $validationReason = Get-RooIndustriesControlChangeValidationReason $change $CurrentState
         $readable = -not [string]::IsNullOrWhiteSpace([string]$current) -and [string]::IsNullOrWhiteSpace($validationReason)
@@ -1378,7 +1402,10 @@ function Test-RooIndustriesRestoreInstanceEnded {
 }
 
 function Confirm-RooIndustriesRestoreControl {
-    param([System.Diagnostics.Process]$Process, $Check, $Snapshot, $Entry, $Change = $null, [string]$Feature = '')
+    param(
+        [System.Diagnostics.Process]$Process, $Check, $Snapshot, $Entry, $Change = $null, [string]$Feature = '',
+        [System.Diagnostics.Stopwatch]$LockWait = [System.Diagnostics.Stopwatch]::new()
+    )
     $control = [string](Get-RooIndustriesPropertyValue $Check 'control' '')
     $candidateConfirmed = $false
     $candidateRestored = $false
@@ -1439,21 +1466,24 @@ function Confirm-RooIndustriesRestoreControl {
                 if ($pass -eq 1) {
                     $name = 'Local\RooProcessControls-' + $Process.Id.ToString([Globalization.CultureInfo]::InvariantCulture) + '-' + $created.ToString([Globalization.CultureInfo]::InvariantCulture)
                     $instanceMutex = [Threading.Mutex]::new($false, $name)
-                    try { $instanceHeld = $instanceMutex.WaitOne(0) }
+                    $left = [Math]::Max(0, 3000 - [int]$LockWait.ElapsedMilliseconds)
+                    $LockWait.Start()
+                    try { $instanceHeld = $instanceMutex.WaitOne($left) }
                     catch {
                         $failure = $_.Exception
                         while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
                         if ($failure -isnot [Threading.AbandonedMutexException]) { throw }
                         $instanceHeld = $true
                     }
+                    finally { $LockWait.Stop() }
                     if (-not $instanceHeld) { throw 'Another operation controls this process instance.' }
                 }
             }
             if (-not $candidateEnded) {
                 $ownershipReason = Get-RooIndustriesRestoreControlOwnershipReason $Process $control
                 if (-not [string]::IsNullOrWhiteSpace($ownershipReason)) { throw $ownershipReason }
-                $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control
                 $now = Get-RooIndustriesProcessControlReadback $Process $control
+                $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
                 if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
                 if (Test-RooIndustriesControlValueEqual $control $now $original) {
                     $candidateConfirmed = $true
@@ -1480,6 +1510,7 @@ function Confirm-RooIndustriesRestoreControl {
                         if ($_.Exception.Message -cne $script:RooIndustriesChangedExternally) { throw }
                         $now = Get-RooIndustriesProcessControlReadback $Process $control
                         if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
+                        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
                         if (Test-RooIndustriesControlValueEqual $control $now $original) {
                             $candidateConfirmed = $true
                         } elseif ($applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $now $applied.value)) {

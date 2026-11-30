@@ -299,7 +299,11 @@ try {
                     $snapshotsByKey[$snapshotKey] = $snapshot
                 } else {
                     $known = $snapshotsByKey[$snapshotKey]
-                    $recordedControls = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' } | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
+                    $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
+                        $wrote = @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0
+                        (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
+                    })
+                    $recordedControls = @($kept | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
                     $later = @($entryControlChanges | Where-Object { $recordedControls -notcontains [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
                     foreach ($change in $later) {
                         switch ([string](Get-RooIndustriesPropertyValue $change 'control' '')) {
@@ -310,11 +314,20 @@ try {
                             'gpuPriority' { $known.originalGpuPriority = $originalState.gpuPriority }
                         }
                     }
-                    if ($later.Count -gt 0) { $known.controlChanges = @($known.controlChanges | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' }) + $later }
+                    if ($later.Count -gt 0) { $known.controlChanges = $kept + $later }
                 }
 
                 $known = $snapshotsByKey[$snapshotKey]
-                foreach ($change in $entryControlChanges) { $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change) }
+                foreach ($change in $entryControlChanges) {
+                    $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
+                    $owned = @($earlier | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })
+                    $live = Get-RooIndustriesPropertyValue $originalState $change.control $null
+                    $written = @($owned | Where-Object { Test-RooIndustriesControlValueEqual $change.control $_ $live })
+                    if ($written.Count -gt 0) { $change | Add-Member -NotePropertyName writtenValue -NotePropertyValue $written[0] -Force }
+                    if ($owned.Count -eq 0) {
+                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
+                    }
+                }
                 $backupManifest.snapshots = @($snapshots.ToArray())
                 $backupPath = Join-Path $sessionDirectory 'backup.json'
                 Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
@@ -333,6 +346,9 @@ try {
                             $reviewStale = $true
                             throw 'The reviewed current value changed; its value was kept.'
                         }
+                        $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
+                        Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                         Invoke-RooIndustriesProcessControlChange $identity.process $change
                         $appliedControls.Add($change) | Out-Null
                     } catch {

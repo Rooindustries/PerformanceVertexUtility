@@ -16,6 +16,7 @@ if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
     $ManifestPath = Join-Path $PSScriptRoot 'modules\tweak_manifest.json'
 }
 $PolicyEditionsPath = Join-Path $PSScriptRoot 'backend\catalogs\windows-policy-editions.json'
+. (Join-Path $PSScriptRoot 'backend\scripts\OperationState.Common.ps1')
 
 function Get-NowStamp {
     return (Get-Date).ToString('yyyyMMdd-HHmmssfff') + '-' + [guid]::NewGuid().ToString('N')
@@ -31,15 +32,9 @@ function Ensure-Dir {
 function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $temp = $Path + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    try {
-        $Value | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $temp -Encoding UTF8
-        $stream = [IO.File]::Open($temp, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-        try { $stream.Flush($true) } finally { $stream.Dispose() }
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, [NullString]::Value) } else { [IO.File]::Move($temp, $Path) }
-    } finally {
-        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
-    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
+    $file = New-RooIndustriesTemporaryFile $Path
+    try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
 }
 
 function Enter-ChangeLock {

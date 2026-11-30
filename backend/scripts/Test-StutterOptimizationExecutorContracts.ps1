@@ -141,6 +141,19 @@ try {
         Add-Failure 'Stutter executor fixture rollback did not restore disposable shader cache files'
     }
 
+    $shortRoot = Join-Path ([IO.Path]::GetPathRoot($tempRoot)) ('rl' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $longRollback = Join-Path $shortRoot (('m' * 216) + '.json')
+    try {
+        $long = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -RollbackManifestPath $longRollback -ConfirmApply -UserApproved -BackupCompleted -AllowDisposableFixtureApply)
+        if ($long.status -eq 'success' -and (Test-Path -LiteralPath $longRollback)) {
+            Add-Pass 'Stutter executor saves a rollback manifest whose name is 221 characters long'
+        } else {
+            Add-Failure ('Stutter executor lost a 221-character rollback manifest name: ' + $long.status + ' ' + (@($long.errors | ForEach-Object { $_.message }) -join ' '))
+        }
+    } finally {
+        if (Test-Path -LiteralPath $shortRoot) { Remove-Item -LiteralPath $shortRoot -Recurse -Force }
+    }
+
     $realRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory -ExecutorMode Real -ConfirmApply -UserApproved -BackupCompleted -AllowRealSystemExecution)
     $realGate = @($realRun.gates | Where-Object { $_.gateId -eq 'real-system-runner-implemented' }) | Select-Object -First 1
     if ($realRun.status -ne 'blocked' -and $realGate.satisfied -eq $true -and $realRun.capabilities.realSystemRunnerImplemented -eq $true -and $realRun.summary.willRunRealSystemAction -eq $true) {

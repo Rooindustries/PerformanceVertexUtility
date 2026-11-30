@@ -84,6 +84,7 @@ function Invoke-CutApply {
     if ($backupFile.Count -ne 1) { return }
     $backup = Read-RooIndustriesJsonFile $backupFile[0].FullName
     $written = @(Get-Content -LiteralPath $writesPath | Where-Object { $_ })
+    $attempt = 0
     foreach ($process in $processes) {
         $snapshot = @($backup.snapshots | Where-Object processId -eq $process.processId)[0]
         $live = [pscustomobject]@{ priorityClass = $original.priorityClass; memoryPriority = $original.memoryPriority; memoryPriorityAvailable = $true; exists = $true }
@@ -91,6 +92,7 @@ function Invoke-CutApply {
             if ($written -contains ([string]$process.processId + '|' + $control)) { $live.$control = $planned.$control }
         }
         foreach ($control in 'priorityClass', 'memoryPriority') {
+            $attempt++
             $applied = Get-RooIndustriesAppliedControlValue $snapshot $control
             $action = if ($control -eq 'priorityClass') { 'restorePriority' } else { 'restoreMemoryPriority' }
             $restore = New-RooIndustriesControlChange $control $live.$control $original.$control $action 'Restore the original value.'
@@ -98,7 +100,11 @@ function Invoke-CutApply {
             if ($written -contains ([string]$process.processId + '|' + $control)) {
                 Check ($applied.verified -and @($split.changes | Where-Object { -not $_.blocked }).Count -eq 1) "$Name lets Restore undo $($process.processName) $control the apply wrote"
             } else {
-                Check (-not $applied.verified -and @($split.alreadyOriginal).Count -eq 1 -and @($split.changes).Count -eq 0) "$Name keeps $($process.processName) $control the apply never wrote at its original without a write"
+                $saved = [string]@($snapshot.controlChanges | Where-Object control -eq $control)[0].outcome
+                $expected = if ($attempt -eq $CutAt) { 'applyIntent' } else { 'pending' }
+                $kept = @($split.alreadyOriginal).Count -eq 1 -and @($split.changes).Count -eq 0 -and @($split.leftAsSet).Count -eq 0
+                $name = $process.processName
+                Check ($saved -ceq $expected -and $kept) "$Name keeps $name $control the apply never wrote at its original without a write"
             }
         }
     }

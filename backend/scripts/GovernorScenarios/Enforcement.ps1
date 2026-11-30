@@ -123,6 +123,83 @@ function Test-ScenarioRuleEditOrphan {
     Assert ($open.Count -eq 1) 'Only one unfinished record controls the field after off and on'
 }
 
+function Test-ScenarioSameSizeRuleEdit {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Same size edit'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
+    $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
+    $stamp=(Get-Item -LiteralPath $file).LastWriteTimeUtc.AddMinutes(-5)
+    [IO.File]::SetLastWriteTimeUtc($file,$stamp)
+    $before=Get-Item -LiteralPath $file
+    $pause=Join-Path $script:policyRoot 'tick-pause.request'
+    [IO.File]::WriteAllText($pause,'20000')
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that read the rule with that write time'
+    $paused=[Diagnostics.Stopwatch]::StartNew()
+    $rule.controls.cpuPriority='BelowNormal'
+    Save-Rule $rule|Out-Null
+    [IO.File]::SetLastWriteTimeUtc($file,$stamp)
+    $after=Get-Item -LiteralPath $file
+    $edited=$paused.Elapsed.TotalSeconds
+    $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
+    Note 'sameSizeEdit' ([ordered]@{seconds=$edited;length=@($before.Length,$after.Length);written=$written})
+    Assert ($edited -lt 18) 'The edit finished while the governor was still inside that check'
+    Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
+}
+
+function Test-ScenarioRuleRestoredDuringRead {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Restored during read'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The first version of the rule is applied'
+    $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
+    $pause=Join-Path $script:policyRoot 'rule-read-pause.request'
+    [IO.File]::WriteAllText($pause,'15000')
+    $rule.controls.cpuPriority='BelowNormal'
+    Save-Rule $rule|Out-Null
+    $second=[IO.File]::ReadAllBytes($file)
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) 'The governor read the second version and paused before parsing it'
+    $paused=[Diagnostics.Stopwatch]::StartNew()
+    $rule.controls.cpuPriority='Idle'
+    Save-Rule $rule|Out-Null
+    Assert ($paused.Elapsed.TotalSeconds -lt 13) 'A third version was saved while the governor was still paused'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {$secondHash=([BitConverter]::ToString($sha.ComputeHash($second))).Replace('-','')} finally {$sha.Dispose()}
+    $enforced=Wait-Until {@(Get-Records $probe.Id|Where-Object {$_.ruleHash -eq $secondHash}).Count -gt 0} 10
+    Assert ($null -ne $enforced) 'The governor enforced the second version under its own hash before the third replaced it'
+    $copy=$file+'.restore.tmp'
+    [IO.File]::WriteAllBytes($copy,$second)
+    [IO.File]::Replace($copy,$file,[NullString]::Value)
+    Assert ([Linq.Enumerable]::SequenceEqual([byte[]]$second,[IO.File]::ReadAllBytes($file))) 'The second version is back on disk byte for byte'
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 20)) 'The governor enforces the restored second version'
+}
+
+function Test-ScenarioCaseOnlyRuleCopy {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Case only copy'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
+    $rules=Join-Path $script:policyRoot 'rules'
+    Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null
+    $made=@(& fsutil.exe file setCaseSensitiveInfo $rules enable 2>&1) -join ' '
+    Assert ($LASTEXITCODE -eq 0 -and $made -notmatch 'Failed|error') ('The emptied rules folder is made case-sensitive: '+$made)
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule saved into the case-sensitive folder is applied'
+    $file=Join-Path $rules ($rule.ruleId+'.json')
+    $copyName=$rule.ruleId.ToUpperInvariant()+'.json'
+    $copy=Join-Path $rules $copyName
+    [IO.File]::WriteAllBytes($copy,[IO.File]::ReadAllBytes($file))
+    Assert (@(Get-ChildItem -LiteralPath $rules -Filter '*.json').Count -eq 2) 'Two rule files differ only by case and hold the same bytes'
+    $named=Wait-Until {@((Get-GovernorState).errors|Where-Object {$_ -clike ('*'+$copyName+'*filename and identity disagree*')}).Count -gt 0} 10
+    Assert ($null -ne $named) 'The governor reports the copy as unreadable instead of reading the first rule twice'
+    Remove-Item -LiteralPath $copy -Force
+}
+
 function Test-ScenarioLockContention {
     $path=Copy-Probe
     $probe=Start-Probe $path

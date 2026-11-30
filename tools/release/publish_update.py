@@ -10,11 +10,12 @@ import shlex
 import subprocess
 import struct
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
@@ -24,6 +25,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = json.loads((ROOT / "tools/release/update-keys.json").read_text())
 FEED_PROPAGATION_SECONDS = 90
+STORE_API = "https://blob.vercel-storage.com"
+INSTALLER_PATH = re.compile(r"b/[A-Za-z0-9_-]+/RooIndustries-OptimizationSuite-([0-9A-Za-z.+-]+)-setup\.exe")
+FEED_ERRORS = (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, InvalidSignature)
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z")
 
 
@@ -331,7 +335,7 @@ def publish(args):
     feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
     data = Path(args.manifest).read_bytes()
     payload = verify_manifest(data, args.installer, feed)
-    if not re.fullmatch(r"b/[A-Za-z0-9_-]+/RooIndustries-OptimizationSuite-[0-9A-Za-z.+-]+-setup\.exe", args.installer_path):
+    if not INSTALLER_PATH.fullmatch(args.installer_path):
         raise ValueError("Use an immutable b/<random>/<installer> path")
     check_feed_path(feed, args.feed_path)
     if urlparse(payload["installer"]["url"]).path != "/" + args.installer_path:
@@ -398,6 +402,179 @@ def set_feed(args):
     print("The feed now serves version " + payload["version"] + ", verified over HTTPS.")
 
 
+def store_api(path, body=None):
+    token = os.environ.get("BLOB_READ_WRITE_TOKEN")
+    if not token:
+        raise ValueError("BLOB_READ_WRITE_TOKEN is missing from the environment")
+    data = body and json.dumps(body).encode()
+    request = Request(STORE_API + path, data=data, headers={"x-api-version": "11", "content-type": "application/json"})
+    request.add_unredirected_header("authorization", "Bearer " + token)
+    with urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def store_files(feed):
+    files, query = [], {"limit": 1000}
+    while True:
+        page = read_json(store_api("?" + urlencode(query)))
+        files += page["blobs"]
+        if not page["hasMore"]:
+            break
+        query["cursor"] = page["cursor"]
+    host = urlparse(feed).hostname.lower()
+    if any(urlparse(item["url"]).hostname.lower() != host for item in files):
+        raise ValueError("BLOB_READ_WRITE_TOKEN opens a different store than the committed feed")
+    return files
+
+
+def blob_path(url):
+    return unquote(urlparse(url).path)[1:]
+
+
+def live_installer(feed):
+    return blob_path(live_feed(feed)[1]["installer"]["url"])
+
+
+def feed_error(error):
+    return "Invalid signature" if isinstance(error, InvalidSignature) else str(error) or type(error).__name__
+
+
+def repair_command(feed):
+    return ("Repair the feed now: python3 tools/release/publish_update.py set-feed --manifest <manifest whose "
+            "installer list-store shows> --feed-path " + blob_path(feed) + " --yes-publish, or publish a new build.")
+
+
+def missing_live_installer(feed, url, files):
+    live = blob_path(url)
+    if live in {blob_path(item["url"]) for item in files}:
+        return None
+    results = {}
+    check_deleted(url, results)
+    if not results[url]:
+        return "The live feed points at " + live + ", which is not in the store. " + repair_command(feed)
+    if results[url] != "it still answers HTTP 200":
+        return ("Couldn't confirm the live installer " + live + " is still there (" + results[url]
+                + "). Run list-store now.")
+
+
+def list_store():
+    feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
+    files = store_files(feed)
+    try:
+        url = live_feed(feed)[1]["installer"]["url"]
+    except FEED_ERRORS as error:
+        url = None
+        print("The live feed does not verify (" + feed_error(error) + "), so no installer is marked live.")
+    live = url and blob_path(url)
+    for item in sorted(files, key=lambda item: item["uploadedAt"]):
+        path = blob_path(item["url"])
+        mark = "  <- live feed" if path == blob_path(feed) else "  <- live installer" if path == live else ""
+        print(item["pathname"] + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"] + mark)
+    print(str(len(files)) + " files in the store.")
+    broken = url and missing_live_installer(feed, url, files)
+    if broken:
+        print(broken)
+
+
+def check_deleted(url, results):
+    try:
+        with urlopen(Request(url), timeout=20) as response:
+            results[url] = "it still answers HTTP " + str(response.status)
+    except HTTPError as error:
+        results[url] = "" if error.code == 404 else "it answers HTTP " + str(error.code)
+    except (OSError, HTTPException) as error:
+        results[url] = "the last check failed (" + str(error) + ")"
+
+
+def wait_until_deleted(pending):
+    deadline = time.monotonic() + FEED_PROPAGATION_SECONDS
+    while True:
+        results = {}
+        checks = [threading.Thread(target=check_deleted, args=(url, results), daemon=True) for url in pending]
+        for check in checks:
+            check.start()
+        answered_by = time.monotonic() + 20
+        for check in checks:
+            check.join(max(0, answered_by - time.monotonic()))
+        for url in list(pending):
+            pending[url] = results.get(url, "it gave no answer within 20 seconds")
+            if not pending[url]:
+                del pending[url]
+        now = time.monotonic()
+        if not pending or now >= deadline:
+            return
+        time.sleep(min(3, deadline - now))
+
+
+def delete_installers(args):
+    feed = (ROOT / "tools/release/update-feed.txt").read_text().strip()
+    origin = "https://" + urlparse(feed).netloc + "/"
+    listed = store_files(feed)
+    files = {item["pathname"]: item for item in listed}
+    released = released_versions()
+    url = live_feed(feed)[1]["installer"]["url"]
+    live = blob_path(url)
+    broken = missing_live_installer(feed, url, listed)
+    if broken:
+        raise ValueError(broken)
+    targets = {}
+    for path in dict.fromkeys(args.path):
+        installer = INSTALLER_PATH.fullmatch(path)
+        if path == blob_path(feed):
+            raise ValueError(path + " is the live feed, which is never deleted")
+        if path == live:
+            raise ValueError(path + " is the installer the live feed points at")
+        if not installer:
+            raise ValueError(path + " is not an installer the release tool uploaded")
+        if installer[1] not in released:
+            raise ValueError(path + " is not an installer the release tool uploaded: "
+                             + installer[1] + " is not in released-versions.txt")
+        targets[path] = files.get(path)
+    for path, item in targets.items():
+        if item:
+            print("Delete " + path + "  " + str(item["size"]) + " bytes  uploaded " + item["uploadedAt"])
+        else:
+            print("Already gone from the store: " + path)
+    if not args.yes_delete:
+        print("Dry run: nothing deleted. Deleting requires --yes-delete and user authorization.")
+        return
+    live = live_installer(feed)
+    if live in targets:
+        raise ValueError(live + " is the installer the live feed points at")
+    present = [item["url"] for item in targets.values() if item]
+    urls = {path: item["url"] if item else origin + path for path, item in targets.items()}
+    unconfirmed = dict.fromkeys(urls.values(), "it was not checked")
+    problems = []
+    try:
+        if present:
+            try:
+                store_api("/delete", {"urls": present})
+            except (OSError, HTTPException) as error:
+                print("The delete request got no clear answer (" + str(error) + "); checking each URL anyway.")
+        wait_until_deleted(unconfirmed)
+    except BaseException as error:
+        problems.append("The run stopped early (" + (str(error) or type(error).__name__) + ").")
+    try:
+        live = live_installer(feed)
+    except BaseException as error:
+        problems.append("Couldn't read the live feed again (" + feed_error(error)
+                        + ") to check it names no deleted installer. Run list-store now.")
+    else:
+        if live in targets and urls[live] in unconfirmed:
+            problems.append("The live feed now points at " + live + ", which this run tried to delete but did not "
+                            "confirm gone (" + unconfirmed[urls[live]] + "): a publish or rollback ran at the "
+                            "same time. Run list-store before changing the feed.")
+        elif live in targets:
+            problems.append("The live feed now points at " + live + ", which this run deleted: a publish or "
+                            "rollback ran at the same time. " + repair_command(feed))
+    if unconfirmed:
+        problems.append("These URLs were not confirmed gone: "
+                        + "; ".join(url + ": " + problem for url, problem in unconfirmed.items()))
+    if problems:
+        raise ValueError(" ".join(problems))
+    print("Deleted " + str(len(targets)) + " installers; their URLs no longer serve them.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -416,6 +593,10 @@ def main():
     for name in ("manifest", "feed-path"):
         point.add_argument("--" + name, required=True)
     point.add_argument("--yes-publish", action="store_true")
+    commands.add_parser("list-store")
+    remove = commands.add_parser("delete-installers")
+    remove.add_argument("--path", action="append", required=True)
+    remove.add_argument("--yes-delete", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "manifest":
@@ -425,6 +606,10 @@ def main():
             print(json.dumps({"verified": True, "version": payload["version"], "installer": payload["installer"]}))
         elif args.command == "set-feed":
             set_feed(args)
+        elif args.command == "list-store":
+            list_store()
+        elif args.command == "delete-installers":
+            delete_installers(args)
         else:
             return publish(args) or 0
     except (ValueError, KeyError, TypeError, AttributeError, OSError, struct.error, InvalidSignature) as error:
