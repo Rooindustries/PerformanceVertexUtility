@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
-$writer=$null
+$writer=$null;$holder=$null;$watcher=$null
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
@@ -83,12 +83,38 @@ try {
     try{$generation=(Read-RooIndustriesOperationJson (Join-Path $root 'journal.json')).data.generation}catch{}
     Remove-Item -LiteralPath Function:\Start-Sleep
     Assert ($generation -eq 3) 'A reader of journal.json keeps waiting while Journal.json, the same file on Windows, is still being written'
+    $claim=Join-Path $root 'claim'
+    $holder=[IO.FileStream]::new($claim+'.lock','Create','ReadWrite','ReadWrite',4096,[IO.FileOptions]::DeleteOnClose)
+    $watcher=[IO.FileStream]::new($claim+'.lock','Open','Read','ReadWrite, Delete')
+    $holder.Dispose()
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++; $watcher.Dispose() }
+    $outcome='acquired'
+    try{(Lock-RooIndustriesOperation $claim).Dispose()}catch{$outcome=$_.Exception.Message}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
+    Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $denied=Join-Path $root 'denied'
+    [IO.File]::WriteAllBytes($denied+'.lock',[byte[]]@())
+    $security=[IO.File]::GetAccessControl($denied+'.lock','Access')
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'ReadData,WriteData','Deny'))
+    [IO.File]::SetAccessControl($denied+'.lock',$security)
+    $script:waits=0
+    function Start-Sleep { param([int]$Milliseconds) $script:waits++ }
+    $failure=$null
+    try{(Lock-RooIndustriesOperation $denied).Dispose()}catch{$failure=$_.Exception}
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    if($failure -is [Management.Automation.MethodInvocationException]){$failure=$failure.InnerException}
+    $refused=$failure -is [UnauthorizedAccessException] -and $failure.Message -like '*denied.lock*'
+    Assert $refused ('A lock file the user may not open still fails with access denied: '+$failure.Message)
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
     Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
 } finally {
     if($writer){Remove-Job -Job $writer -Force}
+    foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'Operation-state validation removes its fixture'
