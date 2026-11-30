@@ -1,3 +1,4 @@
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import ast
 import base64
@@ -88,7 +89,7 @@ guard = (
     "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n"
     f"if ($env:COMPUTERNAME -ine {p(args.expected_machine)}) {{throw 'Unexpected Windows computer'}}\n"
 )
-invoke_tree = next(node for node in ast.parse((root / 'tools/validation/windows_ssh.py').read_text()).body if isinstance(node, ast.FunctionDef) and node.name == 'invoke')
+invoke_tree = next(node for node in ast.parse((root / 'tools/validation/windows_ssh.py').read_text()).body if isinstance(node, ast.FunctionDef) and node.name == 'invoke_host')
 original_bootstrap = next(ast.literal_eval(node.value) for node in invoke_tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'bootstrap' for target in node.targets))
 bootstrap = original_bootstrap
 if args.framing == 'line':
@@ -190,9 +191,10 @@ try {
         return saved_run(target_command, **kwargs)
 
     try:
+        t.remote_shell_is_cmd(args.host)
         t.base64.b64encode = identify
         t.subprocess.run = bounded
-        result = t.invoke(args.host, args.expected_machine, script)
+        result = t.invoke_host(args.host, args.expected_machine, script)
         target_output = {'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}
     except subprocess.TimeoutExpired as exc:
         error = 'target timeout after 12 seconds'

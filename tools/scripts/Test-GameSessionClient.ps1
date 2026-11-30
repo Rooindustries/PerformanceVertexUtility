@@ -1,3 +1,4 @@
+using module ..\validation\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE, [ValidateSet('','launch-profiles','session-recovery','cleanup-failure','recovery-completion','launch-profile-same-name','launch-preset-session')][string]$Mode='')
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

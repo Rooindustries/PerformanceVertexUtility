@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 function Assert-HandoffProtected([string]$Path) {
     $p=[IO.Path]::GetFullPath($Path)
     while($p){if((Get-Item -LiteralPath $p -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Handoff path has reparse ancestry'};$p=[IO.Path]::GetDirectoryName($p)}

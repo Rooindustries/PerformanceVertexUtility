@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutDir,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -ine $ExpectedMachine){throw 'Wrong handoff proof machine'}

@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$HarnessPath = (Join-Path $PSScriptRoot '..\..\LeanClientOptimizer.ps1'))
 $ErrorActionPreference = 'Stop'
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-legacy-smoke-' + [guid]::NewGuid().ToString('N'))

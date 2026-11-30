@@ -65,6 +65,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Every validation entry point refuses on a PC outside the VM
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-EntryPointRefusal.ps1
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm

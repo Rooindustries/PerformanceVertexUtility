@@ -1,4 +1,5 @@
-﻿param(
+﻿using module ..\SandboxVm\IsolationGuard.psm1
+param(
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [ValidateSet('both', 'governor', 'session')][string]$Part = 'both'

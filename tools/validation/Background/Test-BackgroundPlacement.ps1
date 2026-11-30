@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutputPath)
 $ErrorActionPreference='Stop'
 . (Join-Path $Source 'backend\scripts\BackgroundPlacement.Common.ps1')

@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')

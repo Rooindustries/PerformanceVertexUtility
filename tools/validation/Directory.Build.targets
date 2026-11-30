@@ -1,0 +1,17 @@
+<Project>
+  <ItemGroup Condition="'$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe'">
+    <Compile Include="$(MSBuildThisFileDirectory)SandboxVm\IsolationGuard.cs" Link="IsolationGuard.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(ROO_INDUSTRIES_VALIDATION_PRETEND_HOST)' != '1'">
+    <RooIndustriesBios>$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS`, `SystemManufacturer`, ``, RegistryView.Default))|$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS`, `SystemProductName`, ``, RegistryView.Default))</RooIndustriesBios>
+    <RooIndustriesGuest>$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesValidationGuest`, `Guest`, ``, RegistryView.Default))</RooIndustriesGuest>
+    <RooIndustriesImage>$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`, `ImageOS`, ``, RegistryView.Default))</RooIndustriesImage>
+    <RooIndustriesThrowaway Condition="'$(RooIndustriesBios)' == 'Microsoft Corporation|Virtual Machine' And ('$(RooIndustriesGuest)' == '1' Or $(RooIndustriesImage.StartsWith(`win`)))">true</RooIndustriesThrowaway>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(ROO_INDUSTRIES_HARDWARE_TOKEN)' != '' And Exists('$(ProgramData)\RooIndustriesHardwareRun.lock')">
+    <RooIndustriesHardwareToken>$([System.IO.File]::ReadAllText(`$(ProgramData)\RooIndustriesHardwareRun.lock`).Trim())</RooIndustriesHardwareToken>
+  </PropertyGroup>
+  <Target Name="RooIndustriesRefuseHostBuild" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT' And '$(RooIndustriesThrowaway)' != 'true' And ('$(ROO_INDUSTRIES_HARDWARE_TOKEN)' == '' Or '$(RooIndustriesHardwareToken)' != '$(ROO_INDUSTRIES_HARDWARE_TOKEN)')">
+    <Error Text="This validation code builds and runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command dotnet,run,--project,$(MSBuildProjectFullPath). A suite on tools\validation\SandboxVm\hardware-list.json runs on the PC itself only through tools\validation\SandboxVm\Invoke-HardwareSuite.ps1 after a start with the hypervisor off." />
+  </Target>
+</Project>

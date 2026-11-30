@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
  [Parameter(Mandatory)][ValidateSet('p2','p2b','release-reset','p3-alpha','p3','p4','p5')][string]$Part,
  [Parameter(Mandatory)][string]$ReleasePath,[string]$OldInstaller='',[string]$OldVersion='',

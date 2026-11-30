@@ -1,3 +1,4 @@
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import hashlib
 import importlib.util
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='roo-blackwell-private-state-') as direc
     decoded = {}
     for name, relative in [('original', 'original-state.bin'), ('asnow', 'registry-asnow/value-0000.bin')]:
         path = Path(directory) / name
-        subprocess.run(['scp', *WIN.SSH_OPTIONS, args.host + ':' + FRAME + '/' + relative, str(path)], capture_output=True, check=True)
+        WIN.run_transport(args.host, 'scp', [args.host + ':' + FRAME + '/' + relative, str(path)], timeout=WIN.TRANSFER_TIMEOUT, capture_output=True)
         path.chmod(0o600)
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest().upper() != EXPECTED[name]:

@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory=$true)][ValidateSet('apply','verify-on','undo','verify-off')][string]$Phase,
     [Parameter(Mandatory=$true)][string]$RepoRoot,

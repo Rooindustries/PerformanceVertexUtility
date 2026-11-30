@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 if(-not ('RooIndustriesValidationOwnership.Native' -as [type])) {
 Add-Type @'
 using System;

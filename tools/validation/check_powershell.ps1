@@ -1,3 +1,4 @@
+using module SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $settings = @{

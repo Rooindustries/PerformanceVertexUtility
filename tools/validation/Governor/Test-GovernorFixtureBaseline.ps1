@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory=$true)][string]$OutDir,
     [ValidateSet('Raw','Corrected','Scenarios')][string]$Mode='Raw',

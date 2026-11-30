@@ -1,4 +1,5 @@
 """Stage this checkout on a Windows test PC, run the missing-command checks and film the Defender row with Defender's PowerShell module hidden, or with a Defender module that fails to load."""
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import json
 import subprocess

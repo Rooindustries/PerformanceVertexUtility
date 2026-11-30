@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$FrameRoot,[Parameter(Mandatory)][string]$FrameId,[Parameter(Mandatory)][string]$Manifest,[Parameter(Mandatory)][string]$Nonce,[Parameter(Mandatory)][string]$Installer,[Parameter(Mandatory)][string]$Log,[Parameter(Mandatory)][string]$Result)
 $ErrorActionPreference='Stop'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')

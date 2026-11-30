@@ -1,4 +1,5 @@
 """Stage this checkout on a Windows test PC, run the named Tweaks suites and film the Windows settings restart check against a simulated Windows feature state."""
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import json
 import subprocess

@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$ProcessExplorer,[ValidateRange(45,300)][int]$InspectSeconds=90)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

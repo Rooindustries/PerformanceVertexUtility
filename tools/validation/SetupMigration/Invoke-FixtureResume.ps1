@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Work)
 $ErrorActionPreference='Stop'
 Start-Transcript -Path (Join-Path $Work 'resume-wrapper-output.txt') -Force|Out-Null

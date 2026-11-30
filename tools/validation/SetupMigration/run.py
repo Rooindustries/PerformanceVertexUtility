@@ -1,3 +1,4 @@
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 from pathlib import Path
 import importlib.util
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='roo-f12-') as td:
     archive=Path(td)/'source.tar.gz'
     with tarfile.open(archive,'w:gz') as t:
         for p in sorted(set(files)): t.add(ROOT/p,arcname=p,recursive=False)
-    subprocess.run(['scp','-q',*w.SSH_OPTIONS,str(archive),HOST+':'+remote.replace('\\','/')+'/source.tar.gz'],check=True)
+    w.run_transport(HOST,'scp',['-q',str(archive),HOST+':'+remote.replace('\\','/')+'/source.tar.gz'],timeout=w.TRANSFER_TIMEOUT)
 w.invoke(HOST,MACHINE,'Set-Location -LiteralPath '+w.ps_literal(remote)+'; tar.exe -xzf source.tar.gz; if($LASTEXITCODE){throw "Extract failed"}',timeout=w.SOURCE_TIMEOUT)
 (out/'remote-path.txt').write_text(remote)
 command='& '+w.ps_literal(remote+'\\tools\\validation\\SetupMigration\\Test-SetupMigration.ps1')+' -Work '+w.ps_literal(remote)+' -ExpectedMachine '+w.ps_literal(MACHINE)
@@ -61,7 +62,7 @@ except subprocess.CalledProcessError as error:
 (out/'run-output.txt').write_text(result.stdout or '')
 (out/'run-stderr.txt').write_text(result.stderr or '')
 w.invoke(HOST,MACHINE,'Set-Location -LiteralPath '+w.ps_literal(remote)+"; $files=@(Get-ChildItem -File|Where-Object {$_.Extension -in @('.txt','.json','.log')}|ForEach-Object {$_.Name}); foreach($archived in @('evidence','identities')+$files){if(((Get-Item -LiteralPath $archived -Force).Attributes -band 1024) -or ((Test-Path -LiteralPath $archived -PathType Container) -and @(Get-ChildItem -LiteralPath $archived -Recurse -Force -Attributes ReparsePoint -ErrorAction Stop).Count)){throw ('An archived item is or holds a link: '+$archived)}}; tar.exe -czf evidence.tar.gz evidence identities @files; if($LASTEXITCODE){throw 'Evidence archive failed'}",timeout=w.EVIDENCE_TIMEOUT)
-subprocess.run(['scp','-q',*w.SSH_OPTIONS,HOST+':'+remote.replace('\\','/')+'/evidence.tar.gz',str(out/'evidence.tar.gz')],check=True)
+w.run_transport(HOST,'scp',['-q',HOST+':'+remote.replace('\\','/')+'/evidence.tar.gz',str(out/'evidence.tar.gz')],timeout=w.TRANSFER_TIMEOUT)
 with tarfile.open(out/'evidence.tar.gz') as t:t.extractall(out,filter='data')
 print(json.dumps({'returncode':result.returncode,'remote':remote,'evidence':str(out),'output':result.stdout},indent=2))
 

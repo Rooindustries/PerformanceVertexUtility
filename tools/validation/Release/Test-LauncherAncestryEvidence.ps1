@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$LauncherCommon,[Parameter(Mandatory=$true)][string]$Chain,[Parameter(Mandatory=$true)][string]$TaskXml,[Parameter(Mandatory=$true)][string]$OutDir,[switch]$Before)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

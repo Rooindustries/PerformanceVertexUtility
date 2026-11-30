@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [string]$DotNetPath,
     [string]$OutDir = (Join-Path $env:TEMP 'roo-industries-tweak-read-parity'),

@@ -1,4 +1,5 @@
-﻿param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$OutDir,[Alias('Before')][switch]$LegacyBefore,[string[]]$Only=@(),[string]$LauncherCommon,[Parameter(Mandatory)][string]$ExpectedMachine)
+﻿using module ..\SandboxVm\IsolationGuard.psm1
+param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$OutDir,[Alias('Before')][switch]$LegacyBefore,[string[]]$Only=@(),[string]$LauncherCommon,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if(-not $LauncherCommon){$LauncherCommon=Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1'}
 $Only=@($Only|ForEach-Object {$_ -split ','})

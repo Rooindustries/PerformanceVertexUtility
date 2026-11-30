@@ -1,4 +1,5 @@
 """Validation cleanup may remove only what the fixture created: a delete of a fixed name needs a recorded proof of creation."""
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
 import argparse
 import json
 from pathlib import Path

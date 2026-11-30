@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutDir,[ValidateSet('checks','exit1','exception','arguments','wait')][string]$Mode='checks',[string]$Value='',[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($Mode -eq 'wait'){Start-Sleep -Seconds 5;'PASS private delayed child';exit 0}

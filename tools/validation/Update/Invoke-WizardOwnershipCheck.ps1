@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$Installer,[Parameter(Mandatory)][string]$ReleasePath,[Parameter(Mandatory)][string]$FrameId)
 $ErrorActionPreference='Stop'
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Invoke-ShippedScenario.ps1')) -Source (Get-HarnessToolPath $Source) -OutRoot (Get-HarnessToolPath $OutRoot) -Part p2 -ReleasePath $ReleasePath -FrameId $FrameId -HarnessOnly

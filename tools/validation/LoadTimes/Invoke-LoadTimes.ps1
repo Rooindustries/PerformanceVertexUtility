@@ -1,4 +1,5 @@
-﻿param(
+﻿using module ..\SandboxVm\IsolationGuard.psm1
+param(
     [Parameter(Mandatory)][string]$Label,
     [string]$SetupPath,
     [string]$ExpectedSha256,

@@ -1,4 +1,5 @@
-﻿param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$ExpectedVersion,[int]$HoldSeconds=4,[ValidateSet('A','B','C')][string[]]$Passes=@('A','B','C'))
+﻿using module ..\SandboxVm\IsolationGuard.psm1
+param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$ExpectedVersion,[int]$HoldSeconds=4,[ValidateSet('A','B','C')][string[]]$Passes=@('A','B','C'))
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Memory\Memory.Common.ps1'))
 $nonce=Initialize-HarnessInvocation 'app-tour' $OutRoot

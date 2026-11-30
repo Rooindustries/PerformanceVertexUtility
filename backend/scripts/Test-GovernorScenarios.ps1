@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string[]]$Scenario=@('all'),[string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$EvidencePath='',[string]$HostDirectory='',[switch]$List,[switch]$ContinueAfterFailure,[ValidateRange(1,64)][int]$ShardCount=1,[ValidateRange(0,63)][int]$ShardIndex=0)
 $ErrorActionPreference='Stop'
 $script:continueAfterFailure=[bool]$ContinueAfterFailure

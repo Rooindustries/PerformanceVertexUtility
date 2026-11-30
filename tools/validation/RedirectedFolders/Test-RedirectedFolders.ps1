@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Repo,[string]$Scratch,[string]$Phase='after',[string[]]$Scenario=@(),[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 if($env:COMPUTERNAME -ne $ExpectedMachine){throw 'Wrong machine'}

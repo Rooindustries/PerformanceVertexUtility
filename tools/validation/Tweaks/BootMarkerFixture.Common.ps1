@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 function Get-TweakBootMarkerSnapshot {
     $gate=[Threading.Mutex]::new($false,'Global\RooIndustriesBootMarker');$held=$false
     try{$held=$gate.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$held=$true}

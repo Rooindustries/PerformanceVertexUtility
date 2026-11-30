@@ -1,3 +1,4 @@
+using module ..\SandboxVm\IsolationGuard.psm1
 param(
  [Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Label,
  [Parameter(Mandatory)][string]$Search,[Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]+$')][string]$SettingId,[Parameter(Mandatory)][string]$Choice,
