@@ -1318,8 +1318,8 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
   }elseif($mode -in @('verified-external','schema-records')){
    Require ($readback.ToString() -eq $external.ToString() -and -not (Is-Pending $context $first)) 'Verified external control was not kept.'
    Require (@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $external.ToString()}).Count -eq 1) 'Verified kept record missing.'
-  }elseif($mode -in @('pending-drift','pending-target','pending-ended','failed-drift','failed-target','failed-ended','late-unverified','failed-apply-readback')){
-   $kept=if($mode -in @('pending-target','failed-target')){$desired}else{$external}
+  }elseif($mode -in @('pending-drift','pending-target','pending-ended','failed-drift','failed-ended','late-unverified','failed-apply-readback')){
+   $kept=if($mode -eq 'pending-target'){$desired}else{$external}
    $closed=$readback.ToString() -eq $kept.ToString() -and -not (Is-Pending $context $first)
    Require ($closed -and $meter.setterAttempts -eq $baselineAttempts) 'A control Game Tune did not confirm was written or kept its recovery.'
    $named=@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $kept.ToString()})

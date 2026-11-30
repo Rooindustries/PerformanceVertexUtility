@@ -1200,12 +1200,13 @@ function Test-RooIndustriesSnapshotReleased {
     return $false
 }
 
-function Get-RooIndustriesWrittenControlValue {
+function Get-RooIndustriesOwnedControlValues {
     param($Record)
-    $field = if ([string](Get-RooIndustriesPropertyValue $Record 'outcome' '') -ceq 'applied') { 'proposedValue' } else { 'writtenValue' }
-    $value = Get-RooIndustriesPropertyValue $Record $field $null
-    if ([string]::IsNullOrWhiteSpace([string]$value)) { return $null }
-    return $value
+    $outcome = [string](Get-RooIndustriesPropertyValue $Record 'outcome' '')
+    $values = @()
+    if ($outcome -cin 'applied', 'applyIntent', 'failed') { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
+    if ($outcome -cne 'applied') { $values += @(Get-RooIndustriesPropertyValue $Record 'writtenValue' $null) }
+    return @($values | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 }
 
 function Get-RooIndustriesAppliedControlValue {
@@ -1213,10 +1214,8 @@ function Get-RooIndustriesAppliedControlValue {
     $recorded = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $Control })
     $outcome = if ($recorded.Count -gt 0) { [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') } else { '' }
     if ($recorded.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$Current)) {
-        $ours = @(Get-RooIndustriesWrittenControlValue $recorded[-1])
-        if ($outcome -ceq 'applyIntent') { $ours += @(Get-RooIndustriesPropertyValue $recorded[-1] 'proposedValue' $null) }
-        foreach ($value in $ours) {
-            if ($null -ne $value -and (Test-RooIndustriesControlValueEqual $Control $Current $value)) {
+        foreach ($value in @(Get-RooIndustriesOwnedControlValues $recorded[-1])) {
+            if (Test-RooIndustriesControlValueEqual $Control $Current $value) {
                 return [pscustomobject]@{ known = $true; value = $value; verified = $true }
             }
         }

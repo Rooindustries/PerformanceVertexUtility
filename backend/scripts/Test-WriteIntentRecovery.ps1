@@ -355,6 +355,60 @@ try {
         Check $done "$name reopening finishes, says what it kept and offers no Restore"
         Stop-RooIndustriesValidationProcess $run.Game
     }
+
+    $patched = Join-Path $root 'readback-throws'
+    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $patched 'scripts') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $patched 'profiles') -Recurse
+    $writer = Join-Path $patched 'scripts\ProcessProfile.Common.ps1'
+    $readback = '        $actual = Get-RooIndustriesProcessControlReadback $Process $control'
+    $text = [IO.File]::ReadAllText($writer)
+    if (-not $text.Contains($readback)) { throw 'The process writer readback was not found.' }
+    $throw = "        if (`$control -eq 'priorityClass') { throw 'Windows could not read back CPU priority.' }"
+    [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback))
+    $from = (Join-Path $patched 'scripts').Replace("'", "''")
+    foreach ($ended in $false, $true) {
+        $name = 'readback-throws-' + $(if ($ended) { 'restore' } else { 'recover' })
+        $directory = Join-Path $root $name
+        $game = Probe $directory
+        Set-RooIndustriesProcessMemoryPriority $game 2
+        $profile = Join-Path $directory 'profile.json'
+        $state = Join-Path $directory 'state'
+        Write-RooIndustriesOperationJson $probeProfile $profile
+        $duration = if ($ended) { 4 } else { 120 }
+        $command = "& '$from\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+            "-PollIntervalSeconds 1 -MaxDurationSeconds $duration -ConfirmApply"
+        $controller = StartedWith '' $command
+        $sessions = Join-Path $state 'game-tune-sessions'
+        $path = Wait-For {
+            try {
+                $found = Get-RooIndustriesGameTuneLatestSessionFile $sessions
+                if ([int](Read-RooIndustriesJsonFile $found).pollCount -ge 1) { $found }
+            } catch { $null }
+        }
+        if ($ended) { $stopped = $controller.WaitForExit(60000) -and $controller.ExitCode -eq 0 }
+        else { $stopped = Stopped $controller }
+        $cpu = CpuRecord $path
+        $landed = $stopped -and $cpu.outcome -ceq 'failed' -and $cpu.proposedValue -ceq 'AboveNormal'
+        $landed = $landed -and (Priority $game) -eq 'AboveNormal' -and (Memory $game) -eq 5
+        Check $landed "$name the write landed but its readback failed"
+        $run = [pscustomobject]@{ Path = $path; Game = $game }
+        $said = 'Game Tune restore completed with 1 restored item(s) and 0 skipped item(s).'
+        if ($ended) {
+            $offered = (Status $run).restorable
+            $stop = Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1'
+            $pressed = & $stop -SessionPath $path -ConfirmApply | ConvertFrom-Json
+            $after = Status $run
+            $done = $offered -and $pressed.status -eq 'completed' -and -not $pressed.restorable
+            $done = $done -and $after.completed -and -not $after.restorable -and $pressed.result.summary -ceq $said
+        } else {
+            $reopen = Status $run -Recover
+            $done = $reopen.completed -and $reopen.recoveryPerformed -and -not $reopen.restorable
+            $done = $done -and @($reopen.errors).Count -eq 0 -and [string]@($reopen.latestLogs)[-1].message -ceq $said
+        }
+        $done = $done -and (Priority $game) + ' ' + (Memory $game) -eq 'Normal 2'
+        Check $done "$name puts back the original CPU priority, says so and offers no Restore"
+        Stop-RooIndustriesValidationProcess $game
+    }
 } catch {
     $failures.Add($_.Exception.Message + ' :: ' + $_.ScriptStackTrace) | Out-Null
     Write-Host ('FAIL ' + $_.Exception.Message + ' :: ' + $_.ScriptStackTrace)

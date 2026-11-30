@@ -110,7 +110,7 @@ function Invoke-RestoreCase {
         if ($Outcome -eq 'applied') {
             Check (-not $saved.restorable -and $saved.sessionStatus -eq 'completed' -and @($saved.leftAsSetItems | Where-Object { $_.control -eq $Conflict -and (Test-RooIndustriesControlValueEqual $Conflict $_.currentValue $foreign) }).Count -eq 1) "$Name lists the control left as another program set it and finishes the restore"
         } else {
-            $keptControls = @($Controls | Where-Object { $_.name -eq $Conflict -or ($Outcome -ne 'applyIntent' -and -not $Written) })
+            $keptControls = @($Controls | Where-Object { $_.name -eq $Conflict -or ($Outcome -eq 'pending' -and -not $Written) })
             $kept = @($keptControls | ForEach-Object {
                 $value = if ($_.name -eq $Conflict) { $foreign } else { $_.applied }
                 $snapshot.processName + ' ' + $labels[$_.name] + ' (' + $value + ')'
@@ -151,21 +151,21 @@ function Invoke-RestoreCase {
         Check ($closed -and $said) "$Name puts back every control from a value it wrote earlier, says so and finishes"
     } elseif ($MissingApplied -or $MissingOriginal) {
         Check ($writes.Count -eq 0 -and $saved.restorable -and $saved.sessionStatus -ne 'completed') "$Name keeps values and evidence when saved control evidence is missing or unconfirmed"
-    } elseif ($Outcome -cin 'pending', 'failed') {
+    } elseif ($Outcome -eq 'pending') {
         $kept = @($Controls | ForEach-Object { $snapshot.processName + ' ' + $labels[$_.name] + ' (' + $_.applied + ')' }) -join ', '
         $left = @($saved.leftAsSetItems | Where-Object { $_.reason -ceq $script:RooIndustriesLeftAsSet })
         $closed = $writes.Count -eq 0 -and -not $saved.restorable -and -not $result.restorable -and $saved.sessionStatus -eq 'completed'
         $kept = $summary + ' Left as another program set it: ' + $kept + '.'
         $said = $left.Count -eq $Controls.Count -and $result.result.summary -ceq $kept
         Check ($closed -and $said) "$Name keeps each control it never confirmed writing as another program set it, says so and finishes"
-    } elseif ($Outcome -eq 'applyIntent') {
+    } elseif ($Outcome -cin 'applyIntent', 'failed') {
         $closed = -not $saved.restorable -and -not $result.restorable -and $saved.sessionStatus -eq 'completed'
         $said = @($saved.leftAsSetItems).Count -eq 0 -and $result.result.summary -ceq $summary.Replace('0 restored', '1 restored')
         Check ($closed -and $said) "$Name restores every control it was about to change and finishes"
     }
     foreach ($control in $Controls) {
         if ($Mode -eq 'Preview' -or $MissingApplied -or $MissingOriginal -or $control.name -eq $Conflict) { continue }
-        if (-not $Original -and (($Outcome -cin 'failed', 'pending' -and -not $Written) -or ($Written -and $Outcome -eq 'applied'))) {
+        if (-not $Original -and (($Outcome -eq 'pending' -and -not $Written) -or ($Written -and $Outcome -eq 'applied'))) {
             Check ((Test-RooIndustriesControlValueEqual $control.name $state.($control.name) $control.applied) -and @($writes | Where-Object control -eq $control.name).Count -eq 0) "$Name keeps unconfirmed $($control.name) at its current value"
             continue
         }
