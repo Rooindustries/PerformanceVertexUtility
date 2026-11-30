@@ -501,9 +501,9 @@ try {
     $busyOriginalPriority = [string]$busy.process.PriorityClass
     $busyId = $busy.process.Id
 
-    $cooldownSeconds = 4
+    $cooldownSeconds = 8
     [void](Set-RooIndustriesValidationForeground $holder)
-    $case = & $startCase 'front' 55 0.3 $cooldownSeconds
+    $case = & $startCase 'front' 70 0.3 $cooldownSeconds
     $at = @{}
     $stage = 'first restraint'
     try {
