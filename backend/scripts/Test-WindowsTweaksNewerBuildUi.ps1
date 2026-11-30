@@ -96,8 +96,9 @@ function Choose-Preset([string]$Name){
     Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
 }
 try {
-    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend\samples') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $root 'backend\catalogs') -Destination (Join-Path $appRoot 'backend') -Recurse
+    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend') | Out-Null
+    $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory|Where-Object Name -notin 'native','bin','state'
+    $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
     foreach($name in $customFiles){
         $path=Join-Path $settings $name
         if(Test-Path -LiteralPath $path){$saved[$name]=[IO.File]::ReadAllBytes($path)}
