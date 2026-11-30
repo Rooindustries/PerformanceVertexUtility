@@ -159,6 +159,14 @@ Remove-Tree $maps
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_ROOT = Split-Path $dotnet -Parent
+$allowedHook = if ($TestHooks) { 'ROO_INDUSTRIES_TEST_HOOKS' } else { '' }
+$inherited = @(foreach ($product in 'backend\native\Optimizer.Core\Optimizer.Core.csproj', 'backend\native\Optimizer.Host\Optimizer.Host.csproj', 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj', 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj') {
+    $symbols = (& $dotnet msbuild (Join-Path $repoRoot $product) -nologo '-getProperty:DefineConstants' '-p:Configuration=Release' '-p:RooIndustriesRelease=true') -join ';'
+    if ($LASTEXITCODE -ne 0) { throw ('Reading the compiler symbols of ' + $product + ' failed.') }
+    $hooks = @($symbols -split ';' | Where-Object { $_ -like '*_TEST_HOOKS' -and $_ -ne $allowedHook } | Select-Object -Unique)
+    if ($hooks.Count) { (Split-Path $product -Leaf) + ' (' + ($hooks -join ', ') + ')' }
+})
+if ($inherited.Count) { throw ('Test hook symbols reach the release build from outside its projects: ' + ($inherited -join '; ') + '. Remove them before building a release.') }
 
 $tools = Join-Path $work 'tools'
 Invoke-Checked $dotnet @('tool', 'install', 'Obfuscar.GlobalTool', '--version', $obfuscarVersion, '--tool-path', $tools) 'Obfuscar install'
@@ -182,7 +190,8 @@ foreach ($config in @((Join-Path $hostOut 'Optimizer.Host.runtimeconfig.json'), 
 $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $hostOut 'Optimizer.Host.dll'), (Join-Path $sessionOut 'RooIndustries.SessionHost.dll'), (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.dll'))
 Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
 Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
-if (-not $TestHooks) { Assert-ReleaseAssembliesWithoutTestHooks $productAssemblies }
+$shipped = @($productAssemblies) + @(Get-ChildItem -LiteralPath (Get-ReleaseToolPath $stage) -Recurse -File | Where-Object { $_.Name -like 'Optimizer.*.dll' -or $_.Name -like 'RooIndustries.*.dll' } | ForEach-Object { $_.FullName })
+if (-not $TestHooks) { Assert-ReleaseAssembliesWithoutTestHooks @($shipped | Select-Object -Unique) }
 
 foreach ($output in @($hostOut, $sessionOut, $appOut)) {
     Assert-ReleaseHasNoGovernorHooks (Join-Path $output 'Optimizer.Core.dll')
