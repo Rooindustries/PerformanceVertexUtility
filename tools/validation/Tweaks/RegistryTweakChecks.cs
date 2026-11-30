@@ -22,12 +22,14 @@ static class RegistryTweakChecks
         var first = Enumerable.Range(0, 64).Select(index => locked with { KeyPath = Root + @"\Open" + index, ValueName = "First" })
             .First(address => string.CompareOrdinal(store.Read(address).Id, store.Read(locked).Id) > 0 && string.CompareOrdinal(store.Read(address with { ValueName = "Second" }).Id, store.Read(locked).Id) > 0);
         var second = first with { ValueName = "Second" };
+        var parentKey = Root + @"\Parent";
+        var child = locked with { KeyPath = parentKey + @"\Missing", ValueName = "Child" };
         TweakDefinition On(string id, RegistryAddress target) => new(id, id, "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
             [new("on", "On", [new(target, 1)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var setting = new TweakDefinition("locked", "locked", "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
             [new("zero", "Zero", [new(locked, 0)]), new("remove", "Remove this override", [new(locked, null)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var preset = new TweakPreset("way-back", "Way back", [new("locked", "remove"), new("first", "on"), new("second", "on")]);
-        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting, On("first", first), On("second", second)], [preset]), store);
+        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting, On("first", first), On("second", second), On("child", child)], [preset]), store);
         (string?, RegistryValueKind, long) Locked()
         {
             using var key = hive.OpenSubKey(locked.KeyPath)!;
@@ -70,6 +72,21 @@ static class RegistryTweakChecks
             }
             finally { Deny(false); }
             check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1, "Review passes again once Windows allows the write");
+
+            using (var key = hive.CreateSubKey(parentKey))
+            {
+                var security = key.GetAccessControl();
+                security.AddAccessRule(new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.CreateSubKey, AccessControlType.Deny));
+                key.SetAccessControl(security);
+            }
+            var created = engine.Preview("child", [new("child", "on")]);
+            check(created.Changes is [{ Before.KeyExists: false }], "Review of a write into a missing key changes nothing and is not checked, because its undo deletes what it creates");
+            var review = Path.Combine(files, created.OperationId + ".json"); OperationFiles.Write(review, created);
+            var failure = "";
+            try { engine.Apply(review, OperationFiles.HashFile(review)); } catch (RegistryApiException error) { failure = error.Message; }
+            using (var key = hive.OpenSubKey(parentKey)) check(failure.Contains("status 5", StringComparison.Ordinal) && key!.SubKeyCount == 0,
+                "A write into a missing key that Windows refuses fails at apply with the existing error and leaves no key behind: " + failure);
+            check(engine.Detect().State?.Profiles.Any(profile => profile.Id == "child") != true && engine.Preview("child", []).Changes.Length == 0, "That refused apply holds nothing, so Undo has nothing to do");
         }
         finally { Remove(hive, parentExisted, check); }
     }

@@ -90,23 +90,19 @@ public sealed class RegistryTweakStore : ITweakStore
     public bool[] Reversible(TweakMutation[] changes)
     {
         var answers = new bool[changes.Length];
-        var transaction = RegistryTransaction.Begin();
-        try
+        using var transaction = RegistryTransaction.Begin();
+        for (var index = 0; index < changes.Length; index++)
         {
-            for (var index = 0; index < changes.Length; index++)
+            var before = changes[index].Before;
+            try
             {
-                var before = changes[index].Before;
-                try
-                {
-                    RegistryNative.SetTweak(before.Address, before.NativeKey, changes[index].After, transaction);
-                    RegistryNative.SetTweak(before.Address, before.NativeKey, before.Value, transaction);
-                    answers[index] = true;
-                }
-                catch (Exception) { transaction.Dispose(); transaction = RegistryTransaction.Begin(); }
+                RegistryNative.SetTweak(before.Address, before.NativeKey, changes[index].After, transaction);
+                RegistryNative.SetTweak(before.Address, before.NativeKey, before.Value, transaction);
+                answers[index] = true;
             }
-            transaction.Rollback();
+            catch (Exception) { }
         }
-        finally { transaction.Dispose(); }
+        transaction.Rollback();
         return answers;
     }
     private RegistryAddress PendingAddress => _stateAddress with { ValueName = "Pending" };

@@ -243,7 +243,7 @@ public sealed class TweakEngine
                 continue;
             }
             left.AddRange(after.LeftAsChanged ?? []);
-            if (asks && !TweakRead.SameValue(observed.Value, after.Value))
+            if (asks && observed.KeyExists && !TweakRead.SameValue(observed.Value, after.Value))
                 probed.Add((new(observed, after.Value), desired!.Where(claim => !oldClaims.Contains(claim, ReferenceEqualityComparer.Instance)).Select(claim => claim.SettingId).ToArray()));
             if (!TweakRead.SameValue(observed.Value, after.Value)) changes.Add(new(observed, after.Value));
             if (desired is not null) next.Add(new(original?.Original ?? observed, after.Applied ?? after.Value, after.RestoreValue, after.Composed));
