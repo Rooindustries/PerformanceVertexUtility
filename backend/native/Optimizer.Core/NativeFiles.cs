@@ -17,6 +17,7 @@ internal static class NativeFiles
 {
     private const uint ReadData = 0x1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, Synchronize = 0x100000, GenericRead = 0x80000000;
     private const uint ShareAll = 0x7, OpenExisting = 3;
+    private const int DeletePending = unchecked((int)0xC0000056);
     private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, NoRecallAnonymous = 0x00100000;
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
     public const FileAttributes Preserved = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed | FileAttributes.Archive;
@@ -179,7 +180,13 @@ internal static class NativeFiles
         if (directoryInfo.IsLink || !directoryInfo.IsDirectory) throw new UnauthorizedAccessException("The folder for " + Path.GetFileName(path) + " is a link, so it is not trusted.");
         var directoryFinal = FinalPath(directory);
         var handle = CreateFile(Extended(path), GenericRead | 0x40000000 | Delete, 0, IntPtr.Zero, 4, OpenReparsePoint, IntPtr.Zero);
-        if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw Fail(error, path); }
+        if (handle.IsInvalid)
+        {
+            var status = RtlGetLastNtStatus();
+            var error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            throw Fail(error == 5 && status == DeletePending ? 32 : error, path);
+        }
         try
         {
             var info = Info(handle);
@@ -399,6 +406,8 @@ internal static class NativeFiles
     private static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[]? descriptor, uint length, out uint needed);
+    [DllImport("ntdll.dll")]
+    private static extern int RtlGetLastNtStatus();
     [DllImport("ntdll.dll")]
     private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, IntPtr information, uint length, int kind);
 }
