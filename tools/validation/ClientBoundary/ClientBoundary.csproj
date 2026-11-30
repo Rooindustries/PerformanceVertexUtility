@@ -10,7 +10,7 @@
     <DefineConstants>$(DefineConstants);ROO_INDUSTRIES_TEST_HOOKS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Shared/BoundedChild.cs" Link="BoundedChild.cs" />
+    <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
     <Compile Include="../ChildEnvironment/ChildEnv.cs" Link="ChildEnv.cs" />

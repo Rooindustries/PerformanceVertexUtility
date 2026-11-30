@@ -180,12 +180,10 @@ static class ChildEnvironmentChecks
                     var inventory = new ProcessStartInfo(ChildEnv.PowerShell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     RuntimeEnvironment.Apply(inventory);
                     foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "Get-InstalledAppInventory.ps1") }) inventory.ArgumentList.Add(argument);
-                    using var listing = Process.Start(inventory)!;
-                    var json = listing.StandardOutput.ReadToEndAsync();
-                    var text = listing.StandardError.ReadToEndAsync();
-                    if (!listing.WaitForExit(300000)) { listing.Kill(true); throw new TimeoutException("The installed app inventory did not finish."); }
-                    var found = JsonDocument.Parse(json.GetAwaiter().GetResult()).RootElement.GetProperty("apps").EnumerateArray().FirstOrDefault(app => app.GetProperty("displayName").GetString() == inventoryName);
-                    check(found.ValueKind == JsonValueKind.Object && string.Equals(found.GetProperty("installLocation").GetString(), folder, StringComparison.OrdinalIgnoreCase), "The installed app inventory reports an install location of %TEMP%\\name as the user's real temp folder, not the protected temp of the script (" + (found.ValueKind == JsonValueKind.Object ? found.GetProperty("installLocation").GetString() : "app not found: " + text.GetAwaiter().GetResult()) + ")");
+                    using var listing = RooIndustriesJobChild.Start(inventory);
+                    listing.Finish(300000, "The installed app inventory");
+                    var found = JsonDocument.Parse(listing.Output).RootElement.GetProperty("apps").EnumerateArray().FirstOrDefault(app => app.GetProperty("displayName").GetString() == inventoryName);
+                    check(found.ValueKind == JsonValueKind.Object && string.Equals(found.GetProperty("installLocation").GetString(), folder, StringComparison.OrdinalIgnoreCase), "The installed app inventory reports an install location of %TEMP%\\name as the user's real temp folder, not the protected temp of the script (" + (found.ValueKind == JsonValueKind.Object ? found.GetProperty("installLocation").GetString() : "app not found: " + listing.Error) + ")");
                 }
                 finally { Registry.CurrentUser.DeleteSubKeyTree(uninstallKey, false); }
                 foreach (var (label, install, wanted) in new[] { ("an absolute install location and a registry value that names %TEMP%", folder, "Referencing"), ("an install location that names %TEMP% and an absolute registry value", "%TEMP%\\" + name, "Absolute") })
@@ -203,10 +201,10 @@ static class ChildEnvironmentChecks
                 var shell = new ProcessStartInfo(ChildEnv.PowerShell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 RuntimeEnvironment.Apply(shell);
                 foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ". '" + script + "'; Expand-RooIndustriesUserVariables '%TEMP%\\x|%tmp%\\y|%LOCALAPPDATA%\\z'" }) shell.ArgumentList.Add(argument);
-                using (var child = Process.Start(shell)!)
+                using (var child = RooIndustriesJobChild.Start(shell))
                 {
-                    var (answer, problem) = BoundedChild.Read(child, TimeSpan.FromSeconds(120), "The variable expansion script");
-                    (answer, problem) = (answer.Trim(), problem.Trim());
+                    child.Finish(120000, "The variable expansion script");
+                    var (answer, problem) = (child.Output.Trim(), child.Error.Trim());
                     check(answer == string.Join("|", Path.Combine(realTemp, "x"), Path.Combine(realTemp, "y"), Path.Combine(profile, "AppData", "Local", "z")), "A script the Host starts expands %TEMP% and %TMP% in uninstall data to the user's real temp folder, not its own protected temp: " + answer + " " + problem);
                 }
             });
@@ -374,14 +372,12 @@ static class ChildEnvironmentChecks
                 var start = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
                 foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
-                using var host = Process.Start(start)!;
-                host.StandardInput.Write(File.ReadAllText(request));
-                host.StandardInput.Close();
-                var output = host.StandardOutput.ReadToEndAsync();
-                var errors = host.StandardError.ReadToEndAsync();
-                if (!host.WaitForExit(120000)) { host.Kill(true); throw new TimeoutException("The published Host did not finish."); }
-                var text = output.GetAwaiter().GetResult();
-                check(host.ExitCode == 0 && JsonDocument.Parse(text).RootElement.GetProperty("data").GetProperty("appId").GetString() == "fixture-app", "The real Host accepted the provider script's answer through its RunScript path: " + text.Trim() + errors.GetAwaiter().GetResult().Trim());
+                using var host = RooIndustriesJobChild.Start(start);
+                host.Input.Write(File.ReadAllText(request));
+                host.Input.Close();
+                host.Finish(120000, "The published Host");
+                var text = host.Output;
+                check(host.ExitCode == 0 && JsonDocument.Parse(text).RootElement.GetProperty("data").GetProperty("appId").GetString() == "fixture-app", "The real Host accepted the provider script's answer through its RunScript path: " + text.Trim() + host.Error.Trim());
                 var seen = ChildEnv.ReadDump(Path.Combine(fixture, "backend", "scripts", "env-Get-CleanupAuthority.txt"), started, "the provider script's own report");
                 ChildEnv.Report(check, "Host RunScript child", env, seen, VerifyFromPoisonedHost(env, seen, ChildEnv.PowerShell, null, ChildEnv.PowerShellAdds));
             });
@@ -395,7 +391,8 @@ static class ChildEnvironmentChecks
         var kind = sessionHost ? "SessionHost" : "Host";
         var root = Temporary("watcher");
         var operations = Path.Combine(root, "operations");
-        Process? launcher = null, runner = null;
+        Process? launcher = null;
+        RooIndustriesJobChild? runner = null;
         Directory.CreateDirectory(root);
         try
         {
@@ -423,15 +420,13 @@ static class ChildEnvironmentChecks
                     ForRelease(start);
                     if (!sessionHost) start.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
                     foreach (var argument in sessionHost ? new[] { "run", requestPath } : ["protected-session-run", requestPath]) start.ArgumentList.Add(argument);
-                    runner = Process.Start(start)!;
-                    var output = runner.StandardOutput.ReadToEndAsync();
-                    var errors = runner.StandardError.ReadToEndAsync();
+                    runner = RooIndustriesJobChild.Start(start);
                     var watchPath = Path.Combine(session, "watch.json");
                     ProtectedWatchReady? ready = null;
                     for (var waited = Stopwatch.StartNew(); ready is null && waited.Elapsed < TimeSpan.FromSeconds(90) && !runner.HasExited; Thread.Sleep(100))
                         try { if (File.Exists(watchPath)) ready = OperationFiles.Read<ProtectedWatchReady>(watchPath); }
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
-                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + output.GetAwaiter().GetResult() + errors.GetAwaiter().GetResult() : "no watch.json") + ")" : ""));
+                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json") + ")" : ""));
                     var own = ProcessEnvironmentReader.Read(runner.Id);
                     ChildEnv.Report(check, kind + " own environment", env, own, Verify(env, own, expectedImage));
                     var seen = ProcessEnvironmentReader.Read(ready!.Watcher.ProcessId);
@@ -445,15 +440,15 @@ static class ChildEnvironmentChecks
                 }
                 finally
                 {
-                    foreach (var process in new[] { launcher, runner })
-                        if (process is not null && !process.HasExited) process.Kill(true);
+                    if (launcher is not null && !launcher.HasExited) launcher.Kill(true);
+                    runner?.Kill();
                 }
             });
         }
         finally
         {
-            foreach (var process in new[] { launcher, runner })
-                if (process is not null) { if (!process.HasExited) process.Kill(true); process.Dispose(); }
+            if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
+            runner?.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
         check(!Directory.Exists(root), "The " + kind + " watcher scenario leaves no session files behind");

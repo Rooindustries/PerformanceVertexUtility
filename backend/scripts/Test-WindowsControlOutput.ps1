@@ -19,8 +19,8 @@ function Run-Helper([string]$body,[int]$timeout=15000){
  $start.Arguments='-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ROO_INDUSTRIES_OUTPUT_TEST)); & ([ScriptBlock]::Create($body))'))
  $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
- $process=[Diagnostics.Process]::new();$process.StartInfo=$start
- try{$process.Start()|Out-Null;$read=Read-RooIndustriesValidationChild $process ($timeout/1000) 'Helper fixture';if($process.ExitCode -ne 0){throw $read[1]};return $read[0]}finally{$process.Dispose()}
+ $process=[RooIndustriesJobChild]::Start($start)
+ try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw $process.Error};return $process.Output}finally{$process.Dispose()}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json

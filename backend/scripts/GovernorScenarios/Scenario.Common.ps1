@@ -178,7 +178,7 @@ function Enter-Scenario([string]$Name){
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
-    $script:probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
+    $script:probes=New-Object System.Collections.Generic.List[object]
     $script:roots=New-Object System.Collections.Generic.List[string]
     $script:tasks=New-Object System.Collections.Generic.List[string]
     $script:cleanups=New-Object System.Collections.Generic.List[scriptblock]

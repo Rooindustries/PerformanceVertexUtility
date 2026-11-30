@@ -302,10 +302,10 @@ static class TimerStartupChecks
             "do { $ids=@($owned.ProcessId); $children=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids }); $owned+= $children } while($children.Count); " +
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) start.ArgumentList.Add(argument);
-        using var reader = Process.Start(start)!;
-        var (output, error) = BoundedChild.Read(reader, TimeSpan.FromSeconds(15), "The fixture process inventory");
-        if (reader.ExitCode != 0) throw new IOException(error);
-        var json = output.Trim();
+        using var reader = RooIndustriesJobChild.Start(start);
+        reader.Finish(15000, "The fixture process inventory");
+        if (reader.ExitCode != 0) throw new IOException(reader.Error);
+        var json = reader.Output.Trim();
         if (json.Length == 0) return [];
         return JsonSerializer.Deserialize<Resident[]>(json.StartsWith('[') ? json : "[" + json + "]", new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
     }

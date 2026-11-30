@@ -181,7 +181,7 @@ static partial class DataFolderChecks
         {
             using (var isolated = new DataRootPrivateHive(hive)) PolicyRootSecurity.Secure(root, DataFolder.Kind);
             H.Delete(root);
-            using var child = H.Start(["--marked-root-start", parent, hive], new() { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "repair-created", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "3000" });
+            using var child = H.Job(["--marked-root-start", parent, hive], new() { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "repair-created", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "3000" });
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -198,12 +198,13 @@ static partial class DataFolderChecks
                 Console.WriteLine("MEASURE repairRace " + JsonSerializer.Serialize(new { paused, moved, root, swapped, victim }, OperationFiles.Json));
                 check(paused && !moved, "The created repair root is held against a concurrent namespace swap before its notice write");
                 var finished = child.WaitForExit(10000);
-                if (finished) Console.WriteLine("MEASURE repairChild exit=" + child.ExitCode + " " + string.Concat(BoundedChild.Read(child, TimeSpan.FromSeconds(30), "The held repair")));
+                if (finished) child.Finish(30000, "The held repair");
+                if (finished) Console.WriteLine("MEASURE repairChild exit=" + child.ExitCode + " " + child.Output + child.Error);
                 check(finished && child.ExitCode == 0 && File.Exists(Path.Combine(root, "data-root-recovery.json")), "The held repair completes its own notice at the same protected root");
                 check(!File.Exists(Path.Combine(victim, "data-root-recovery.json")) && File.ReadAllText(Path.Combine(victim, "keep.txt")) == "unrelated target bytes" && new DirectoryInfo(victim).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == security,
                     "A repair namespace race writes no privileged notice into the unrelated target and preserves its data and security");
             }
-            finally { if (!child.HasExited) { child.Kill(true); child.WaitForExit(10000); } }
+            finally { child.Kill(); }
         }
         finally { H.Delete(parent); }
         check(!Directory.Exists(parent), "The repair namespace fixture and private registry hive are removed");

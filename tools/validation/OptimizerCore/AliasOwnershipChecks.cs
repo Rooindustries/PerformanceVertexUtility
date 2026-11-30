@@ -44,15 +44,11 @@ static class AliasOwnershipChecks
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         start.ArgumentList.Add("--alias-ownership-probe"); start.ArgumentList.Add(root); start.ArgumentList.Add(peer);
-        using var child = Process.Start(start)!;
-        var output = child.StandardOutput.ReadToEndAsync();
-        var errors = child.StandardError.ReadToEndAsync();
-        var exited = child.WaitForExit(4000);
-        if (!exited) { child.Kill(true); child.WaitForExit(); }
-        var text = output.GetAwaiter().GetResult();
-        var error = errors.GetAwaiter().GetResult();
-        check(exited && child.ExitCode == 0, name + " finishes in the disposable probe within four seconds: " + error);
-        return text;
+        using var child = RooIndustriesJobChild.Start(start);
+        var exited = child.TryFinish(4000);
+        if (!exited) child.Kill();
+        check(exited && child.ExitCode == 0, name + " finishes in the disposable probe within four seconds: " + child.Error);
+        return child.Output;
     }
 
     private static void ParentRenameProbe(string root)

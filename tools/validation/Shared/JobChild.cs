@@ -1,0 +1,311 @@
+#if NETCOREAPP
+#nullable disable
+#endif
+#pragma warning disable 649
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public sealed class RooIndustriesJobChild : IDisposable
+{
+    private IntPtr job;
+    private readonly StringBuilder output = new StringBuilder();
+    private readonly StringBuilder error = new StringBuilder();
+    private readonly ManualResetEvent outputDone = new ManualResetEvent(false);
+    private readonly ManualResetEvent errorDone = new ManualResetEvent(false);
+    private int consumed;
+
+    public Process Process { get; private set; }
+    public StreamWriter Input { get; private set; }
+    public int Id { get { return Process.Id; } }
+    public bool HasExited { get { return Process.HasExited; } }
+    public int ExitCode { get { return Process.ExitCode; } }
+    public string Output { get { lock (output) return output.ToString(); } }
+    public string Error { get { lock (error) return error.ToString(); } }
+
+    public bool Running
+    {
+        get
+        {
+            Accounting info;
+            if (!QueryInformationJobObject(job, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be read.");
+            return info.ActiveProcesses != 0;
+        }
+    }
+
+    private RooIndustriesJobChild() { }
+
+    public static RooIndustriesJobChild Start(ProcessStartInfo start)
+    {
+        RooIndustriesJobChild child = new RooIndustriesJobChild();
+        IntPtr[] pipes = new IntPtr[6];
+        IntPtr attributes = IntPtr.Zero, jobList = IntPtr.Zero, handleList = IntPtr.Zero, environment = IntPtr.Zero;
+        bool attributesReady = false;
+        try
+        {
+            child.job = CreateJobObjectW(IntPtr.Zero, null);
+            if (child.job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be created.");
+            Limits limits = new Limits();
+            limits.LimitFlags = 0x2000;
+            if (!SetInformationJobObject(child.job, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits))))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be prepared.");
+            Security inherit = new Security();
+            inherit.Length = Marshal.SizeOf(typeof(Security));
+            inherit.InheritHandle = 1;
+            for (int index = 0; index < 6; index += 2)
+                if (!CreatePipe(out pipes[index], out pipes[index + 1], ref inherit, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child pipes could not be created.");
+            foreach (int ours in new[] { 1, 2, 4 })
+                if (!SetHandleInformation(pipes[ours], 1, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child pipes could not be prepared.");
+            IntPtr[] inherited = { pipes[0], pipes[3], pipes[5] };
+            handleList = Marshal.AllocHGlobal(IntPtr.Size * inherited.Length);
+            for (int index = 0; index < inherited.Length; index++) Marshal.WriteIntPtr(handleList, index * IntPtr.Size, inherited[index]);
+            IntPtr size = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            attributes = Marshal.AllocHGlobal(size);
+            if (!InitializeProcThreadAttributeList(attributes, 2, 0, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child start attributes could not be prepared.");
+            attributesReady = true;
+            jobList = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(jobList, child.job);
+            if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x2000D), jobList, new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The child could not be started inside its job.");
+            if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20002), handleList, new IntPtr(IntPtr.Size * inherited.Length), IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The child handles could not be limited.");
+            StartupEx startup = new StartupEx();
+            startup.Startup.Size = Marshal.SizeOf(typeof(StartupEx));
+            startup.Startup.Flags = 0x100;
+            startup.Startup.StdInput = pipes[0];
+            startup.Startup.StdOutput = pipes[3];
+            startup.Startup.StdError = pipes[5];
+            startup.AttributeList = attributes;
+            environment = Marshal.StringToHGlobalUni(EnvironmentBlock(start.EnvironmentVariables));
+            StringBuilder commandLine = new StringBuilder(Quote(start.FileName) + Arguments(start));
+            string directory = string.IsNullOrEmpty(start.WorkingDirectory) ? null : start.WorkingDirectory;
+            ProcessInformation info;
+            if (!CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, true, 0x4 | 0x400 | 0x08000000 | 0x80000, environment, directory, ref startup, out info))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), start.FileName + " could not be started.");
+            try
+            {
+                child.Process = Process.GetProcessById(info.ProcessId);
+                GC.KeepAlive(child.Process.Handle);
+                if (ResumeThread(info.Thread) == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), start.FileName + " could not be resumed.");
+            }
+            finally
+            {
+                CloseHandle(info.Thread);
+                CloseHandle(info.Process);
+            }
+            foreach (int theirs in new[] { 0, 3, 5 }) { CloseHandle(pipes[theirs]); pipes[theirs] = IntPtr.Zero; }
+            child.Input = new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[1], true), FileAccess.Write, 4096, false), Console.InputEncoding);
+            pipes[1] = IntPtr.Zero;
+            if (!start.RedirectStandardInput) child.Input.Dispose();
+            Pump(pipes[2], start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, child.outputDone, start.RedirectStandardOutput ? null : Console.Out);
+            pipes[2] = IntPtr.Zero;
+            Pump(pipes[4], start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, child.errorDone, start.RedirectStandardError ? null : Console.Error);
+            pipes[4] = IntPtr.Zero;
+            return child;
+        }
+        catch
+        {
+            foreach (IntPtr handle in pipes) if (handle != IntPtr.Zero) CloseHandle(handle);
+            child.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (attributesReady) DeleteProcThreadAttributeList(attributes);
+            foreach (IntPtr block in new[] { attributes, jobList, handleList, environment }) if (block != IntPtr.Zero) Marshal.FreeHGlobal(block);
+        }
+    }
+
+    public string ReadLine(int milliseconds, string label)
+    {
+        Stopwatch clock = Stopwatch.StartNew();
+        while (true)
+        {
+            bool ended = outputDone.WaitOne(0);
+            lock (output)
+            {
+                string text = output.ToString(consumed, output.Length - consumed);
+                int end = text.IndexOf('\n');
+                if (end >= 0) { consumed += end + 1; return text.Substring(0, end).TrimEnd('\r'); }
+                if (ended) { consumed = output.Length; return text.Length == 0 ? null : text; }
+            }
+            if (clock.ElapsedMilliseconds > milliseconds) Stop(label + " printed no line within " + milliseconds / 1000 + " s");
+            Thread.Sleep(20);
+        }
+    }
+
+    public bool TryFinish(int milliseconds)
+    {
+        Stopwatch clock = Stopwatch.StartNew();
+        while (Running || !outputDone.WaitOne(0) || !errorDone.WaitOne(0))
+        {
+            if (clock.ElapsedMilliseconds > milliseconds) return false;
+            Thread.Sleep(20);
+        }
+        return true;
+    }
+
+    public void Finish(int milliseconds, string label)
+    {
+        if (TryFinish(milliseconds)) return;
+        Stop(label + (!Process.HasExited ? " did not exit" : Running ? " exited but processes it started were still running" : " exited but its output stayed open") + " after " + milliseconds / 1000 + " s");
+    }
+
+    public void Stop(string message)
+    {
+        End();
+        throw new TimeoutException(message + ". Output: " + (Output + " " + Error).Trim());
+    }
+
+    public void Kill() { End(); }
+
+    public bool WaitForExit(int milliseconds) { return Process.WaitForExit(milliseconds); }
+
+    public void Dispose()
+    {
+        if (job != IntPtr.Zero) { End(); CloseHandle(job); job = IntPtr.Zero; }
+        if (Input != null) Input.Dispose();
+        if (Process != null) Process.Dispose();
+    }
+
+    private void End()
+    {
+        TerminateJobObject(job, 1);
+        Stopwatch clock = Stopwatch.StartNew();
+        while (Running && clock.ElapsedMilliseconds < 30000) Thread.Sleep(20);
+        outputDone.WaitOne(5000);
+        errorDone.WaitOne(5000);
+    }
+
+    private static void Pump(IntPtr handle, Encoding encoding, StringBuilder target, ManualResetEvent done, TextWriter echo)
+    {
+        StreamReader reader = new StreamReader(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle, true), FileAccess.Read, 4096, false), encoding);
+        Thread thread = new Thread(() =>
+        {
+            char[] buffer = new char[4096];
+            try
+            {
+                int count;
+                while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    lock (target) target.Append(buffer, 0, count);
+                    if (echo != null) echo.Write(buffer, 0, count);
+                }
+            }
+            catch (IOException) { }
+            finally { reader.Dispose(); done.Set(); }
+        });
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    private static string Arguments(ProcessStartInfo start)
+    {
+#if NETCOREAPP
+        if (start.ArgumentList.Count != 0)
+        {
+            StringBuilder list = new StringBuilder();
+            foreach (string argument in start.ArgumentList) list.Append(' ').Append(Quote(argument));
+            return list.ToString();
+        }
+#endif
+        return string.IsNullOrEmpty(start.Arguments) ? "" : " " + start.Arguments;
+    }
+
+    private static string Quote(string value)
+    {
+        if (value.Length != 0 && value.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return value;
+        StringBuilder quoted = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char letter in value)
+        {
+            if (letter == '\\') { slashes++; continue; }
+            quoted.Append('\\', letter == '"' ? slashes * 2 + 1 : slashes).Append(letter);
+            slashes = 0;
+        }
+        return quoted.Append('\\', slashes * 2).Append('"').ToString();
+    }
+
+    private static string EnvironmentBlock(System.Collections.Specialized.StringDictionary values)
+    {
+        List<string> names = new List<string>();
+        foreach (DictionaryEntry entry in values) names.Add((string)entry.Key);
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        StringBuilder block = new StringBuilder();
+        foreach (string name in names) block.Append(name).Append('=').Append(values[name]).Append('\0');
+        return block.Append('\0').ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Accounting
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Limits
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Security
+    {
+        public int Length;
+        public IntPtr Descriptor;
+        public int InheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Startup
+    {
+        public int Size;
+        public string Reserved, Desktop, Title;
+        public int X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute, Flags;
+        public short ShowWindow, Reserved2;
+        public IntPtr Reserved3, StdInput, StdOutput, StdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupEx
+    {
+        public Startup Startup;
+        public IntPtr AttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr Process, Thread;
+        public int ProcessId, ThreadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits value, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting value, uint size, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateJobObject(IntPtr job, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref Security attributes, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory, ref StartupEx startup, out ProcessInformation information);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern void DeleteProcThreadAttributeList(IntPtr list);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+}

@@ -169,7 +169,7 @@ function Invoke-Limited([string]$Script){
     try {
         if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
-    } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
+    } finally {$runas.Dispose();Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
 
 try {

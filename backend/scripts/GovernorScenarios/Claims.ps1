@@ -110,15 +110,14 @@ if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]:
     $file=Join-Path $script:scenarioRoot ('child-'+$id+'.ps1')
     [IO.File]::WriteAllText($file,$text,[Text.UTF8Encoding]::new($true))
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$file+'"'))
-    $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
-    $process=[Diagnostics.Process]::Start($info)
-    $script:probes.Add($process)
-    return [pscustomobject]@{process=$process;resultPath=$Values['resultPath'];output=$process.StandardOutput.ReadToEndAsync();error=$process.StandardError.ReadToEndAsync()}
+    $job=[RooIndustriesJobChild]::Start($info)
+    $script:probes.Add($job)
+    return [pscustomobject]@{process=$job.Process;job=$job;resultPath=$Values['resultPath']}
 }
 
 function Wait-ClaimsChild($Child,[int]$Seconds=240){
-    if(-not $Child.process.WaitForExit($Seconds*1000)){Stop-RooIndustriesValidationChild $Child.process @($Child.error,$Child.output) 'The child PowerShell did not finish in time'}
-    if(-not (Test-Path -LiteralPath $Child.resultPath)){Stop-RooIndustriesValidationChild $Child.process @($Child.error,$Child.output) ('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+')')}
+    $Child.job.Finish($Seconds*1000,'The child PowerShell')
+    if(-not (Test-Path -LiteralPath $Child.resultPath)){$Child.job.Stop('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+')')}
     $result=[IO.File]::ReadAllText($Child.resultPath)|ConvertFrom-Json
     if($result.error -is [string]){throw ('Child failed: '+$result.error)}
     return $result
@@ -939,7 +938,7 @@ $mutex.ReleaseMutex()
 '@
     $child=Start-ClaimsChild $body @{heldPath=$held;releasedPath=$released;hold=$Milliseconds}
     $null=Wait-Until {(Test-Path -LiteralPath $held) -or $child.process.HasExited} 30 20
-    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 0|Out-Null;throw 'The gate holder did not take the governor gate.'}
+    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 5|Out-Null;throw 'The gate holder did not take the governor gate.'}
     return [pscustomobject]@{child=$child;held=$held;released=$released;deadline=[DateTime]::UtcNow.AddMilliseconds($Milliseconds+60000)}
 }
 
@@ -949,7 +948,7 @@ function Watch-ClaimsDuringHold($Holder,[Diagnostics.Process]$Probe,[string]$Fie
     $seen=New-Object System.Collections.Generic.List[string]
     while(-not (Test-Path -LiteralPath $Holder.released)){
         $seen.Add([string](Read-Field $Probe $Field))
-        if(-not (Test-Path -LiteralPath $Holder.released) -and ($Holder.child.process.HasExited -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 0|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
+        if(-not (Test-Path -LiteralPath $Holder.released) -and (-not $Holder.child.job.Running -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 5|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
     }
     return @($seen|Select-Object -Unique)
 }

@@ -361,17 +361,15 @@ try {
     $busyCommand += "; Set-Content -LiteralPath (Join-Path (Split-Path `$self) 'busy.ready') -Value ready"
     $busyCommand += '; [Threading.Thread]::Sleep(-1)'
 
-    $busyOutput = @((Join-Path $liveRoot 'busy.out'), (Join-Path $liveRoot 'busy.err'))
-    $busyArguments = @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', $busyCommand)
-    $busyProbe = Start-Process -FilePath $busyExe -ArgumentList $busyArguments -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $busyOutput[0] -RedirectStandardError $busyOutput[1]
-    $protectedProbe = Start-Process -FilePath $protectedExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','[Threading.Thread]::Sleep(-1)' -WindowStyle Hidden -PassThru
+    $busyStart = [Diagnostics.ProcessStartInfo]::new($busyExe, '-NoProfile -Command ' + $busyCommand)
+    $busyProbe = [RooIndustriesJobChild]::Start($busyStart)
+    $protectedStart = [Diagnostics.ProcessStartInfo]::new($protectedExe, '-NoProfile -Command [Threading.Thread]::Sleep(-1)')
+    $protectedProbe = [RooIndustriesJobChild]::Start($protectedStart)
     $busyClock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path -LiteralPath $busyReady)) {
-        if ($busyProbe.HasExited -or $busyClock.Elapsed.TotalSeconds -gt $busyStartSeconds) {
-            $busyState = if ($busyProbe.HasExited) { 'exited' } else { "was not ready after $busyStartSeconds s" }
-            $busyMessage = "Disposable governor busy probe $busyState before its spin threads started"
-            Stop-RooIndustriesValidationChild $busyProbe -Message $busyMessage -OutputPath $busyOutput
+        if (-not $busyProbe.Running -or $busyClock.Elapsed.TotalSeconds -gt $busyStartSeconds) {
+            $busyState = if ($busyProbe.Running) { "was not ready after $busyStartSeconds s" } else { 'exited' }
+            $busyProbe.Stop("Disposable governor busy probe $busyState before its spin threads started")
         }
         Start-Sleep -Milliseconds 100
     }
@@ -451,7 +449,7 @@ try {
     Add-Failure "Disposable governor router proof failed: $($_.Exception.Message)"
 } finally {
     foreach ($liveProbe in @($busyProbe, $protectedProbe)) {
-        if ($liveProbe) { Stop-RooIndustriesValidationTree $liveProbe }
+        if ($liveProbe) { $liveProbe.Dispose() }
     }
     $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     $fullLiveRoot = [System.IO.Path]::GetFullPath($liveRoot)

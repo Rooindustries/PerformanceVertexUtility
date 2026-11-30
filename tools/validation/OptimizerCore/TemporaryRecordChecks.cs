@@ -11,10 +11,11 @@ static class TemporaryRecordChecks
         var label = "roo-industries-temporary-records-" + Guid.NewGuid().ToString("N");
         var parent = Path.Combine(Path.GetTempPath(), label);
         var store = new ProcessPolicyStore(Path.Combine(parent, "process-rules"));
-        using var probe = H.Start(["--probe-ready"]);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
         try
         {
-            BoundedChild.Line(probe, TimeSpan.FromSeconds(60), "The ready probe");
+            probeJob.ReadLine(60000, "The ready probe");
             var engine = new ProcessControlEngine(_ => false);
             (string Preview, string Hash, string Journal) Review(string folder, string priority)
             {

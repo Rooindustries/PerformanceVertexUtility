@@ -21,9 +21,9 @@ static class DataRootHarness
 
     public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000)
     {
-        using var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var (output, error) = BoundedChild.Read(process, TimeSpan.FromMilliseconds(timeout), file);
-        return (process.ExitCode, output + error);
+        using var child = RooIndustriesJobChild.Start(new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true });
+        child.Finish(timeout, file);
+        return (child.ExitCode, child.Output + child.Error);
     }
 
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
@@ -87,19 +87,23 @@ static class DataRootHarness
 
     public static bool IsLink(string path) => Directory.Exists(path) && new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
 
-    public static Process Start(string[] args, Dictionary<string, string>? env = null)
+    public static Process Start(string[] args, Dictionary<string, string>? env = null) => Process.Start(StartInfo(args, env))!;
+
+    public static RooIndustriesJobChild Job(string[] args, Dictionary<string, string>? env = null) => RooIndustriesJobChild.Start(StartInfo(args, env));
+
+    private static ProcessStartInfo StartInfo(string[] args, Dictionary<string, string>? env)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in args) start.ArgumentList.Add(argument);
         foreach (var pair in env ?? []) start.Environment[pair.Key] = pair.Value;
-        return Process.Start(start)!;
+        return start;
     }
 
     public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = 180000)
     {
-        using var process = Start(args, env);
-        var (output, error) = BoundedChild.Read(process, TimeSpan.FromMilliseconds(timeout), "The child process " + string.Join(" ", args));
-        return (process.ExitCode, (output + error).Trim());
+        using var child = Job(args, env);
+        child.Finish(timeout, "The child process " + string.Join(" ", args));
+        return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
     public static string Standard(params string[] args)

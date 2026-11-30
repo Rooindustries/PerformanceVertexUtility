@@ -994,8 +994,6 @@ try {
     Assert-Clean (Remove-Governor)
     foreach ($decoy in $decoys) { Stop-RooIndustriesValidationProcess $decoy }
 
-    $residentOut = Join-Path $tempRoot 'resident-output.json'
-    $residentErr = Join-Path $tempRoot 'resident-error.txt'
     $residentArgs = @(
         '-NoProfile',
         '-ExecutionPolicy',
@@ -1007,15 +1005,18 @@ try {
         '-PollIntervalMilliseconds',
         '1000'
     )
-    $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -PassThru |
-        Wait-RooIndustriesValidationExit 120 'The bounded resident host' -OutputPath $residentOut, $residentErr
+    $residentStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments $residentArgs))
+    $residentStart.RedirectStandardOutput = $true
+    $residentStart.RedirectStandardError = $true
+    $residentProc = [RooIndustriesJobChild]::Start($residentStart)
+    $residentProc.Finish(120000, 'The bounded resident host')
     if ($null -eq $residentProc.ExitCode -or $residentProc.ExitCode -eq 0) {
         Add-Pass "Bounded resident host process exited cleanly: pid=$($residentProc.Id)"
     } else {
-        $errText = if (Test-Path -LiteralPath $residentErr) { Get-Content -LiteralPath $residentErr -Raw } else { '' }
+        $errText = $residentProc.Error
         Add-Failure "Bounded resident host exited with code $($residentProc.ExitCode): $errText"
     }
-    $resident = Get-Content -LiteralPath $residentOut -Raw | ConvertFrom-Json
+    $resident = $residentProc.Output | ConvertFrom-Json
     if ($resident.actionId -eq 'backend.residentHost.start' -and $resident.status -eq 'completed' -and $resident.bounds.boundedForegroundSession -eq $true -and $resident.bounds.unboundedLoop -eq $false -and $resident.pollCount -gt 0) {
         Add-Pass "Resident host completed bounded foreground session with $($resident.pollCount) poll(s)"
     } else {

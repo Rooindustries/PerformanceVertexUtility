@@ -201,11 +201,12 @@ static class WriterCutChecks
 
     private static (int Exit, string Printed) Suspend(string shell, string setup, string app, string folder, string state)
     {
-        var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state })
             info.ArgumentList.Add(argument);
-        using var run = Process.Start(info)!;
-        var printed = BoundedChild.Read(run, TimeSpan.FromSeconds(120), "Setup Suspend").Output;
+        using var run = RooIndustriesJobChild.Start(info);
+        run.Finish(120000, "Setup Suspend");
+        var printed = run.Output;
         return (run.ExitCode, printed.Trim().Split('\n')[^1]);
     }
 
