@@ -20,7 +20,7 @@ try {
     $errorText=''
     try {Stop-OwnedProcessIdentity $owned.Identity}catch{$errorText=$_.Exception.Message}
     Check ($errorText -eq '' -and $exited -and $actor.HasExited) 'A native actor exiting after PID enumeration is skipped without a null-handle cleanup failure' $errorText
-} finally {Remove-Item -LiteralPath Function:\Get-Process;$script:exitedSnapshot.Dispose();Stop-OwnedProcess $owned;$actor.Dispose()}
+} finally {Remove-Item -LiteralPath Function:\Get-Process;$script:exitedSnapshot.Dispose();if(-not $actor.HasExited){$actor.Kill()};$actor.Dispose()}
 $actor=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
 $owned=New-OwnedProcess $actor
 try {
@@ -31,11 +31,11 @@ try {
         if($kind -eq 'creation'){Check ($null -eq $thrown -and -not$actor.HasExited) 'A present native actor with a different start time is left running and counts as gone' $thrown.Message}
         else{Check ((Win32 $thrown 13) -and -not$actor.HasExited) 'A present native actor with its start time but a different image is left running and reported' $thrown.Message}
     }
-    Stop-OwnedProcessIdentity $owned.Identity
-    Check ($actor.WaitForExit(5000)) 'Only the exact started native identity is stopped'
-    Stop-OwnedProcessIdentity $owned.Identity
-    Check $true 'An absent native PID is skipped'
-} finally {Stop-OwnedProcess $owned;$actor.Dispose()}
+    $errorText='';try{Stop-OwnedProcessIdentity $owned.Identity}catch{$errorText=$_.Exception.Message}
+    Check ($errorText -eq '' -and $actor.WaitForExit(5000)) 'Only the exact started native identity is stopped' $errorText
+    $errorText='';try{Stop-OwnedProcessIdentity $owned.Identity}catch{$errorText=$_.Exception.Message}
+    Check ($errorText -eq '') 'An absent native PID is skipped' $errorText
+} finally {if(-not $actor.HasExited){$actor.Kill()};$actor.Dispose()}
 $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
 foreach($order in 'before stop','at open','at kill'){
     $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
