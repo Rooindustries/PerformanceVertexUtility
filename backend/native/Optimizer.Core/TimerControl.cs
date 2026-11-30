@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Optimization.ProcessOutput;
 
 namespace RooIndustries.Optimizer;
 
@@ -113,7 +114,6 @@ public static class TimerControl
         catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
         try
         {
-            _ = process.Handle;
             if (!process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == state.CreationTime && string.Equals(process.MainModule?.FileName, state.Executable, StringComparison.OrdinalIgnoreCase)) return process;
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException or ArgumentException) { }
@@ -210,11 +210,15 @@ public static class TimerControl
         var state = State(roots);
         if (state is not null)
         {
-            using var worker = Running(state);
-            if (worker is not null)
+            var found = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out var error);
+            if (found == ProcessStopResult.Error) throw new Win32Exception(error);
+            if (found == ProcessStopResult.Running)
             {
-                OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), state.Launch);
-                if (!worker.WaitForExit(10000)) throw new TimeoutException("The identified timer worker has not stopped; its recovery state was retained.");
+                using (worker)
+                {
+                    OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), state.Launch);
+                    if (!WaitForWorker(worker, 10000)) throw new TimeoutException("The identified timer worker has not stopped; its recovery state was retained.");
+                }
                 var stopped = State(roots);
                 if (stopped?.Launch.SessionId != state.Launch.SessionId || !stopped.Released || stopped.ReleaseStatus is null or < 0) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             }
@@ -228,12 +232,16 @@ public static class TimerControl
         var folder = Path.Combine(PolicyRootSecurity.Normalize(operations), OperationsFolder.TimerFolder);
         var state = Parse(NativeFiles.ReadBounded(folder, "session.json", 1 << 16, out _));
         if (state is null || !state.Acquired || state.Released) return false;
-        using var worker = Running(state);
-        if (worker is null || CommandLine(worker) is not { } command || !SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
-        found?.Invoke();
-        worker.Kill();
-        if (!worker.WaitForExit(10000)) throw new Win32Exception(1460);
-        return true;
+        var identified = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out var error);
+        if (identified == ProcessStopResult.Error) throw new Win32Exception(error);
+        if (identified != ProcessStopResult.Running) return false;
+        using (worker)
+        {
+            if (CommandLine(worker) is not { } command || !SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
+            found?.Invoke();
+            if (ProcessStop.End(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error) throw new Win32Exception(error);
+            return true;
+        }
     }
     internal static void StartAfterMove(string operations)
     {
@@ -248,16 +256,16 @@ public static class TimerControl
         try { return Enumerable.Range(0, count).Select(index => Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, index * IntPtr.Size)) ?? "").ToArray(); }
         finally { LocalFree(list); }
     }
-    private static string? CommandLine(Process process)
+    private static string? CommandLine(SafeProcessHandle process)
     {
         try
         {
-            NtQueryInformationProcess(process.Handle, 60, IntPtr.Zero, 0, out var size);
+            NtQueryInformationProcess(process.DangerousGetHandle(), 60, IntPtr.Zero, 0, out var size);
             if (size == 0 || size > 1 << 20) return null;
             var buffer = Marshal.AllocHGlobal((int)size + 2);
             try
             {
-                if (NtQueryInformationProcess(process.Handle, 60, buffer, size, out _) < 0) return null;
+                if (NtQueryInformationProcess(process.DangerousGetHandle(), 60, buffer, size, out _) < 0) return null;
                 var length = (ushort)Marshal.ReadInt16(buffer);
                 return Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length / 2);
             }

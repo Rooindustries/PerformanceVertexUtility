@@ -207,18 +207,15 @@ function Get-RooIndustriesDevelopmentDotNet {
 }
 
 function Stop-RooIndustriesProcess([int]$ProcessId,[long]$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
-    $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if(-not $process){return $true}
-    try {
-        try {
-            [void]$process.get_Handle()
-            $started=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc()
-            if($started-$started%$Precision -ne $Created-$Created%$Precision -or $process.WaitForExit(0)){return $true}
-            if($process.get_MainModule().get_FileName() -ine $Image){return $true}
-            $process.Kill()
-        } catch {if($process.HasExited -ne $true){throw $_.Exception.GetBaseException()}}
-        return $process.WaitForExit($TimeoutMilliseconds)
-    } finally {$process.Dispose()}
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+        $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+        if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+        Add-Type -Path $source
+    }
+    $code=0
+    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$Image,$TimeoutMilliseconds,[ref]$code)
+    if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
+    $result
 }
 
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {

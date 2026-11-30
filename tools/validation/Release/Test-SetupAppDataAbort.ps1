@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
 function Compile([string]$Script,[string]$OutputName){
-    $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
+    $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
     $text=(& $iscc @arguments 2>&1|Out-String);$code=$LASTEXITCODE
     [IO.File]::WriteAllText((Join-Path $OutDir ($OutputName+'-compile.log')),$text,[Text.UTF8Encoding]::new($false))
     Check ($code -eq 0 -and $text -notmatch '(?im)^Error') ($OutputName+' compiles with the real Inno compiler and zero errors') $text
@@ -35,6 +35,10 @@ exit 0
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1'),'private Inno action recorder')
     $setupHash=(Get-FileHash (Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1')).Hash
     $commonHash=(Get-FileHash (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')).Hash
+    $stopSource=Join-Path $stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs'
+    New-Item -ItemType Directory -Path (Split-Path $stopSource -Parent)|Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $stopSource
+    $stopHash=(Get-FileHash $stopSource).Hash
     $installerPath=Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss'
     $helperPath=Join-Path $Source 'tools\release\SetupProcess.iss'
     $installer=[IO.File]::ReadAllText($installerPath);$helper=[IO.File]::ReadAllText($helperPath)

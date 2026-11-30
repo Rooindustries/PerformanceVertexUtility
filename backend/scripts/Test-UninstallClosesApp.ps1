@@ -15,30 +15,15 @@ $hostDirectory=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'
 if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll'))){Write-Output 'SKIP The native helper is not built; run Build-OptimizerHost.ps1 first';return}
 $base=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-uninstall-close-'+[Guid]::NewGuid().ToString('N'))
 $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=Join-Path $base 'operations'
-$fixture=Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs'
+$validation=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput')).Path
+$fixture=Join-Path $validation 'RooIndustriesProcessFixture.cs'
+$stopSource=Join-Path (Split-Path $PSScriptRoot -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs'
+$stopHooks=Join-Path $validation 'RooIndustriesProcessStopHooks.cs'
+if(-not (Test-Path -LiteralPath $stopSource)){$stopSource=''}
 if(-not ('RooIndustriesProcessFixture' -as [type])){Add-Type -Path $fixture}
-$waitGone=@'
-function Wait-Gone([int]$Id){
-    $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    while(-not [RooIndustriesProcessFixture]::Gone($Id)){
-        if([DateTime]::UtcNow -gt $deadline){throw 'An ended process is still open elsewhere'}
-        Start-Sleep -Milliseconds 50
-    }
-}
-function Add-EndAtKill($Process){
-    $wrapped=[psobject]$Process
-    Add-Member -InputObject $wrapped -MemberType ScriptMethod -Name Kill -Force -Value {
-        $end=[Diagnostics.Process]::GetProcessById($this.Id)
-        $end.Kill()
-        $end.WaitForExit()
-        $end.Dispose()
-        $real=[Diagnostics.Process].GetMethod('Kill',[Type[]]@())
-        try{[void]$real.Invoke($this.psobject.BaseObject,@())}catch{throw $_.Exception.GetBaseException()}
-    }
-    $wrapped
-}
-'@
-. ([scriptblock]::Create($waitGone))
+if($stopSource){Add-Type -Path $stopSource,$stopHooks}
+$helpers=[IO.File]::ReadAllText((Join-Path $validation 'ProcessStopTest.Common.ps1'))
+. ([scriptblock]::Create($helpers))
 # Each process is held open while the check runs, so its number can't go to another program before cleanup.
 $job=[RooIndustriesProcessFixture]::Job()
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
@@ -48,14 +33,6 @@ function Start-Held([string]$File,[string[]]$Arguments){
     $held.Add($started)
     Wait-Loaded $started
     $started
-}
-function Wait-Loaded($Process){
-    $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    while(-not $Process.MainModule.FileName){
-        if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
-        Start-Sleep -Milliseconds 25
-        $Process.Refresh()
-    }
 }
 function Release($Process){[void]$held.Remove($Process);$Process.Dispose()}
 function Identity($Process){
@@ -71,30 +48,37 @@ function Read-Function([string]$Script,[string[]]$Names){
     $found=$tree.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $Names},$true)
     [scriptblock]::Create((@($found|ForEach-Object {$_.Extent.Text}) -join "`n"))
 }
+function Win32([object]$Thrown,[int]$Code){$Thrown -is [ComponentModel.Win32Exception] -and $Thrown.NativeErrorCode -eq $Code}
 $debug=$null
 try{
     foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
     foreach($script in 'Invoke-ProtectedGameSession.ps1','BrandCompatibility.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
+    if($stopSource){
+        $nativeCopy=Join-Path $install 'backend\native\ProcessOutput'
+        [IO.Directory]::CreateDirectory($nativeCopy)|Out-Null
+        Copy-Item -LiteralPath $stopSource -Destination $nativeCopy
+    }
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO;
 public static class StandIn {
-    static void Start(string file, string arguments) { Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true }); }
+    static void Start(string file, string arguments) { Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true }).Dispose(); }
     public static void Main(string[] args) {
-        if (args.Length < 5) { System.Threading.Thread.Sleep(600000); return; }
-        while (!File.Exists(args[3])) System.Threading.Thread.Sleep(20);
+        if (args.Length < 3) { System.Threading.Thread.Sleep(600000); return; }
+        while (!File.Exists(args[1])) System.Threading.Thread.Sleep(20);
         Start(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -Command Start-Sleep -Seconds 600");
-        for (int i = int.Parse(args[4]); i > 0; i--) Start(args[0], "wait");
-        Start(args[1], "wait");
-        File.WriteAllText(args[2], "ready");
+        for (int i = 2; i < args.Length; i++) Start(args[i], "wait");
+        File.WriteAllText(args[0], "ready");
         System.Threading.Thread.Sleep(600000);
     }
 }
 '@
     $app=Join-Path $install 'app\RooIndustries.OptimizationSuite.App.exe';$helper=Join-Path $install 'app\stand-in-helper.exe';$tool=Join-Path $outside 'stand-in-tool.exe'
-    foreach($copy in $app,$helper,$tool){Copy-Item -LiteralPath $standIn -Destination $copy}
+    $orders=[ordered]@{'listed'='helper-listed.exe';'opened'='helper-opened.exe';'ending'='helper-ending.exe'}
+    foreach($copy in @($app,$helper,$tool)+@($orders.Values|ForEach-Object {Join-Path $install ('app\'+$_)})){Copy-Item -LiteralPath $standIn -Destination $copy}
     $ready=Join-Path $base 'ready.txt';$go=Join-Path $base 'go.txt';$helperCount=10
-    $process=Start-Held $app @('"'+$helper+'"','"'+$tool+'"','"'+$ready+'"','"'+$go+'"',$helperCount)
+    $children=@(@($helper)*$helperCount)+@($orders.Values|ForEach-Object {Join-Path $install ('app\'+$_)})+@($tool)
+    $process=Start-Held $app (@('"'+$ready+'"','"'+$go+'"')+@($children|ForEach-Object {'"'+$_+'"'}))
     [IO.File]::WriteAllText($go,'go')
     $deadline=[DateTime]::UtcNow.AddSeconds(30);while(-not (Test-Path -LiteralPath $ready) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
     Check (Test-Path -LiteralPath $ready) 'The stand-in app started its helpers and the tool'
@@ -105,19 +89,23 @@ public static class StandIn {
         if($live-$live%10 -ne $Child.CreationDate.ToUniversalTime().ToFileTimeUtc()){$open.Dispose();return $null}
         $held.Add($open);return $open
     }
-    $children=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$process.Id))
-    $helperRows=@($children|Where-Object {$_.ExecutablePath -ieq $helper})
-    $shell=Hold @($children|Where-Object {$_.Name -eq 'powershell.exe'})[0];$outsideTool=Hold @($children|Where-Object {$_.ExecutablePath -ieq $tool})[0]
-    $ending=$helperRows[0];$helpers=@($helperRows|Select-Object -Skip 1|ForEach-Object {Hold $_})
-    Check ($shell -and $outsideTool -and $ending -and $helpers.Count -eq $helperCount-1 -and @($helpers|Where-Object {-not $_}).Count -eq 0) 'The stand-in app has a PowerShell helper, its helpers in the install folder and a tool outside it'
+    $rows=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$process.Id))
+    $shell=Hold @($rows|Where-Object {$_.Name -eq 'powershell.exe'})[0];$outsideTool=Hold @($rows|Where-Object {$_.ExecutablePath -ieq $tool})[0]
+    $samples=@($rows|Where-Object {$_.ExecutablePath -ieq $helper}|ForEach-Object {Hold $_})
+    $targets=[ordered]@{}
+    foreach($order in $orders.Keys){$targets[$order]=@($rows|Where-Object {$_.Name -eq $orders[$order]})[0]}
+    Check ($shell -and $outsideTool -and $samples.Count -eq $helperCount -and @($targets.Values|Where-Object {-not $_}).Count -eq 0) 'The stand-in app has a PowerShell helper, its helpers in the install folder and a tool outside it'
     $strangers=@(50,1000|ForEach-Object {[pscustomobject]@{offset=$_;process=(Start-Held $helper @('wait'))}})
     $race=Join-Path $base 'exit-race.ps1'
-    $raceParameters='param([string]$Script,[string]$Fixture,[int]$EndsUnopened,[int]$EndsAtKill,[int]$AppId,[string]$Strangers,[string]$Operations,[string]$HostDirectory)'
+    $raceParameters='param([string]$Script,[string]$Fixture,[string]$StopSource,[string]$StopHooks,[int]$Listed,[int]$Opened,[int]$Ending,[int]$AppId,[string]$Strangers,[string]$Operations,[string]$HostDirectory)'
     $raceBody=@'
 Add-Type -Path $Fixture
+if($StopSource){Add-Type -Path $StopSource,$StopHooks}
+Set-StopHooks $Opened $Ending 0
 $shifted=@($Strangers -split ','|ForEach-Object {$pair=$_ -split ':';@{id=[int]$pair[0];offset=[int]$pair[1]}})
 function Get-CimInstance {
     $rows=@(CimCmdlets\Get-CimInstance @args)
+    if($Listed){End-Target $Listed;Wait-Gone $Listed}
     $rows|Where-Object {$_.ProcessId -notin $shifted.id}
     foreach($stranger in $shifted){
         $real=@($rows|Where-Object {$_.ProcessId -eq $stranger.id})[0]
@@ -126,114 +114,162 @@ function Get-CimInstance {
 }
 function Get-Process([int]$Id,$ErrorAction) {
     $found=Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue
-    if($found -and $Id -eq $EndsUnopened){
-        $end=[Diagnostics.Process]::GetProcessById($Id)
-        $end.Kill()
-        $end.WaitForExit()
-        $end.Dispose()
-        Wait-Gone $Id
-    }
-    if($found -and $Id -eq $EndsAtKill){$found=Add-EndAtKill $found}
+    if($found -and $Id -eq $Opened){End-Target $Id}
+    if($found -and $Id -eq $Ending){$found=Add-EndAtKill $found}
     $found
 }
 & $Script -Action RemoveAll -OperationsRoot $Operations -HostDirectory $HostDirectory -ConfirmApply
 '@
-    Set-Content -LiteralPath $race -Encoding ASCII -Value ($raceParameters,$waitGone,$raceBody)
+    Set-Content -LiteralPath $race -Encoding ASCII -Value ($raceParameters,$helpers,$raceBody)
     $cleanup=Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1'
     $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $strangerList=@($strangers|ForEach-Object {[string]$_.process.Id+':'+$_.offset}) -join ','
-    $raceArgs=@('-Fixture',(Resolve-Path -LiteralPath $fixture).Path,'-EndsUnopened',$ending.ProcessId,'-EndsAtKill',$helpers[0].Id,'-AppId',$process.Id,'-Strangers',$strangerList)
-    $output=@(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $race -Script $cleanup @raceArgs -Operations $operations -HostDirectory $hostDirectory) -join "`n"
+    $raceArgs=@('-Fixture',$fixture,'-StopSource',$stopSource,'-StopHooks',$stopHooks,'-Listed',$targets['listed'].ProcessId,'-Opened',$targets['opened'].ProcessId,'-Ending',$targets['ending'].ProcessId)
+    $raceArgs+=@('-AppId',$process.Id,'-Strangers',$strangerList,'-Operations',$operations,'-HostDirectory',$hostDirectory)
+    $output=@(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $race -Script $cleanup @raceArgs) -join "`n"
     $exit=$LASTEXITCODE
     $result=$output|ConvertFrom-Json
-    Expect ($exit -eq 0 -and $result.status -eq 'completed') ('Uninstall cleanup completes (exit '+$exit+': '+(@($result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
-    Expect ($process.WaitForExit(15000)) 'Uninstall cleanup closes the app'
+    $refused=@($result.data.sessions|Where-Object {$_.status -eq 'failed'})
+    Expect ($process.WaitForExit(15000) -and @($refused|Where-Object {$_.process -eq 'RooIndustries.OptimizationSuite.App.exe'}).Count -eq 0) 'Uninstall cleanup closes the app'
     Expect ($shell.WaitForExit(15000)) 'It closes the PowerShell helper the app started'
-    Expect ([RooIndustriesProcessFixture]::Gone($ending.ProcessId)) 'A helper that ends by itself right after it is looked up counts as closed'
-    Expect ($helpers[0].WaitForExit(15000)) 'A helper that ends by itself just before it is ended counts as closed'
-    $open=@($helpers|Select-Object -Skip 1|Where-Object {-not $_.WaitForExit(15000)})
-    Expect ($open.Count -eq 0) ('Each helper matches its listed creation time and image, and is closed ('+$open.Count+' left)')
+    foreach($order in $orders.Keys){
+        $name=$orders[$order];$entry=@($refused|Where-Object {$_.process -eq $name})
+        Expect ($entry.Count -eq 0 -and [RooIndustriesProcessFixture]::Gone($targets[$order].ProcessId)) ('A helper that ends by itself '+$order+' counts as closed ('+(@($entry.error) -join '; ')+')')
+    }
+    $open=@($samples|Where-Object {-not $_.WaitForExit(15000)})
+    Expect ($open.Count -eq 0 -and @($refused|Where-Object {$_.process -eq 'stand-in-helper.exe'}).Count -eq 0) ('Each helper matches its listed creation time and image, and is closed ('+$open.Count+' left)')
     foreach($stranger in $strangers){Expect (-not $stranger.process.HasExited) ('A different process holding a helper ID, started '+$stranger.offset+' ms later, is left running')}
     Expect (-not $outsideTool.HasExited) 'It leaves a program the user opened from the app running'
+    Expect ($exit -eq 0 -and $result.status -eq 'completed') ('Uninstall cleanup completes (exit '+$exit+': '+(@($result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
 
     $iss=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'))
     $text=[regex]::Match($iss,"(?s)function CloseSavedSettingsCopy.*?-Command `"(.*?)`"',").Groups[1].Value
-    $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("''","'")
+    $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
     $savedBody=@'
-param([int]$Target,[string]$Order,[string]$Fixture)
-if($Order -eq 'refused'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
-function Get-Process([string]$Name,$ErrorAction){
-    $candidate=[Diagnostics.Process]::GetProcessById($Target)
-    if($Order -eq 'ends at kill'){$candidate=Add-EndAtKill $candidate}
-    if($Order -eq 'not confirmed'){Add-Member -InputObject $candidate -MemberType ScriptMethod -Name WaitForExit -Force -Value {param($Milliseconds) $false}}
-    $candidate
+param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks)
+if($Order -in 'refused','unreadable'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
+if($StopSource){Add-Type -Path $StopSource,$StopHooks}
+Set-StopHooks 0 $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
+$candidates=@($Target)+@(if($Other){$Other})
+function Get-CimInstance{foreach($id in $candidates){CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$id)}}
+function Get-Process([string]$Name,[int]$Id,$ErrorAction){
+    if($Id){return Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue}
+    foreach($id in $candidates){
+        $candidate=[Diagnostics.Process]::GetProcessById($id)
+        if($Order -eq 'ends at kill'){$candidate=Add-EndAtKill $candidate}
+        if($Order -eq 'not confirmed'){$candidate=Add-NeverExits $candidate}
+        $candidate
+    }
 }
 '@
-    Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedBody,$waitGone,$text.Replace('SAVED-PATH',$copyExe))
-    foreach($order in 'closed','ends at kill','refused','not confirmed'){
-        $copy=Start-Held $copyExe @('wait')
-        if($order -eq 'refused'){Deny $copy 0x100410;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
-        try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript -Target $copy.Id -Order $order -Fixture (Resolve-Path -LiteralPath $fixture).Path|Out-Null;$code=$LASTEXITCODE}
-        finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
-        $wanted=if($order -in 'closed','ends at kill'){1}else{256}
-        Expect ($code -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': '+$code+')')
+    $payload=$text.Replace('SAVED-PATH',$copyExe).Replace('SAVED-STOP',$(if($stopSource){$stopSource}else{''}))
+    Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedBody,$helpers,$payload)
+    $counted=$iss.Contains('(Code >= 4096)')
+    function Closed([long]$Code){if(-not $counted){return $Code -gt 0};$Code -ge 4096 -and ($Code-4096)%256 -gt 0 -and [Math]::Floor(($Code-4096)/256) -eq 0}
+    foreach($order in 'closed','ends at kill','refused','not confirmed','unreadable'){
+        $copy=Start-Held $copyExe @('wait');$other=$null
+        if($order -eq 'refused'){Deny $copy 0x101410}
+        if($order -eq 'unreadable'){$other=$copy;Deny $other 0;$copy=Start-Held $copyExe @('wait')}
+        $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture,'-StopSource',$stopSource,'-StopHooks',$stopHooks)
+        & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null
+        $code=$LASTEXITCODE
+        $wanted=$order -in 'closed','ends at kill'
+        Expect ((Closed $code) -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
     }
 
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
     $workerKill=[scriptblock]::Create($workerKill.Extent.Text)
     $same={param($Live) $Live.hostRunning -eq $true}
     function Invoke-Core([string]$CoreAction){@{hostRunning=-not ($script:workerGone -or $script:worker.HasExited)}}
-    foreach($order in 'gone','ends at kill','different process','refused'){
-        $script:worker=Start-Held $helper @('wait');$script:workerGone=$order -eq 'gone'
-        $target=Identity $script:worker
-        $found=[Diagnostics.Process]::GetProcessById($script:worker.Id)
-        if($order -eq 'gone'){$script:worker.Kill();[void]$script:worker.WaitForExit(15000);Release $script:worker;Wait-Gone $target.processId}
-        if($order -eq 'ends at kill'){$found=Add-EndAtKill $found}
-        if($order -eq 'different process'){$stranger=Start-Held $helper @('wait');$found=[Diagnostics.Process]::GetProcessById($stranger.Id);$script:worker.Kill();[void]$script:worker.WaitForExit(15000)}
-        if($order -eq 'refused'){Deny $script:worker 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
-        function Get-Process([int]$Id,$ErrorAction){$found}
+    $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+    $ping32=Join-Path $env:SystemRoot 'SysWOW64\PING.EXE'
+    $treeSource=Join-Path (Split-Path $PSScriptRoot -Parent) 'native\ProcessOutput\RooIndustriesProcessTree.cs'
+    if(-not ('RooIndustries.Optimization.ProcessOutput.Launch' -as [type])){Add-Type -Path $treeSource}
+    foreach($order in 'gone','at open','at kill','not confirmed','different process','refused','32-bit','still starting'){
+        $script:workerGone=$false;$launch=$null;$stranger=$null
+        if($order -eq 'still starting'){
+            $launch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
+            $script:worker=$launch
+            $target=[pscustomobject]@{processId=$launch.Id;creationTimeFileTimeUtc=$launch.CreationTimeFileTimeUtc;executablePath=$ping}
+        } else {
+            $script:worker=Start-Held $(if($order -eq '32-bit'){$ping32}else{$helper}) @($(if($order -eq '32-bit'){'-n 300 127.0.0.1'}else{'wait'}))
+            $target=Identity $script:worker
+        }
+        $found=Microsoft.PowerShell.Management\Get-Process -Id $target.processId
+        switch($order){
+            'gone' {End-Target $target.processId;Release $script:worker;$script:workerGone=$true;Wait-Gone $target.processId}
+            'at open' {Set-StopHooks $target.processId 0 0}
+            'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $target.processId 0}
+            'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $target.processId}
+            'different process' {
+                $stranger=Start-Held $helper @('wait')
+                $found=Microsoft.PowerShell.Management\Get-Process -Id $stranger.Id
+                $target.processId=$stranger.Id
+                End-Target $script:worker.Id
+            }
+            'refused' {Deny $script:worker 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+        }
+        function Get-Process([int]$Id,$ErrorAction){if($order -eq 'at open'){End-Target $Id};$found}
         $status=@{hostRunning=$true};$thrown=$null
         try{& $workerKill}catch{$thrown=$_.Exception}
         finally{
             Remove-Item -LiteralPath Function:\Get-Process
+            Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
-        if($order -eq 'refused'){Expect ($thrown -is [ComponentModel.Win32Exception] -and $thrown.NativeErrorCode -eq 5 -and -not $script:worker.HasExited) ('A governor that refuses to end keeps its own Windows error ('+$thrown.Message+')')}
-        elseif($order -eq 'different process'){Expect ($null -eq $thrown -and -not $stranger.HasExited) ('A different process holding the governor ID is left running ('+$thrown.Message+')')}
-        else{Expect ($null -eq $thrown) ('A governor that ends by itself while it is stopped counts as stopped ('+$order+': '+$thrown.Message+')')}
+        $label='The governor fallback stop ('+$order+'): '+$thrown.Message
+        switch($order){
+            'not confirmed' {Expect (Win32 $thrown 1460) $label}
+            'refused' {Expect ((Win32 $thrown 5) -and -not $script:worker.HasExited) $label}
+            'different process' {Expect ($null -eq $thrown -and -not $stranger.HasExited) $label}
+            default {Expect ($null -eq $thrown -and ($script:workerGone -or $script:worker.HasExited)) $label}
+        }
+        if($launch){$launch.Dispose()}
     }
 
     $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
     function Write-Log([string]$Text){}
     function Invoke-Schtasks{}
-    foreach($order in 'ends at kill','different start','refused'){
+    foreach($order in 'at kill','not confirmed','different start','refused'){
         $governor=Start-Held $hostExe @('wait')
         $created=(Identity $governor).creationTimeFileTimeUtc
-        $found=[Diagnostics.Process]::GetProcessById($governor.Id)
-        if($order -eq 'ends at kill'){$found=Add-EndAtKill $found}
-        if($order -eq 'different start'){$created=([long]$created+1).ToString()}
-        if($order -eq 'refused'){Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+        $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
+        switch($order){
+            'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
+            'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $governor.Id}
+            'different start' {$created=([long]$created+1).ToString()}
+            'refused' {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+        }
         function Get-Process([int]$Id,$ErrorAction){$found}
-        $thrown=$null;$ended=$null
-        try{$ended=Stop-GovernorIdentity $governor.Id $created}catch{$thrown=$_.Exception}
+        $thrown=$null
+        try{[void](Stop-GovernorIdentity $governor.Id $created)}catch{$thrown=$_.Exception}
         finally{
             Remove-Item -LiteralPath Function:\Get-Process
+            Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
-        if($order -eq 'refused'){Expect ($thrown -is [ComponentModel.Win32Exception] -and $thrown.NativeErrorCode -eq 5 -and -not $governor.HasExited) ('Setup keeps the Windows error of a governor that refuses to end ('+$thrown.Message+')')}
-        elseif($order -eq 'different start'){Expect ($null -eq $thrown -and $ended -eq $false -and -not $governor.HasExited) ('Setup leaves a process with a different start time running ('+$thrown.Message+')')}
-        else{Expect ($null -eq $thrown -and $ended -eq $true) ('Setup counts a governor that ends by itself while it is ended as ended ('+$thrown.Message+')')}
+        $label='Setup ends a governor that did not stop ('+$order+'): '+$thrown.Message
+        switch($order){
+            'not confirmed' {Expect (Win32 $thrown 1460) $label}
+            'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
+            'different start' {Expect ($null -eq $thrown -and -not $governor.HasExited) $label}
+            default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
+        }
     }
-    foreach($order in 'ends at kill','refused'){
+    foreach($order in 'at kill','not confirmed','refused','no start time'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
-        $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$row.CreationDate}
-        $found=[Diagnostics.Process]::GetProcessById($governor.Id)
-        if($order -eq 'ends at kill'){$found=Add-EndAtKill $found}
-        if($order -eq 'refused'){Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+        $start=if($order -eq 'no start time'){$null}else{$row.CreationDate}
+        $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$start}
+        $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
+        switch($order){
+            'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
+            'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $governor.Id}
+            'refused' {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+        }
         $script:listings=0
         function Get-Process([string]$Name,$ErrorAction){$found}
         function Get-CimInstance{$script:listings++;if($script:listings -gt 1){throw 'Windows could not list processes'};$script:workerRow}
@@ -241,10 +277,16 @@ function Get-Process([string]$Name,$ErrorAction){
         try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
         finally{
             Remove-Item -LiteralPath Function:\Get-Process,Function:\Get-CimInstance
+            Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
-        if($order -eq 'refused'){Expect ($null -ne $thrown -and -not $governor.HasExited) ('Setup does not pass a governor it could not end when Windows stops listing processes ('+$thrown.Message+')')}
-        else{Expect ($null -eq $thrown -and $governor.HasExited) ('Setup counts a governor that ends by itself as ended when Windows stops listing processes ('+$thrown.Message+')')}
+        $label='Setup ends leftover governors while Windows stops listing processes ('+$order+'): '+$thrown.Message
+        switch($order){
+            'not confirmed' {Expect (Win32 $thrown 1460) $label}
+            'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
+            'no start time' {Expect ($null -ne $thrown -and -not $governor.HasExited) $label}
+            default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
+        }
     }
 }
 finally{

@@ -10,6 +10,7 @@ static partial class DataFolderChecks
     static partial void RegisterNew(List<(string Name, Action<Action<bool, string>> Run)> scenarios)
     {
         scenarios.Add(("timer-uninstall", TimerUninstall));
+        scenarios.Add(("timer-refused", TimerRefused));
         scenarios.Add(("marked-missing", check => MarkedRootRecovery(check, "missing")));
         scenarios.Add(("marked-damaged", check => MarkedRootRecovery(check, "damaged")));
         scenarios.Add(("marked-reparse", check => MarkedRootRecovery(check, "reparse")));

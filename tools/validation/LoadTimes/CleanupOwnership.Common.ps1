@@ -11,8 +11,6 @@ namespace RooIndustriesValidationOwnership {
  public static class Native {
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetProcessTimes(IntPtr h,out long c,out long e,out long k,out long u);
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr h,int f,StringBuilder p,ref int n);
-  [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr h,uint exit);
-  [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h,uint ms);
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileW(string p,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFullPathNameW(string lpFileName, uint nBufferLength, StringBuilder lpBuffer, IntPtr lpFilePart);
   public static string FullPath(string path) {
@@ -42,17 +40,6 @@ namespace RooIndustriesValidationOwnership {
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
   public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
-  public static Action<int> StepForTests;
-  public static void Stop(IntPtr h,long created,string image){
-   if(Created(h)!=created||WaitForSingleObject(h,0)==0)return;
-   try{
-    if(StepForTests!=null)StepForTests(0);
-    if(!String.Equals(Image(h),image,StringComparison.OrdinalIgnoreCase))return;
-    if(StepForTests!=null)StepForTests(1);
-    Check(TerminateProcess(h,1));
-   }catch{if(WaitForSingleObject(h,0)!=0)throw;}
-   Check(WaitForSingleObject(h,5000)==0);
-  }
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
   public static void Rename(SafeFileHandle h,string path){byte[] name=Encoding.Unicode.GetBytes(Native.Plain(path));int offset=Marshal.OffsetOf(typeof(RenameInfo),"fileName").ToInt32();byte[] data=new byte[offset+name.Length];Buffer.BlockCopy(BitConverter.GetBytes(name.Length),0,data,Marshal.OffsetOf(typeof(RenameInfo),"length").ToInt32(),4);Buffer.BlockCopy(name,0,data,offset,name.Length);Check(SetFileInformationByHandle(h,3,ref data[0],(uint)data.Length));}
@@ -91,20 +78,22 @@ function New-OwnedProcess($Process) {
 }
 
 function Stop-OwnedProcess($Receipt) {
-    if(-not$Receipt){return}
-    if($Receipt.process.HasExited){return}
-    [RooIndustriesValidationOwnership.Native]::Stop($Receipt.handle,[long]$Receipt.Identity.creationTimeFileTimeUtc,$Receipt.Identity.imagePath)
+    if($Receipt){Stop-OwnedProcessIdentity $Receipt.Identity}
 }
-function Stop-OwnedProcessIdentity($Identity) {
+function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
     if(-not$Identity -or -not$Identity.creationTimeFileTimeUtc -or -not$Identity.imagePath){throw 'Incomplete process ownership receipt; retained'}
-    try {$p=Get-Process -Id $Identity.pid -ErrorAction Stop}
-    catch {if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){return};throw}
-    if(-not$p){return}
-    try{
-        try {$handle=$p.Handle} catch {if($p.HasExited){return};throw}
-        if($null -eq $handle -or $handle -eq [IntPtr]::Zero){if($p.HasExited){return};throw 'Live process has no native handle; retained'}
-        [RooIndustriesValidationOwnership.Native]::Stop($handle,[long]$Identity.creationTimeFileTimeUtc,$Identity.imagePath)
-    }finally{$p.Dispose()}
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+        Add-Type -Path (Join-Path $PSScriptRoot '..\..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs')
+    }
+    $code=0
+    $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)
+    $created=[long]$Identity.creationTimeFileTimeUtc
+    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop([int]$Identity.pid,$created,$Precision,$image,5000,[ref]$code)
+    if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
+}
+function Stop-OwnedRow($Row) {
+    $created=$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()
+    Stop-OwnedProcessIdentity ([pscustomobject]@{pid=$Row.ProcessId;creationTimeFileTimeUtc=$created;imagePath=$Row.ExecutablePath}) 10
 }
 function Get-OwnedRegistryField($Key,[string]$Name) {
     if($Key.GetValueNames() -notcontains $Name){return 'absent'}

@@ -257,7 +257,8 @@ Write-Host ('Smoke test: the obfuscated helper returned the Windows tweak catalo
 $setupName = "RooIndustries-OptimizationSuite-$version-setup"
 $governorSetupHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1')) -Algorithm SHA256).Hash
 $governorSetupCommonHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')) -Algorithm SHA256).Hash
-$isccArguments = @('/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash", "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage", "/DOutputDir=$OutputRoot", "/DOutputName=$setupName", (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss'))
+$processStopHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')) -Algorithm SHA256).Hash
+$isccArguments = @('/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash", "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DProcessStopHash=$processStopHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage", "/DOutputDir=$OutputRoot", "/DOutputName=$setupName", (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss'))
 if ($signing) { $isccArguments += @('/DSignInstaller=1', ('/Sroosign=' + $innoSignCommand)) }
 Invoke-Checked $iscc $isccArguments 'Installer build'
 $setup = Join-Path $OutputRoot ($setupName + '.exe')

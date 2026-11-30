@@ -150,10 +150,12 @@ if($Action -eq 'RemoveAll'){
             # A helper can end by itself once the app is gone (its console host does), which counts as closed.
             try{
                 $created=$process.CreationDate.ToUniversalTime().ToFileTimeUtc()
-                $closed=Stop-RooIndustriesProcess $process.ProcessId $created 10 $process.ExecutablePath 15000
-                if(-not $closed){throw ($process.Name+' did not close.')}
+                [void](Stop-RooIndustriesProcess $process.ProcessId $created 10 $process.ExecutablePath 15000)
             }
-            catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}
+            catch{
+                $message=if($_.Exception.NativeErrorCode -eq 1460){$process.Name+' did not close.'}else{$_.Exception.Message}
+                $failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$message}
+            }
         }
     }
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}

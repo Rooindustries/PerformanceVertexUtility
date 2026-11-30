@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir -Force|Out-Null
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Fixture source does not parse'}
 $stop=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.ForEachStatementAst] -and $node.Variable.VariablePath.UserPath -eq 'leftover'},$true))

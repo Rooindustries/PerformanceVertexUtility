@@ -171,7 +171,15 @@ public static class DataFolder
         }
         var operations = Path.Combine(root, "operations");
         var timer = record.Timer;
-        if (!Link(operations) && TimerControl.EndLegacyWorker(operations, () => { timer = true; Save(marker, new(tasks.ToArray(), true, operations)); })) timer = true;
+        try
+        {
+            if (!Link(operations) && TimerControl.EndLegacyWorker(operations, () => { timer = true; Save(marker, new(tasks.ToArray(), true, operations)); })) timer = true;
+        }
+        catch
+        {
+            ResumeFrom(marker, new(tasks.ToArray(), record.Timer, operations));
+            throw;
+        }
         record = new(tasks.ToArray(), timer, operations);
         if (record.Tasks.Length == 0 && !record.Timer) return null;
         Save(marker, record);

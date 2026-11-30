@@ -197,6 +197,58 @@ static partial class DataFolderChecks
         finally { H.Forget(root); H.Delete(root); H.Sweep(id); }
     }
 
+    private static string ScenarioTaskXml(WindowsIdentity identity) => "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>data folder scenario</Description></RegistrationInfo><Triggers><TimeTrigger><StartBoundary>2030-12-31T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>" + identity.User!.Value + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions></Task>";
+
+    private static void TimerRefused(Action<bool, string> check)
+    {
+        var id = H.Name("refused");
+        var root = Path.Combine(H.Local, id);
+        var operations = Path.Combine(root, "operations");
+        var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+        var prefix = "RooIndustriesDfScratch.Refused.";
+        using var identity = WindowsIdentity.GetCurrent();
+        var rules = new ProcessPolicyStore(Path.Combine(root, "process-rules"));
+        var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity.User!.Value + "|" + rules.Root.ToUpperInvariant())))[..20];
+        var task = prefix + suffix;
+        var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
+        var state = Path.Combine(H.Local, H.Name("refusedstate"));
+        using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        var debug = -1;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", prefix);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", "1");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", state);
+        try
+        {
+            var session = WorkerState(PolicyRootSecurity.Normalize(timer), worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
+            Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"), (@"operations\windows-timer\session.json", session));
+            File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
+            check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
+            RooIndustriesProcessFixture.Allow(worker.Handle, 0);
+            debug = RooIndustriesProcessFixture.SetDebug(false);
+            Exception? legacy = null;
+            try { TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { legacy = error; }
+            check(legacy is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } && !worker.HasExited, "A timer worker that cannot be opened is reported with its Windows error and left running: " + legacy?.Message);
+            Exception? failure = null;
+            try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
+            RooIndustriesProcessFixture.RestoreDebug(debug);
+            debug = -1;
+            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 5 }, "A data folder move that cannot end the old timer worker stops with its Windows error: " + failure?.Message);
+            check(Enabled(task), "The governor task that move disabled is turned back on");
+            var load = typeof(DataFolder).GetMethod("Load", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            check(load.Invoke(null, [PolicyRootSecurity.MarkerName(root)]) is null, "That move leaves no suspension record behind");
+        }
+        finally
+        {
+            if (debug >= 0) RooIndustriesProcessFixture.RestoreDebug(debug);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
+            if (!worker.HasExited) worker.Kill(true);
+            H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
+            File.Delete(xml); H.Forget(root); H.Delete(root); H.Delete(state); H.Sweep(id);
+        }
+    }
+
     private static void SuspendResume(Action<bool, string> check)
     {
         var id = H.Name("suspend");
@@ -210,7 +262,7 @@ static partial class DataFolderChecks
         try
         {
             Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"));
-            File.WriteAllText(xml, "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>data folder scenario</Description></RegistrationInfo><Triggers><TimeTrigger><StartBoundary>2030-12-31T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>" + identity.User.Value + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions></Task>", System.Text.Encoding.Unicode);
+            File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
             check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached" };
             using var child = H.Start(["--child-secure-data", root], env);

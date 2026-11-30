@@ -7,6 +7,9 @@
 #ifndef GovernorSetupCommonHash
   #error Build the installer with tools\scripts\Build-Release.ps1
 #endif
+#ifndef ProcessStopHash
+  #error Build the installer with tools\scripts\Build-Release.ps1
+#endif
 
 #define AppName "Performance Vertex Utility"
 #define AppExe "RooIndustries.OptimizationSuite.App.exe"
@@ -66,6 +69,7 @@ Type: files; Name: "{autodesktop}\Roo Industries Optimization Suite.lnk"
 [Files]
 Source: "{#SourceDir}\backend\scripts\Invoke-GovernorSetup.ps1"; Flags: dontcopy
 Source: "{#SourceDir}\backend\scripts\BrandCompatibility.Common.ps1"; Flags: dontcopy
+Source: "{#SourceDir}\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -194,6 +198,12 @@ begin
   ExtractTemporaryFile('BrandCompatibility.Common.ps1');
   Script := SetupFolder + '\BrandCompatibility.Common.ps1';
   Result := FileCopy(ExpandConstant('{tmp}\BrandCompatibility.Common.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupCommonHash}') = 0);
+  if Result then
+  begin
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    Script := SetupFolder + '\RooIndustriesProcessStop.cs';
+    Result := FileCopy(ExpandConstant('{tmp}\RooIndustriesProcessStop.cs'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#ProcessStopHash}') = 0);
+  end;
   if not Result then
     Log('The copied setup folder helper did not match the installer.');
 end;
@@ -224,22 +234,26 @@ end;
 function CloseSavedSettingsCopy(): Boolean;
 var
   Code: DWORD;
-  AppPath: String;
+  AppPath, StopSource: String;
+  Launched: Boolean;
 begin
   Result := False;
   AppPath := ExpandConstant('{app}\app\{#AppExe}');
   if not FileExists(AppPath) then exit;
   StringChangeEx(AppPath, '''', '''''', True);
   Code := 0;
+  Launched := False;
   try
-    RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$n=0;$f=0;foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue)){try{[void]$p.get_Handle()}catch{if(-not $p.HasExited -and $p.Path -ieq ''' + AppPath + '''){$f++};continue};if($p.Path -ine ''' + AppPath + ''' -or $p.MainWindowHandle -ne 0){continue};try{$p.Kill()}catch{};if($p.WaitForExit(15000)){$n++}else{$f++}};exit ($n+256*$f)"',
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    StopSource := ExpandConstant('{tmp}\RooIndustriesProcessStop.cs');
+    StringChangeEx(StopSource, '''', '''''', True);
+    Launched := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$n=0;$f=0;if(-not (''RooIndustries.Optimization.ProcessOutput.ProcessStop'' -as [type])){Add-Type -Path ''' + StopSource + '''};foreach($r in @(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq ''' + AppPath + '''})){$p=Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue;if($p -and $p.MainWindowHandle -ne 0){continue};$e=0;$s=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($r.ProcessId,$r.CreationDate.ToUniversalTime().ToFileTimeUtc(),10,''' + AppPath + ''',15000,[ref]$e);if([string]$s -eq ''Error''){$f++;[Console]::Error.WriteLine((New-Object ComponentModel.Win32Exception $e).Message)}else{$n++}};exit (4096+$n+256*$f)"',
       ExpandConstant('{tmp}'), 60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
   end;
-  Result := (Code mod 256 > 0) and (Code div 256 = 0);
-  if Code div 256 > 0 then Log('The app running without a window for saved launch settings could not be closed.');
+  Result := Launched and (Code >= 4096) and ((Code - 4096) mod 256 > 0) and ((Code - 4096) div 256 = 0);
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 
