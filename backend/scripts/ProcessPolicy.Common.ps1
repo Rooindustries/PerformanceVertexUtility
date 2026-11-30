@@ -158,8 +158,7 @@ function Write-RooIndustriesProcessPolicyJsonFile {
         [object]$Value,
         [string]$Path
     )
-    Ensure-RooIndustriesDirectory (Split-Path $Path -Parent)
-    ($Value | ConvertTo-Json -Depth 40) | Set-Content -LiteralPath $Path -Encoding UTF8
+    Write-RooIndustriesOperationJson $Value $Path
 }
 
 function Add-RooIndustriesProcessPolicyLogFileEntry {

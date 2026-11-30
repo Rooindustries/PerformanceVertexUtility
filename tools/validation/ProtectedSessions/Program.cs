@@ -38,6 +38,12 @@ void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text)
 void Until(Func<bool> condition,string text,int seconds=20){var clock=Stopwatch.StartNew();while(!condition()){if(clock.Elapsed.TotalSeconds>seconds)throw new TimeoutException(text);Thread.Sleep(100);}}
 JsonElement V<T>(T value)=>JsonSerializer.SerializeToElement(value,OperationFiles.Json);
 Dictionary<string,JsonElement> Wanted()=>new(){["cpuPriority"]=V("AboveNormal"),["ioPriority"]=V(2),["memoryPriority"]=V(5),["affinity"]=V(new AffinityState(0,"0x"+firstMask.ToString("X"))),["gpuPriority"]=V(3)};
+void Strand(string record)
+{
+ var temporary=OperationFiles.TemporaryPath(record);
+ File.Move(record,temporary);
+ File.SetLastWriteTimeUtc(temporary,DateTime.UtcNow.AddSeconds(-30));
+}
 void Reject(Action action,string text){bool rejected=false;try{action();}catch(InvalidDataException){rejected=true;}catch(InvalidOperationException){rejected=true;}Check(rejected,text);}
 Process Start(string executable,params string[] values){var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true};foreach(var value in values)info.ArgumentList.Add(value);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);var process=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(process,FixtureProcess.Started(process,evidence));return process;}
 FixtureProcess? holder=null;var holderDir=Path.Combine(Environment.GetEnvironmentVariable("PUBLIC")??@"C:\Users\Public","roo-industries-protected-holder-"+Guid.NewGuid().ToString("N"));
@@ -154,8 +160,21 @@ try{
   Check(Oracle.Gpu(game)==1,"A different third-party GPU value is preserved");session.Command(conflictRoot,"stop");Check(worker.WaitForExit(20000),"Conflicting session stops without overwriting another writer");
   Until(()=>File.Exists(Path.Combine(conflictRoot,"recovery-result.json")),"Conflict recovery watcher did not finish");
   Check(State(conflictRoot).Status=="recoveryRequired"&&Oracle.Gpu(game)==1&&Oracle.Affinity(game)==originalMask,"GPU conflict remains explicit while independently owned affinity is released");
-  Oracle.SetGpu(game,3);var reconciled=session.Recover(conflictRoot,State(conflictRoot).Preview.OperationId);
-  Check(reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2,"Reconciled GPU value restores its captured original");
+  Strand(State(conflictRoot).Games.Single().Fields.Single(field=>field.Name=="gpuPriority").JournalPath!);
+  var launcherRecord=State(conflictRoot).LauncherJournal!;
+  var launched=OperationFiles.Read<ProcessControlJournal>(launcherRecord);
+  launched.Status="applied";
+  foreach(var change in launched.Changes)change.Status="applied";
+  OperationFiles.Write(launcherRecord,launched);
+  Strand(launcherRecord);
+  Oracle.SetIo(launcher,2);
+  Oracle.SetMemory(launcher,5);
+  Oracle.SetGpu(game,3);var gpuBack=false;var recoverError="";
+  try{var reconciled=session.Recover(conflictRoot,State(conflictRoot).Preview.OperationId);gpuBack=reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2;}
+  catch(Exception error){recoverError=" | "+error.Message;}
+  var launcherBack=Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2;
+  Check(gpuBack&&launcherBack,"Recovery puts back the GPU value and the launcher's I/O and memory priority from records left under a temporary name"
+   +" | GPU: "+gpuBack+", launcher: "+launcherBack+recoverError);
   File.WriteAllText(Path.Combine(root,"game-4","stop"),"");CheckGame(game,4);
  }
  worker.Dispose();worker=null;
@@ -243,7 +262,7 @@ static class Fixtures{
  public static void Hold(string path,string ready,string stop){using var file=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose);var principal=new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent());File.WriteAllText(ready,JsonSerializer.Serialize(new{pid=Environment.ProcessId,creationTimeFileTimeUtc=FixtureProcess.Created(Process.GetCurrentProcess()).ToString(),administrator=principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)}));var until=DateTime.UtcNow.AddMinutes(10);while(!File.Exists(stop)&&DateTime.UtcNow<until)Thread.Sleep(100);}
  public static void Launcher(string root){using var self=Process.GetCurrentProcess();Oracle.SetIo(self,1);Oracle.SetMemory(self,2);File.WriteAllText(Path.Combine(root,"launcher-ready.json"),JsonSerializer.Serialize(new{pid=self.Id}));var children=new List<Process>();Directory.CreateDirectory(Path.Combine(root,"process-receipts"));try{var until=DateTime.UtcNow.AddMinutes(10);while(!File.Exists(Path.Combine(root,"stop-launcher"))&&DateTime.UtcNow<until){var path=Path.Combine(root,"launch.json");if(File.Exists(path)){using var doc=JsonDocument.Parse(File.ReadAllText(path));File.Delete(path);var named=doc.RootElement.TryGetProperty("exe",out var exe)?exe.GetString()!:"RooIndustriesLaunchPolicyProbe.exe";var info=new ProcessStartInfo(Path.IsPathRooted(named)?named:Path.Combine(Path.GetDirectoryName(typeof(Fixtures).Assembly.Location)!,named)){UseShellExecute=false,CreateNoWindow=true};info.ArgumentList.Add("--game");info.ArgumentList.Add(doc.RootElement.GetProperty("root").GetString()!);info.ArgumentList.Add(doc.RootElement.GetProperty("mode").GetString()!);var child=Process.Start(info)!;_ = child.Handle;children.Add(child);}Thread.Sleep(50);}}finally{foreach(var child in children){if(!child.HasExited){using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop();child.WaitForExit();}child.Dispose();}}}
  // "reset-priority" sets its own CPU priority back to Normal a few seconds in, as Counter-Strike 2 does.
- public static void Game(string root,string mode){using var self=Process.GetCurrentProcess();using var gpu=mode=="gpu"?new GpuWorkload(0x1002,0x7550,16384,256):null;DateTime? reset=mode=="reset-priority"?DateTime.UtcNow.AddSeconds(3):null;File.WriteAllText(Path.Combine(root,"ready.json"),JsonSerializer.Serialize(new{pid=self.Id,creationTimeFileTimeUtc=FixtureProcess.Created(self).ToString(),administrator=true,adapter=gpu?.Adapter}));var until=DateTime.UtcNow.AddMinutes(8);while(!File.Exists(Path.Combine(root,"stop"))&&DateTime.UtcNow<until){gpu?.Run(1);if(reset is {} at&&DateTime.UtcNow>=at){var before=self.PriorityClass.ToString();self.PriorityClass=ProcessPriorityClass.Normal;File.WriteAllText(Path.Combine(root,"priority-reset.json"),JsonSerializer.Serialize(new{before,after="Normal"}));reset=null;}Thread.Sleep(10);}if(gpu is not null)File.WriteAllText(Path.Combine(root,"gpu-result.json"),JsonSerializer.Serialize(new{gpu.Adapter,gpu.Dispatches,verified=gpu.VerifyOutput()}));}
+ public static void Game(string root,string mode){using var self=Process.GetCurrentProcess();using var gpu=mode=="gpu"?new GpuWorkload(0x1002,0x7550,16384,256):null;DateTime? reset=mode=="reset-priority"?DateTime.UtcNow.AddSeconds(3):null;OperationFiles.Write(Path.Combine(root,"ready.json"),new{pid=self.Id,creationTimeFileTimeUtc=FixtureProcess.Created(self).ToString(),administrator=true,adapter=gpu?.Adapter});var until=DateTime.UtcNow.AddMinutes(8);while(!File.Exists(Path.Combine(root,"stop"))&&DateTime.UtcNow<until){gpu?.Run(1);if(reset is {} at&&DateTime.UtcNow>=at){var before=self.PriorityClass.ToString();self.PriorityClass=ProcessPriorityClass.Normal;File.WriteAllText(Path.Combine(root,"priority-reset.json"),JsonSerializer.Serialize(new{before,after="Normal"}));reset=null;}Thread.Sleep(10);}if(gpu is not null)File.WriteAllText(Path.Combine(root,"gpu-result.json"),JsonSerializer.Serialize(new{gpu.Adapter,gpu.Dispatches,verified=gpu.VerifyOutput()}));}
 }
 static class Oracle{
  public static bool BasicProcessesAvailable(){const int size=8*1024*1024;var buffer=Marshal.AllocHGlobal(size);try{int status=NtQuerySystemInformation(252,buffer,size,out var needed);if(status==unchecked((int)0xC0000002)||status==unchecked((int)0xC0000003))return false;if(status!=0||needed>size)throw new Exception("Basic process list "+status.ToString("X8"));for(var offset=0;;){if(Marshal.ReadIntPtr(buffer,offset+8).ToInt64()==Environment.ProcessId)return true;var next=Marshal.ReadInt32(buffer,offset);if(next==0)throw new Exception("Basic process list did not include this process");offset=checked(offset+next);}}finally{Marshal.FreeHGlobal(buffer);}}

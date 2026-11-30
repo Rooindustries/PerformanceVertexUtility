@@ -60,25 +60,32 @@ public partial class CpuSetsViewModel : ObservableObject
         _ = ReadSelectionAsync(value, ++_selectionVersion);
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => RefreshAsync();
+
+    private async Task ReadSavedSelectionAsync()
     {
         try
         {
-            await RefreshAsync();
             _journal = App.Operations.FindLastJournal("cpu");
-            if (_journal is not null)
+            if (_journal is null) return;
+            CpuSetJournal? saved;
+            try { saved = await Services.OptimizerService.ReadJournalAsync<CpuSetJournal>(_journal); }
+            catch (System.IO.FileNotFoundException) when (RooIndustries.Optimizer.OperationFiles.WriteStarted<System.Text.Json.JsonElement>(_journal))
             {
-                var saved = await Services.OptimizerService.ReadJournalAsync<CpuSetJournal>(_journal);
-                RestoreAvailable = saved?.Status is "applied" or "apply-intent" or "restore-intent" or "needs-reconciliation";
-                if (RestoreAvailable)
+                RestoreAvailable = true;
+                Status = "A previous CPU selection can be restored.";
+                Detail = RooIndustries.Optimizer.OperationFiles.Finishing;
+                return;
+            }
+            RestoreAvailable = saved?.Status is "applied" or "apply-intent" or "restore-intent" or "needs-reconciliation";
+            if (RestoreAvailable)
+            {
+                if (await App.Operations.ReleaseEndedCpuSessionAsync(_journal)) ShowEndedSession();
+                else
                 {
-                    if (await App.Operations.ReleaseEndedCpuSessionAsync(_journal)) ShowEndedSession();
-                    else
-                    {
-                        RestoreLabel = "Restore " + saved!.Preview.Identity.DisplayName;
-                        Status = "A previous CPU selection can be restored.";
-                        Detail = "Restore the saved selection before applying another one.";
-                    }
+                    RestoreLabel = "Restore " + saved!.Preview.Identity.DisplayName;
+                    Status = "A previous CPU selection can be restored.";
+                    Detail = "Restore the saved selection before applying another one.";
                 }
             }
         }
@@ -92,6 +99,7 @@ public partial class CpuSetsViewModel : ObservableObject
     {
         if (Busy) return false;
         Busy = true;
+        var refreshed = true;
         try
         {
             var inventory = await App.Live.GetProcessInventoryAsync();
@@ -99,10 +107,11 @@ public partial class CpuSetsViewModel : ObservableObject
             Processes.Clear();
             foreach (var process in inventory.Processes.Where(p => p.Pid > 0 && p.Pid != Environment.ProcessId && p.Category != "windowsCore" && !p.Protected && !p.Blocked).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
                 Processes.Add(new CpuProcessChoice(process.Pid, process.Name ?? "Process"));
-            return true;
         }
-        catch (Exception error) { Status = "Couldn't refresh processes."; Detail = error.Message; return false; }
+        catch (Exception error) { Status = "Couldn't refresh processes."; Detail = error.Message; refreshed = false; }
         finally { Busy = false; }
+        await ReadSavedSelectionAsync();
+        return refreshed;
     }
 
     private async Task ReadSelectionAsync(CpuProcessChoice? process, int version)
@@ -168,7 +177,7 @@ public partial class CpuSetsViewModel : ObservableObject
             Detail = "Windows reported the requested assignment. Thread-specific choices and hard affinity can still take precedence.";
             HasReview = false;
         }
-        catch (Exception error) { Status = "CPU selection was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && System.IO.File.Exists(_journal); }
+        catch (Exception error) { Status = "CPU selection was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && RooIndustries.Optimizer.OperationFiles.WriteStarted<System.Text.Json.JsonElement>(_journal); }
         finally { Busy = false; }
     }
 

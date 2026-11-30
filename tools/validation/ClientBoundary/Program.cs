@@ -196,6 +196,10 @@ try
         Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     }
     finally { if (!sleeper.HasExited) { sleeper.Kill(); await sleeper.WaitForExitAsync(); } }
+    var stranded = new List<string>();
+    await CpuPanelChecks.Run(stranded, repo, fixture);
+    await ProfilePointerChecks.Run(stranded, fixture, repo);
+    Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
     Check(RealDataFolderState() == realBefore, "The run left the real data folder and its protection markers exactly as it found them");
 }
 catch (Exception error)

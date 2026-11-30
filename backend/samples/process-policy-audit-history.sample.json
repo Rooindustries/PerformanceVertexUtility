@@ -2,92 +2,88 @@
   "actionId": "performance.policy.auditHistory",
   "schemaVersion": 1,
   "productName": "Roo Industries Optimization Suite",
-  "capturedAtUtc": "2026-06-15T18:47:55.0000000Z",
+  "capturedAtUtc": "2026-06-30T09:41:20.0000000Z",
   "status": "completed",
-  "stateRoot": "C:\\ProgramData\\Roo Industries\\RuntimeState\\ProcessPolicy",
-  "auditPath": "C:\\ProgramData\\Roo Industries\\RuntimeState\\ProcessPolicy\\process-policy-audit\\audit.jsonl",
+  "stateRoot": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state",
+  "auditPath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-audit\\audit.jsonl",
   "filters": {
-    "process": "ContosoLauncherHelper.exe",
+    "process": null,
     "action": null,
-    "since": "2026-06-15T18:40:00.0000000Z"
+    "since": null
   },
   "summary": {
-    "rowCount": 4,
+    "rowCount": 7,
     "totalRowCount": 7,
-    "processIdentityCount": 1,
+    "processIdentityCount": 5,
     "actions": [
       {
-        "action": "apply",
+        "action": "sessionApply",
+        "count": 5
+      },
+      {
+        "action": "sessionRestore",
         "count": 2
-      },
-      {
-        "action": "preview",
-        "count": 1
-      },
-      {
-        "action": "restore",
-        "count": 1
       }
     ],
     "outcomes": [
       {
         "outcome": "applied",
-        "count": 2
-      },
-      {
-        "outcome": "previewed",
-        "count": 1
+        "count": 4
       },
       {
         "outcome": "restored",
         "count": 1
+      },
+      {
+        "outcome": "skipped",
+        "count": 2
       }
     ]
   },
   "auditRows": [
     {
       "schemaVersion": 1,
-      "auditId": "process-policy-audit-7f1e5b5d4d564449a0e59d05cda1a101",
-      "timestampUtc": "2026-06-15T18:42:10.0000000Z",
-      "action": "preview",
-      "source": "processPolicyRuleLifecycle",
-      "ruleId": "rule-contoso-launcher-helper-balanced",
-      "sessionId": null,
-      "targetProcessIdentity": "ContosoLauncherHelper.exe:4280",
+      "auditId": "process-policy-audit-d9388b64c57d4c40b7b0b652a8afe403",
+      "timestampUtc": "2026-06-30T09:41:01.0000000Z",
+      "action": "sessionApply",
+      "source": "processPolicySession",
+      "ruleId": "policy-protected-skip",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyProtectedProbe.exe:7508",
       "targetProcess": {
-        "identity": "ContosoLauncherHelper.exe:4280",
-        "processId": 4280,
-        "processName": "ContosoLauncherHelper.exe",
-        "executablePath": "C:\\Program Files\\Contoso Game\\Launcher\\ContosoLauncherHelper.exe",
-        "publisher": "Contoso Game Studios"
+        "identity": "RooIndustriesPolicyProtectedProbe.exe:7508",
+        "processId": 7508,
+        "processName": "RooIndustriesPolicyProtectedProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyProtectedProbe.exe",
+        "publisher": null
       },
-      "control": "priorityClass",
-      "beforeValue": "Normal",
-      "afterValue": "BelowNormal",
-      "reason": "Apply saved process policy priority class.",
+      "control": "processControls",
+      "beforeValue": null,
+      "afterValue": null,
+      "reason": "Disposable protected validation probe is excluded from persistent policy control.",
       "protectionCategory": "backgroundApp",
       "restore": {
         "available": false,
-        "path": null
+        "path": ""
       },
-      "outcome": "previewed",
-      "dryRun": true
+      "outcome": "skipped",
+      "dryRun": false
     },
     {
       "schemaVersion": 1,
-      "auditId": "process-policy-audit-3d58fb99f9a44d1bb3ed8244a46fa8d5",
-      "timestampUtc": "2026-06-15T18:44:21.0000000Z",
-      "action": "apply",
-      "source": "processPolicyRuleLifecycle",
-      "ruleId": "rule-contoso-launcher-helper-balanced",
-      "sessionId": null,
-      "targetProcessIdentity": "ContosoLauncherHelper.exe:4280",
+      "auditId": "process-policy-audit-c9e13bf9df4141019a0383a8ded39199",
+      "timestampUtc": "2026-06-30T09:41:01.0000000Z",
+      "action": "sessionApply",
+      "source": "processPolicySession",
+      "ruleId": "policy-existing-name-command",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyExistingProbe.exe:7404",
       "targetProcess": {
-        "identity": "ContosoLauncherHelper.exe:4280",
-        "processId": 4280,
-        "processName": "ContosoLauncherHelper.exe",
-        "executablePath": "C:\\Program Files\\Contoso Game\\Launcher\\ContosoLauncherHelper.exe",
-        "publisher": "Contoso Game Studios"
+        "identity": "RooIndustriesPolicyExistingProbe.exe:7404",
+        "processId": 7404,
+        "processName": "RooIndustriesPolicyExistingProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyExistingProbe.exe",
+        "publisher": null
       },
       "control": "priorityClass",
       "beforeValue": "Normal",
@@ -96,65 +92,149 @@
       "protectionCategory": "backgroundApp",
       "restore": {
         "available": true,
-        "path": "C:\\ProgramData\\Roo Industries\\RuntimeState\\ProcessPolicy\\process-policy-rule-backups\\process-policy-rule-rule-contoso-launcher-helper-balanced-20260615-184421-a1b2c3d4.json"
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
       },
       "outcome": "applied",
       "dryRun": false
     },
     {
       "schemaVersion": 1,
-      "auditId": "process-policy-audit-f9d2a12ccdf1418c83d0f475fc852f94",
-      "timestampUtc": "2026-06-15T18:44:21.0000000Z",
-      "action": "apply",
-      "source": "processPolicyRuleLifecycle",
-      "ruleId": "rule-contoso-launcher-helper-balanced",
-      "sessionId": null,
-      "targetProcessIdentity": "ContosoLauncherHelper.exe:4280",
+      "auditId": "process-policy-audit-94dc803dde8f4447916b6926f7d00a1a",
+      "timestampUtc": "2026-06-30T09:41:04.0000000Z",
+      "action": "sessionApply",
+      "source": "processPolicySession",
+      "ruleId": "policy-launch-name-path-category",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyLaunchProbe.exe:7560",
       "targetProcess": {
-        "identity": "ContosoLauncherHelper.exe:4280",
-        "processId": 4280,
-        "processName": "ContosoLauncherHelper.exe",
-        "executablePath": "C:\\Program Files\\Contoso Game\\Launcher\\ContosoLauncherHelper.exe",
-        "publisher": "Contoso Game Studios"
+        "identity": "RooIndustriesPolicyLaunchProbe.exe:7560",
+        "processId": 7560,
+        "processName": "RooIndustriesPolicyLaunchProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyLaunchProbe.exe",
+        "publisher": null
       },
-      "control": "ioPriority",
+      "control": "priorityClass",
       "beforeValue": "Normal",
-      "afterValue": "Low",
-      "reason": "Apply saved process policy I/O priority.",
+      "afterValue": "BelowNormal",
+      "reason": "Apply saved process policy priority class.",
       "protectionCategory": "backgroundApp",
       "restore": {
         "available": true,
-        "path": "C:\\ProgramData\\Roo Industries\\RuntimeState\\ProcessPolicy\\process-policy-rule-backups\\process-policy-rule-rule-contoso-launcher-helper-balanced-20260615-184421-a1b2c3d4.json"
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
       },
       "outcome": "applied",
       "dryRun": false
     },
     {
       "schemaVersion": 1,
-      "auditId": "process-policy-audit-89ec454f89dc4e21a4eb85d92239d4b0",
-      "timestampUtc": "2026-06-15T18:47:03.0000000Z",
-      "action": "restore",
-      "source": "processPolicyRuleLifecycle",
-      "ruleId": "rule-contoso-launcher-helper-balanced",
-      "sessionId": null,
-      "targetProcessIdentity": "ContosoLauncherHelper.exe:4280",
+      "auditId": "process-policy-audit-550d3a9e441447cebf8d892bd10cd564",
+      "timestampUtc": "2026-06-30T09:41:07.0000000Z",
+      "action": "sessionApply",
+      "source": "processPolicySession",
+      "ruleId": "policy-relaunch-same-match",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyRelaunchProbe.exe:7720",
       "targetProcess": {
-        "identity": "ContosoLauncherHelper.exe:4280",
-        "processId": 4280,
-        "processName": "ContosoLauncherHelper.exe",
-        "executablePath": "C:\\Program Files\\Contoso Game\\Launcher\\ContosoLauncherHelper.exe",
-        "publisher": "Contoso Game Studios"
+        "identity": "RooIndustriesPolicyRelaunchProbe.exe:7720",
+        "processId": 7720,
+        "processName": "RooIndustriesPolicyRelaunchProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyRelaunchProbe.exe",
+        "publisher": null
+      },
+      "control": "priorityClass",
+      "beforeValue": "Normal",
+      "afterValue": "BelowNormal",
+      "reason": "Apply saved process policy priority class.",
+      "protectionCategory": "backgroundApp",
+      "restore": {
+        "available": true,
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
+      },
+      "outcome": "applied",
+      "dryRun": false
+    },
+    {
+      "schemaVersion": 1,
+      "auditId": "process-policy-audit-3cf5e0fb3bdd451dac51d3726b71b133",
+      "timestampUtc": "2026-06-30T09:41:10.0000000Z",
+      "action": "sessionApply",
+      "source": "processPolicySession",
+      "ruleId": "policy-relaunch-same-match",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyRelaunchProbe.exe:7812",
+      "targetProcess": {
+        "identity": "RooIndustriesPolicyRelaunchProbe.exe:7812",
+        "processId": 7812,
+        "processName": "RooIndustriesPolicyRelaunchProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyRelaunchProbe.exe",
+        "publisher": null
+      },
+      "control": "priorityClass",
+      "beforeValue": "Normal",
+      "afterValue": "BelowNormal",
+      "reason": "Apply saved process policy priority class.",
+      "protectionCategory": "backgroundApp",
+      "restore": {
+        "available": true,
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
+      },
+      "outcome": "applied",
+      "dryRun": false
+    },
+    {
+      "schemaVersion": 1,
+      "auditId": "process-policy-audit-a70d75a841ba4983a8dd2deee314742d",
+      "timestampUtc": "2026-06-30T09:41:16.0000000Z",
+      "action": "sessionRestore",
+      "source": "processPolicySession",
+      "ruleId": "policy-existing-name-command",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyExistingProbe.exe:7404",
+      "targetProcess": {
+        "identity": "RooIndustriesPolicyExistingProbe.exe:7404",
+        "processId": 7404,
+        "processName": "RooIndustriesPolicyExistingProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyExistingProbe.exe",
+        "publisher": null
       },
       "control": "priorityClass",
       "beforeValue": "BelowNormal",
       "afterValue": "Normal",
       "reason": "Restore original process priority after policy session.",
-      "protectionCategory": "backgroundApp",
+      "protectionCategory": "rollbackCandidate",
       "restore": {
         "available": true,
-        "path": "C:\\ProgramData\\Roo Industries\\RuntimeState\\ProcessPolicy\\process-policy-rule-backups\\process-policy-rule-rule-contoso-launcher-helper-balanced-20260615-184421-a1b2c3d4.json"
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
       },
       "outcome": "restored",
+      "dryRun": false
+    },
+    {
+      "schemaVersion": 1,
+      "auditId": "process-policy-audit-63fd41a23a8d46f1865e75fcf5835055",
+      "timestampUtc": "2026-06-30T09:41:16.0000000Z",
+      "action": "sessionRestore",
+      "source": "processPolicySession",
+      "ruleId": "policy-relaunch-same-match",
+      "sessionId": "process-policy-live-policy-validation-20260630-094100",
+      "targetProcessIdentity": "RooIndustriesPolicyRelaunchProbe.exe:7720",
+      "targetProcess": {
+        "identity": "RooIndustriesPolicyRelaunchProbe.exe:7720",
+        "processId": 7720,
+        "processName": "RooIndustriesPolicyRelaunchProbe.exe",
+        "executablePath": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\RooIndustriesPolicyRelaunchProbe.exe",
+        "publisher": null
+      },
+      "control": "processControls",
+      "beforeValue": null,
+      "afterValue": null,
+      "reason": "Process is no longer running.",
+      "protectionCategory": "rollbackCandidate",
+      "restore": {
+        "available": true,
+        "path": "C:\\Users\\Client\\AppData\\Local\\Temp\\roo-industries-process-policy-live\\state\\process-policy-sessions\\process-policy-live-policy-validation-20260630-094100\\backup.json"
+      },
+      "outcome": "skipped",
       "dryRun": false
     }
   ],

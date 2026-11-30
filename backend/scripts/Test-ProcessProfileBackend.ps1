@@ -181,6 +181,29 @@ try {
     Add-Failure "Rollback preview failed: $($_.Exception.Message)"
 }
 
+$strandedRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-' + [guid]::NewGuid().ToString('N'))
+try {
+    . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+    $strandedBackup = Join-Path $strandedRoot 'backup.json'
+    New-Item -ItemType Directory -Force -Path $strandedRoot | Out-Null
+    $stranded = New-RooIndustriesTemporaryPath $strandedBackup
+    $sample=Join-Path $repoRoot 'backend\samples\process-profile-backup.sample.json'
+    Copy-Item -LiteralPath $sample -Destination $stranded
+    (Get-Item -LiteralPath $stranded).LastWriteTimeUtc = [DateTime]::UtcNow.AddSeconds(-30)
+    $rollback = Join-Path $PSScriptRoot 'Restore-ProcessProfileBackup.ps1'
+    $rollbackPreview = & $rollback -BackupPath $strandedBackup | ConvertFrom-Json
+    $previewed = $rollbackPreview.actionId -eq 'performance.rollbackProfile' -and $rollbackPreview.status -eq 'preview'
+    if ($previewed -and [IO.File]::Exists($strandedBackup)) {
+        Add-Pass "Rollback preview reads a backup left under its temporary name"
+    } else {
+        Add-Failure "Rollback preview of a backup left under its temporary name returned an unexpected envelope"
+    }
+} catch {
+    Add-Failure "Rollback preview of a backup left under its temporary name failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $strandedRoot) { Remove-Item -LiteralPath $strandedRoot -Recurse -Force }
+}
+
 Add-Pass "Validation did not invoke -ConfirmApply for apply or rollback scripts"
 
 Write-Host ""

@@ -164,7 +164,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         journal.Errors = [];
         Save(journalPath, journal);
         CleanupAuthority Authority() => VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, null).Authority;
-        if (preview.Files is { } files && OperationFiles.WriteStarted(files.JournalPath))
+        if (preview.Files is { } files && OperationFiles.WriteStarted<FileCleanupJournal>(files.JournalPath))
         {
             try
             {
@@ -182,7 +182,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         }
         else if (journal.FileStatus is not (null or "applying"))
             journal.Errors.Add("The file recovery journal is missing.");
-        if (preview.Registry is { } registry && OperationFiles.WriteStarted(registry.JournalPath))
+        if (preview.Registry is { } registry && OperationFiles.WriteStarted<RegistryCleanupJournal>(registry.JournalPath))
         {
             try
             {

@@ -37,8 +37,8 @@ public sealed partial class LiveDataService
     private int _processApplyRecovered;
     public bool TakeProcessRecoverySetAsideNotice() => Interlocked.Exchange(ref _processRecoverySetAside, 0) != 0;
     public bool TakeProcessApplyRecoveredNotice() => Interlocked.Exchange(ref _processApplyRecovered, 0) != 0;
-    public bool ProcessProfileRestorePending => File.Exists(ProcessRecoveryPath) || File.Exists(ProcessApplyPath) || VolatileProcessRecovery.ContainsKey(_recoveryKey);
-    public bool ProcessProfileApplyFinishing => File.Exists(ProcessApplyPath) && !File.Exists(ProcessRecoveryPath) && !VolatileProcessRecovery.ContainsKey(_recoveryKey);
+    public bool ProcessProfileRestorePending => ProcessProfileRecovery.Saved(ProcessRecoveryPath) || ProcessProfileApplyJournal.Saved(ProcessApplyPath) || VolatileProcessRecovery.ContainsKey(_recoveryKey);
+    public bool ProcessProfileApplyFinishing => ProcessProfileApplyJournal.Saved(ProcessApplyPath) && !ProcessProfileRecovery.Saved(ProcessRecoveryPath) && !VolatileProcessRecovery.ContainsKey(_recoveryKey);
     public ProcessProfileRecovery? ProcessProfileRecovery
     {
         get
@@ -47,7 +47,7 @@ public sealed partial class LiveDataService
             try
             {
                 var recovery = ReadProcessRecovery(discardInvalid: operation is not null);
-                if (recovery is not null || operation is null || !File.Exists(ProcessApplyPath)) return recovery;
+                if (recovery is not null || operation is null || !ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return recovery;
                 var settled = SettleProcessApply(TimeSpan.Zero);
                 if (settled.Error is not null) AppLog.Write("backend", settled.Error);
                 if (settled.Recovery is not null) Interlocked.Exchange(ref _processApplyRecovered, 1);
@@ -222,12 +222,12 @@ public sealed partial class LiveDataService
         if (operation is null) return new(null, leaseError);
         try
         {
-            if (ReadProcessRecovery(discardInvalid: true) is not null || File.Exists(ProcessRecoveryPath))
+            if (ReadProcessRecovery(discardInvalid: true) is not null || ProcessProfileRecovery.Saved(ProcessRecoveryPath))
                 return new(null, "Restore the last change first");
-            if (File.Exists(ProcessApplyPath))
+            if (ProcessProfileApplyJournal.Saved(ProcessApplyPath))
             {
                 if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Restore the last change first");
-                if (File.Exists(ProcessApplyPath)) return new(null, "The last apply is still finishing. Try again in a moment.");
+                if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -260,7 +260,7 @@ public sealed partial class LiveDataService
         }
         if (settled.Recovery is null)
         {
-            if (settled.Error is null && File.Exists(ProcessApplyPath)) settled.Error = "The apply is still finishing. Restore will be offered once it's done.";
+            if (settled.Error is null && ProcessProfileApplyJournal.Saved(ProcessApplyPath)) settled.Error = "The apply is still finishing. Restore will be offered once it's done.";
             if (settled.Error is not null) return result with { Error = AppendError(result.Error, settled.Error) };
             if (result.Error is null && ProcessApplyNoChange(result.Value))
             {
@@ -995,7 +995,7 @@ public sealed partial class LiveDataService
 
     private (ProcessProfileRecovery? Recovery, string? Error) SettleProcessApply(TimeSpan wait)
     {
-        if (!File.Exists(ProcessApplyPath)) return (null, null);
+        if (!ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return (null, null);
         using var journalLock = TryProcessApplyLock(wait);
         if (journalLock is null) return (null, null);
         ProcessProfileApplyJournal journal;
@@ -1010,21 +1010,14 @@ public sealed partial class LiveDataService
         if (!File.Exists(journal.Path))
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
-            var pending = Directory.Exists(folder) ? Directory.GetFiles(folder, "backup.json.*.tmp") : [];
-            if (pending.Length == 0)
+            if (!RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).Any())
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder);
                 File.Delete(ProcessApplyPath);
                 return (null, null);
             }
-            if (pending.Length != 1) return (null, "The process backup does not match its recovery reference.");
-            try
-            {
-                var candidate = ProcessProfileRecovery.FromBackup(pending[0], journal.Generation);
-                if (candidate.ValidationError() is { } invalidPending) return (null, invalidPending);
-            }
-            catch (JsonException) { return (null, "The process backup contains invalid JSON."); }
-            File.Move(pending[0], journal.Path);
+            if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
+                return (null, "The process backup does not match its recovery reference.");
         }
         ProcessProfileRecovery recovery;
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }

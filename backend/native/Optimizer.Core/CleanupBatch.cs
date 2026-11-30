@@ -174,7 +174,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
 
     private static string? OwnStatus(CleanupPart operation)
     {
-        if (!OperationFiles.WriteStarted(operation.JournalPath)) return null;
+        if (!OperationFiles.WriteStarted<ApplicationCleanupJournal>(operation.JournalPath)) return null;
         try
         {
             var saved = OperationFiles.Read<ApplicationCleanupJournal>(operation.JournalPath);
