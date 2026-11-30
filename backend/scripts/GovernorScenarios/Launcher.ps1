@@ -258,8 +258,7 @@ function Start-ScenarioTask([string]$Name,$Action) {
 }
 
 function Wait-ScenarioTaskFinished([string]$Task,[double]$Seconds=90) {
-    $finished={$info=Get-ScheduledTaskInfo -TaskName $Task;$script:taskObserved=$info.LastRunTime;$info.LastRunTime -ne $script:taskStarted -and $info.LastTaskResult -ne 267009}
-    return Wait-Until {(& $finished) -and (Get-ScheduledTask -TaskName $Task).State -eq 'Ready'} $Seconds 250
+    return Wait-Until {$info=Get-ScheduledTaskInfo -TaskName $Task;(Get-ScheduledTask -TaskName $Task).State -eq 'Ready' -and $info.LastRunTime -ne $script:taskStarted -and $info.LastTaskResult -ne 267009} $Seconds 250
 }
 
 function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {

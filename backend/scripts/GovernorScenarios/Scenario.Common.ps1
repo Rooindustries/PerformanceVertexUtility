@@ -162,6 +162,7 @@ public static class RooIndustriesGovernorScenarioOracle {
     public static int Gpu(IntPtr p) { int v; int s=D3DKMTGetProcessSchedulingPriorityClass(p,out v); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); return v; }
     public static void Suspend(IntPtr p) { int s=NtSuspendProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
     public static void Resume(IntPtr p) { int s=NtResumeProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
+    public static long Created(IntPtr p) { long c, e, k, u; if(!GetProcessTimes(p,out c,out e,out k,out u)) throw new System.ComponentModel.Win32Exception(); return c; }
 }
 '@
     }

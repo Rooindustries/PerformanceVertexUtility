@@ -451,6 +451,29 @@ function Get-GovernorRuns([string]$Request){
     })
 }
 
+function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
+    $service=New-Object -ComObject Schedule.Service
+    $service.Connect()
+    $registered=$service.GetFolder('\').GetTask($Task)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $seen=$null
+    while($clock.Elapsed.TotalSeconds -lt $Seconds){
+        $running=@($registered.GetInstances(0))
+        if(-not $seen -and $running.Count -gt 0){
+            $instance=$running[0]
+            $seen=[pscustomobject]@{instance=[string]$instance.InstanceGuid;enginePid=[int]$instance.EnginePID;engineCreated=$null;ended=$false}
+            $engine=Get-Process -Id $seen.enginePid -ErrorAction SilentlyContinue
+            try {$created=[RooIndustriesGovernorScenarioOracle]::Created($engine.Handle)} catch {$created=$null}
+            $same={(Test-Exact $_.InstanceGuid $seen.instance) -and $_.EnginePID -eq $seen.enginePid}
+            if(@($registered.GetInstances(0)|Where-Object $same).Count -eq 1){$seen.engineCreated=$created}
+            if($engine){$engine.Dispose()}
+        }
+        if($seen -and @($running|Where-Object {Test-Exact $_.InstanceGuid $seen.instance}).Count -eq 0){$seen.ended=$true;return $seen}
+        Start-Sleep -Milliseconds 20
+    }
+    return $seen
+}
+
 function Test-ScenarioIdleExit {
     $path=Copy-Probe
     $probe=Start-Probe $path
@@ -465,18 +488,15 @@ function Test-ScenarioIdleExit {
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $request=Join-Path $script:policyRoot 'worker-request.json'
-    $script:taskStarted=(Get-ScheduledTaskInfo -TaskName $task).LastRunTime
-    $restart=Wait-ScenarioTaskFinished $task 90
-    $seenAt=[DateTime]::UtcNow
-    $launched=$script:taskObserved.ToUniversalTime()
+    $occurrence=Wait-TaskOccurrence $task 90
     $all=@(Get-GovernorRuns $request)
-    $observed={$_.started -ge $launched -and $_.started -le $seenAt -and ($_.started-$launched).TotalSeconds -lt 3}
-    $runs=@($all|Where-Object {Test-SamePath $_.request $request}|Where-Object $observed)
+    $launched={$p=@($_.processes);$p.Count -ge 3 -and $p[2].processId -eq $occurrence.enginePid -and $p[2].processStartFileTimeUtc -eq $occurrence.engineCreated}
+    $runs=@($all|Where-Object {Test-SamePath $_.request $request}|Where-Object $launched)
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
-    $ran=[ordered]@{launched=$launched.ToString('o');seen=$seenAt.ToString('o')}
-    Note 'restart' ([ordered]@{seconds=$restart;ran=$ran;runs=$all;state=$writes})
-    $clean=$null -ne $restart -and $runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
+    Note 'restart' ([ordered]@{occurrence=$occurrence;runs=$all;state=$writes})
+    Assert ($null -ne $occurrence.engineCreated -and $occurrence.ended) 'The waiter holds the one-minute restart it observed, from its launch to its end'
+    $clean=$runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
