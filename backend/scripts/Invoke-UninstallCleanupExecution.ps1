@@ -40,6 +40,14 @@ function Test-RooIndustriesPathInsideRoot {
     return ($fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $fullPath.StartsWith($rootWithSlash, [System.StringComparison]::OrdinalIgnoreCase))
 }
 
+function Test-RooIndustriesPathInsideTemp {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    return $fullPath.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Test-ControlledUninstallRunnerImplemented {
     $requiredRunnerScripts = @(
         (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupRunners.ps1'),
@@ -140,6 +148,20 @@ try {
         [System.IO.Path]::GetFullPath($BackupRoot)
     }
 
+    $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }
+    if ($AllowDisposableFixtureApply) {
+        $rootIsFixture = Test-RooIndustriesFixturePath $resolvedFixtureRoot -Recurse
+        $rootIsFixture = $rootIsFixture -and (Test-RooIndustriesFixturePath $resolvedBackupRoot -Recurse)
+        $rootReason = 'The fixture root and its backups must stay in a marked test fixture folder, without links.'
+        $rootName = 'Fixture root is a test fixture folder'
+        $rootGate = New-RooIndustriesCleanupExecutionGate 'fixture-root-temp' $rootName $true $rootIsFixture $rootReason $rootEvidence
+    } else {
+        $rootIsTemp = (-not [string]::IsNullOrWhiteSpace($resolvedFixtureRoot)) -and (Test-RooIndustriesPathInsideTemp $resolvedFixtureRoot)
+        $rootReason = 'Fixture apply must be isolated under the OS temp path.'
+        $rootName = 'Fixture root is inside temp'
+        $rootGate = New-RooIndustriesCleanupExecutionGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason $rootEvidence
+    }
+
     $targetsInsideFixture = $false
     if (-not [string]::IsNullOrWhiteSpace($resolvedFixtureRoot) -and $items.Count -gt 0) {
         $outside = @($items | Where-Object { -not (Test-RooIndustriesPathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'target' '')) $resolvedFixtureRoot) })
@@ -149,7 +171,7 @@ try {
     $gates = @(
         (New-RooIndustriesCleanupExecutionGate 'confirm-apply' 'Confirmed apply requested' $true ([bool]$ConfirmApply) 'Execution remains a dry-run until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesCleanupExecutionGate 'disposable-fixture-flag' 'Disposable fixture apply allowed' $true ([bool]$AllowDisposableFixtureApply) 'Live cleanup is allowed only for disposable temp fixtures.' $null),
-        (New-RooIndustriesCleanupExecutionGate 'fixture-root-temp' 'Fixture root is a test fixture folder' $true ((Test-RooIndustriesFixturePath $resolvedFixtureRoot -Recurse) -and (Test-RooIndustriesFixturePath $resolvedBackupRoot -Recurse)) 'The fixture root and its backups must stay in a marked test fixture folder, without links.' ([pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot })),
+        $rootGate,
         (New-RooIndustriesCleanupExecutionGate 'targets-inside-fixture' 'All cleanup targets are inside fixture root' $true $targetsInsideFixture 'Every live deletion target must resolve inside the disposable fixture root.' ([pscustomobject]@{ itemCount = $items.Count })),
         (New-RooIndustriesCleanupExecutionGate 'official-command-approved' 'Official uninstall command approved' $true ([bool]$OfficialUninstallCommandApproved) 'The official command must be reviewed and approved before the cleanup sequence is considered executable.' ([pscustomobject]@{ commandPreviewCount = $commands.Count; willRunUninstallers = $false })),
         (New-RooIndustriesCleanupExecutionGate 'cleanup-manifest-approved' 'Cleanup deletion manifest approved' $true ([bool]$CleanupDeletionManifestApproved) 'The selected leftover manifest must be approved before fixture deletion.' ([pscustomobject]@{ cleanupManifestId = Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'manifestId' $null })),

@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('CpuSets','BulkUninstall')][string]$Feature,
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
-    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply
+    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
@@ -54,6 +54,8 @@ try {
     foreach($property in $request.PSObject.Properties){if($allowed -notcontains $property.Name){throw "Unknown optimizer request field: $($property.Name)"}}
     Assert-RooIndustriesDistinctOperationPaths @($RequestPath,[string]$request.outputPath)
     Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
+    $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
+    if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
     & (Join-Path $PSScriptRoot $scriptName) @args
 } catch {

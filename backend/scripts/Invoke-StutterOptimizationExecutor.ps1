@@ -167,6 +167,7 @@ try {
         }
         if ($ConfirmApply) { $realParams['ConfirmApply'] = $true }
         if ($AllowRealSystemExecution) { $realParams['AllowRealSystemExecution'] = $true }
+        if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
         if (-not [string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $realParams['ShaderCacheRoot'] = $ShaderCacheRoot }
         if (@(Get-RooIndustriesArray $ServiceName).Count -gt 0) { $realParams['ServiceName'] = @(Get-RooIndustriesArray $ServiceName) }
         $realOutput = & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams

@@ -17,10 +17,14 @@ internal static class TestStorage
     {
         var full = Path.GetFullPath(path);
         var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
-            .Any(temp => full.StartsWith(Path.Combine(temp, "roo-industries-"), StringComparison.OrdinalIgnoreCase));
+            .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
+            .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+            .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
+            .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
         for (var directory = new DirectoryInfo(full); inside && directory is not null; directory = directory.Parent)
             if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
-        const string Refusal = "The test data folder must stay inside an isolated temporary folder, without links.";
+        const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
         return inside ? full : throw new InvalidDataException(Refusal);
     }
 }

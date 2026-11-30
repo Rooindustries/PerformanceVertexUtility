@@ -10,6 +10,7 @@ $hostDirectory=Join-Path $root 'host'
 $operations=Join-Path $root 'operations'
 $registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-unmarked-'+$caseId)
 $apps=@();$reviews=@();$reviewPaths=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
@@ -19,9 +20,12 @@ $reviewMaps=Join-Path $dataFolder 'cleanup-reviews'
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 function Get-HostHooks([string]$Directory){
-    $bytes=[IO.File]::ReadAllBytes((Join-Path $Directory 'Optimizer.Core.dll'))
-    $text=[Text.Encoding]::Unicode.GetString($bytes)+[Text.Encoding]::Unicode.GetString($bytes,1,$bytes.Length-1)
-    return @(@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT')|Where-Object {$text.Contains($_)})
+    $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
+        $bytes=[IO.File]::ReadAllBytes((Join-Path $Directory $name))
+        [Text.Encoding]::Unicode.GetString($bytes)+[Text.Encoding]::Unicode.GetString($bytes,1,$bytes.Length-1)
+    }
+    $settings='ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','roo-industries-fixture.marker','-AllowFixtureExecution'
+    return @($settings|Where-Object {($text -join '').Contains($_)})
 }
 if($Scenario -eq 'RequestFiles'){
     $caseRoot=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
@@ -98,7 +102,7 @@ if($Scenario -eq 'RequestFiles'){
         try {$onValue=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
         $hooks=@(Get-HostHooks $releaseHost)
-        Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder or registry key setting'
+        Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
@@ -124,7 +128,7 @@ function Get-HelperEnvironment {
 }
 try {
     New-RooIndustriesFixtureFolder $root
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root,$unmarked)
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot
     $rootSecurity=[Security.AccessControl.DirectorySecurity]::new()
@@ -134,7 +138,7 @@ try {
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}
     $hooks=@(Get-HostHooks $hostDirectory)
-    Assert ($hooks.Count -eq 2) 'The test helper reads this run''s data folder and registry key settings'
+    Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"
     if(($secured|ConvertFrom-Json).status -ne 'completed'){throw ('The fixture recovery folder could not be protected: '+$secured)}
     $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($dataRoot)
@@ -152,6 +156,12 @@ try {
     finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($linked)}
     $refused=($reply|ConvertFrom-Json).error.message -like '*without links*'
     Assert $refused 'A test helper refuses a data folder reached through a link'
+    [IO.Directory]::CreateDirectory($unmarked)|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$unmarked
+    try {$reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"}
+    finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($unmarked)}
+    $refused=($reply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+    Assert $refused 'A test helper refuses a data folder outside a marked test fixture folder'
     $probeRepo=Join-Path $root 'probe-repo'
     $helperLog=Join-Path $root 'helper-environment.log'
     $probeScripts=Join-Path $probeRepo 'backend\scripts'
@@ -159,13 +169,13 @@ try {
     foreach($folder in $probeScripts,$probeProfiles){[IO.Directory]::CreateDirectory($folder)|Out-Null}
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $probeProfiles
     $authority=@'
-param([string]$QueueJournalPath,[string]$AppId)
+param([string]$QueueJournalPath,[string]$AppId,[switch]$AllowFixtureExecution)
 $seen=[ordered]@{}
 foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
     $seen[$name]=[Environment]::GetEnvironmentVariable($name)
 }
 [IO.File]::AppendAllText('@LOG@',($seen|ConvertTo-Json -Compress)+[Environment]::NewLine)
-& '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId
+& '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId -AllowFixtureExecution:$AllowFixtureExecution
 '@
     $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
     $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))

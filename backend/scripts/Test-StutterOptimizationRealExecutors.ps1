@@ -132,7 +132,15 @@ try {
     } else {
         Add-Failure 'Shader cache real executor deleted files without explicit approval'
     }
-    $shaderDelete =ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderCacheRoot -ConfirmApply -AllowRealSystemExecution -UserApproved)
+    $realExecutor = Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1'
+    $realApproval = @{ OptimizationId = 'shader-cache-cleanup'; ShaderCacheRoot = $shaderCacheRoot; ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
+    $unswitchedDelete = ConvertFrom-ScriptJson (& $realExecutor @realApproval)
+    if ($unswitchedDelete.capabilities.approvalGatedDeletePathExecuted -eq $false -and (Test-Path -LiteralPath $shaderFile)) {
+        Add-Pass 'Shader cache real executor keeps files when its caller gives no disposable fixture switch'
+    } else {
+        Add-Failure 'Shader cache real executor must not delete files without its caller''s disposable fixture switch'
+    }
+    $shaderDelete = ConvertFrom-ScriptJson (& $realExecutor @realApproval -AllowDisposableFixtureApply)
     $rollbackPath = [string]$shaderDelete.capabilities.rollbackManifestPath
     if ($shaderDelete.status -eq 'success' -and $shaderDelete.capabilities.approvalGatedDeletePathExecuted -eq $true -and (Test-Path -LiteralPath $rollbackPath) -and -not (Test-Path -LiteralPath $shaderFile)) {
         Add-Pass 'Shader cache real executor validates approval-gated delete path on temp cache root'

@@ -356,7 +356,13 @@ static CleanupBatch Batch(HostRequest request) => new((source, appId) => Cleanup
 
 static CleanupAuthority Authority(HostRequest request)
 {
-    var result = RunScript(request.RepoRoot, "Get-CleanupAuthority.ps1", ["-QueueJournalPath", Require(request.QueueJournalPath, "removal queue journal"), "-AppId", Require(request.AppId, "app ID")]);
+#if GOVERNOR_TEST_HOOKS
+    string[] fixture = ["-AllowFixtureExecution"];
+#else
+    string[] fixture = [];
+#endif
+    string[] arguments = ["-QueueJournalPath", Require(request.QueueJournalPath, "removal queue journal"), "-AppId", Require(request.AppId, "app ID")];
+    var result = RunScript(request.RepoRoot, "Get-CleanupAuthority.ps1", arguments, fixture);
     return result.Deserialize<CleanupAuthority>(OperationFiles.Json) ?? throw new InvalidDataException("Cleanup authority was not returned.");
 }
 
@@ -399,7 +405,7 @@ static CleanupApplication Application(JsonElement app)
     };
 }
 
-static JsonElement RunScript(string repoRoot, string script, string[] arguments)
+static JsonElement RunScript(string repoRoot, string script, string[] arguments, params string[] switches)
 {
     static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
     var call = "& " + Quote(Path.Combine(repoRoot, "backend", "scripts", script));
@@ -408,6 +414,11 @@ static JsonElement RunScript(string repoRoot, string script, string[] arguments)
     {
         if (!Regex.IsMatch(arguments[index], "^-[A-Za-z]+$")) throw new InvalidDataException("Invalid provider parameter name.");
         call += " " + arguments[index] + " " + Quote(arguments[index + 1]);
+    }
+    foreach (var name in switches)
+    {
+        if (!Regex.IsMatch(name, "^-[A-Za-z]+$")) throw new InvalidDataException("Invalid provider switch name.");
+        call += " " + name;
     }
     var command = RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " + RuntimeEnvironment.PowerShellCall(call);
     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))

@@ -107,6 +107,18 @@ try {
         Add-Failure 'Legacy stutter apply entrypoint did not expose standby helper plan'
     }
 
+    $plainRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('roo-industries-plain-cache-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.Directory]::CreateDirectory($plainRoot) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $plainRoot 'a.bin'), 'plain cache')
+        $plainPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $plainRoot)
+        $plainGate = @($plainPreview.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+        $earlierGate = $plainGate.Count -eq 1 -and $plainGate[0].name -eq 'Shader cache root is inside temp' -and $plainGate[0].satisfied
+        if ($plainPreview.status -eq 'preview' -and $earlierGate -and (Test-Path -LiteralPath (Join-Path $plainRoot 'a.bin'))) {
+            Add-Pass 'Without the disposable fixture switch, shader cache preview keeps its earlier temp-root gate'
+        } else { Add-Failure 'Without the disposable fixture switch, shader cache preview must keep its earlier temp-root gate' }
+    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
+
     $applyBlocked = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderRoot -ConfirmApply)
     if ($applyBlocked.status -eq 'blocked' -and $applyBlocked.summary.deletedCount -eq 0 -and @(Get-ChildItem -LiteralPath $shaderRoot -Recurse -File).Count -eq 3) {
         Add-Pass 'Shader cache fixture apply blocks without disposable-fixture flag and leaves files intact'

@@ -14,6 +14,7 @@ try {
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+    if ($fixtureRoot -and -not $AllowDisposableFixtureApply) { throw 'A fixture rollback manifest requires AllowDisposableFixtureApply.' }
     $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),

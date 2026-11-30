@@ -2,7 +2,10 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
-function Read-Authority {(& (Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1') -QueueJournalPath $script:journalPath -AppId 'fixture:authority')|ConvertFrom-Json}
+function Read-Authority([switch]$Unswitched) {
+    $authority=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
+    (& $authority -QueueJournalPath $script:journalPath -AppId 'fixture:authority' -AllowFixtureExecution:(-not $Unswitched))|ConvertFrom-Json
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-authority-'+[guid]::NewGuid().ToString('N'))
 $probe=$null
 try {
@@ -21,6 +24,9 @@ try {
         outcome=@{policy='generic';exitCode=0;state='removed';success=$true;rebootRequired=$false;stopQueue=$false}}
     $queue=@{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$root;entries=@($entry)};entries=@($state);bootTimeUtc=$null}
     Write-RooIndustriesOperationJson $queue $journalPath
+    $unswitched=Read-Authority -Unswitched
+    $refused=-not $unswitched.providerQueryComplete -and @($unswitched.errors) -contains 'Disposable plans require AllowFixtureExecution.'
+    Assert $refused 'Without its fixture switch, cleanup authority refuses a journal that names fixture storage'
     $live=Read-Authority
     Assert ($live.providerQueryComplete -and -not $live.registrationPresent -and $live.removerRunning -and -not $live.removalResolved) 'A favorable removed state cannot hide a still-running remover'
     [IO.File]::WriteAllText($exitGate,'finish')

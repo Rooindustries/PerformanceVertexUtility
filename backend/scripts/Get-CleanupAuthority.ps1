@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId)
+param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[switch]$AllowFixtureExecution)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -16,6 +16,7 @@ try {
     $fixtureRoot=[string]$queue.plan.fixtureRoot
     $uninstallKey=[string]$queue.plan.fixtureUninstallKey
     Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
+    if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
     if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
     Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
     if($entry.identity.kind -eq 'appx' -and $entry.identity.userSid -cne $queue.plan.owner.userSid){throw 'Other-account package removal does not authorize deletion of this user''s leftovers. Review any remaining data in its own account context.'}

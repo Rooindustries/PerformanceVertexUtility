@@ -179,7 +179,7 @@ public class RooIndustriesBulkFixture {
     $inAppData=$oldClaim.StartsWith((Join-Path $appData 'uninstall-claims\'),[StringComparison]::OrdinalIgnoreCase)
     Assert $inAppData 'A removal started with the old test data setting still keeps its claim in the app data folder'
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
-    $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId}
+    $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId;AllowFixtureExecution=$true}
     $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
     Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
     $case=New-Case 'success';$a=$case.args
@@ -456,7 +456,7 @@ function global:Get-FileHash {
     $partial=Read-Result (& $runScript @a)
     $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     $kept=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries
-    $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId)
+    $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)
     $case=New-Case 'restart-no-invocation';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
@@ -478,7 +478,7 @@ function global:Get-FileHash {
     $leftoverScript=Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1'
     $fixtureStorage=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$markerKey;AllowFixtureExecution=$true}
     $appId=$case.plan.entries[0].appId
-    $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId)
+    $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -AllowFixtureExecution)
     $target=Join-Path $case.directory 'app-1'
     $item=@($scan.data.items|Where-Object {$_.target -ieq $target})
     Assert ($scan.status -eq 'preview' -and $item.Count -eq 1 -and (Test-Path $target)) 'Post-removal scan uses saved app metadata and observes current leftovers'
@@ -494,7 +494,7 @@ function global:Get-FileHash {
     Assert ($reinstalled.status -eq 'failed' -and (Test-Path $target)) 'An app registered again cannot reuse the old removal approval for cleanup'
     Remove-Item -LiteralPath $case.markers[0]
     $journalHash=(Get-FileHash $a.JournalPath).Hash
-    $collision=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -OutputPath $a.JournalPath)
+    $collision=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -OutputPath $a.JournalPath -AllowFixtureExecution)
     Assert ($collision.status -eq 'failed' -and (Get-FileHash $a.JournalPath).Hash -eq $journalHash) 'Scan output cannot overwrite its removal journal'
     $clean=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved @fixtureStorage)
     Assert ($clean.status -eq 'success' -and -not(Test-Path $target) -and $clean.data.summary.deletedCount -eq 1) 'A separately reviewed post-removal cleanup deletes only the selected fixture folder'
@@ -518,7 +518,12 @@ function global:Get-FileHash {
     $caseApp=$case.plan.entries[0].appId
     $fixtureRequest=Join-Path $msiDirectory 'fixture-request.json'
     $request=@{schemaVersion=1;appIds=@($caseApp);inventoryPath=$caseInventory;fixtureRoot=$case.directory}
-    Write-RooIndustriesOperationJson $request $fixtureRequest
+    Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $fixtureRequest
+    $rollbackSwitch='A fixture rollback manifest requires AllowDisposableFixtureApply.'
+    $fixtureRollback=Join-Path $msiDirectory 'fixture-rollback.json'
+    Write-RooIndustriesOperationJson @{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=@()} $fixtureRollback
+    $fixtureStutter=Join-Path $msiDirectory 'fixture-stutter-rollback.json'
+    Write-RooIndustriesOperationJson @{optimizationId='shader-cache-cleanup';fixtureRoot=$root;fileBackups=@()} $fixtureStutter
     $refusals=@(
         @('Invoke-RemovalLeftovers.ps1 -FixtureDataRoot',$storage,
             {& $leftoverScript @leftoverScan -FixtureDataRoot $dataRoot}),
@@ -544,8 +549,14 @@ function global:Get-FileHash {
             {& $runScript -Action Cancel -JournalPath $a.JournalPath -ConfirmApply}),
         @('Invoke-BulkUninstall.ps1 Dismiss of a fixture plan',$disposable,
             {& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply}),
-        @('Invoke-OptimizerRequest.ps1 preview with a fixture root',$storage,
-            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $fixtureRequest})
+        @('Invoke-OptimizerRequest.ps1 reading a fixture request',$storage,
+            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $fixtureRequest}),
+        @('Invoke-RemovalLeftovers.ps1 reading a fixture journal',$disposable,
+            {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId}),
+        @('Restore-UninstallCleanupExecution.ps1 reading a fixture manifest',$rollbackSwitch,
+            {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply}),
+        @('Restore-StutterOptimization.ps1 reading a fixture manifest',$rollbackSwitch,
+            {& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $fixtureStutter -ConfirmApply})
     )
     foreach($refusal in $refusals){
         $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))

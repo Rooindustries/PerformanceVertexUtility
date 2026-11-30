@@ -55,6 +55,7 @@ try {
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+    if ($fixtureRoot -and -not $AllowDisposableFixtureApply) { throw 'A fixture rollback manifest requires AllowDisposableFixtureApply.' }
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     $fixtureRootInTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
     $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })

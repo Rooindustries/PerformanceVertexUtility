@@ -67,7 +67,7 @@ function Test-RooIndustriesCleanupReparsePath {
 function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
     if([string]::IsNullOrWhiteSpace($Path)){return $false}
     $full=[IO.Path]::GetFullPath($Path)
-    $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'))
+    $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'))
     $marked=@(foreach($root in $roots){
         $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\','/')+'\'
         if(-not $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
