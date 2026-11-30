@@ -121,14 +121,16 @@ public static class OperationFiles
         return false;
     }
 
-    public static bool WriteStarted<T>(string path) => File.Exists(path) || Temporaries(path).Any(candidate =>
+    public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
+
+    public static bool WriteStarted(string path, Func<byte[], bool> accept) => File.Exists(path) || Temporaries(path).Any(candidate =>
     {
         try
         {
             using var file = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[checked((int)file.Length)];
             file.ReadExactly(bytes);
-            return Accepts<T>(bytes, null);
+            return accept(bytes);
         }
         catch { return false; }
     }) || File.Exists(path);
