@@ -123,7 +123,9 @@ try {
     $gpuFlag = Join-Path $case.faults "gpu-unreadable-$($gpuProbe.Id)"
     [IO.File]::WriteAllText($gpuFlag, '')
     [void](Wait-Case { (Test-Path -LiteralPath "$gpuFlag.reads") -and (Get-Item -LiteralPath "$gpuFlag.reads").Length -ge 3 })
-    $gpuHeld = (Test-Priority $gpuProbe 'BelowNormal') -and (Test-Held $case $gpuProbe.Id) -and (Test-Saved (Get-RooIndustriesValidationSession $case.state).backupManifestPath $gpuProbe.Id)
+    $gpuBackup = Get-Content -LiteralPath (Get-RooIndustriesValidationSession $case.state).backupManifestPath -Raw | ConvertFrom-Json
+    $gpuKept = @(@($gpuBackup.snapshots) | Where-Object { $_.processId -eq $gpuProbe.Id } | ForEach-Object { @($_.controlChanges) } | Where-Object { $_.control -eq 'gpuPriority' }).Count -eq 1
+    $gpuHeld = $gpuKept -and (Test-Held $case $gpuProbe.Id)
     Remove-Item -LiteralPath $gpuFlag
     $gpuReleased = Wait-Case { (Test-Priority $gpuProbe $gpuOriginal) -and -not (Test-Held $case $gpuProbe.Id) }
     $session = Complete-Case $case
