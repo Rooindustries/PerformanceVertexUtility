@@ -1,9 +1,13 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 
 static class PrunedOperationChecks
 {
+    private static int _pendingSeen;
+
     public static void Run(Action<bool, string> check)
     {
         var parent = Path.Combine(Path.GetTempPath(), "roo-industries-pruned-" + Guid.NewGuid().ToString("N"));
@@ -31,6 +35,7 @@ static class PrunedOperationChecks
         }
         foreach (var failure in failures) Console.WriteLine(failure);
         Console.WriteLine("Pruned operation orders: " + orders);
+        check(_pendingSeen > 0, "A folder marked for deletion while another handle holds it stays listed in its parent (positive control)");
         check(orders > 0 && failures.Count == 0, "Checking the saved rules folder succeeds at every step the governor can prune an operation folder");
         check(!Directory.Exists(parent), "The pruned operation check removes its folder");
     }
@@ -46,8 +51,8 @@ static class PrunedOperationChecks
         void Prune()
         {
             if (step == fileCut) File.Delete(journal);
-            if (step == folderCut && held) holder = NativeFiles.OpenEntry(operation, forDelete: false);
-            if (step == folderCut) Directory.Delete(operation);
+            if (step == folderCut && held) holder = Pending(operation);
+            else if (step == folderCut) Directory.Delete(operation);
             step++;
         }
         string? problem = null;
@@ -66,4 +71,16 @@ static class PrunedOperationChecks
         if (Directory.Exists(operation)) Directory.Delete(operation, true);
         return step;
     }
+
+    private static SafeFileHandle Pending(string folder)
+    {
+        var handle = NativeFiles.OpenEntry(folder, forDelete: true);
+        var delete = 1u;
+        if (!SetFileInformationByHandle(handle, 4, ref delete, 4)) { handle.Dispose(); throw new Win32Exception(); }
+        if (Directory.GetDirectories(Path.GetDirectoryName(folder)!).Contains(folder, StringComparer.OrdinalIgnoreCase)) _pendingSeen++;
+        return handle;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
 }
