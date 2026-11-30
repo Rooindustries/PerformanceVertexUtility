@@ -201,35 +201,6 @@ function Get-RooIndustriesValidationPollCount {
     return [int]$session.pollCount
 }
 
-function Wait-RooIndustriesValidationPolls {
-    param([string]$StateRoot, [int]$Count, [System.Diagnostics.Process]$Governor)
-    while ((Get-RooIndustriesValidationPollCount $StateRoot) -lt $Count) {
-        if ($Governor.HasExited) { throw "The governor session ended before poll $Count." }
-        Start-Sleep -Milliseconds 50
-    }
-}
-
-function Wait-RooIndustriesValidationPriority {
-    param([System.Diagnostics.Process]$Process, [string]$Priority, [System.Diagnostics.Process]$Governor, [string]$What)
-    while ($true) {
-        $Process.Refresh()
-        if ([string]$Process.PriorityClass -eq $Priority) { return [DateTime]::UtcNow }
-        if ($Governor.HasExited) { throw "The governor session ended before $What." }
-        Start-Sleep -Milliseconds 50
-    }
-}
-
-function Get-RooIndustriesValidationPollsWithin {
-    param([object[]]$Polls, [datetime]$FromUtc, [datetime]$ToUtc)
-    $inside = New-Object System.Collections.Generic.List[int]
-    for ($index = 0; $index -lt $Polls.Count; $index++) {
-        $startedAt = [DateTimeOffset]::Parse([string]$Polls[$index].capturedAtUtc).UtcDateTime
-        $endedBy = if ($index + 1 -lt $Polls.Count) { [DateTimeOffset]::Parse([string]$Polls[$index + 1].capturedAtUtc).UtcDateTime } else { $startedAt }
-        if ($startedAt -ge $FromUtc -and $endedBy -le $ToUtc) { $inside.Add([int]$Polls[$index].pollIndex) | Out-Null }
-    }
-    return @($inside.ToArray())
-}
-
 function Get-RooIndustriesValidationFirstPollAfter {
     param([object[]]$Polls, [datetime]$AtUtc)
     $poll = @($Polls | Where-Object { [DateTimeOffset]::Parse([string]$_.capturedAtUtc).UtcDateTime -ge $AtUtc }) | Select-Object -First 1
@@ -237,61 +208,6 @@ function Get-RooIndustriesValidationFirstPollAfter {
     return [int]$poll.pollIndex
 }
 
-function Initialize-RooIndustriesValidationJobNative {
-    if ('RooIndustriesValidationJob' -as [type]) { return }
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class RooIndustriesValidationJob {
-    [StructLayout(LayoutKind.Sequential)]
-    public struct BasicLimits {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern IntPtr CreateJobObject(IntPtr attributes, string name);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref BasicLimits info, int length);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool CloseHandle(IntPtr handle);
-    public static void Lock(IntPtr job, bool locked) {
-        BasicLimits limits = new BasicLimits();
-        limits.LimitFlags = locked ? 0x20u : 0u;
-        limits.PriorityClass = 0x4000;
-        if (!SetInformationJobObject(job, 2, ref limits, Marshal.SizeOf(limits))) { throw new System.ComponentModel.Win32Exception(); }
-    }
-}
-"@
-}
-
-function Lock-RooIndustriesValidationPriority {
-    param([System.Diagnostics.Process]$Process)
-    Initialize-RooIndustriesValidationJobNative
-    $job = [RooIndustriesValidationJob]::CreateJobObject([IntPtr]::Zero, $null)
-    if ($job -eq [IntPtr]::Zero) { throw "Could not create a job object: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-    try {
-        if (-not [RooIndustriesValidationJob]::AssignProcessToJobObject($job, $Process.Handle)) { throw "Could not put process $($Process.Id) in a job: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-        [RooIndustriesValidationJob]::Lock($job, $true)
-    } catch {
-        [void][RooIndustriesValidationJob]::CloseHandle($job)
-        throw
-    }
-    return $job
-}
-
-function Unlock-RooIndustriesValidationPriority {
-    param([IntPtr]$Job)
-    try { [RooIndustriesValidationJob]::Lock($Job, $false) } finally { [void][RooIndustriesValidationJob]::CloseHandle($Job) }
-}
 
 function Get-RooIndustriesValidationSession {
     param([string]$StateRoot)
@@ -302,13 +218,81 @@ function Get-RooIndustriesValidationSession {
     }
 }
 
-function Wait-RooIndustriesValidationActive {
-    param([string]$StateRoot, [int]$ProcessId, [bool]$Active, [System.Diagnostics.Process]$Governor, [string]$What)
-    while ($true) {
-        $session = Get-RooIndustriesValidationSession $StateRoot
-        $held = $null -ne $session -and @(@($session.activeRestraints) | Where-Object { $null -ne $_ -and [int]$_.processId -eq $ProcessId }).Count -gt 0
-        if ($held -eq $Active) { return }
-        if ($Governor.HasExited) { throw "The governor session ended before $What." }
-        Start-Sleep -Milliseconds 50
+function Write-GovernorValidationProfile {
+    param(
+        [string]$Path,
+        [string[]]$CandidateNames,
+        [string]$ProtectedName,
+        [int]$MaxDurationSeconds,
+        [double]$TimeOverThresholdSeconds = 0.3,
+        [double]$CooldownAfterRestoreSeconds = 0,
+        [string]$GpuPriority = $null
+    )
+    $singleCoreCpuPercent = 100.0 / [math]::Max(1, [Environment]::ProcessorCount)
+    $perProcessCpuThresholdPercent = [math]::Max(0.1, [math]::Round($singleCoreCpuPercent * 0.45, 3))
+    $restoreCpuThresholdPercent = [math]::Max(0.05, [math]::Round($singleCoreCpuPercent * 0.2, 3))
+    $profile = [pscustomobject]@{
+        schemaVersion = 1
+        productName = 'Roo Industries Optimization Suite'
+        profileId = 'live-governor-validation'
+        name = 'Live Governor Validation'
+        profileKind = 'process-governor'
+        risk = 'low'
+        targetScenario = 'Disposable process governor validation.'
+        protectedCatalogPath = (Join-Path $PSScriptRoot '..\profiles\protected-processes.json')
+        governor = [pscustomobject]@{
+            thresholds = [pscustomobject]@{
+                totalCpuPressureThresholdPercent = 0.1
+                perProcessCpuThresholdPercent = $perProcessCpuThresholdPercent
+                timeOverThresholdSeconds = $TimeOverThresholdSeconds
+                minimumRestraintSeconds = 1
+                restoreCpuThresholdPercent = $restoreCpuThresholdPercent
+                cooldownAfterRestoreSeconds = $CooldownAfterRestoreSeconds
+                maxSessionDurationSeconds = $MaxDurationSeconds
+                pollIntervalSeconds = 1
+            }
+            restraint = [pscustomobject]@{
+                priorityClass = 'BelowNormal'
+                ioPriority = $null
+                gpuPriority = $GpuPriority
+            }
+            excludeForegroundProcess = $true
+            protectedProcesses = @(
+                [pscustomobject]@{
+                    itemId = 'protect-live-validation-probe'
+                    type = 'process'
+                    names = @($ProtectedName)
+                    reason = 'Disposable protected validation probe is excluded from governor restraint.'
+                    reasonCodes = @('LIVE_VALIDATION_PROTECTED_PROBE')
+                    defaultAction = 'block'
+                }
+            )
+            candidateSelectors = @(
+                [pscustomobject]@{
+                    ruleId = 'live-validation-probes'
+                    enabled = $true
+                    match = [pscustomobject]@{
+                        processNames = @($CandidateNames)
+                    }
+                    reason = 'Disposable validation probe exceeded governor CPU thresholds.'
+                    reasonCodes = @('LIVE_VALIDATION_GOVERNOR_CANDIDATE')
+                    risk = 'low'
+                }
+            )
+        }
+        telemetryTargets = @('background-cpu-pressure','restraint-count','restore-count')
+        rollbackPolicy = [pscustomobject]@{
+            supported = $true
+            scope = 'process-governor-process-controls'
+            stateRoot = 'temp-validation-state'
+            restoreOriginalPriorityClass = $true
+        }
+        safety = [pscustomobject]@{
+            confirmedApplyChanges = @('PriorityClass')
+            continuousEnforcement = $true
+            runtimeService = $false
+            foregroundExclusion = $true
+        }
     }
+    ($profile | ConvertTo-Json -Depth 18) | Set-Content -LiteralPath $Path -Encoding UTF8
 }

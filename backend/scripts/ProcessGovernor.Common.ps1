@@ -707,13 +707,18 @@ function Get-RooIndustriesProcessGovernorPreview {
 }
 
 function Select-RooIndustriesGovernorOwnedRestoreChanges {
-    param($Snapshot,[object[]]$Changes)
+    param($Snapshot,[object[]]$Changes,$CurrentState)
     $recorded=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){@(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls')}else{@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' })}
     foreach($change in $Changes) {
         $control=[string](Get-RooIndustriesPropertyValue $change 'control' '')
         $owned=@($recorded|Where-Object {[string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control -and -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false)})
         if($owned.Count -ne 1){continue}
-        if(-not(Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
+        if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)){$change;continue}
+        $unreadable=Get-RooIndustriesControlChangeValidationReason $change $CurrentState
+        if($unreadable) {
+            $change.blocked=$true
+            $change.blockedReason=$unreadable
+        } elseif(-not(Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
             $change.blocked=$true
             $change.blockedReason=$script:RooIndustriesChangedExternally
         } elseif(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits') {

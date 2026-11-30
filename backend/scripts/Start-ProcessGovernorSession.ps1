@@ -148,10 +148,10 @@ function Get-GovernorRestoreChanges {
     if (-not [string]::IsNullOrWhiteSpace([string]$originalMemoryPriority) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'memoryPriority' $null) -ne [string]$originalMemoryPriority) {
         $changes.Add((New-RooIndustriesControlChange 'memoryPriority' (Get-RooIndustriesPropertyValue $CurrentState 'memoryPriority' $null) $originalMemoryPriority 'restoreMemoryPriority' 'Restore original memory priority after governor restraint.')) | Out-Null
     }
-    if (-not [string]::IsNullOrWhiteSpace([string]$originalGpuPriority) -and (Test-RooIndustriesGpuPriorityAllowed ([string]$originalGpuPriority)) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) -ne [string]$originalGpuPriority -and [bool](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriorityAvailable' $false)) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$originalGpuPriority) -and (Test-RooIndustriesGpuPriorityAllowed ([string]$originalGpuPriority)) -and ([string](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) -ne [string]$originalGpuPriority -or -not [bool](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriorityAvailable' $false))) {
         $changes.Add((New-RooIndustriesControlChange 'gpuPriority' (Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) $originalGpuPriority 'restoreGpuPriority' 'Restore original GPU scheduling priority after governor restraint.')) | Out-Null
     }
-    return @(Select-RooIndustriesGovernorOwnedRestoreChanges $Snapshot @($changes.ToArray()))
+    return @(Select-RooIndustriesGovernorOwnedRestoreChanges $Snapshot @($changes.ToArray()) $CurrentState)
 }
 
 function Get-GovernorProcessKey {
@@ -229,6 +229,14 @@ function Invoke-GovernorActiveRestore {
 
     $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
     $restoreChanges = @(Get-GovernorRestoreChanges $snapshot $currentState)
+    if (@($restoreChanges | Where-Object { $_.blocked -and $_.blockedReason -cne $script:RooIndustriesChangedExternally }).Count -gt 0) { return $false }
+    $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
+    $held = @($Snapshots | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -eq $processId })
+    for ($index = $Snapshots.Count - 1; $index -ge 0; $index--) {
+        if ([int](Get-RooIndustriesPropertyValue $Snapshots[$index] 'processId' 0) -eq $processId) { $Snapshots.RemoveAt($index) }
+    }
+    $BackupManifest.snapshots = @($Snapshots.ToArray())
+    Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
     $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
     $restoreFailed = $false
     foreach ($change in $restoreChanges) {
@@ -240,6 +248,10 @@ function Invoke-GovernorActiveRestore {
             Invoke-RooIndustriesProcessControlChange $candidate.process $change
             $appliedRestoreControls.Add($change) | Out-Null
         } catch {
+            if ($_.Exception.Message -ceq $script:RooIndustriesChangedExternally) {
+                $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot ([pscustomobject]@{ control = $change.control; currentValue = (Get-RooIndustriesProcessControlState $processId $null).($change.control); originalValue = $change.proposedValue }))) | Out-Null
+                continue
+            }
             $restoreFailed = $true
             $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $_.Exception.Message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
         }
@@ -251,13 +263,12 @@ function Invoke-GovernorActiveRestore {
         $RestoredItems.Add($restoreItem) | Out-Null
         $PollRestoredItems.Add($restoreItem) | Out-Null
     }
-    if ($restoreFailed) { return $false }
-    $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
-    for ($index = $Snapshots.Count - 1; $index -ge 0; $index--) {
-        if ([int](Get-RooIndustriesPropertyValue $Snapshots[$index] 'processId' 0) -eq $processId) { $Snapshots.RemoveAt($index) }
+    if ($restoreFailed) {
+        foreach ($saved in $held) { $Snapshots.Add($saved) | Out-Null }
+        $BackupManifest.snapshots = @($Snapshots.ToArray())
+        Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
+        return $false
     }
-    $BackupManifest.snapshots = @($Snapshots.ToArray())
-    Write-RooIndustriesProcessGovernorJsonFile $BackupManifest $BackupPath
     $ActiveRestraints.Remove($Key)
     $LastRestoreAt[$Key] = $Now
     return $true
@@ -366,7 +377,6 @@ try {
     $decisions = @{}
     $activeRestraints = @{}
     $lastRestoreAt = @{}
-    $leftFront = @{}
     $leftAsSet = New-Object System.Collections.Generic.List[object]
 
     $backupManifest = [pscustomobject]@{
@@ -431,10 +441,10 @@ try {
     while ($true) {
         $pollIndex++
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
+        $foregroundBeforeSample = $foregroundPid
         $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $sampledAt = Get-Date
         $foregroundPid = Read-GovernorForeground $foregroundPid $ForegroundProcessId
-        $foregroundReadAt = Get-Date
         $pollWouldRestrain = New-Object System.Collections.Generic.List[object]
         $pollChanged = New-Object System.Collections.Generic.List[object]
         $pollSkipped = New-Object System.Collections.Generic.List[object]
@@ -467,7 +477,6 @@ try {
                         $skipReason = ($decision.skipReasons -join ' ')
                         if ([string]::IsNullOrWhiteSpace($skipReason)) { $skipReason = 'Process is protected from governor restraint.' }
                         $overThresholdSince.Remove($key)
-                        if ($decision.foregroundMatched) { $leftFront[$key] = $null }
                         if ($decision.foregroundMatched -and $activeRestraints.ContainsKey($key)) {
                             Invoke-GovernorActiveRestore @restoreArguments `
                                 -Key $key `
@@ -485,18 +494,14 @@ try {
                     }
 
                     if (-not $decision.candidateMatched) { continue }
-                    if ($leftFront.ContainsKey($key) -and $null -eq $leftFront[$key]) { $leftFront[$key] = $foregroundReadAt }
 
                     $now = Get-Date
-                    if ($pressureMet) {
-                        $pollPressureCandidateSeen = $true
+                    if ($pressureMet) { $pollPressureCandidateSeen = $true }
+                    if ($pressureMet -and $processId -ne $foregroundBeforeSample) {
                         if (-not $overThresholdSince.ContainsKey($key)) {
                             $sampleSeconds = [double](Get-RooIndustriesPropertyValue $sample 'sampleIntervalSeconds' 0)
                             if ($sampleSeconds -lt 0) { $sampleSeconds = 0 }
-                            $sampleStartedAt = $sampledAt.AddSeconds(-1 * $sampleSeconds)
-                            if (-not $leftFront.ContainsKey($key) -or $sampleStartedAt -ge [datetime]$leftFront[$key]) {
-                                $overThresholdSince[$key] = $sampleStartedAt
-                            }
+                            $overThresholdSince[$key] = $sampledAt.AddSeconds(-1 * $sampleSeconds)
                         }
                     } else {
                         if ($overThresholdSince.ContainsKey($key)) { $overThresholdSince.Remove($key) }

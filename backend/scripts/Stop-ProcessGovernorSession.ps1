@@ -74,7 +74,7 @@ function New-GovernorRestorePreview {
             $reason = 'Process already matches the process governor backup.'
         }
     }
-    $selectedChanges=@(Select-RooIndustriesGovernorOwnedRestoreChanges $Snapshot @($controlChanges.ToArray()))
+    $selectedChanges=@(Select-RooIndustriesGovernorOwnedRestoreChanges $Snapshot @($controlChanges.ToArray()) $currentState)
     $controlChanges.Clear()
     foreach($change in $selectedChanges){$controlChanges.Add($change)|Out-Null}
     $blocked=(-not $Candidate.exists) -or (-not $Candidate.matches)
@@ -274,6 +274,10 @@ try {
                     Invoke-RooIndustriesProcessControlChange $live $change
                     $appliedControls.Add($change) | Out-Null
                 } catch {
+                    if ($_.Exception.Message -ceq $script:RooIndustriesChangedExternally) {
+                        $leftAsSet.Add((New-RooIndustriesLeftAsSetItem $entry ([pscustomobject]@{ control = $change.control; currentValue = (Get-RooIndustriesProcessControlState $processId $null).($change.control); originalValue = $change.proposedValue }))) | Out-Null
+                        continue
+                    }
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                 }
             }
