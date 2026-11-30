@@ -832,19 +832,19 @@ try {
         }
     }
 
-    $sharedHost = '\\localhost\' + $hostExe.Substring(0, 1) + '$' + $hostExe.Substring(2)
-    $shared = Test-Path -LiteralPath $sharedHost
+    $noVolume = '\\.\NUL'
     $inspectorHandle = [RooIndustriesGovernorHandle]::Open($inspector.Id, $false)
     $inspectorCreated = [string]$inspectorHandle.CreationFileTime
     $inspectorHandle.Dispose()
-    $viaShare = Invoke-Footprint $policyRoot $inspector.Id 5 $inspectorCreated -Program $sharedHost
-    $shareMessage = @($viaShare.result.errors | ForEach-Object { $_.message }) -join ' '
+    $volumeless = Invoke-Footprint $policyRoot $inspector.Id 5 $inspectorCreated -Program $noVolume
+    $volumelessMessage = @($volumeless.result.errors | ForEach-Object { $_.message }) -join ' '
     $call = 'GetFinalPathNameByHandle(VOLUME_NAME_GUID)'
-    $explained = $shareMessage.Contains($sharedHost) -and $shareMessage.Contains($call) -and $shareMessage -match 'Win32 \d+'
-    if ($shared -and $viaShare.result.status -eq 'failed' -and $null -eq $viaShare.result.budgetEvaluation -and $explained) {
-        Add-Pass "A program whose volume name cannot be read is refused with the file, call and code: $shareMessage"
+    $named = $volumelessMessage.Contains($noVolume) -and $volumelessMessage.Contains($call)
+    $explained = $named -and $volumelessMessage -match 'Win32 \d+'
+    if ($volumeless.result.status -eq 'failed' -and $null -eq $volumeless.result.budgetEvaluation -and $explained) {
+        Add-Pass "A program whose volume name cannot be read is refused with the file, call and code: $volumelessMessage"
     } else {
-        Add-Failure "A program whose volume name could not be read was not refused clearly: shared=$shared $shareMessage"
+        Add-Failure "A program whose volume name could not be read was not refused clearly: $volumelessMessage"
     }
 
     $volumeName = '\\?\Volume{00000000-0000-0000-0000-000000000001}'
