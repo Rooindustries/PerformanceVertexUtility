@@ -32,27 +32,41 @@ static partial class GovernorChecks
             OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
             OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
             var records = new List<PolicyInstance>();
-            foreach (var (field, seconds) in new[] { ("memoryPriority", -30), ("gpuPriority", 600) })
+            var stranded = new[]
+            {
+                ("memoryPriority", -30, "applying"), ("gpuPriority", 600, "applying"), ("ioPriority", 600, "conflict"),
+            };
+            foreach (var (field, seconds, status) in stranded)
             {
                 var directory = Path.Combine(root, "operations", Guid.NewGuid().ToString("N"));
                 var journal = Path.Combine(directory, "journal.json");
                 records.Add(new()
                 {
                     RuleId = ruleId, RuleHash = "hash", Process = running, ReviewHash = "review", Field = field,
-                    PreviewPath = Path.Combine(directory, "preview.json"), JournalPath = journal, Status = "applying",
+                    PreviewPath = Path.Combine(directory, "preview.json"), JournalPath = journal, Status = status,
                 });
                 OperationFiles.Write(journal, Journal(running, owner, (field, Value(2))));
                 var temporary = OperationFiles.TemporaryPath(journal);
                 File.Move(journal, temporary);
                 File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(seconds));
+                if (status != "conflict") continue;
+                records[^1].ErrorKind = "error";
+                try { OperationFiles.Read<ProcessControlJournal>(journal); }
+                catch (FileNotFoundException error) { records[^1].Error = error.Message; }
             }
             OperationFiles.Write(store.StatePath, Host("stopped", records.ToArray(), owner: owner));
             var snapshot = GovernorProbe.Read(root);
             var (view, _) = await Show(snapshot);
             check(snapshot.Unapplied!.Count == 0 && snapshot.Journals.ContainsKey(records[0].JournalPath)
-                && GovernorDisplay.Holding(snapshot).Length == 2, StillChanged);
-            const string shown = "Real snapshot paused with records under a temporary name says they were not put back";
-            Expect(check, view, shown, "State: pausing", "Detail: " + NotPutBack);
+                && GovernorDisplay.Holding(snapshot).Length == 3, StillChanged);
+            const string shown = "Real snapshot paused with records under a temporary name says they were not put back,"
+                + " and one Restore could not read yet says it is still finishing";
+            var app = "cmd.exe (" + alive.Id + ") · ";
+            var rows = "Rule Real rule: Now: " + GovernorDisplay.PausedRule
+                + " | " + app + "Disk priority could not be put back · " + OperationFiles.Finishing
+                + " | " + app + "GPU priority still set by this rule"
+                + " | " + app + "Memory priority still set by this rule";
+            Expect(check, view, shown, "State: pausing", "Detail: " + NotPutBack, rows);
         }
         finally
         {

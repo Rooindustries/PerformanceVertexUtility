@@ -50,6 +50,23 @@ static class ProcessUndoChecks
                 "Undo after another program changed the CPU priority keeps its value, says which setting it left and unlocks the page" + " | got: " + page.Status + " | " + page.Detail);
             await Review("AboveNormal");
             check(page.CanApply, "A new Apply once review can be applied after that Undo");
+            App.Operations.Applies = review =>
+            {
+                engine.Apply(review.PreviewPath, review.Hash, review.JournalPath);
+                var temporary = OperationFiles.TemporaryPath(review.JournalPath);
+                File.Move(review.JournalPath, temporary);
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+                throw new IOException("The record was not saved under its own name.");
+            };
+            await page.ApplyCommand.ExecuteAsync(null);
+            probe.Refresh();
+            check(probe.PriorityClass == ProcessPriorityClass.AboveNormal && page.CanRestore,
+                "An Apply once that changed the CPU priority, then failed with its record under a temporary name, keeps Undo"
+                + " | got: " + probe.PriorityClass + " | " + page.Status);
+            await page.RestoreCommand.ExecuteAsync(null);
+            probe.Refresh();
+            check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore,
+                "Undo reads that record and puts the CPU priority back | got: " + probe.PriorityClass + " | " + page.Status);
         }
         finally
         {

@@ -38,6 +38,12 @@ void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text)
 void Until(Func<bool> condition,string text,int seconds=20){var clock=Stopwatch.StartNew();while(!condition()){if(clock.Elapsed.TotalSeconds>seconds)throw new TimeoutException(text);Thread.Sleep(100);}}
 JsonElement V<T>(T value)=>JsonSerializer.SerializeToElement(value,OperationFiles.Json);
 Dictionary<string,JsonElement> Wanted()=>new(){["cpuPriority"]=V("AboveNormal"),["ioPriority"]=V(2),["memoryPriority"]=V(5),["affinity"]=V(new AffinityState(0,"0x"+firstMask.ToString("X"))),["gpuPriority"]=V(3)};
+void Strand(string record)
+{
+ var temporary=OperationFiles.TemporaryPath(record);
+ File.Move(record,temporary);
+ File.SetLastWriteTimeUtc(temporary,DateTime.UtcNow.AddSeconds(-30));
+}
 void Reject(Action action,string text){bool rejected=false;try{action();}catch(InvalidDataException){rejected=true;}catch(InvalidOperationException){rejected=true;}Check(rejected,text);}
 Process Start(string executable,params string[] values){var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true};foreach(var value in values)info.ArgumentList.Add(value);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);var process=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(process,FixtureProcess.Started(process,evidence));return process;}
 FixtureProcess? holder=null;var holderDir=Path.Combine(Environment.GetEnvironmentVariable("PUBLIC")??@"C:\Users\Public","roo-industries-protected-holder-"+Guid.NewGuid().ToString("N"));
@@ -154,8 +160,20 @@ try{
   Check(Oracle.Gpu(game)==1,"A different third-party GPU value is preserved");session.Command(conflictRoot,"stop");Check(worker.WaitForExit(20000),"Conflicting session stops without overwriting another writer");
   Until(()=>File.Exists(Path.Combine(conflictRoot,"recovery-result.json")),"Conflict recovery watcher did not finish");
   Check(State(conflictRoot).Status=="recoveryRequired"&&Oracle.Gpu(game)==1&&Oracle.Affinity(game)==originalMask,"GPU conflict remains explicit while independently owned affinity is released");
+  Strand(State(conflictRoot).Games.Single().Fields.Single(field=>field.Name=="gpuPriority").JournalPath!);
+  var launcherRecord=State(conflictRoot).LauncherJournal!;
+  var launched=OperationFiles.Read<ProcessControlJournal>(launcherRecord);
+  launched.Status="applied";
+  foreach(var change in launched.Changes)change.Status="applied";
+  OperationFiles.Write(launcherRecord,launched);
+  Strand(launcherRecord);
+  Oracle.SetIo(launcher,2);
+  Oracle.SetMemory(launcher,5);
   Oracle.SetGpu(game,3);var reconciled=session.Recover(conflictRoot,State(conflictRoot).Preview.OperationId);
-  Check(reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2,"Reconciled GPU value restores its captured original");
+  Check(reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2,
+   "Reconciled GPU value restores its captured original from a record left under a temporary name");
+  Check(Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2,
+   "Recovery puts back the launcher's I/O and memory priority from a record left under a temporary name");
   File.WriteAllText(Path.Combine(root,"game-4","stop"),"");CheckGame(game,4);
  }
  worker.Dispose();worker=null;

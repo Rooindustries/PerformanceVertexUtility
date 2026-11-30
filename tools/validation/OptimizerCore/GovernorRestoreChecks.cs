@@ -12,6 +12,9 @@ static class GovernorRestoreChecks
 
     private const string Torn = "{\"schemaVersion\":";
     private const string Recovery = "Restart recovery";
+    private const string Closed = "App closed";
+    private const string Expired =
+        "When the app closes, the governor keeps a record it saved as expired and drops only one it never saved";
     private const string Resumed =
         "Restart recovery resumes the governor's own record, which keeps the original value it changed";
     private const string Waiting =
@@ -19,7 +22,7 @@ static class GovernorRestoreChecks
     private const string Undone =
         "Restore puts back exactly what was changed, keeps another program's later value and reports restored";
 
-    private static readonly string[] Ways = ["Restore", "Rule removal", Recovery];
+    private static readonly string[] Ways = ["Restore", "Rule removal", Recovery, Closed];
 
     private static readonly Point[] Points =
     [
@@ -115,6 +118,16 @@ static class GovernorRestoreChecks
             probe.PriorityClass = point.Foreign ? ProcessPriorityClass.Idle
                 : point.Written ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
             var recorded = point.Saved is not null || point.Temporary is not (null or "torn");
+            if (way == Closed)
+            {
+                probe.Kill();
+                probe.WaitForExit();
+                var closed = Mine(Governor().Tick());
+                var stays = OperationFiles.WriteStarted<ProcessControlJournal>(journal);
+                var kept = recorded ? closed.Length == 1 && closed[0].Status == "expired" && stays : closed.Length == 0;
+                results.Add((kept, Expired + (kept ? "" : " (got " + string.Join(", ", closed.Select(Shown)) + ")")));
+                return results;
+            }
             if (way == Recovery)
             {
                 var recovered = Governor().Tick();
@@ -129,8 +142,8 @@ static class GovernorRestoreChecks
             var result = way == "Rule removal" ? Governor().Tick() : Restore();
             if (point.Young)
             {
-                var open = Mine(result)
-                    .Any(item => item.JournalPath == journal && item.Status == "conflict" && item.Error is not null);
+                var open = Mine(result).Any(item => item.JournalPath == journal && item.Status == "conflict"
+                    && item.Error == OperationFiles.Finishing);
                 var waiting = open && Priority() == ProcessPriorityClass.BelowNormal;
                 results.Add((waiting, Waiting + (waiting ? "" : Got(result))));
                 File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
