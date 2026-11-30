@@ -29,8 +29,11 @@ public static class RooIndustriesFixtureProcesses {
             bool late = watch.ElapsedMilliseconds >= budget;
             bool clean = Pass(root, folder, watch, late ? watch.ElapsedMilliseconds + 10000 : budget);
             if (clean || late) {
-                List<string> left = Verify(root, folder);
-                if (left.Count == 0 || late) return left.ToArray();
+                List<string> left;
+                bool settled = Verify(root, folder, out left);
+                for (int check = 1; late && !settled && check < 5; check++) settled = Verify(root, folder, out left);
+                if (settled && left.Count == 0) return new string[0];
+                if (late) return left.ToArray();
             }
             else System.Threading.Thread.Sleep(50);
         }
@@ -42,38 +45,54 @@ public static class RooIndustriesFixtureProcesses {
         foreach (string file in files) names.Add(Path.GetFileName(file));
         return names;
     }
-    private static List<string> Verify(string root, string folder) {
-        List<string> left = new List<string>();
-        List<Entry> snapshot = Snapshot();
-        HashSet<string> names = Names(root);
-        int self = Process.GetCurrentProcess().Id;
-        foreach (Entry entry in snapshot) {
-            if (entry.Id == self) continue;
-            string label = entry.Id + " " + entry.Name + ": ";
-            bool named = names.Contains(entry.Name);
-            IntPtr process = OpenProcess(0x101000, false, entry.Id);
-            if (process == IntPtr.Zero) {
-                int error = Marshal.GetLastWin32Error();
-                if (!named) continue;
-                string reason = "could not be opened: " + new Win32Exception(error).Message;
-                left.Add(label + (error == 87 ? "exited before it could be checked" : reason));
-                continue;
-            }
-            try {
-                StringBuilder image = new StringBuilder(32768);
-                int size = image.Capacity;
-                if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+    private static bool Verify(string root, string folder, out List<string> left) {
+        left = new List<string>();
+        List<string> changed = new List<string>();
+        List<Tuple<string, string, IntPtr>> seen = new List<Tuple<string, string, IntPtr>>();
+        try {
+            List<Entry> snapshot = Snapshot();
+            HashSet<string> names = Names(root);
+            int self = Process.GetCurrentProcess().Id;
+            foreach (Entry entry in snapshot) {
+                if (entry.Id == self) continue;
+                string label = entry.Id + " " + entry.Name + ": ";
+                bool named = names.Contains(entry.Name);
+                IntPtr process = OpenProcess(0x101000, false, entry.Id);
+                if (process == IntPtr.Zero) {
                     int error = Marshal.GetLastWin32Error();
-                    if (named) left.Add(label + "its path could not be read: " + new Win32Exception(error).Message);
+                    if (!named) continue;
+                    if (error == 87) changed.Add(label + "exited during the final check");
+                    else left.Add(label + "could not be opened: " + new Win32Exception(error).Message);
                     continue;
                 }
-                if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
-                bool exited = WaitForSingleObject(process, 0) == 0;
-                left.Add(label + (exited ? "exited during the final check" : "still running"));
+                bool kept = false;
+                try {
+                    StringBuilder image = new StringBuilder(32768);
+                    int size = image.Capacity;
+                    string state = "still running";
+                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+                        int error = Marshal.GetLastWin32Error();
+                        if (!named) continue;
+                        state = "its path could not be read: " + new Win32Exception(error).Message;
+                    }
+                    else if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) {
+                        continue;
+                    }
+                    seen.Add(Tuple.Create(label, state, process));
+                    kept = true;
+                }
+                finally { if (!kept) CloseHandle(process); }
             }
-            finally { CloseHandle(process); }
+            foreach (Tuple<string, string, IntPtr> item in seen) {
+                if (WaitForSingleObject(item.Item3, 0) == 0) changed.Add(item.Item1 + "exited during the final check");
+                else left.Add(item.Item1 + item.Item2);
+            }
+            left.AddRange(changed);
+            return changed.Count == 0;
         }
-        return left;
+        finally {
+            foreach (Tuple<string, string, IntPtr> item in seen) CloseHandle(item.Item3);
+        }
     }
     private static bool Pass(string root, string folder, Stopwatch watch, long until) {
         bool clean = true;
