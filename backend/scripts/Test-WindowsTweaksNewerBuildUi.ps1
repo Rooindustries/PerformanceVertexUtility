@@ -147,6 +147,9 @@ function Stop-App{
     $script:app.WaitForExit()
 }
 function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
+function Invoke-Step([string]$Name,[scriptblock]$Body){
+    try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
+}
 try {
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
@@ -205,49 +208,57 @@ try {
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Enabled 'WindowsImportChoices' 'the tools'|Out-Null
-    $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
-    Choose-Preset 'Fullscreen Optimizations' $preset|Out-Null
-    $status=Submit-Review 'WindowsTweaksPreview' 'the preset'
-    Check ($status -eq 'Windows settings saved') ('The '+$preset+' preset applies'+$on+': '+$status)
-    $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
-    Check ($mode -eq 2) 'The preset writes its values'
-    $status=Undo-All 'the preset'
-    Check ($status -eq 'Windows settings saved') ('Undo of the preset finishes'+$on+': '+$status)
-    $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
-    Check ($null -eq $mode) 'Undo removes the preset values'
-    Invoke-Element (Find-Id 'WindowsRestorePoints')
-    Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
-    $fresh=Wait-Until {Find-Named 'Allow a new point even if Windows created one recently'} 'the restore point dialog'
-    $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Invoke-Element (Find-Id 'PrimaryButton')
-    $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
-    Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
-    $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
-    Check ($null -eq $frequency) 'The creation-frequency policy is restored'
-    Wait-Ready
-    Invoke-Element (Find-Id 'WindowsImportChoices')
-    $dialog=Wait-Until {
-        foreach($window in Get-AppWindows){
-            if($window.Current.ClassName -eq '#32770'){return $window}
-            $inner=$window.FindFirst($TS::Descendants,(Has $A::ClassNameProperty '#32770'))
-            if($inner){return $inner}
-        }
-    } 'the file picker'
-    Focus-Window ([RooIndustriesNewerBuildUi]::GetAncestor([IntPtr]::new([long]$dialog.Current.NativeWindowHandle),2))
-    [Windows.Forms.SendKeys]::SendWait($switches)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    $status=Wait-Until {$text=Get-Status;if($text -match 'import'){$text}} 'the import'
-    Check ($status -eq 'Custom switches imported') ('The custom switch imports'+$on+': '+$status)
-    Wait-Ready
-    Choose-Preset 'Newer build switch' ('Newer build switch'+$dot+'On')|Out-Null
-    $status=Submit-Review 'WindowsTweaksPreview' 'the custom switch'
-    Check ($status -eq 'Windows settings saved') ('The imported switch applies'+$on+': '+$status)
-    $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
-    Check ($newer -eq 1) 'The imported switch writes its value'
-    $status=Undo-All 'the custom switch'
-    Check ($status -eq 'Windows settings saved') ('Undo of the imported switch finishes'+$on+': '+$status)
-    $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
-    Check ($null -eq $newer) 'Undo removes the imported value'
+    Invoke-Step 'The preset round trip' {
+        $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
+        Choose-Preset 'Fullscreen Optimizations' $preset|Out-Null
+        $status=Submit-Review 'WindowsTweaksPreview' 'the preset'
+        Check ($status -eq 'Windows settings saved') ('The '+$preset+' preset applies'+$on+': '+$status)
+        $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
+        Check ($mode -eq 2) 'The preset writes its values'
+        $status=Undo-All 'the preset'
+        Check ($status -eq 'Windows settings saved') ('Undo of the preset finishes'+$on+': '+$status)
+        $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
+        Check ($null -eq $mode) 'Undo removes the preset values'
+    }
+    Invoke-Step 'The fresh restore point' {
+        Invoke-Element (Find-Id 'WindowsRestorePoints')
+        Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
+        $freshName='Allow a new point even if Windows created one recently'
+        $fresh=Wait-Until {Find-Named $freshName} 'the restore point dialog'
+        $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Invoke-Element (Find-Id 'PrimaryButton')
+        $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
+        Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
+        $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
+        Check ($null -eq $frequency) 'The creation-frequency policy is restored'
+    }
+    Invoke-Step 'The imported switch round trip' {
+        Wait-Ready
+        Invoke-Element (Find-Id 'WindowsImportChoices')
+        $dialog=Wait-Until {
+            foreach($window in Get-AppWindows){
+                if($window.Current.ClassName -eq '#32770'){return $window}
+                $inner=$window.FindFirst($TS::Descendants,(Has $A::ClassNameProperty '#32770'))
+                if($inner){return $inner}
+            }
+        } 'the file picker'
+        $handle=[IntPtr]::new([long]$dialog.Current.NativeWindowHandle)
+        Focus-Window ([RooIndustriesNewerBuildUi]::GetAncestor($handle,2))
+        [Windows.Forms.SendKeys]::SendWait($switches)
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $status=Wait-Until {$text=Get-Status;if($text -match 'import'){$text}} 'the import'
+        Check ($status -eq 'Custom switches imported') ('The custom switch imports'+$on+': '+$status)
+        Wait-Ready
+        Choose-Preset 'Newer build switch' ('Newer build switch'+$dot+'On')|Out-Null
+        $status=Submit-Review 'WindowsTweaksPreview' 'the custom switch'
+        Check ($status -eq 'Windows settings saved') ('The imported switch applies'+$on+': '+$status)
+        $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
+        Check ($newer -eq 1) 'The imported switch writes its value'
+        $status=Undo-All 'the custom switch'
+        Check ($status -eq 'Windows settings saved') ('Undo of the imported switch finishes'+$on+': '+$status)
+        $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
+        Check ($null -eq $newer) 'Undo removes the imported value'
+    }
 } catch {
     $failures.Add($_.Exception.Message)
     Write-Output ('FAIL '+$_.Exception.Message)
