@@ -445,8 +445,8 @@ try {
 
         $gate = Enter-RooIndustriesGovernorGate
         $foregroundPid = Read-GovernorForeground $foregroundAfterSample $ForegroundProcessId
+        if ($null -eq $gate -and $config.excludeForegroundProcess) { $overThresholdSince.Clear() }
         if ($null -eq $gate) {
-            $overThresholdSince.Clear()
             $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy, so this poll changed nothing.' 'warning' 'performance.governor' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
         }
         try {
@@ -489,7 +489,7 @@ try {
 
                     $now = Get-Date
                     if ($pressureMet) { $pollPressureCandidateSeen = $true }
-                    if ($pressureMet -and $processId -ne $foregroundBeforeSample -and $processId -ne $foregroundAfterSample) {
+                    if ($pressureMet -and (-not $config.excludeForegroundProcess -or ($processId -ne $foregroundBeforeSample -and $processId -ne $foregroundAfterSample))) {
                         if (-not $overThresholdSince.ContainsKey($key)) {
                             $sampleSeconds = [double](Get-RooIndustriesPropertyValue $sample 'sampleIntervalSeconds' 0)
                             if ($sampleSeconds -lt 0) { $sampleSeconds = 0 }

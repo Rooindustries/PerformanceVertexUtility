@@ -226,7 +226,8 @@ function Write-GovernorValidationProfile {
         [int]$MaxDurationSeconds,
         [double]$TimeOverThresholdSeconds = 0.3,
         [double]$CooldownAfterRestoreSeconds = 0,
-        [string]$GpuPriority = $null
+        [string]$GpuPriority = $null,
+        [bool]$ProtectForeground = $true
     )
     $singleCoreCpuPercent = 100.0 / [math]::Max(1, [Environment]::ProcessorCount)
     $perProcessCpuThresholdPercent = [math]::Max(0.1, [math]::Round($singleCoreCpuPercent * 0.45, 3))
@@ -256,7 +257,7 @@ function Write-GovernorValidationProfile {
                 ioPriority = $null
                 gpuPriority = $GpuPriority
             }
-            excludeForegroundProcess = $true
+            excludeForegroundProcess = $ProtectForeground
             protectedProcesses = @(
                 [pscustomobject]@{
                     itemId = 'protect-live-validation-probe'

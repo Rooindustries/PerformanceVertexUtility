@@ -97,7 +97,7 @@ function Invoke-WithFaults {
 }
 
 function Start-Case {
-    param([string]$Name, [int]$MaxDurationSeconds, [double]$BusySeconds = 0.3, [double]$CooldownSeconds = 0, [int]$SampleMilliseconds = 400, [string[]]$Candidates = @('RooIndustriesGovernorBusyProbe.exe'), [string]$GpuPriority = $null)
+    param([string]$Name, [int]$MaxDurationSeconds, [double]$BusySeconds = 0.3, [double]$CooldownSeconds = 0, [int]$SampleMilliseconds = 400, [string[]]$Candidates = @('RooIndustriesGovernorBusyProbe.exe'), [string]$GpuPriority = $null, [bool]$ProtectForeground = $true)
     $case = [pscustomobject]@{
         name = $Name
         profile = Join-Path $root "$Name-profile.json"
@@ -107,7 +107,7 @@ function Start-Case {
     }
     New-Item -ItemType Directory -Path $case.faults -Force | Out-Null
     Write-GovernorValidationProfile -Path $case.profile -CandidateNames $Candidates -ProtectedName 'RooIndustriesGovernorUnusedProbe.exe' `
-        -MaxDurationSeconds $MaxDurationSeconds -TimeOverThresholdSeconds $BusySeconds -CooldownAfterRestoreSeconds $CooldownSeconds -GpuPriority $GpuPriority
+        -MaxDurationSeconds $MaxDurationSeconds -TimeOverThresholdSeconds $BusySeconds -CooldownAfterRestoreSeconds $CooldownSeconds -GpuPriority $GpuPriority -ProtectForeground $ProtectForeground
     $arguments = @('-ProfilePath', $case.profile, '-SampleIntervalMilliseconds', [string]$SampleMilliseconds, '-MaxDurationSeconds', [string]$MaxDurationSeconds,
         '-StateRoot', $case.state, '-OutputPath', $case.output, '-ConfirmApply')
     $script:governor = Invoke-WithFaults $case.faults (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1') $arguments
@@ -414,6 +414,17 @@ try {
     Test-Case (-not $laterSampled -and $laterChanged -and $laterChanged.pollIndex -gt $laterSample) `
         "Governor counted no busy time from a later sample begun while the app was in front: left during sample $laterSample, restrained in poll $($laterChanged.pollIndex)" `
         "Governor counted busy time from a later sample begun while the app was in front: left during sample $laterSample ($(-not $laterSampled)), restrained in poll $($laterChanged.pollIndex)"
+    [void](Invoke-Undo $case $session)
+
+    $busy.process.PriorityClass = $original
+    [void](Set-RooIndustriesValidationForeground $busy)
+    $case = Start-Case 'open' 15 -ProtectForeground $false
+    [void](Wait-Case { Test-Priority $busy.process 'BelowNormal' })
+    $session = Complete-Case $case
+    $openChanged = @($session.changedItems | Where-Object { $_.processId -eq $busyId } | Sort-Object pollIndex)
+    Test-Case ($openChanged.Count -ge 1 -and $openChanged[0].pollIndex -eq 1) `
+        'Governor counted the busy time of the app in front like any other when the profile does not protect it' `
+        "Governor skipped busy time of the app in front although the profile does not protect it: restraints at polls $(@($openChanged | ForEach-Object { $_.pollIndex }) -join ',')"
     [void](Invoke-Undo $case $session)
 
     $busy.process.PriorityClass = $original
