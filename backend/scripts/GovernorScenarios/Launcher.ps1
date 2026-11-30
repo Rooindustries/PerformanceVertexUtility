@@ -118,7 +118,7 @@ function Test-ScenarioLauncherCleansEnvironment {
     $launcherEntries=@([RooIndustriesGovernorEnvOracle]::Entries($launcherProcess.Handle))
     Note 'launcherPinned' @($launcherEntries|Where-Object {Test-HasText $_ 'EnableDiagnostics'})
     Assert (@($launcherNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and (Test-Listed $launcherNames 'PATH')) 'Through the launcher the same task starts the program with no variable that starts with a .NET prefix (apart from the pinned diagnostics switches), and the rest of its environment is intact'
-    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$launcherEntries -notcontains ($_+'=0')}).Count -eq 0) 'Through the launcher diagnostics are switched off for the program under both name prefixes'
+    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {-not (Test-Listed $launcherEntries ($_+'=0'))}).Count -eq 0) 'Through the launcher diagnostics are switched off for the program under both name prefixes'
     $path=Copy-Probe
     $probe=Start-Probe $path
     $synced=Use-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Environment')
@@ -128,7 +128,7 @@ function Test-ScenarioLauncherCleansEnvironment {
     Note 'workerEnvironment' @($workerNames|Where-Object {Test-ClearedName $_})
     $workerEntries=@([RooIndustriesGovernorEnvOracle]::Entries($worker.Handle))
     Assert (@($workerNames|Where-Object {Test-ClearedName $_}).Count -eq 0 -and (Test-Listed $workerNames 'PATH')) 'The running governor process has no variable that starts with a .NET prefix in its environment, apart from the pinned diagnostics switches'
-    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$workerEntries -notcontains ($_+'=0')}).Count -eq 0) 'The running governor process has diagnostics switched off'
+    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {-not (Test-Listed $workerEntries ($_+'=0'))}).Count -eq 0) 'The running governor process has diagnostics switched off'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'And it still enforces the rule'
     $env:CORECLR_ENABLE_PROFILING='1'
     try {$text=(@('{"schemaVersion":1,"repoRoot":"'+$repoRoot.Replace('\','\\')+'"}'|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-status '-' 2>&1|ForEach-Object {[string]$_}) -join "`n");$code=$LASTEXITCODE}
@@ -335,7 +335,7 @@ function Test-ScenarioLauncherClearsByPrefix {
     $launcherNames=@([RooIndustriesGovernorEnvOracle]::Names($launcherProcess.Handle))
     Note 'launcherRemainingPrefixedNames' @($launcherNames|Where-Object {Test-ClearedName $_})
     Assert (@($launcherNames|Where-Object {Test-ClearedName $_}).Count -eq 0) 'Through the launcher the program has no variable whose name starts with DOTNET_, COMPlus_, CORECLR_, COR_ or COREHOST_, whatever the name or value'
-    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {$launcherEntries -cnotcontains ($_+'=0')}).Count -eq 0) 'Through the launcher all eight diagnostics switches are present and hold 0'
+    Assert (@($script:RooIndustriesPinnedVariables|Where-Object {-not (Test-Listed $launcherEntries ($_+'=0') -Exact)}).Count -eq 0) 'Through the launcher all eight diagnostics switches are present and hold 0'
     Note 'launcherNamesLostToLineBreakValue' @('PATH','SystemRoot','ComSpec','TEMP'|Where-Object {-not (Test-Listed $launcherNames $_)})
     Assert (-not (Test-Listed $launcherNames 'DOTNET_ROO_INDUSTRIES_FAKE_LINE') -and -not (Test-Listed $launcherNames 'DOTNET_ROO_INDUSTRIES_VALUE_NEWLINE')) 'A value with line breaks cannot make the launcher keep or create a variable'
     $created=@(Get-TrapFiles $trap)
@@ -469,7 +469,7 @@ function Test-ScenarioLauncherOwnEnvironment {
         $wrong=@($expected.Keys|Where-Object {-not (Test-SameText $values.$_ $expected[$_])})
         Note ('wrong-own-values-'+$poison.label) $wrong
         Assert ($wrong.Count -eq 0) ('The real control helper rebuilds every Windows, user folder and temp value for '+$poison.label+' input')
-        Assert (@($values.PSObject.Properties|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_)' -and $_.Name -notmatch '(?i)^DOTNET_ROOT$|^(DOTNET|COMPlus)_EnableDiagnostics(?:_IPC|_Debugger|_Profiler)?$'}).Count -eq 0) 'Only the existing development runtime path and disabled diagnostics pins remain among .NET-prefixed names'
+        Assert (@($values.PSObject.Properties|Where-Object {($_.Name.StartsWith('DOTNET_',[StringComparison]::OrdinalIgnoreCase) -or $_.Name.StartsWith('COMPlus_',[StringComparison]::OrdinalIgnoreCase)) -and -not (Test-SameText $_.Name 'DOTNET_ROOT') -and -not (Test-Listed $script:RooIndustriesPinnedVariables $_.Name)}).Count -eq 0) 'Only the existing development runtime path and disabled diagnostics pins remain among .NET-prefixed names'
         Assert ($result.exitCode -eq 0 -and (Test-SamePath $values.USERPROFILE $profile) -and (Test-SamePath $values.LOCALAPPDATA $local) -and ($result.output|ConvertFrom-Json).address.kind -eq 'filesystem' -and (Test-SamePath $values.TEMP (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp'))) ('The product launcher rebuilds folders before PowerShell starts for '+$poison.label+' input')
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $marker 'product-missing-profile'))) 'The real product launch never creates the missing planted profile'
@@ -498,8 +498,8 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     $probeValues=@{};foreach($entry in $probeEntries){$split=$entry.IndexOf('=',1);$probeValues[$entry.Substring(0,$split)]=$entry.Substring($split+1)}
     $delivered=@($planted.Keys|Where-Object {$probeValues.ContainsKey($_) -and (Test-Exact $probeValues[$_] $planted[$_])})
     Note 'markerNamesTheTaskDelivers' $delivered
-    Note 'markerNamesWindowsSetItself' @($planted.Keys|Where-Object {$delivered -cnotcontains $_})
-    Assert (@('windir','SystemRoot','ComSpec','PATHEXT'|Where-Object {$delivered -cnotcontains $_}).Count -eq 0) 'The task hands a program the marker values for windir, SystemRoot, ComSpec and PATHEXT (so the check below can fail)'
+    Note 'markerNamesWindowsSetItself' @($planted.Keys|Where-Object {-not (Test-Listed $delivered $_ -Exact)})
+    Assert (@('windir','SystemRoot','ComSpec','PATHEXT'|Where-Object {-not (Test-Listed $delivered $_ -Exact)}).Count -eq 0) 'The task hands a program the marker values for windir, SystemRoot, ComSpec and PATHEXT (so the check below can fail)'
     $extensionProbe=Copy-Probe 'RooIndustriesGovernorEnvExtensions.exe' 'env'
     $extensionAction=New-RooIndustriesElevatedTaskAction $extensionProbe @('900') (Split-Path $extensionProbe -Parent)
     $null=Start-ScenarioTask 'extensions' (New-ScheduledTaskAction -Execute $extensionAction.Execute -Argument ($extensionAction.Arguments.Replace('/d ','/d /e:off ')) -WorkingDirectory $extensionAction.WorkingDirectory)
@@ -517,7 +517,7 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
         $wrong=@($expected.Keys|Where-Object {-not $values.ContainsKey($_) -or -not (Test-SameText $values[$_] $expected[$_])})
         Note ($Who+'WrongOwnValues') $wrong
         Assert ($wrong.Count -eq 0) ('The '+$Who+' process reports the Windows API values for '+(($expected.Keys) -join ', ')+', not the values the user set')
-        $tempOk=@('TEMP','TMP')|Where-Object {$values.ContainsKey($_) -and (@((Join-Path $windows 'Temp'),$dataTemp) -contains [string]$values[$_])}
+        $tempOk=@('TEMP','TMP')|Where-Object {$values.ContainsKey($_) -and ((Test-SamePath $values[$_] (Join-Path $windows 'Temp')) -or (Test-SamePath $values[$_] $dataTemp))}
         Assert (@($tempOk).Count -eq 2) ('The '+$Who+' process uses the Windows temp folder or the protected data folder temp, not the TEMP and TMP the user set')
         $markers=@($values.Keys|Where-Object {Test-HasText $values[$_] $marker})
         Assert ($markers.Count -eq 0) ('No marker value is left anywhere in the '+$Who+' process environment')

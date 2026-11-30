@@ -40,18 +40,35 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
 
 function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}
 
-function Test-SameText([string]$Left,[string]$Right){return [string]::Equals($Left,$Right,[StringComparison]::OrdinalIgnoreCase)}
+function Test-SameText($Left,$Right){
+    if($null -eq $Left -or $null -eq $Right){return $null -eq $Left -and $null -eq $Right}
+    return [string]::Equals([string]$Left,[string]$Right,[StringComparison]::OrdinalIgnoreCase)
+}
 
-function Test-Exact([string]$Left,[string]$Right){return [string]::Equals($Left,$Right,[StringComparison]::Ordinal)}
+function Test-Exact($Left,$Right){
+    if($null -eq $Left -or $null -eq $Right){return $null -eq $Left -and $null -eq $Right}
+    return [string]::Equals([string]$Left,[string]$Right,[StringComparison]::Ordinal)
+}
 
 function Test-SamePath([string]$Left,[string]$Right){
     if(-not $Left -or -not $Right){return $false}
-    return Test-SameText ([IO.Path]::GetFullPath($Left)) ([IO.Path]::GetFullPath($Right))
+    try {return Test-SameText ([IO.Path]::GetFullPath($Left)) ([IO.Path]::GetFullPath($Right))}
+    catch [ArgumentException],[NotSupportedException],[IO.PathTooLongException] {return $false}
 }
 
 function Test-HasText([string]$Text,[string]$Part){return [bool]$Text -and $Text.IndexOf($Part,[StringComparison]::OrdinalIgnoreCase) -ge 0}
 
-function Test-Listed($List,[string]$Value){return @($List|Where-Object {Test-SameText $_ $Value}).Count -gt 0}
+function Test-Listed($List,$Value,[switch]$Exact){
+    return @($List|Where-Object {if($Exact){Test-Exact $_ $Value}else{Test-SameText $_ $Value}}).Count -gt 0
+}
+
+function Test-InOneEntry([string]$Text,[string]$First,[string]$Then){
+    foreach($entry in @($Text -split "`r?`n")){
+        $at=$entry.IndexOf($First,[StringComparison]::OrdinalIgnoreCase)
+        if($at -ge 0 -and $entry.IndexOf($Then,$at+$First.Length,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}
+    }
+    return $false
+}
 
 function Initialize-ScenarioFixtures {
     [Diagnostics.Process]::EnterDebugMode()
@@ -330,8 +347,8 @@ function Get-ExposedWriters([string]$Path){
     $writable=[Security.AccessControl.FileSystemRights]'WriteData,AppendData,Delete,DeleteSubdirectoriesAndFiles,WriteAttributes,WriteExtendedAttributes,ChangePermissions,TakeOwnership'
     $found=New-Object System.Collections.Generic.List[string]
     $acl=Get-Acl -LiteralPath $Path
-    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544'){$found.Add($Path+' owner '+$acl.Owner)}
-    foreach($rule in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value})){
+    if(-not (Test-Exact $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value 'S-1-5-32-544')){$found.Add($Path+' owner '+$acl.Owner)}
+    foreach($rule in @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and -not (Test-Listed $trusted $_.IdentityReference.Value -Exact)})){
         if(($rule.FileSystemRights -band $writable) -ne 0){$found.Add($Path+' '+$rule.IdentityReference.Value+' '+$rule.FileSystemRights)}
     }
     return @($found)

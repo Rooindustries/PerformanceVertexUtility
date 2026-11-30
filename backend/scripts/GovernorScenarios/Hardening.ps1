@@ -208,7 +208,7 @@ function Test-ScenarioRuleFileDamagedLogged {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'damagedRuleLog' ([ordered]@{status=$applied.status;log=$text})
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
-    Assert ((Test-HasText $text 'Skipped a damaged saved rule') -and (Test-HasText $text ($id+'.json'))) 'The skipped file is named in the governor log when the ownership check reads the rules'
+    Assert (Test-InOneEntry $text 'Skipped a damaged saved rule' ($id+'.json')) 'The skipped file is named in the governor log when the ownership check reads the rules'
     Core 'process-restore' @{journalPath=$journal}|Out-Null
 }
 
@@ -261,14 +261,14 @@ function Test-ScenarioRecordPathMismatch {
     Start-ScheduledTask -TaskName $synced.taskName
     $seen=Wait-Until {
         $now=(Read-RooIndustriesOperationJson $statePath).data
-        $script:mismatch=@($now.instances|Where-Object {$_.journalPath -eq $journal -and $_.status -eq 'conflict'})[0]
+        $script:mismatch=@($now.instances|Where-Object {(Test-SamePath $_.journalPath $journal) -and $_.status -eq 'conflict'})[0]
         $null -ne $script:mismatch
     } 25 30
     Note 'mismatch' $script:mismatch
     Assert ($null -ne $seen -and $script:mismatch.error -eq 'The process no longer matches its saved record.') 'A record whose saved path differs from the running process is marked as a conflict and not enforced'
     $restored=Wait-Until {
         $now=(Read-RooIndustriesOperationJson $statePath).data
-        @($now.instances|Where-Object {$_.journalPath -eq $journal -and $_.status -eq 'restored'}).Count -eq 1
+        @($now.instances|Where-Object {(Test-SamePath $_.journalPath $journal) -and $_.status -eq 'restored'}).Count -eq 1
     } 25 200
     Assert ($null -ne $restored) 'The untrusted record is put back through its own journal and closed'
     $fresh=$null
@@ -334,7 +334,7 @@ function Test-ScenarioRuleEdgeValues {
     Write-RooIndustriesOperationJson $planted (Join-Path $script:policyRoot ('rules\'+$planted.ruleId+'.json'))
     $summary=Core 'policy-summary'
     Note 'plantedRealtime' @($summary.unreadableRules)
-    Assert (@($summary.unreadableRules|Where-Object {(Test-HasText $_ ($planted.ruleId+'.json')) -and (Test-HasText $_ 'Realtime CPU priority')}).Count -eq 1) 'A rule file edited by hand to Realtime is refused when it is read, so the governor never applies it'
+    Assert (@($summary.unreadableRules|Where-Object {Test-InOneEntry $_ ($planted.ruleId+'.json') 'Realtime CPU priority'}).Count -eq 1) 'A rule file edited by hand to Realtime is refused when it is read, so the governor never applies it'
 }
 
 function Test-ScenarioWorkerRootLease {
