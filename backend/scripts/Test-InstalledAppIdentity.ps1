@@ -46,32 +46,98 @@ try {
     Assert (@($live.apps|Where-Object {$_.sourceType -in @('msi','registry') -and $null -eq $_.sourceIdentity}).Count -eq 0) 'Every live registry record retains hive, view and ownership evidence'
     Assert (@($live.apps|Where-Object {$_.protectionReasons -isnot [array]}).Count -eq 0) 'Live inventory keeps protection reasons as JSON arrays'
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Calendar Tools')).FullName
+    $plain=[IO.Directory]::CreateDirectory((Join-Path $root 'FabrikamPlain')).FullName
     $uninstaller=Join-Path $tools 'calendar-uninstall.exe'
     $quiet=Join-Path $tools 'quiet remover.exe'
-    foreach($file in @($uninstaller,$quiet)){[IO.File]::WriteAllText($file,'fixture')}
+    $repair=Join-Path $tools 'repair.exe'
+    $tabbed=Join-Path $plain 'tabbed.exe'
+    $library=Join-Path $plain 'calendar.dll'
+    foreach($file in @($uninstaller,$quiet,$repair,$tabbed,$library)){[IO.File]::WriteAllText($file,'fixture')}
     $calendar=[pscustomobject]@{DisplayName='Fabrikam Calendar';Publisher='Fabrikam';PSChildName='FabrikamCalendar'}
     $calendar|Add-Member UninstallString ('"'+$uninstaller+'" /uninstall')
     $calendar|Add-Member QuietUninstallString ($quiet+' /S')
+    $calendar|Add-Member ModifyPath ('"'+$repair+'" /modify')
     $calendar|Add-Member DisplayIcon ('"'+$uninstaller+'",0')
-    $calendar|Add-Member SettingsIdentifier 'Software\Fabrikam\Calendar'
+    $calendar|Add-Member SettingsIdentifier 'Fabrikam\Calendar\1.0'
+    $wrapped=[pscustomobject]@{DisplayName='Fabrikam Wrapped';PSChildName='FabrikamWrapped'}
+    $wrapped|Add-Member UninstallString ($tabbed+"`t/S")
+    $wrapped|Add-Member QuietUninstallString ('cmd.exe /c "'+$uninstaller+'" /S')
+    $wrapped|Add-Member ModifyPath ('rundll32.exe '+$library+',Remove')
     $share='\\192.0.2.139\RooIndustriesShare\uninstall.exe'
-    $network=[pscustomobject]@{DisplayName='Fabrikam Share';PSChildName='FabrikamShare';UninstallString=('"'+$share+'" /x')}
-    $records=Read-Result (& {
+    $device=[pscustomobject]@{DisplayName='Fabrikam Device';PSChildName='FabrikamDevice'}
+    $device|Add-Member UninstallString ('\\?\'+$quiet+' /S')
+    $device|Add-Member QuietUninstallString ('"'+$share+'" /x')
+    $device|Add-Member ModifyPath 'MsiExec.exe /X{12345678-1234-1234-1234-123456789012}'
+    $notes=[ordered]@{DisplayName='Fabrikam Notes';Publisher='Fabrikam';PSChildName='FabrikamNotes';InstallLocation=$plain}
+    $versions=[ordered]@{DisplayVersion='1.0';Version=65536;VersionMajor=1;VersionMinor=0
+        MajorVersion=1;MinorVersion=0;EstimatedSize=10;InstallDate='20261101'}
+    function Copy-Values {
+        $copy=[ordered]@{}
+        foreach($values in $args){foreach($key in $values.Keys){$copy[$key]=$values[$key]}}
+        return [pscustomobject]$copy
+    }
+    $updated=[ordered]@{DisplayVersion='1.1';Version=65537;VersionMinor=1
+        MinorVersion=1;EstimatedSize=12;InstallDate='20261130'}
+    $result=Read-Result (& {
         . (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') | Out-Null
         $identity=New-RooIndustriesRegistryAppIdentity CurrentUser Registry32 'RooIndustriesArrayFixture' 'S-1-5-21-1'
-        @(
-            (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Note Editor';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
-            (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
-            (New-AppRecord $calendar 'registry' $identity),
-            (New-AppRecord $network 'registry' $identity)
-        ) | ConvertTo-Json -Depth 12
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $deviceRecord=New-AppRecord $device 'registry' $identity
+        $deviceMs=$clock.ElapsedMilliseconds
+        $apps=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
+        $package=@{Name='Contoso.Notes';Publisher='CN=Contoso';PackageFamilyName='Contoso.Notes_fixture'}
+        $facts=@{packageType='Main';nonRemovable=$false;isFramework=$false;isResource=$false}
+        $first=[pscustomobject]($package+@{InstallLocation=(Join-Path $apps 'Contoso.Notes_1.0.0.0_x64__fixture')})
+        $second=[pscustomobject]($package+@{InstallLocation=(Join-Path $apps 'Contoso.Notes_1.0.1.0_x64__fixture')})
+        $framework=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.1.0_x64__8wekyb3d8bbwe')})
+        $newer=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.2.0_x64__8wekyb3d8bbwe')})
+        $sideloaded=[pscustomobject]($package+@{InstallLocation=(Join-Path $root 'Contoso Notes')})
+        $sid='S-1-5-21-1'
+        [pscustomobject]@{
+            deviceMs=$deviceMs
+            records=@(
+                (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Note Editor';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
+                (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
+                (New-AppRecord $calendar 'registry' $identity),
+                (New-AppRecord $wrapped 'registry' $identity),
+                $deviceRecord,
+                (New-AppRecord (Copy-Values $notes $versions) 'registry' $identity),
+                (New-AppRecord (Copy-Values $notes $versions $updated) 'registry' $identity),
+                (New-AppRecord (Copy-Values $notes $versions @{InstallLocation=$tools}) 'registry' $identity),
+                (New-AppRecord (Copy-Values $notes $versions @{'Fabrikam Data Root'=$tools}) 'registry' $identity)
+            )
+            store=@((Get-AppxFingerprint $first $framework $sid),(Get-AppxFingerprint $second $newer $sid))
+            sideloaded=@((Get-AppxFingerprint $sideloaded $framework $sid),(Get-AppxFingerprint $first $framework $sid))
+        } | ConvertTo-Json -Depth 12
     })
+    $records=@($result.records)
     Assert ($records[0].protectionReasons -is [array] -and $records[0].protectionReasons.Count -eq 0) 'An ordinary app round-trips with an empty protection-reason array'
     Assert ($records[1].protectionReasons -is [array] -and $records[1].protectionReasons.Count -eq 1 -and $records[1].risk -eq 'advanced') 'A dependency round-trips with one review reason without becoming a scalar'
-    $paths=@($records[2].uninstallerPaths) -join '|'
-    Assert ($paths -ceq ($uninstaller+'|'+$quiet)) 'An app record names the programs its uninstall commands run, quoted or not'
-    Assert ($records[0].uninstallerPaths -is [array] -and @($records[0].uninstallerPaths).Count -eq 0) 'An app without an uninstall command names no uninstaller'
-    $declared=$records[2].displayIcon -ceq ('"'+$uninstaller+'",0') -and $records[2].settingsIdentifier -ceq 'Software\Fabrikam\Calendar'
+    $named=(@($records[2].commandPaths) -join '|') -ceq ($uninstaller+'|'+$quiet+'|'+$repair)
+    Assert $named 'An app record names the programs its uninstall, quiet and modify commands run, quoted or not'
+    $none=$records[0].commandPaths -is [array] -and @($records[0].commandPaths).Count -eq 0
+    Assert $none 'An app without commands names no program'
+    $declared=$records[2].displayIcon -ceq ('"'+$uninstaller+'",0')
+    $declared=$declared -and $records[2].settingsIdentifier -ceq 'Fabrikam\Calendar\1.0'
     Assert $declared 'An app record keeps the icon and settings key its registration declares'
-    Assert ((@($records[3].uninstallerPaths) -join '|') -ceq $share) 'An uninstaller on a network share is named without reaching the network'
+    $wrappedPaths=@($records[3].commandPaths)
+    Assert ($wrappedPaths -ccontains $tabbed) 'A command whose switches follow a tab names its program'
+    Assert ($wrappedPaths -ccontains $uninstaller) 'A command run through cmd /c names the program it starts'
+    Assert ($wrappedPaths -ccontains $library) 'A command run through rundll32 names the library it loads'
+    $device=(@($records[4].commandPaths) -join '|') -ceq $quiet
+    Assert $device 'A device-path command names its program, and a network or MSI command names none'
+    $quick=$result.deviceMs -lt 5000
+    Assert $quick ('A network command is never probed, so its record is ready at once ('+$result.deviceMs+' ms)')
+    $fingerprint=$records[5].fingerprint
+    $registered=$records[5].registration -ceq $records[5].appId -and $fingerprint -match '^[0-9A-F]{64}$'
+    Assert $registered 'An app record names its registration and fingerprint'
+    $kept=$records[6].fingerprint -ceq $fingerprint
+    Assert $kept 'An app update that changes only version, size and date fields keeps its fingerprint'
+    Assert ($records[7].fingerprint -cne $fingerprint) 'An app that changes its install location changes its fingerprint'
+    $added=$records[8].fingerprint -cne $fingerprint
+    Assert $added 'A registration value the app did not have before changes its fingerprint'
+    $store=$result.store[0] -ceq $result.store[1]
+    Assert $store 'A Store update to a new version, WindowsApps folder and framework version keeps its fingerprint'
+    $sideloaded=$result.sideloaded[0] -cne $result.sideloaded[1]
+    Assert $sideloaded 'A Store package installed outside WindowsApps counts that location in its fingerprint'
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}

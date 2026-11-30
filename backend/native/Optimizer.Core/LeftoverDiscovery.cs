@@ -14,10 +14,12 @@ public sealed record CleanupApplication
     public required string? Publisher { get; init; }
     public required string? InstallLocation { get; init; }
     public required string? PackageFamilyName { get; init; }
-    public string[]? UninstallerPaths { get; init; }
+    public string[]? CommandPaths { get; init; }
     public string? DisplayIcon { get; init; }
     public string? UninstallKeyName { get; init; }
     public string? SettingsIdentifier { get; init; }
+    public string? Registration { get; init; }
+    public string? Fingerprint { get; init; }
 }
 
 public sealed class LeftoverCandidate
@@ -63,11 +65,11 @@ public sealed class LeftoverDiscovery
         _app = application;
         _peers = otherApplications.Where(app => app.AppId != application.AppId).ToArray();
         _names = NameKeys(application.DisplayName);
-        _peerNames = _peers.Select(peer => (peer, NameKeys(peer.DisplayName).Concat(NameKeys(peer.UninstallKeyName ?? "")).ToHashSet(StringComparer.OrdinalIgnoreCase))).ToArray();
-        _peerPaths = _peers.SelectMany(peer => OwnedLocations(peer).Select(location => (peer.DisplayName, Path: new CleanupPath(location))))
+        _peerNames = _peers.Select(peer => (peer, PeerNames(peer))).ToArray();
+        _peerPaths = _peers.SelectMany(peer => OwnedLocations(peer).Select(location => (peer.DisplayName, Path: location)))
             .Where(peer => !string.IsNullOrWhiteSpace(peer.Path.Lexical)).ToArray();
         _peerSettings = _peers.SelectMany(peer => (peer.SettingsIdentifier ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(entry => SettingsKey(peer.DisplayName, entry))).ToArray();
+            .SelectMany(entry => SettingsKeys(peer.DisplayName, entry))).ToArray();
         foreach (var peer in _peerPaths)
             if (peer.Path.Walk is not (NativeFiles.PathWalk.Local or NativeFiles.PathWalk.Absent)) _unprovedOwners.Add(peer.Name);
         var install = string.IsNullOrWhiteSpace(application.InstallLocation) ? null : new CleanupPath(application.InstallLocation);
@@ -323,18 +325,27 @@ public sealed class LeftoverDiscovery
         });
     }
 
-    private static IEnumerable<string> OwnedLocations(CleanupApplication app)
+    private static HashSet<string> PeerNames(CleanupApplication peer)
     {
-        var icon = app.DisplayIcon is null ? null : CleanupPath.Normalize(Regex.Replace(app.DisplayIcon, @",\s*-?\d+\s*$", ""));
-        var located = icon is not null && Path.IsPathFullyQualified(icon) ? icon : null;
-        return new[] { app.InstallLocation, located }.Concat(app.UninstallerPaths ?? []).OfType<string>().Where(path => !string.IsNullOrWhiteSpace(path));
+        var key = peer.UninstallKeyName ?? "";
+        return NameKeys(peer.DisplayName).Concat(NameKeys(key)).Concat(NameKeys(Regex.Replace(key, "_is1$", "", RegexOptions.IgnoreCase)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static (string Name, string? Hive, string KeyPath) SettingsKey(string name, string entry)
+    private static IEnumerable<CleanupPath> OwnedLocations(CleanupApplication app)
+    {
+        var icon = app.DisplayIcon is null ? "" : CleanupPath.Normalize(Regex.Replace(app.DisplayIcon, @",\s*-?\d+\s*$", ""));
+        var named = new[] { Path.IsPathFullyQualified(icon) ? icon : null }.Concat(app.CommandPaths ?? []).OfType<string>()
+            .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => new CleanupPath(path)).Where(path => path.Walk != NativeFiles.PathWalk.OffComputer);
+        return string.IsNullOrWhiteSpace(app.InstallLocation) ? named : named.Prepend(new CleanupPath(app.InstallLocation));
+    }
+
+    private static IEnumerable<(string Name, string? Hive, string KeyPath)> SettingsKeys(string name, string entry)
     {
         var parts = entry.Trim('\\').Split('\\', 2);
         var hive = parts[0].ToUpperInvariant() switch { "HKCU" or "HKEY_CURRENT_USER" => "CurrentUser", "HKLM" or "HKEY_LOCAL_MACHINE" => "LocalMachine", _ => null };
-        return (name, hive, hive is null ? entry.Trim('\\') : parts.Length == 2 ? parts[1] : "");
+        if (hive is not null) return [(name, hive, parts.Length == 2 ? parts[1] : "")];
+        return [(name, null, entry.Trim('\\')), (name, null, "Software\\" + entry.Trim('\\'))];
     }
 
     private List<string> EvidenceFor(string evidence) => [evidence, .. _unprovedOwners.Distinct().Select(name => "Ownership could not be checked for installed app: " + name)];

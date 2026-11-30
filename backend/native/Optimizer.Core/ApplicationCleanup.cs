@@ -4,8 +4,14 @@ namespace RooIndustries.Optimizer;
 public sealed record CleanupContext(string Source, CleanupAuthority Authority, CleanupApplication Application,
     CleanupApplication[] Peers, bool InventoryComplete)
 {
-    public string InventoryHash => OperationFiles.Hash(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-        Peers.OrderBy(app => app.AppId, StringComparer.Ordinal).ToArray(), OperationFiles.Json));
+    public string InventoryHash => OperationFiles.Hash(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Peers
+        .Select(app => new { app.AppId, app.DisplayName, app.Publisher, app.InstallLocation, app.PackageFamilyName }).Distinct()
+        .OrderBy(app => app.AppId, StringComparer.Ordinal).ToArray(), OperationFiles.Json));
+
+    public Dictionary<string, string> Registrations => Peers.GroupBy(app => app.Registration ?? app.AppId, StringComparer.Ordinal)
+        .ToDictionary(group => group.Key, group => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', group
+            .Select(app => app.Fingerprint ?? OperationFiles.Hash(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(app, OperationFiles.Json)))
+            .Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
 
     public void Verify()
     {
@@ -27,6 +33,7 @@ public sealed record ApplicationCleanupPreview
     public required string DisplayName { get; init; }
     public required string ProviderIdentityHash { get; init; }
     public required string InventoryHash { get; init; }
+    public Dictionary<string, string>? Registrations { get; init; }
     public required LeftoverCandidate[] Selection { get; init; }
     public required CleanupPart? Registry { get; init; }
     public required CleanupPart? Files { get; init; }
@@ -63,6 +70,8 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         if (itemIds.Length == 0 || itemIds.Distinct(StringComparer.Ordinal).Count() != itemIds.Length) throw new InvalidDataException("Select distinct leftover items.");
         var context = currentContext();
         context.Verify();
+        var inventoryHash = context.InventoryHash;
+        var registrations = context.Registrations;
         var scan = Scan(context, CancellationToken.None);
         var selection = itemIds.Select(id => scan.Candidates.SingleOrDefault(item => item.ItemId == id)
             ?? throw new InvalidDataException("A selected leftover is no longer present in discovery.")).ToArray();
@@ -74,7 +83,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(selection);
-            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash, selection).Authority;
+            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash, (inventoryHash, registrations), selection).Authority;
         }
         var registryTargets = selection.Where(item => item.Registry is not null).Select(item => item.Registry!).ToArray();
         var fileTargets = selection.Where(item => item.Registry is null).Select(item => item.Target).ToArray();
@@ -92,7 +101,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         {
             SchemaVersion = 1, Owner = OperationOwner.Current(), OperationId = operationId, Source = context.Source,
             AppId = context.Application.AppId, DisplayName = context.Application.DisplayName, ProviderIdentityHash = context.Authority.ProviderIdentityHash,
-            InventoryHash = context.InventoryHash, Selection = selection, Registry = registry, Files = files,
+            InventoryHash = inventoryHash, Registrations = registrations, Selection = selection, Registry = registry, Files = files,
         };
         OperationFiles.Write(outputPath, result);
         return result;
@@ -123,7 +132,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
-            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, preview.Selection).Authority;
+            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, preview.Registrations), preview.Selection).Authority;
         }
         try
         {
@@ -213,12 +222,17 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
 
     private CleanupExclusionMatcher Exclusions() => new(currentExclusions?.Invoke() ?? CleanupExclusions.Empty);
 
-    private CleanupContext VerifyContext(string source, string appId, string identityHash, LeftoverCandidate[]? selection = null)
+    private CleanupContext VerifyContext(string source, string appId, string identityHash,
+        (string Hash, Dictionary<string, string>? Registrations)? reviewed = null, LeftoverCandidate[]? selection = null)
     {
         var current = currentContext();
         current.Verify();
         current.Authority.Verify(appId, identityHash);
         if (!string.Equals(source, current.Source, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cleanup belongs to another removal workflow.");
+        if (reviewed is { } inventory && (inventory.Registrations is { } registrations
+                ? current.Registrations.Any(pair => !registrations.TryGetValue(pair.Key, out var fingerprint) || fingerprint != pair.Value)
+                : current.InventoryHash != inventory.Hash))
+            throw new InvalidDataException("Installed app ownership changed after review. Scan leftovers again.");
         if (selection is not null)
         {
             var discovery = new LeftoverDiscovery(current.Application, current.Peers);

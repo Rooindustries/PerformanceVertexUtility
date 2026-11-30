@@ -3854,7 +3854,7 @@
             "null"
           ]
         },
-        "uninstallerPaths": {
+        "commandPaths": {
           "type": "array",
           "items": {
             "type": "string"
@@ -3871,6 +3871,12 @@
             "string",
             "null"
           ]
+        },
+        "registration": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
         },
         "sourceType": {
           "type": "string",

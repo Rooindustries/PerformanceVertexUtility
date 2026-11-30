@@ -28,8 +28,9 @@ static class CleanupUndoChecks
     private const string Foreign =
         "Undo leaves a cleanup made under another review to that review's own Undo, which still puts it back";
     private const string Refused =
-        "An app installed inside the folder stops the cleanup there, naming the folder, before Undo runs";
+        "An app installed inside the folder stops the cleanup there for its ownership, before Undo runs";
     private const string Refusal = "This leftover is protected, shared or has incomplete ownership evidence: ";
+    private const string Changed = "Installed app ownership changed after review. Scan leftovers again.";
 
     private static readonly Point[] Points =
     [
@@ -218,7 +219,7 @@ static class CleanupUndoChecks
                 if (point.Mode == "refuse" && point.Call > 0)
                 {
                     var folder = plan!.Selection.Single(item => item.Registry is null).Target;
-                    var named = stopped.Contains(Refusal + folder, StringComparison.Ordinal);
+                    var named = stopped.Contains(Changed, StringComparison.Ordinal) || stopped.Contains(Refusal + folder, StringComparison.Ordinal);
                     results.Add((named, Refused + (named ? "" : " (got " + stopped + ")")));
                 }
                 var fileJournal = plan!.Files!.JournalPath;

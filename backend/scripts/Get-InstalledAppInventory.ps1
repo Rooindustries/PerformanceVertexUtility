@@ -55,14 +55,72 @@ function Get-StartupImpact {
     return 'unknown'
 }
 
-function Get-UninstallerPaths {
+$script:VersionOnlyValues = @(
+    'DisplayVersion', 'Version', 'VersionMajor', 'VersionMinor',
+    'MajorVersion', 'MinorVersion', 'EstimatedSize', 'InstallDate'
+)
+
+function Get-CommandPaths {
     param([object]$Item)
-    foreach ($command in @($Item.UninstallString, $Item.QuietUninstallString)) {
-        $program = [string](Split-RooIndustriesUninstallCommandLine ([string]$command)).executable
-        if ($program.StartsWith('\\')) { $program; continue }
-        $resolved = Resolve-RooIndustriesUninstallCommandLine ([string]$command)
+    $paths = foreach ($command in @($Item.UninstallString, $Item.QuietUninstallString, $Item.ModifyPath)) {
+        $text = ([string]$command -replace '\s', ' ' -replace '\\\\\?\\UNC\\', '\\' -replace '\\\\\?\\', '').Trim()
+        $program = [string](Split-RooIndustriesUninstallCommandLine $text).executable
+        if (-not $text -or $program.Replace('/', '\').StartsWith('\\')) { continue }
+        $resolved = Resolve-RooIndustriesUninstallCommandLine $text
         if ($resolved) { $resolved.executable }
+        $arguments = if ($resolved) { [string]$resolved.arguments } else { $text }
+        foreach ($quoted in [regex]::Matches($arguments, '"([^"]+)"')) {
+            Expand-RooIndustriesUserVariables $quoted.Groups[1].Value
+        }
+        $first = [regex]::Match($arguments, '(?<!\S)[A-Za-z]:\\[^"]*')
+        if ($first.Success) {
+            (Resolve-RooIndustriesUninstallCommandLine ($first.Value -replace ',[^\\]*$', '')).executable
+        }
     }
+    @($paths | Where-Object { $_ -match '^[A-Za-z]:\\' } | Select-Object -Unique)
+}
+
+function Get-RegistrationFingerprint {
+    param([object[]]$Fields)
+    $values = [ordered]@{}
+    foreach ($field in @($Fields | Sort-Object Name)) { $values[$field.Name] = $field.Value }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($values | ConvertTo-Json -Depth 8 -Compress))
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    } finally { $sha.Dispose() }
+}
+
+function Test-WindowsAppsLocation {
+    param([string]$Path)
+    $programs = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
+    foreach ($root in @($programs, ([IO.Path]::GetPathRoot($Path) + 'WindowsApps'))) {
+        if ($Path.TrimEnd('\') -ieq $root) { return $true }
+        if ($Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Get-AppxFingerprint {
+    param([object]$Package, [object]$Facts, [string]$Sid)
+    $location = [string]$Package.InstallLocation
+    $families = foreach ($dependency in @($Facts.dependencies)) {
+        $parts = ([string]$dependency) -split '_'
+        $parts[0] + '_' + $parts[-1]
+    }
+    $evidence = [pscustomobject]@{
+        name = [string]$Package.Name
+        publisher = [string]$Package.Publisher
+        family = [string]$Package.PackageFamilyName
+        type = $Facts.packageType
+        nonRemovable = $Facts.nonRemovable
+        isFramework = $Facts.isFramework
+        isResource = $Facts.isResource
+        location = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
+        dependencies = @($families | Sort-Object -Unique)
+        user = $Sid
+    }
+    return Get-RegistrationFingerprint @($evidence.PSObject.Properties)
 }
 
 function New-AppRecord {
@@ -71,6 +129,7 @@ function New-AppRecord {
     $publisher = if ($Item.Publisher) { [string]$Item.Publisher } else { $null }
     $risk = Get-AppRisk $name $publisher
     $isMsi = ($Item.WindowsInstaller -eq 1 -and [string]$Item.PSChildName -match '^\{[0-9a-fA-F-]{36}\}$')
+    $evidence = @($Item.PSObject.Properties | Where-Object { $script:VersionOnlyValues -notcontains $_.Name })
     [pscustomobject]@{
         appId = $Identity.stableId
         sourceIdentity = $Identity
@@ -80,7 +139,7 @@ function New-AppRecord {
         installLocation = if ($Item.InstallLocation) { [string]$Item.InstallLocation } else { $null }
         uninstallString = if ($Item.UninstallString) { [string]$Item.UninstallString } else { $null }
         quietUninstallString = if ($Item.QuietUninstallString) { [string]$Item.QuietUninstallString } else { $null }
-        uninstallerPaths = @(Get-UninstallerPaths $Item)
+        commandPaths = @(Get-CommandPaths $Item)
         displayIcon = if ($Item.DisplayIcon) { [string]$Item.DisplayIcon } else { $null }
         settingsIdentifier = if ($Item.SettingsIdentifier) { [string]$Item.SettingsIdentifier } else { $null }
         sourceType = if ($isMsi) { 'msi' } else { $SourceType }
@@ -92,6 +151,8 @@ function New-AppRecord {
         protected = $false
         protectionReasons = @(if ($risk -eq 'advanced') { 'Shared runtime, driver-adjacent component, security component, or Windows dependency requiring manual review' })
         startupImpact = Get-StartupImpact $name $publisher
+        registration = $Identity.stableId
+        fingerprint = Get-RegistrationFingerprint $evidence
     }
 }
 
@@ -167,6 +228,8 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             protected = ($facts.nonRemovable -or $facts.isFramework -or $facts.isResource)
             protectionReasons = @(if($facts.nonRemovable){'Windows marks this package as non-removable'}elseif($facts.isFramework -or $facts.isResource){'Shared package dependency'}elseif ($reviewRequired) { 'Appx package requires dependency review before removal' })
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
+            registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid
+            fingerprint = Get-AppxFingerprint $pkg $facts $sid
         }) | Out-Null
         }
     }

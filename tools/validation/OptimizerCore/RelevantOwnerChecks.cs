@@ -5,16 +5,20 @@ using RooIndustries.Optimizer;
 static class RelevantOwnerChecks
 {
     const string Refusal = "This leftover is protected, shared or has incomplete ownership evidence: ";
+    const string Changed = "Installed app ownership changed after review. Scan leftovers again.";
     const string Offline = @"\\192.0.2.139\RelevantOwnerFixture";
+    const string Applies = "applies", OwnedAtReview = "owned at review", OwnedAtApply = "owned at apply";
+    const string ChangedAtReview = "changed at review", ChangedAtApply = "changed at apply";
 
     sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, string Key, string Launchers, CleanupApplication App);
 
-    sealed record Row(string Id, string Text, bool Applies, string Pick, Func<Fixture, CleanupApplication[]> After)
+    sealed record Row(string Id, string Text, string Outcome, string Pick, Func<Fixture, CleanupApplication[]> Peers)
     {
-        public Func<Fixture, CleanupApplication[]> Before { get; init; } = _ => [];
+        public Func<Fixture, CleanupApplication[]>? After { get; init; }
+        public Action<Fixture>? Arrange { get; init; }
         public Action<Fixture>? Change { get; init; }
         public bool DuringReview { get; init; }
-        public bool AtReview { get; init; }
+        public bool OldReview { get; init; }
     }
 
     static CleanupApplication Peer(string id, string name, string? location, string? family = null) => new()
@@ -24,6 +28,7 @@ static class RelevantOwnerChecks
 
     public static void Run(Action<bool, string> check)
     {
+        GoldenInventoryHash(check);
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
@@ -36,41 +41,45 @@ static class RelevantOwnerChecks
             AliasOwnershipChecks.Junction(path, target);
             return path;
         }
-        var notes = (Fixture f) => Path.Combine(f.Root, "Contoso Notes");
-        CleanupApplication Notes(Fixture f, string version) =>
-            Peer("contoso.notes_" + version, "Contoso.Notes", Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture"), "Contoso.Notes_fixture");
+        CleanupApplication Notes(Fixture f, string version, string fingerprint = "contoso-notes") => Peer("contoso.notes_" + version, "Contoso.Notes",
+            Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture"), "Contoso.Notes_fixture") with
+            { Registration = "appx:Contoso.Notes_fixture", Fingerprint = fingerprint };
+        CleanupApplication Unrelated(Fixture f) => Peer("unrelated", "Contoso Notes", Path.Combine(f.Root, "Contoso Notes"));
         var rows = new Row[]
         {
-            new("U1", "An unrelated app installed between review and apply", true, "all", f => [Peer("u1", "Contoso Notes", notes(f))]),
-            new("U2", "An unrelated Store app updated to a new app ID and versioned folder between review and apply", true, "all", f => [Notes(f, "1.0.1.0")])
-                { Before = f => [Notes(f, "1.0.0.0")] },
-            new("U3", "An unrelated app removed between review and apply", true, "all", _ => []) { Before = f => [Peer("u3", "Contoso Notes", notes(f))] },
-            new("U4", "An unrelated app renamed between review and apply", true, "all", f => [Peer("u4", "Contoso Notes Pro", notes(f))])
-                { Before = f => [Peer("u4", "Contoso Notes", notes(f))] },
-            new("U5", "An unrelated app installed while the review runs", true, "all", f => [Peer("u5", "Contoso Notes", notes(f))]) { DuringReview = true },
-            new("RV", "An app installed inside the folder while the review runs", false, "folder", f => [Peer("rv", "Contoso Plugin", Path.Combine(f.Folder, "Plugins"))])
-                { DuringReview = true },
-            new("F1", "An app installed inside the reviewed folder", false, "folder", f => [Peer("f1", "Contoso Plugin", Path.Combine(f.Folder, "Plugins", "Contoso Plugin"))]),
-            new("F2", "An app installed at the reviewed folder", false, "folder", f => [Peer("f2", "Contoso Suite", f.Folder)]),
-            new("F3", "An app installed at a folder that contains the reviewed folder", false, "folder", f => [Peer("f3", "Contoso Suite", f.Vendor)]),
-            new("F4", "An app whose name matches the removed app apart from its version", false, "folder", f => [Peer("f4", f.App.DisplayName + " 2.1", null)]),
-            new("F5", "An app from the removed app's package family", false, "folder", f => [Peer("f5", "Contoso Companion", Path.Combine(f.Root, "Companion"), f.App.PackageFamilyName)]),
-            new("F6", "An app installed through a junction that leads into the reviewed folder", false, "folder", f => [Peer("f6", "Contoso Linker", Path.Combine(f.Root, "Linked Tool"))])
-                { Change = f => Link(Path.Combine(f.Root, "Linked Tool"), f.Folder) },
-            new("F7", "An app installed at the reviewed folder's 8.3 short name", false, "folder", f => [Peer("f7", "Contoso Short", f.Short)]),
-            new("F8", "An app installed on a network path", false, "folder", f => [Peer("f8", "Contoso Network", Offline + "\\Tool")]),
-            new("F9", "An installed app's junction retargeted into the reviewed folder", false, "folder", f => [Peer("f9", "Contoso Retarget", Path.Combine(f.Root, "Retarget Peer"))])
+            new("G1", "An unrelated Store app updated to a new version and WindowsApps folder with an unchanged fingerprint", Applies, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")] },
+            new("G2", "An unrelated app removed between review and apply", Applies, "all", f => [Unrelated(f)]) { After = _ => [] },
+            new("G3", "A new app registered between review and apply", ChangedAtApply, "all", _ => []) { After = f => [Unrelated(f)] },
+            new("G4", "An installed app whose fingerprint changed between review and apply", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.0.0", "contoso-notes-moved")] },
+            new("G5", "A new app registered while the review runs", ChangedAtReview, "all", _ => []) { After = f => [Unrelated(f)], DuringReview = true },
+            new("G6", "A review saved before fingerprints, with no inventory change", Applies, "all", f => [Unrelated(f)]) { OldReview = true },
+            new("G7", "A review saved before fingerprints, with a Store update", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], OldReview = true },
+            new("G8", "An unrelated app whose uninstaller and icon are on a network share", Applies, "all",
+                f => [Peer("g8", "Contoso Network", null) with { CommandPaths = [Offline + "\\uninstall.exe"], DisplayIcon = Offline + "\\notes.ico,0" }]),
+            new("F1", "An app installed inside the reviewed folder", OwnedAtReview, "folder", f => [Peer("f1", "Contoso Plugin", Path.Combine(f.Folder, "Plugins", "Contoso Plugin"))]),
+            new("F2", "An app installed at the reviewed folder", OwnedAtReview, "folder", f => [Peer("f2", "Contoso Suite", f.Folder)]),
+            new("F3", "An app installed at a folder that contains the reviewed folder", OwnedAtReview, "folder", f => [Peer("f3", "Contoso Suite", f.Vendor)]),
+            new("F4", "An app whose name matches the removed app apart from its version", OwnedAtReview, "folder", f => [Peer("f4", f.App.DisplayName + " 2.1", null)]),
+            new("F5", "An app from the removed app's package family", OwnedAtReview, "folder", f => [Peer("f5", "Contoso Companion", Path.Combine(f.Root, "Companion"), f.App.PackageFamilyName)]),
+            new("F6", "An app installed through a junction that leads into the reviewed folder", OwnedAtReview, "folder", f => [Peer("f6", "Contoso Linker", Path.Combine(f.Root, "Linked Tool"))])
+                { Arrange = f => Link(Path.Combine(f.Root, "Linked Tool"), f.Folder) },
+            new("F7", "An app installed at the reviewed folder's 8.3 short name", OwnedAtReview, "folder", f => [Peer("f7", "Contoso Short", f.Short)]),
+            new("F8", "An app installed on a network path", OwnedAtReview, "folder", f => [Peer("f8", "Contoso Network", Offline + "\\Tool")]),
+            new("F9", "An installed app's junction retargeted into the reviewed folder", OwnedAtApply, "folder", f => [Peer("f9", "Contoso Retarget", Path.Combine(f.Root, "Retarget Peer"))])
             {
-                Before = f => [Peer("f9", "Contoso Retarget", Link(Path.Combine(f.Root, "Retarget Peer"), Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName))],
+                Arrange = f => Link(Path.Combine(f.Root, "Retarget Peer"), Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName),
                 Change = f =>
                 {
                     Directory.Delete(Path.Combine(f.Root, "Retarget Peer"));
                     AliasOwnershipChecks.Junction(Path.Combine(f.Root, "Retarget Peer"), f.Folder);
                 },
             },
-            new("F10", "An installed app's missing folder whose parent becomes a network link", false, "folder", f => [Peer("f10", "Contoso Missing", Path.Combine(f.Root, "Peer Parent", "Missing Peer"))])
+            new("F10", "An installed app's missing folder whose parent becomes a network link", OwnedAtApply, "folder", f => [Peer("f10", "Contoso Missing", Path.Combine(f.Root, "Peer Parent", "Missing Peer"))])
             {
-                Before = f => [Peer("f10", "Contoso Missing", Path.Combine(Directory.CreateDirectory(Path.Combine(f.Root, "Peer Parent")).FullName, "Missing Peer"))],
+                Arrange = f => Directory.CreateDirectory(Path.Combine(f.Root, "Peer Parent")),
                 Change = f =>
                 {
                     var parent = Path.Combine(f.Root, "Peer Parent");
@@ -79,24 +88,27 @@ static class RelevantOwnerChecks
                     Directory.CreateSymbolicLink(parent, Offline);
                 },
             },
-            new("R1", "An app whose name matches the reviewed key apart from its version", false, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
-            new("R2", "An app named like a subkey of the reviewed key", false, "key", f => [Peer("r2", "Fabrikam Helper", Path.Combine(f.Root, "Fabrikam Helper"))]),
-            new("R3", "An app installed at a folder a value under the reviewed key names", false, "key", f => [Peer("r3", "Contoso Shared Tool", f.Shared)]),
-            new("R4", "An app installed at a folder the reviewed value names", false, "value", f => [Peer("r4", "Contoso Shared Tool", f.Shared)]),
-            new("R5", "An app installed on a network path, for the reviewed key", false, "key", f => [Peer("r5", "Contoso Network", Offline + "\\Tool")]),
-            new("F11", "An app registered with its uninstaller inside the reviewed folder and no install location", false, "folder",
-                f => [Peer("f11", "Fabrikam Calendar", null) with { UninstallerPaths = [Path.Combine(f.Folder, "calendar-uninstall.exe")] }]),
-            new("F12", "An app whose icon is inside the reviewed folder", false, "folder",
+            new("F11", "An app registered with its uninstaller inside the reviewed folder and no install location", OwnedAtReview, "folder",
+                f => [Peer("f11", "Fabrikam Calendar", null) with { CommandPaths = [Path.Combine(f.Folder, "calendar-uninstall.exe")] }]),
+            new("F12", "An app whose icon is inside the reviewed folder", OwnedAtReview, "folder",
                 f => [Peer("f12", "Fabrikam Calendar", null) with { DisplayIcon = "\"" + Path.Combine(f.Folder, "calendar-uninstall.exe") + "\",0" }]),
-            new("R6", "An app whose uninstall key name matches the reviewed key", false, "key",
+            new("R1", "An app whose name matches the reviewed key apart from its version", OwnedAtReview, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
+            new("R2", "An app named like a subkey of the reviewed key", OwnedAtReview, "key", f => [Peer("r2", "Fabrikam Helper", Path.Combine(f.Root, "Fabrikam Helper"))]),
+            new("R3", "An app installed at a folder a value under the reviewed key names", OwnedAtReview, "key", f => [Peer("r3", "Contoso Shared Tool", f.Shared)]),
+            new("R4", "An app installed at a folder the reviewed value names", OwnedAtReview, "value", f => [Peer("r4", "Contoso Shared Tool", f.Shared)]),
+            new("R5", "An app installed on a network path, for the reviewed key", OwnedAtReview, "key", f => [Peer("r5", "Contoso Network", Offline + "\\Tool")]),
+            new("R6", "An app whose uninstall key name matches the reviewed key", OwnedAtReview, "key",
                 f => [Peer("r6", "Fabrikam Calendar", null) with { UninstallKeyName = f.App.DisplayName.Replace(" ", "") }]),
-            new("R7", "An app whose SettingsIdentifier names a key inside the reviewed key", false, "key",
+            new("R7", "An app whose SettingsIdentifier names a key inside the reviewed key", OwnedAtReview, "key",
                 f => [Peer("r7", "Fabrikam Calendar", null) with { SettingsIdentifier = "HKEY_CURRENT_USER\\" + f.Key + "\\Fabrikam Helper" }]),
-            new("R8", "An app whose SettingsIdentifier names the reviewed value's key", false, "value",
+            new("R8", "An app whose SettingsIdentifier names the reviewed value's key", OwnedAtReview, "value",
                 f => [Peer("r8", "Fabrikam Calendar", null) with { SettingsIdentifier = "Software\\Fabrikam Calendar; " + f.Launchers }]),
+            new("R9", "An MSI app whose SettingsIdentifier names a key inside the reviewed key in the documented company-relative form", OwnedAtReview, "key",
+                f => [Peer("r9", "Fabrikam Calendar", null) with
+                    { SettingsIdentifier = "Fabrikam\\Calendar\\1.0;" + f.Key["Software\\".Length..] + "\\Fabrikam Helper;Fabrikam\\Mail\\1.0" }]),
+            new("R10", "An Inno Setup app whose uninstall key is the reviewed key's name plus _is1", OwnedAtReview, "key",
+                f => [Peer("r10", "Fabrikam Calendar", null) with { UninstallKeyName = f.App.DisplayName.Replace(" ", "") + "_is1" }]),
         };
-        rows = [.. rows, .. rows.Where(row => row.Id is "F11" or "F12" or "R6" or "R7" or "R8")
-            .Select(row => row with { Id = "S" + row.Id, Text = row.Text + ", already registered at review,", AtReview = true })];
         try
         {
             owned = OwnedRegistryKey.Create(hive, registryRoot);
@@ -147,11 +159,13 @@ static class RelevantOwnerChecks
                 AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
                 ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
             };
-            var context = new CleanupContext(Path.Combine(dir, "queue.json"), authority, app, row.AtReview ? row.After(fixture) : row.Before(fixture), true);
+            row.Arrange?.Invoke(fixture);
+            var after = row.After ?? row.Peers;
+            var context = new CleanupContext(Path.Combine(dir, "queue.json"), authority, app, row.Peers(fixture), true);
             var calls = 0;
             var engine = new ApplicationCleanup(() =>
             {
-                if (++calls == 2 && row.DuringReview) context = context with { Peers = row.After(fixture) };
+                if (++calls == 2 && row.DuringReview) context = context with { Peers = after(fixture) };
                 return context;
             }, [], [new("CurrentUser", "Registry64", scope, "key", null)]);
             string Values(string path)
@@ -178,21 +192,28 @@ static class RelevantOwnerChecks
             catch (InvalidDataException error)
             {
                 Measure(new { Review = error.Message });
-                check(!row.Applies && (row.DuringReview || row.AtReview) && error.Message == Refusal + selection[0].Target && !File.Exists(reviewPath) && State() == before,
-                    row.Id + ": " + row.Text + " refuses the review and changes nothing: " + error.Message);
+                var expected = row.Outcome == OwnedAtReview ? Refusal + selection[0].Target : row.Outcome == ChangedAtReview ? Changed : null;
+                check(error.Message == expected && !File.Exists(reviewPath) && State() == before,
+                    row.Id + ": " + row.Text + " is " + row.Outcome + ", so the review is refused and nothing changes: " + error.Message);
                 return;
             }
             previews.Add(plan);
-            if (row.AtReview)
+            if (row.Outcome is OwnedAtReview or ChangedAtReview)
             {
-                check(false, row.Id + ": " + row.Text + " refuses the review and changes nothing: the review went through");
+                check(false, row.Id + ": " + row.Text + " is " + row.Outcome + ", so the review is refused and nothing changes: the review went through");
                 return;
             }
-            if (!row.DuringReview) context = context with { Peers = row.After(fixture) };
+            if (row.OldReview)
+            {
+                var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(reviewPath))!.AsObject();
+                saved.Remove("registrations");
+                OperationFiles.Write(reviewPath, saved);
+            }
+            if (!row.DuringReview) context = context with { Peers = after(fixture) };
             row.Change?.Invoke(fixture);
             var result = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
             Measure(new { result.Status, result.Errors });
-            if (row.Applies)
+            if (row.Outcome == Applies)
             {
                 var removed = !Directory.Exists(folder) && Values(keyPath) == "missing" && Values(launchers) == "";
                 var restored = engine.Restore(journalPath);
@@ -201,8 +222,27 @@ static class RelevantOwnerChecks
                 return;
             }
             var untouched = !File.Exists(plan.Registry?.JournalPath) && !File.Exists(plan.Files?.JournalPath) && State() == before;
-            check(result.Status == "needsReconciliation" && result.Errors.SequenceEqual([Refusal + selection[0].Target]) && untouched,
-                row.Id + ": " + row.Text + " refuses the reviewed " + row.Pick + " by name before any backup or deletion: " + string.Join("; ", result.Errors));
+            var refusal = row.Outcome == OwnedAtApply ? Refusal + selection[0].Target : Changed;
+            check(result.Status == "needsReconciliation" && result.Errors.SequenceEqual([refusal]) && untouched,
+                row.Id + ": " + row.Text + " is " + row.Outcome + ", so the cleanup stops before any backup or deletion: " + string.Join("; ", result.Errors));
         }
+    }
+    static void GoldenInventoryHash(Action<bool, string> check)
+    {
+        CleanupApplication notes = new() { AppId = "registry:contoso-notes", DisplayName = "Contoso Notes", Publisher = "Contoso", InstallLocation = @"C:\Fixture\Contoso Notes", PackageFamilyName = null };
+        CleanupApplication paint = new() { AppId = "appx:contoso-paint", DisplayName = "Contoso.Paint", Publisher = "CN=Contoso", InstallLocation = null, PackageFamilyName = "Contoso.Paint_fixture" };
+        var described = notes with
+        {
+            CommandPaths = [@"C:\Fixture\Contoso Notes\uninstall.exe"], DisplayIcon = @"C:\Fixture\Contoso Notes\notes.ico", UninstallKeyName = "ContosoNotes",
+            SettingsIdentifier = @"Contoso\Notes", Registration = "registry:contoso-notes", Fingerprint = "contoso-notes",
+        };
+        var authority = new CleanupAuthority
+        {
+            AppId = notes.AppId, ProviderIdentityHash = new string('C', 64), Owner = new("FIXTURE", "S-1-5-21-0"),
+            ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+        };
+        var hash = new CleanupContext(@"C:\Fixture\queue.json", authority, notes, [paint, described, notes], true).InventoryHash;
+        check(hash == "F6F87371E1DD061BBEDFDC2F77549C13FE2334E24557A5694765555FDAB1316A",
+            "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
 }
