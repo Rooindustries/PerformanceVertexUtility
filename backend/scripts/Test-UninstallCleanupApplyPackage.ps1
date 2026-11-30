@@ -84,20 +84,22 @@ public static class RooIndustriesFixtureProcesses {
                 }
                 finally { if (!kept) CloseHandle(process); }
             }
-            List<Tuple<string, string, IntPtr>> alive = new List<Tuple<string, string, IntPtr>>();
-            foreach (Tuple<string, string, IntPtr> item in seen) {
-                if (WaitForSingleObject(item.Item3, 0) == 0) changed.Add(item.Item1 + "exited during the final check");
-                else alive.Add(item);
-            }
             HashSet<int> present = new HashSet<int>();
             foreach (Entry entry in Snapshot()) present.Add(entry.Id);
             foreach (Tuple<string, string, int> item in unseen) {
                 if (present.Contains(item.Item3)) left.Add(item.Item1 + item.Item2);
                 else changed.Add(item.Item1 + "exited during the final check");
             }
-            foreach (Tuple<string, string, IntPtr> item in alive) {
-                if (WaitForSingleObject(item.Item3, 0) == 0) changed.Add(item.Item1 + "exited during the final check");
-                else left.Add(item.Item1 + item.Item2);
+            if (seen.Count > 64) throw new InvalidOperationException(Uncheckable);
+            if (seen.Count > 0) {
+                IntPtr[] handles = new IntPtr[seen.Count];
+                for (int i = 0; i < handles.Length; i++) handles[i] = seen[i].Item3;
+                uint state = WaitForMultipleObjects((uint)handles.Length, handles, false, 0);
+                if (state == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), Uncheckable);
+                if (state == 0x102) {
+                    foreach (Tuple<string, string, IntPtr> item in seen) left.Add(item.Item1 + item.Item2);
+                }
+                else changed.Add(seen[(int)state].Item1 + "exited during the final check");
             }
             left.AddRange(changed);
             return changed.Count == 0;
@@ -171,6 +173,7 @@ public static class RooIndustriesFixtureProcesses {
         internal string Name;
     }
     private const string Unlisted = "Running processes could not be listed.";
+    private const string Uncheckable = "The fixture processes could not be checked together.";
     private static List<Entry> Snapshot() {
         IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
         if (snapshot == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
@@ -212,6 +215,8 @@ public static class RooIndustriesFixtureProcesses {
     private static extern bool TerminateProcess(IntPtr process, uint code);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 }
