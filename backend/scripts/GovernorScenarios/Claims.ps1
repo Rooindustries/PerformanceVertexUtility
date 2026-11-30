@@ -117,7 +117,7 @@ if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]:
 
 function Wait-ClaimsChild($Child,[int]$Seconds=240){
     $Child.job.Finish($Seconds*1000,'The child PowerShell')
-    if(-not (Test-Path -LiteralPath $Child.resultPath)){$Child.job.Stop('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+')')}
+    if($Child.job.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Child.resultPath)){$Child.job.Stop('The child PowerShell exited '+$Child.job.ExitCode+$(if(Test-Path -LiteralPath $Child.resultPath){''}else{' without a result'}))}
     $result=[IO.File]::ReadAllText($Child.resultPath)|ConvertFrom-Json
     if($result.error -is [string]){throw ('Child failed: '+$result.error)}
     return $result

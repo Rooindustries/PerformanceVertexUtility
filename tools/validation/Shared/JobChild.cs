@@ -14,6 +14,8 @@ public sealed class RooIndustriesJobChild : IDisposable
     private IntPtr job;
     private readonly StringBuilder output = new StringBuilder();
     private readonly StringBuilder error = new StringBuilder();
+    private FileStream outputStream;
+    private FileStream errorStream;
     private volatile bool outputEnded;
     private volatile bool errorEnded;
     private int consumed;
@@ -107,10 +109,12 @@ public sealed class RooIndustriesJobChild : IDisposable
             child.Input = new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[1], true), FileAccess.Write, 4096, false), Console.InputEncoding);
             pipes[1] = IntPtr.Zero;
             if (!start.RedirectStandardInput) child.Input.Dispose();
-            Pump(pipes[2], start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, start.RedirectStandardOutput ? TextWriter.Null : Console.Out, () => child.outputEnded = true);
+            child.outputStream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[2], true), FileAccess.Read, 4096, true);
             pipes[2] = IntPtr.Zero;
-            Pump(pipes[4], start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, start.RedirectStandardError ? TextWriter.Null : Console.Error, () => child.errorEnded = true);
+            child.errorStream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[4], true), FileAccess.Read, 4096, true);
             pipes[4] = IntPtr.Zero;
+            Pump(child.outputStream, start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, start.RedirectStandardOutput ? TextWriter.Null : Console.Out, () => child.outputEnded = true);
+            Pump(child.errorStream, start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, start.RedirectStandardError ? TextWriter.Null : Console.Error, () => child.errorEnded = true);
             return child;
         }
         catch
@@ -174,6 +178,8 @@ public sealed class RooIndustriesJobChild : IDisposable
     public void Dispose()
     {
         if (job != IntPtr.Zero) { End(); CloseHandle(job); job = IntPtr.Zero; }
+        Close(outputStream);
+        Close(errorStream);
         if (Input != null) Input.Dispose();
         if (Process == null || disposed) return;
         if (Process.HasExited) exitCode = Process.ExitCode;
@@ -201,24 +207,31 @@ public sealed class RooIndustriesJobChild : IDisposable
         if (write == new IntPtr(-1)) { write = IntPtr.Zero; throw new Win32Exception(Marshal.GetLastWin32Error(), "The child output pipe could not be opened."); }
     }
 
-    private static async void Pump(IntPtr handle, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
+    private static async void Pump(FileStream stream, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
     {
-        FileStream stream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(handle, true), FileAccess.Read, 4096, true);
-        Decoder decoder = encoding.GetDecoder();
-        byte[] bytes = new byte[4096];
-        char[] chars = new char[encoding.GetMaxCharCount(bytes.Length)];
         try
         {
+            StreamReader reader = new StreamReader(stream, encoding);
+            char[] chars = new char[4096];
             int count;
-            while ((count = await stream.ReadAsync(bytes, 0, bytes.Length)) > 0)
+            while ((count = await reader.ReadAsync(chars, 0, chars.Length)) > 0)
             {
-                int length = decoder.GetChars(bytes, 0, count, chars, 0);
-                lock (target) target.Append(chars, 0, length);
-                echo.Write(chars, 0, length);
+                lock (target) target.Append(chars, 0, count);
+                echo.Write(chars, 0, count);
             }
         }
         catch (IOException) { }
+        catch (ObjectDisposedException) { }
+        catch (OperationCanceledException) { }
         finally { stream.Dispose(); ended(); }
+    }
+
+    private static void Close(FileStream stream)
+    {
+        if (stream == null) return;
+        try { CancelIoEx(stream.SafeFileHandle, IntPtr.Zero); }
+        catch (ObjectDisposedException) { }
+        stream.Dispose();
     }
 
     private static string Arguments(ProcessStartInfo start)
@@ -323,5 +336,6 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern void DeleteProcThreadAttributeList(IntPtr list);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CancelIoEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
 }

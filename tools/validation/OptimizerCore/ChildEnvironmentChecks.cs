@@ -438,8 +438,10 @@ static class ChildEnvironmentChecks
                     using var watcher = Process.GetProcessById(ready.Watcher.ProcessId);
                     launcher!.Kill();
                     var ended = runner.WaitForExit(90000);
-                    check(ended, "The " + kind + " session ended after its launcher exited" + (ended ? "" : ": " + runner.Output + runner.Error));
-                    check(watcher.WaitForExit(60000), "The recovery watcher exited after the " + kind + " session ended");
+                    var clean = ended && runner.ExitCode == 0;
+                    check(clean, "The " + kind + " session ended with exit 0 after its launcher exited" + (clean ? "" : ": " + (ended ? "exit " + runner.ExitCode : "the 90 s wait expired") + ": " + runner.Output + runner.Error));
+                    var watcherEnded = watcher.WaitForExit(60000);
+                    check(watcherEnded, "The recovery watcher exited after the " + kind + " session ended" + (watcherEnded ? "" : ": the 60 s wait expired: " + runner.Output + runner.Error));
                 }
                 finally
                 {

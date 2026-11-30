@@ -1478,7 +1478,7 @@ if (-not $restored.success) { exit 1 }
                 Test-DependentCase ($script:fakeServices.ProbeDep.status -ceq 'Running' -and $script:fakeServices.ProbeDepChild.status -ceq 'Stopped') 'The external stop affects only the child after both completions are saved'
                 if ($staleRead) {
                     [IO.File]::WriteAllText(($secondResult+'.release'),'continue')
-                    if (-not $second.WaitForExit(20000)) { $second.Stop('Delayed Undo did not finish') }
+                    if (-not $second.WaitForExit(20000) -or $second.ExitCode -ne 0) { $second.Stop('Delayed Undo did not finish with exit 0') }
                     $script:fakeServices=Import-Clixml -LiteralPath $state
                     $replayed=Get-Content -LiteralPath $secondResult -Raw|ConvertFrom-Json
                 } else { $replayed=Invoke-DependentProcess }
