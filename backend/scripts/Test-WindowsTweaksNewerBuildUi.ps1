@@ -96,6 +96,7 @@ function Choose-Preset([string]$Search,[string]$Name){
     $edit=$box.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit))
     [RooIndustriesNewerBuildUi]::SetForegroundWindow([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))|Out-Null
     $edit.SetFocus()
+    $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
     [Windows.Forms.SendKeys]::SendWait($Search)
     $item=Wait-Until {Find-InApp $Name} ('the '+$Name+' suggestion')
     $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
