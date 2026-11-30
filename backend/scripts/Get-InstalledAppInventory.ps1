@@ -60,12 +60,19 @@ $script:VersionOnlyValues = @(
     'MajorVersion', 'MinorVersion', 'EstimatedSize', 'InstallDate'
 )
 
+function Test-NetworkPath {
+    param([string]$Path)
+    $local = $Path.Replace('/', '\')
+    if ($local.StartsWith('\\')) { return $true }
+    return $local -match '^[A-Za-z]:' -and ([IO.DriveInfo]::new($local.Substring(0, 1))).DriveType -eq 'Network'
+}
+
 function Get-CommandPaths {
     param([object]$Item)
     $paths = foreach ($command in @($Item.UninstallString, $Item.QuietUninstallString, $Item.ModifyPath)) {
         $text = ([string]$command -replace '\s', ' ' -replace '\\\\\?\\UNC\\', '\\' -replace '\\\\\?\\', '').Trim()
         $program = [string](Split-RooIndustriesUninstallCommandLine $text).executable
-        if (-not $text -or $program.Replace('/', '\').StartsWith('\\')) { continue }
+        if (-not $text -or (Test-NetworkPath $program)) { continue }
         $resolved = Resolve-RooIndustriesUninstallCommandLine $text
         if ($resolved) { $resolved.executable }
         $arguments = if ($resolved) { [string]$resolved.arguments } else { $text }
@@ -73,11 +80,11 @@ function Get-CommandPaths {
             Expand-RooIndustriesUserVariables $quoted.Groups[1].Value
         }
         $first = [regex]::Match($arguments, '(?<!\S)[A-Za-z]:\\[^"]*')
-        if ($first.Success) {
+        if ($first.Success -and -not (Test-NetworkPath $first.Value)) {
             (Resolve-RooIndustriesUninstallCommandLine ($first.Value -replace ',[^\\]*$', '')).executable
         }
     }
-    @($paths | Where-Object { $_ -match '^[A-Za-z]:\\' } | Select-Object -Unique)
+    @($paths | Where-Object { $_ -match '^[A-Za-z]:\\' -and -not (Test-NetworkPath $_) } | Select-Object -Unique)
 }
 
 function Get-RegistrationFingerprint {
@@ -106,11 +113,13 @@ $script:AppxExternalLocations = @{}
 function Get-AppxExternalPath {
     param([object]$Found)
     $path = $null
-    if ($null -eq $Found) { return $null }
-    if ($Found.PSObject.Properties['EffectiveExternalPath']) { $path = [string]$Found.EffectiveExternalPath }
-    elseif ($Found.PSObject.Properties['EffectiveExternalLocation']) {
-        $folder = $Found.EffectiveExternalLocation
-        if ($null -ne $folder) { $path = [string]$folder.Path }
+    $type = $Found.GetType()
+    $direct = $type.GetProperty('EffectiveExternalPath')
+    $location = $type.GetProperty('EffectiveExternalLocation')
+    if ($direct) { $path = [string]$direct.GetValue($Found) }
+    elseif ($location) {
+        $folder = $location.GetValue($Found)
+        if ($null -ne $folder) { $path = [string]$folder.GetType().GetProperty('Path').GetValue($folder) }
     }
     if ($path) { return $path }
     return $null
@@ -125,13 +134,19 @@ function Get-AppxExternalLocation {
         $types = [Windows.Management.Deployment.PackageTypes]'Main, Framework, Resource, Bundle, Optional'
         $locations = @{}
         foreach ($found in $script:AppxManager.FindPackagesForUserWithPackageTypes($user, $types)) {
-            $locations[$found.Id.FullName] = Get-AppxExternalPath $found
+            $name = [string]$found.Id.FullName
+            try { $locations[$name] = @{ path = Get-AppxExternalPath $found } }
+            catch { $locations[$name] = @{ error = $_.Exception } }
         }
         $script:AppxExternalLocations[$Sid] = $locations
     }
     $name = [string]$Package.PackageFullName
-    if ($script:AppxExternalLocations[$Sid].ContainsKey($name)) { return $script:AppxExternalLocations[$Sid][$name] }
-    return Get-AppxExternalPath $script:AppxManager.FindPackageForUser($user, $name)
+    $entry = $script:AppxExternalLocations[$Sid][$name]
+    if ($null -eq $entry) {
+        $entry = @{ path = Get-AppxExternalPath $script:AppxManager.FindPackageForUser($user, $name) }
+    }
+    if ($entry.error) { throw $entry.error }
+    return $entry.path
 }
 
 function Get-AppxFingerprint {

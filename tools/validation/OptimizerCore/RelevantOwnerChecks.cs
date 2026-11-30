@@ -35,7 +35,15 @@ static class RelevantOwnerChecks
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         var previews = new List<ApplicationCleanupPreview>();
         var links = new List<string>();
+        var drives = new List<(string Name, string Target)>();
+        var letters = new Dictionary<string, string>();
         OwnedRegistryKey? owned = null;
+        void MapDrive(Fixture f, string target)
+        {
+            var name = AliasOwnershipChecks.Map(target);
+            drives.Add((name, target));
+            letters[f.Root] = name;
+        }
         string Link(string path, string target)
         {
             links.Add(path);
@@ -70,6 +78,15 @@ static class RelevantOwnerChecks
                 f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], OldReview = true },
             new("G8", "An unrelated app whose uninstaller and icon are on a network share", Applies, "all",
                 f => [Peer("g8", "Contoso Network", null) with { CommandPaths = [Offline + "\\uninstall.exe"], DisplayIcon = Offline + "\\notes.ico,0" }]),
+            new("G12", "An unrelated app whose uninstaller and icon are on a mapped network drive", Applies, "all",
+                f => [Peer("g12", "Contoso Mapped", null) with { CommandPaths = [letters[f.Root] + @"\uninstall.exe"], DisplayIcon = letters[f.Root] + @"\notes.ico,0" }])
+                { Arrange = f => MapDrive(f, @"\Device\Mup\192.0.2.139\RelevantOwnerFixture") },
+            new("G13", "An unrelated app whose uninstaller is on a subst drive that leads elsewhere", Applies, "all",
+                f => [Peer("g13", "Contoso Elsewhere", null) with { CommandPaths = [letters[f.Root] + @"\tool.exe"] }])
+                { Arrange = f => MapDrive(f, @"\??\" + Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName) },
+            new("F14", "An app whose uninstaller is on a subst drive that leads into the reviewed folder", OwnedAtReview, "folder",
+                f => [Peer("f14", "Fabrikam Calendar", null) with { CommandPaths = [letters[f.Root] + @"\" + Path.GetFileName(f.Folder) + @"\calendar-uninstall.exe"] }])
+                { Arrange = f => MapDrive(f, @"\??\" + f.Vendor) },
             new("F1", "An app installed inside the reviewed folder", OwnedAtReview, "folder", f => [Peer("f1", "Contoso Plugin", Path.Combine(f.Folder, "Plugins", "Contoso Plugin"))]),
             new("F2", "An app installed at the reviewed folder", OwnedAtReview, "folder", f => [Peer("f2", "Contoso Suite", f.Folder)]),
             new("F3", "An app installed at a folder that contains the reviewed folder", OwnedAtReview, "folder", f => [Peer("f3", "Contoso Suite", f.Vendor)]),
@@ -131,6 +148,7 @@ static class RelevantOwnerChecks
         {
             foreach (var preview in previews)
                 if (preview.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
+            foreach (var drive in drives) AliasOwnershipChecks.Unmap(drive.Name, drive.Target);
             foreach (var link in links.AsEnumerable().Reverse())
                 try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
             owned?.Dispose();

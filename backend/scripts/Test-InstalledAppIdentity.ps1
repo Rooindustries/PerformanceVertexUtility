@@ -47,6 +47,25 @@ try {
     Assert (@($live.apps|Where-Object {$_.protectionReasons -isnot [array]}).Count -eq 0) 'Live inventory keeps protection reasons as JSON arrays'
     $stated=@($live.apps|Where-Object {$_.sourceType -eq 'appx' -and $null -eq $_.PSObject.Properties['externalLocation']}).Count -eq 0
     Assert ($stated -and $live.complete -eq $true) 'Every live Store record states its external location and the inventory stays complete'
+    $missing=[pscustomobject]@{Name='RooIndustries.MissingFixture';Publisher='CN=RooIndustriesFixture';Version='1.0.0.0'
+        PackageFullName='RooIndustries.MissingFixture_1.0.0.0_x64__fixture00000';PackageFamilyName='RooIndustries.MissingFixture_fixture00000'
+        InstallLocation=$null;IsFramework=$false;IsResourcePackage=$false;IsBundle=$false;NonRemovable=$false;Dependencies=@()}
+    $forced=Read-Result (& {
+        function Get-AppxPackage {
+            [CmdletBinding()]
+            param([string[]]$PackageTypeFilter,[switch]$AllUsers)
+            Appx\Get-AppxPackage -PackageTypeFilter $PackageTypeFilter
+            $missing
+        }
+        & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1')
+    })
+    $unread=$forced.complete -eq $false -and @($forced.errors|Where-Object {$_ -like 'RooIndustries.MissingFixture*'}).Count -eq 1
+    Assert $unread 'A Store package whose external location cannot be read leaves the inventory incomplete'
+    $network=$null
+    foreach($letter in @('R','Q','P','O','N')){if(-not(Test-Path ($letter+':\'))){$network=$letter+':';break}}
+    $mapped=$false
+    if($network){& net.exe use $network '\\localhost\C$' /persistent:no 2>&1|Out-Null;$mapped=($LASTEXITCODE -eq 0)}
+    if(-not $mapped){Write-Host 'SKIP A network drive could not be mapped on this PC'}
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Calendar Tools')).FullName
     $plain=[IO.Directory]::CreateDirectory((Join-Path $root 'FabrikamPlain')).FullName
     $uninstaller=Join-Path $tools 'calendar-uninstall.exe'
@@ -95,8 +114,24 @@ try {
         $newer=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.2.0_x64__8wekyb3d8bbwe')})
         $sideloaded=[pscustomobject]($package+@{InstallLocation=(Join-Path $root 'Contoso Notes')})
         $sid='S-1-5-21-1'
+        $reads=@()
+        Add-Type -TypeDefinition @'
+public class RooIndustriesUnreadablePackage { public string EffectiveExternalPath { get { throw new System.UnauthorizedAccessException(); } } }
+public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath { get { return ""; } } }
+'@
+        foreach($package in @([RooIndustriesUnreadablePackage]::new(),$null,[RooIndustriesUnplacedPackage]::new())){
+            try {$reads+=('read:'+[string](Get-AppxExternalPath $package))}catch{$reads+='failed'}
+        }
+        try {$null=Get-AppxExternalLocation $missing $currentUserSid;$reads+='read'}catch{$reads+='failed'}
+        $manager=[Windows.Management.Deployment.PackageManager]::new()
+        $sample=@($manager.FindPackagesForUser(''))[0]
+        $reflected=$null -ne $sample.GetType().GetProperty('EffectiveExternalPath')
+        $mappedRecord=if($mapped){New-AppRecord ([pscustomobject]@{DisplayName='Fabrikam Mapped';PSChildName='FabrikamMapped';UninstallString=($network+'\Windows\System32\whoami.exe /all')}) 'registry' $identity}
         [pscustomobject]@{
             deviceMs=$deviceMs
+            reads=$reads
+            reflected=$reflected
+            mapped=$mappedRecord
             records=@(
                 (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Note Editor';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
                 (New-AppRecord ([pscustomobject]@{DisplayName='Roo Industries Windows Desktop Runtime';Publisher='Roo Industries';PSChildName='RooIndustriesArrayFixture'}) 'registry' $identity),
@@ -144,4 +179,12 @@ try {
     $sideloaded=$result.sideloaded[0] -cne $result.sideloaded[1]
     Assert $sideloaded 'A Store package installed outside WindowsApps counts that location in its fingerprint'
     Assert ($result.external[0] -cne $result.external[1]) 'A Store package whose external location moves changes its fingerprint'
-} finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
+    $readable=(@($result.reads) -join '|') -ceq 'failed|failed|read:|failed'
+    Assert $readable ('An external location read that throws, has no package or names an unknown package fails, and only an empty answer is absence: '+(@($result.reads) -join '|'))
+    $build=[Environment]::OSVersion.Version.Build
+    Assert ($build -lt 19041 -or $result.reflected) 'Store packages on this Windows expose their external location to the inventory'
+    if($mapped){Assert (@($result.mapped.commandPaths).Count -eq 0) 'A command on a mapped network drive is not probed and names no program'}
+} finally {
+    if($mapped){& net.exe use $network /delete /y 2>&1|Out-Null}
+    if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
+}

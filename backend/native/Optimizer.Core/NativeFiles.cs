@@ -320,6 +320,21 @@ internal static class NativeFiles
         return (new string(MemoryMarshal.Cast<byte, char>(data.AsSpan(start + offset, count))), flags == 1);
     }
 
+    public static string? DriveTarget(string path)
+    {
+        for (var hop = 0; hop < 8 && path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'; hop++)
+        {
+            var device = new StringBuilder(32768);
+            if (QueryDosDevice(path[..2], device, (uint)device.Capacity) == 0) return path;
+            var mapping = device.ToString();
+            if (mapping.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase)) return path;
+            if (new[] { @"\??\UNC\", @"\Device\Mup\", @"\Device\LanmanRedirector\" }.Any(remote => mapping.StartsWith(remote, StringComparison.OrdinalIgnoreCase))) return null;
+            if (!mapping.StartsWith(@"\??\", StringComparison.Ordinal)) return GetDriveType(path[..3]) == 4 ? null : path;
+            path = mapping[4..].TrimEnd('\\') + path[2..];
+        }
+        return path;
+    }
+
     private static (PathWalk Walk, string? Root) LocalRoot(string path)
     {
         if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return (PathWalk.OffComputer, null);
