@@ -42,7 +42,7 @@ public sealed record ApplicationCleanupPreview
 
 public sealed record ApplicationCleanupRegistrations
 {
-    public const int Kept = 50;
+    public static readonly TimeSpan Kept = TimeSpan.FromDays(7);
     internal const char MappedVersion = '8';
     private static readonly System.Text.RegularExpressions.Regex MapName = new("^[0-9a-f]{64}\\.registrations\\.json$");
     public required int SchemaVersion { get; init; }
@@ -57,7 +57,7 @@ public sealed record ApplicationCleanupRegistrations
     {
         if (Linked(Directory.CreateDirectory(folder).FullName)) throw new UnauthorizedAccessException(DataFolder.NotProtected);
         OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations });
-        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name)).OrderByDescending(file => file.LastWriteTimeUtc).Skip(Kept)) old.Delete();
+        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name) && DateTime.UtcNow - file.LastWriteTimeUtc > Kept)) old.Delete();
     }
 
     public static Dictionary<string, string>? Read(string folder, string reviewHash)
@@ -68,7 +68,12 @@ public sealed record ApplicationCleanupRegistrations
             var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(PathFor(folder, reviewHash));
             return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or System.Text.Json.JsonException or InvalidDataException) { return null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { return null; }
+    }
+
+    public static void Remove(string folder, string reviewHash)
+    {
+        if (!Linked(folder)) File.Delete(PathFor(folder, reviewHash));
     }
 
     private static bool Linked(string folder)
@@ -169,7 +174,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             Status = "prepared", RestoreStarted = false, Errors = [], UpdatedAtUtc = DateTime.UtcNow,
         };
         if (journal.ReviewHash != reviewHash) throw new InvalidDataException("The recovery journal belongs to another cleanup review.");
-        if (journal.RestoreStarted) return journal;
+        if (journal.RestoreStarted || journal.Status == "applied") return journal;
         journal.Errors = [];
         Save(journalPath, journal);
         CleanupAuthority Authority()
@@ -201,6 +206,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         }
         catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
         Save(journalPath, journal);
+        if (journal.Status == "applied" && registrations is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
         return journal;
     }
 
