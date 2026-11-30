@@ -42,15 +42,24 @@ public sealed record ApplicationCleanupPreview
 
 public sealed record ApplicationCleanupRegistrations
 {
+    public const int Kept = 50;
     public required int SchemaVersion { get; init; }
     public required string ReviewHash { get; init; }
     public required Dictionary<string, string> Registrations { get; init; }
 
-    public static string PathFor(string previewPath) => Path.ChangeExtension(previewPath, ".registrations.json");
+    public static string DefaultFolder => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews");
 
-    public static Dictionary<string, string>? Read(string previewPath, string reviewHash)
+    public static string PathFor(string folder, string reviewHash) => Path.Combine(folder, reviewHash.ToUpperInvariant() + ".registrations.json");
+
+    public static void Save(string folder, string reviewHash, Dictionary<string, string> registrations)
     {
-        var path = PathFor(previewPath);
+        OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations });
+        foreach (var old in new DirectoryInfo(folder).EnumerateFiles("*.registrations.json").OrderByDescending(file => file.LastWriteTimeUtc).Skip(Kept)) old.Delete();
+    }
+
+    public static Dictionary<string, string>? Read(string folder, string reviewHash)
+    {
+        var path = PathFor(folder, reviewHash);
         if (!File.Exists(path)) return null;
         var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(path);
         return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
@@ -73,7 +82,7 @@ public sealed class ApplicationCleanupJournal
 
 public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     string[]? discoveryFileRoots = null, RegistryAddress[]? discoveryRegistryRoots = null,
-    Func<CleanupExclusions>? currentExclusions = null)
+    Func<CleanupExclusions>? currentExclusions = null, string? registrationsFolder = null)
 {
     public LeftoverDiscoveryResult Scan(CancellationToken cancellationToken)
     {
@@ -122,10 +131,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             InventoryHash = inventoryHash, Selection = selection, Registry = registry, Files = files,
         };
         var review = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, OperationFiles.Json);
-        var sidecar = ApplicationCleanupRegistrations.PathFor(outputPath);
-        var replace = File.Exists(sidecar);
-        if (replace) OperationFiles.Read<ApplicationCleanupRegistrations>(sidecar);
-        OperationFiles.Write(sidecar, new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = OperationFiles.Hash(review), Registrations = registrations }, replace);
+        if (registrationsFolder is not null) ApplicationCleanupRegistrations.Save(registrationsFolder, OperationFiles.Hash(review), registrations);
         OperationFiles.WriteBytes(outputPath, review);
         return result;
 
@@ -141,7 +147,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     {
         using var lease = OperationFiles.Lock(journalPath);
         var preview = OperationFiles.Read<ApplicationCleanupPreview>(previewPath, reviewHash);
-        var registrations = ApplicationCleanupRegistrations.Read(previewPath, reviewHash);
+        var registrations = registrationsFolder is null ? null : ApplicationCleanupRegistrations.Read(registrationsFolder, reviewHash);
         Validate(preview);
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup preview and recovery journal must be separate.");
         var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new ApplicationCleanupJournal

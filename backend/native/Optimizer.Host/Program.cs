@@ -350,7 +350,8 @@ static byte[] ReadInput()
 static string Require(string? value, string name) => string.IsNullOrWhiteSpace(value) ? throw new InvalidDataException("Missing " + name + ".") : value;
 static void RequireConfirmation(HostRequest request) { if (request.Confirm != true) throw new InvalidDataException("This operation needs explicit confirmation."); }
 static ApplicationCleanup Cleanup(HostRequest request) => new(() => CleanupContextFor(request),
-    currentExclusions: () => new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions);
+    currentExclusions: () => new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions,
+    registrationsFolder: ApplicationCleanupRegistrations.DefaultFolder);
 static CleanupBatch Batch(HostRequest request) => new((source, appId) => Cleanup(request with { QueueJournalPath = source, AppId = appId }));
 
 static CleanupAuthority Authority(HostRequest request)
