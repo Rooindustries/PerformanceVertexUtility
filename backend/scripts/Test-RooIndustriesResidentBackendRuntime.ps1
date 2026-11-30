@@ -129,12 +129,15 @@ function Assert-GovernorStarted {
 }
 
 function Invoke-Footprint {
-    param([string]$Root, [int]$ProcessId, [int]$Seconds, [string]$Created = '', [string]$Ready = '')
+    param(
+        [string]$Root, [int]$ProcessId, [int]$Seconds,
+        [string]$Created = '', [string]$Ready = '', [string]$Program = $hostExe
+    )
     $arguments = @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1'),
         '-PolicyRoot', $Root, '-ProcessId', [string]$ProcessId, '-SampleDurationSeconds', [string]$Seconds,
-        '-CreationFileTime', $Created, '-HostExecutable', $hostExe, '-ReadyPath', $Ready,
+        '-CreationFileTime', $Created, '-HostExecutable', $Program, '-ReadyPath', $Ready,
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
     )
     $arguments = Join-RooIndustriesWindowsArguments $arguments
@@ -222,6 +225,7 @@ function Remove-Governor {
     try { $removed = Invoke-GovernorWorker 'Remove' } catch { Write-Host "Removal: $($_.Exception.Message)" }
     try {
         if (@(Get-FixtureTask).Count -gt 0) {
+            $null = Disable-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction Stop
             Stop-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction Stop
             Unregister-ScheduledTask -TaskName (Get-FixtureTaskName) -Confirm:$false -ErrorAction Stop
         }
@@ -388,6 +392,26 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
             throw new Win32Exception();
         try { if (!SetKernelObjectSecurity(process, 4, descriptor)) throw new Win32Exception(); }
         finally { LocalFree(descriptor); }
+    }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(
+        Microsoft.Win32.SafeHandles.SafeFileHandle file, out LegacyInformation information);
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct LegacyInformation {
+        public uint attributes; public long created, accessed, written;
+        public uint volume, sizeHigh, sizeLow, links, indexHigh, indexLow;
+    }
+    public static string LegacyFileKey(string path) {
+        using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid) throw new Win32Exception();
+            LegacyInformation information;
+            if (!GetFileInformationByHandle(file, out information)) throw new Win32Exception();
+            var index = information.indexHigh.ToString("X8") + information.indexLow.ToString("X8");
+            return information.volume.ToString("X8") + ":" + index;
+        }
     }
     public bool Exited { get { return WaitForSingleObject(process, 0) == 0; } }
     public void Dispose() {
@@ -739,6 +763,121 @@ try {
         $seen = "paused=$paused early=$earlyCount clean=$($launchCleanup.clean)"
         $seen += " launching=$($launching.Count) late=$lateCount"
         Add-Failure "A task launch held before the governor started outlived cleanup: $seen"
+    }
+    if ($lateCount -gt 0 -or $launching.Count -gt 0) { $null = Remove-Governor }
+
+    $cloneA = Join-Path $tempRoot 'clone-a.vhdx'
+    $cloneB = Join-Path $tempRoot 'clone-b.vhdx'
+    $mountA = Join-Path $tempRoot 'mount-a'
+    $mountB = Join-Path $tempRoot 'mount-b'
+    $null = New-Item -ItemType Directory -Path $mountA, $mountB -Force
+    $cloneProcess = $null
+    try {
+        Set-Content -LiteralPath (Join-Path $tempRoot 'make-a.txt') -Encoding ASCII -Value @(
+            "create vdisk file=`"$cloneA`" maximum=64 type=expandable", 'exit')
+        $made = @(& diskpart.exe /s (Join-Path $tempRoot 'make-a.txt') 2>&1) -join ' '
+        if ($LASTEXITCODE -ne 0) { throw "The first volume image could not be created: $made" }
+        $diskA = Mount-DiskImage -ImagePath $cloneA -PassThru | Get-Disk
+        if ($diskA.IsOffline) { Set-Disk -Number $diskA.Number -IsOffline $false }
+        if ($diskA.IsReadOnly) { Set-Disk -Number $diskA.Number -IsReadOnly $false }
+        Initialize-Disk -Number $diskA.Number -PartitionStyle MBR
+        $partA = New-Partition -DiskNumber $diskA.Number -UseMaximumSize
+        $null = Format-Volume -Partition $partA -FileSystem NTFS -Confirm:$false
+        Add-PartitionAccessPath -DiskNumber $diskA.Number -PartitionNumber $partA.PartitionNumber -AccessPath $mountA
+        Copy-Item -LiteralPath $probeExe -Destination (Join-Path $mountA 'Optimizer.Host.exe')
+        Remove-PartitionAccessPath -DiskNumber $diskA.Number -PartitionNumber $partA.PartitionNumber -AccessPath $mountA
+        Dismount-DiskImage -ImagePath $cloneA | Out-Null
+        Copy-Item -LiteralPath $cloneA -Destination $cloneB
+        foreach ($image in @(@($cloneA, $mountA), @($cloneB, $mountB))) {
+            $disk = Mount-DiskImage -ImagePath $image[0] -PassThru | Get-Disk
+            if ($image[0] -eq $cloneB) {
+                Set-Disk -Number $disk.Number -Signature ([uint32](Get-Random -Minimum 1 -Maximum ([int]::MaxValue)))
+            }
+            if ((Get-Disk -Number $disk.Number).IsOffline) { Set-Disk -Number $disk.Number -IsOffline $false }
+            if ((Get-Disk -Number $disk.Number).IsReadOnly) { Set-Disk -Number $disk.Number -IsReadOnly $false }
+            $partition = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne 'Reserved' })[0]
+            $number = $partition.PartitionNumber
+            Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $number -AccessPath $image[1]
+        }
+        $programA = Join-Path $mountA 'Optimizer.Host.exe'
+        $programB = Join-Path $mountB 'Optimizer.Host.exe'
+        $legacySame = [string]::Equals([RooIndustriesSuspendedProcess]::LegacyFileKey($programA),
+            [RooIndustriesSuspendedProcess]::LegacyFileKey($programB), [StringComparison]::Ordinal)
+        $cloneProcess = Start-Process -FilePath $programB -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
+        $decoys.Add($cloneProcess)
+        $cloneHandle = [RooIndustriesGovernorHandle]::Open($cloneProcess.Id, $false)
+        $cloneCreated = [string]$cloneHandle.CreationFileTime
+        $cloneHandle.Dispose()
+        $cloned = Invoke-Footprint $policyRoot $cloneProcess.Id 5 $cloneCreated -Program $programA
+        $cloneProcess.Refresh()
+        if ($legacySame -and $cloned.result.status -eq 'failed' -and $null -eq $cloned.result.budgetEvaluation) {
+            Add-Pass 'A program on a cloned volume with the same volume serial and file index is not the named program'
+        } else {
+            $seen = "legacySame=$legacySame status=$($cloned.result.status)"
+            Add-Failure "A program on a cloned volume was measured as the named program: $seen"
+        }
+    } finally {
+        if ($cloneProcess) { Stop-RooIndustriesValidationProcess $cloneProcess }
+        foreach ($image in @(@($cloneA, $mountA), @($cloneB, $mountB))) {
+            $attached = Get-DiskImage -ImagePath $image[0] -ErrorAction SilentlyContinue
+            if (-not ($attached -and $attached.Attached)) { continue }
+            $disk = $attached | Get-Disk
+            foreach ($partition in @(Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue)) {
+                if (@($partition.AccessPaths) -contains ($image[1] + '\')) {
+                    $number = $partition.PartitionNumber
+                    Remove-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $number -AccessPath $image[1]
+                }
+            }
+            Dismount-DiskImage -ImagePath $image[0] | Out-Null
+        }
+    }
+
+    Assert-GovernorStarted (Start-Governor) 'before the worker fails ahead of disabling its task'
+    $realWorker = ${function:Invoke-GovernorWorker}
+    ${function:Invoke-GovernorWorker} = {
+        param([string]$Action)
+        $problem = [pscustomobject]@{ message = 'Removal failed early.' }
+        return [pscustomobject]@{ status = 'failed'; data = $null; errors = @($problem) }
+    }
+    function Stop-ScheduledTask {
+        [CmdletBinding()]
+        param([string]$TaskName)
+        ScheduledTasks\Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        try {
+            ScheduledTasks\Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+            $script:launchedAfterStop = $true
+        } catch { $script:launchedAfterStop = $false }
+    }
+    $launchedAfterStop = $null
+    $hold = New-Object RooIndustriesFileHold -ArgumentList $launcher
+    try {
+        $gapCleanup = Remove-Governor
+    } finally {
+        $hold.Dispose()
+        Remove-Item -LiteralPath Function:\Stop-ScheduledTask
+        ${function:Invoke-GovernorWorker} = $realWorker
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $launching = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $line = [string]$_.CommandLine
+            $fromLauncher = $line.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            $fromLauncher -and $line.IndexOf($request, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        $late = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
+        $lateCount = @($late.governors).Count
+        foreach ($found in $late.governors) { $found.Dispose() }
+        $settled = $launching.Count -eq 0 -or $lateCount -gt 0
+        if (-not $settled) { Start-Sleep -Milliseconds 200 }
+    } while (-not $settled -and [DateTime]::UtcNow -lt $deadline)
+    $tasksLeft = @(Get-FixtureTask).Count
+    $quiet = $tasksLeft -eq 0 -and $launching.Count -eq 0 -and $lateCount -eq 0
+    if ($gapCleanup.clean -and $launchedAfterStop -eq $false -and $quiet) {
+        Add-Pass 'When the worker fails before disabling its task, cleanup disables it so no launch lands after the stop'
+    } else {
+        $seen = "clean=$($gapCleanup.clean) launchedAfterStop=$launchedAfterStop tasks=$tasksLeft"
+        $seen += " launching=$($launching.Count) late=$lateCount"
+        Add-Failure "A launch after the task was stopped outlived cleanup: $seen"
     }
     if ($lateCount -gt 0 -or $launching.Count -gt 0) { $null = Remove-Governor }
 

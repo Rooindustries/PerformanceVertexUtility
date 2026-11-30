@@ -136,12 +136,12 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     static extern SafeFileHandle CreateFile(
         string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    struct FileInformation {
-        public uint attributes; public long created, accessed, written;
-        public uint volume, sizeHigh, sizeLow, links, indexHigh, indexLow;
-    }
+    static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle file, int kind, out FileIdInformation information, int size);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int GetFinalPathNameByHandle(SafeFileHandle file, System.Text.StringBuilder path, int size, int flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileIdInformation { public ulong volume; public ulong idLow; public ulong idHigh; }
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, IntPtr buffer, int size, out int returned);
     [DllImport("ntdll.dll")]
@@ -200,10 +200,18 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
             if (file.IsInvalid)
                 throw new System.ComponentModel.Win32Exception(
                     Marshal.GetLastWin32Error(), "The file " + path + " could not be opened");
-            FileInformation information;
-            if (!GetFileInformationByHandle(file, out information)) throw new System.ComponentModel.Win32Exception();
-            var index = information.indexHigh.ToString("X8") + information.indexLow.ToString("X8");
-            return information.volume.ToString("X8") + ":" + index;
+            FileIdInformation information;
+            if (!GetFileInformationByHandleEx(file, 18, out information, 24))
+                throw new System.ComponentModel.Win32Exception();
+            var name = new System.Text.StringBuilder(32768);
+            var length = GetFinalPathNameByHandle(file, name, name.Capacity, 1);
+            if (length == 0 || length >= name.Capacity) throw new System.ComponentModel.Win32Exception();
+            var full = name.ToString();
+            var end = full.IndexOf('\\', 4);
+            if (!full.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) || end < 0)
+                throw new InvalidOperationException("The volume of " + path + " could not be read");
+            var id = information.idHigh.ToString("X16") + information.idLow.ToString("X16");
+            return full.Substring(0, end) + ":" + information.volume.ToString("X16") + ":" + id;
         }
     }
     public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
