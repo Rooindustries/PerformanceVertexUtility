@@ -181,9 +181,9 @@ function Test-ScenarioGameSessionStopWaitsForGovernor {
 }
 
 function Assert-UndoWaitedOnce($Undo,[Diagnostics.Process]$Process,[string]$Label){
-    $reasons=@($Undo.result.skippedItems|ForEach-Object {[string]$_.reason})
+    $reasons=@(@($Undo.result.skippedItems)+@($Undo.result.result.skippedItems)|ForEach-Object {[string]$_.reason})
     $busy=@($reasons|ForEach-Object {[regex]::Matches($_,'Another operation controls this process instance').Count}|Measure-Object -Sum).Sum
-    $kept=(Read-Field $Process 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $Process 'ioPriority') -eq 1
+    $kept=(Read-Field $Process 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $Process 'ioPriority') -eq 2
     Note ($Label+' undo held past the wait') ([ordered]@{seconds=$Undo.seconds;busy=$busy;reasons=$reasons})
     Assert ($busy -eq 2 -and $kept) ($Label+' Undo of two settings refuses both once its single wait runs out')
     Assert ($Undo.seconds -ge 3) ($Label+' Undo of two settings waited for the lock before refusing')
@@ -195,18 +195,20 @@ function Test-ScenarioUndoWaitsOncePerApp {
     $state=Join-Path $repo 'backend\state'
     $name='WaitOnceProfile.exe'
     $probe=Start-Probe (Copy-Probe $name)
-    $profilePath=New-ClaimsProfile $name 'game' 'Low'
+    Set-Field $probe 'ioPriority' 1
+    $profilePath=New-ClaimsProfile $name 'game' 'Normal'
     $profile=Invoke-ClaimsFeature 'Apply-ProcessProfile.ps1' @{ProfilePath=$profilePath;StateRoot=$state;ConfirmApply=$true}
     Write-ClaimsProfilePointer $profile
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 1) 'The profile raised the CPU priority and lowered the I/O priority'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 2) 'The profile raised the CPU and I/O priority'
     $undo=Start-UndoWhileHeld $probe 'Restore-ProcessProfileBackup.ps1' @{BackupPath=[string]$profile.backup.location;ConfirmApply=$true} 4500
     Assert-UndoWaitedOnce $undo $probe 'Background priorities'
 
     $name='WaitOnceGame.exe'
     $probe=Start-Probe (Copy-Probe $name)
-    $sessionArguments=@{ProfilePath=(New-ClaimsProfile $name 'game' 'Low');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    Set-Field $probe 'ioPriority' 1
+    $sessionArguments=@{ProfilePath=(New-ClaimsProfile $name 'game' 'Normal');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
     $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' $sessionArguments
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 1) 'Game priority raised the CPU priority and lowered the I/O priority'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 2) 'Game priority raised the CPU and I/O priority'
     $stopArguments=@{SessionPath=$session.sessionPath;BackupPath=$session.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
     $stopped=Start-UndoWhileHeld $probe 'Stop-GameTuneSession.ps1' $stopArguments 4500
     Assert-UndoWaitedOnce $stopped $probe 'Game priority'
