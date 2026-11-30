@@ -73,20 +73,25 @@ function Test-ScenarioApplyOnceWaitsForGovernor {
         Assert ($long.error -eq 'Another operation controls this process instance.' -and $long.seconds -ge 3) 'A lock held past the wait still refuses with the same message'
         Assert ((Read-Field $second 'memoryPriority') -eq 3) 'The refused Apply once changed nothing'
         $stale=New-InstancePreview $second @{memoryPriority=2}
-        Set-Field $second 'memoryPriority' 1
         $call=Invoke-HostLater 'process-apply' $stale
         $locked=Wait-Until {Test-Path -LiteralPath ($stale.journalPath+'.lock')} 20 5
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while($clock.ElapsedMilliseconds -lt 300){[Threading.Thread]::Sleep(5)}
+        $waiting=$null -ne $locked -and -not $call.process.HasExited
+        Assert $waiting 'The stale Apply once is waiting on the held app lock'
+        Set-Field $second 'memoryPriority' 1
         $mutex.ReleaseMutex();$owned=$false
         $late=Read-HostLater $call
-        Note 'staleAfterWait' ([ordered]@{reachedLock=$locked;status=$late.status;error=$late.error.message})
-        Assert ($late.error.message -eq 'The memoryPriority value changed after preview.' -and (Read-Field $second 'memoryPriority') -eq 1) 'After the wait a stale Apply once is still refused because the value changed after preview'
+        Note 'staleAfterWait' ([ordered]@{reachedLock=$locked;waiting=$waiting;status=$late.status;error=$late.error.message})
+        $refused=$late.error.message -eq 'The memoryPriority value changed after preview.'
+        Assert ($waiting -and $refused -and (Read-Field $second 'memoryPriority') -eq 1) 'A value changed while Apply once waits is refused after the wait'
     } finally {
         if($owned){$mutex.ReleaseMutex()}
         $mutex.Dispose()
     }
 }
 
-function Start-UndoWhileHeld([Diagnostics.Process]$Process,[string]$Script,[hashtable]$Arguments){
+function Start-UndoWhileHeld([Diagnostics.Process]$Process,[string]$Script,[hashtable]$Arguments,[int]$HoldMilliseconds=500){
     $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $Process))
     $gate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorGate-'+(Get-RooIndustriesOperationOwner).userSid)
     $owned=$false
@@ -95,14 +100,16 @@ function Start-UndoWhileHeld([Diagnostics.Process]$Process,[string]$Script,[hash
         if(-not $owned){throw 'The test could not take the app lock.'}
         $body='$splat=@{};foreach($property in (ConvertFrom-Json $argumentsJson).PSObject.Properties){$splat[$property.Name]=if($property.Value -is [bool]){[switch]$property.Value}else{$property.Value}};$output=@(& (Join-Path $scriptsRoot $scriptName) @splat) -join "`n";[IO.File]::WriteAllText($resultPath,$output)'
         $child=Start-ClaimsChild $body @{scriptName=$Script;argumentsJson=($Arguments|ConvertTo-Json -Compress)}
-        $clock=[Diagnostics.Stopwatch]::StartNew();$entered=$null
-        while($null -eq $entered -or $clock.Elapsed.TotalMilliseconds-$entered -lt 500){
-            if($null -eq $entered -and -not (Test-MutexFree $gate)){$entered=$clock.Elapsed.TotalMilliseconds}
+        $clock=[Diagnostics.Stopwatch]::StartNew();$entered=$null;$enteredAt=$null
+        while($null -eq $entered -or $clock.Elapsed.TotalMilliseconds-$entered -lt $HoldMilliseconds){
+            if($null -eq $entered -and -not (Test-MutexFree $gate)){$entered=$clock.Elapsed.TotalMilliseconds;$enteredAt=[DateTime]::Now}
             if($null -eq $entered -and $child.process.HasExited){throw 'The undo finished without reaching the app lock.'}
             [Threading.Thread]::Sleep(5)
         }
         $mutex.ReleaseMutex();$owned=$false
-        return Wait-ClaimsChild $child
+        $result=Wait-ClaimsChild $child
+        $seconds=[Math]::Round(($child.process.ExitTime-$enteredAt).TotalSeconds,2)
+        return [pscustomobject]@{result=$result;seconds=$seconds}
     } finally {
         if($owned){$mutex.ReleaseMutex()}
         $mutex.Dispose();$gate.Dispose()
@@ -118,7 +125,7 @@ function Test-ScenarioUndoWaitsForInstanceLock {
     $profile=Invoke-ClaimsFeature 'Apply-ProcessProfile.ps1' @{ProfilePath=(New-ClaimsProfile $name 'background');StateRoot=$state;ConfirmApply=$true}
     Write-ClaimsProfilePointer $profile
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Background priorities lowered the CPU priority'
-    $undo=Start-UndoWhileHeld $probe 'Restore-ProcessProfileBackup.ps1' @{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}
+    $undo=(Start-UndoWhileHeld $probe 'Restore-ProcessProfileBackup.ps1' @{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}).result
     Note 'profileUndoWhileHeld' ([ordered]@{status=$undo.status;skipped=@($undo.skippedItems|ForEach-Object {$_.reason})})
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'Background priorities Undo pressed while another operation briefly holds the app waits and restores'
 
@@ -126,7 +133,7 @@ function Test-ScenarioUndoWaitsForInstanceLock {
     $probe=Start-Probe (Copy-Probe $name)
     $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
     Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority'
-    $stopped=Start-UndoWhileHeld $probe 'Stop-GameTuneSession.ps1' @{SessionPath=$session.sessionPath;BackupPath=$session.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $stopped=(Start-UndoWhileHeld $probe 'Stop-GameTuneSession.ps1' @{SessionPath=$session.sessionPath;BackupPath=$session.backupManifestPath;StateRoot=$state;ConfirmApply=$true}).result
     Note 'gameUndoWhileHeld' ([ordered]@{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})})
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Game priority Stop pressed while another operation briefly holds the app waits and restores'
 }
@@ -171,4 +178,36 @@ function Test-ScenarioGameSessionStopWaitsForGovernor {
     Note 'sessionStopDuringFirstApply' ([ordered]@{error=$stop.error;seconds=$stop.seconds;status=$state.status;errors=$state.errors})
     Assert ($state.status -eq 'stopped' -and @($state.errors).Count -eq 0 -and (Read-Field $context.launcher 'memoryPriority') -eq $memory) 'A game session stopped during the governor''s first apply to its launcher waits and puts the launcher setting back'
     Assert ($null -ne (Wait-Field $context.launcher 'cpuPriority' 'AboveNormal')) 'The governor still applies its rule to the launcher'
+}
+
+function Assert-UndoWaitedOnce($Undo,[Diagnostics.Process]$Process,[string]$Label){
+    $reasons=@($Undo.result.skippedItems|ForEach-Object {[string]$_.reason})
+    $busy=@($reasons|ForEach-Object {[regex]::Matches($_,'Another operation controls this process instance').Count}|Measure-Object -Sum).Sum
+    $kept=(Read-Field $Process 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $Process 'ioPriority') -eq 1
+    Note ($Label+' undo held past the wait') ([ordered]@{seconds=$Undo.seconds;busy=$busy;reasons=$reasons})
+    Assert ($busy -eq 2 -and $kept) ($Label+' Undo of two settings refuses both once its single wait runs out')
+    Assert ($Undo.seconds -ge 3) ($Label+' Undo of two settings waited for the lock before refusing')
+}
+
+function Test-ScenarioUndoWaitsOncePerApp {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $name='WaitOnceProfile.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $profilePath=New-ClaimsProfile $name 'game' 'Low'
+    $profile=Invoke-ClaimsFeature 'Apply-ProcessProfile.ps1' @{ProfilePath=$profilePath;StateRoot=$state;ConfirmApply=$true}
+    Write-ClaimsProfilePointer $profile
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 1) 'The profile raised the CPU priority and lowered the I/O priority'
+    $undo=Start-UndoWhileHeld $probe 'Restore-ProcessProfileBackup.ps1' @{BackupPath=[string]$profile.backup.location;ConfirmApply=$true} 4500
+    Assert-UndoWaitedOnce $undo $probe 'Background priorities'
+
+    $name='WaitOnceGame.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $sessionArguments=@{ProfilePath=(New-ClaimsProfile $name 'game' 'Low');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' $sessionArguments
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 1) 'Game priority raised the CPU priority and lowered the I/O priority'
+    $stopArguments=@{SessionPath=$session.sessionPath;BackupPath=$session.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $stopped=Start-UndoWhileHeld $probe 'Stop-GameTuneSession.ps1' $stopArguments 4500
+    Assert-UndoWaitedOnce $stopped $probe 'Game priority'
 }
