@@ -169,7 +169,7 @@ function Test-ScenarioRuleRestoredDuringRead {
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
     $copy=$file+'.restore.tmp'
     [IO.File]::WriteAllBytes($copy,$second)
-    [IO.File]::Replace($copy,$file,$null)
+    [IO.File]::Replace($copy,$file,[NullString]::Value)
     Assert ([Linq.Enumerable]::SequenceEqual([byte[]]$second,[IO.File]::ReadAllBytes($file))) 'The second version is back on disk byte for byte'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 20)) 'The governor enforces the restored second version'
 }
