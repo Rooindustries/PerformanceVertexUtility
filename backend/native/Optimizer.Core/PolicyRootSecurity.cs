@@ -760,7 +760,7 @@ public static class PolicyRootSecurity
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    foreach (var child in Listed(folder, new EnumerationOptions { AttributesToSkip = 0 })) yield return child;
+                    foreach (var child in Listed(folder)) yield return child;
             }
             yield break;
         }
@@ -771,13 +771,13 @@ public static class PolicyRootSecurity
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    pending.Push(Listed(folder, new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }));
+                    pending.Push(Listed(folder));
             }
     }
 
-    private static FileSystemInfo[] Listed(DirectoryInfo folder, EnumerationOptions options)
+    private static FileSystemInfo[] Listed(DirectoryInfo folder)
     {
-        try { return folder.EnumerateFileSystemInfos("*", options).ToArray(); }
+        try { return folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }).ToArray(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException && NativeFiles.Gone(folder.FullName)) { return []; }
     }
 

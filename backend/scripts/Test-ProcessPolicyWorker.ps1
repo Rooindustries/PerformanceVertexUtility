@@ -13,7 +13,8 @@ $policyParent=Join-Path $root 'rules parent'
 $policyRoot=Join-Path $policyParent 'process-rules'
 $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-limited-'+[Guid]::NewGuid().ToString('N')+'.json')
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
-$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$decoy=$null
+$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$decoy=$null;$watchers=@()
+$cleanupProblems=New-Object System.Collections.Generic.List[string]
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
 $evidence=[ordered]@{startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{}}
 function Assert([bool]$Condition,[string]$Message){
@@ -66,6 +67,8 @@ function Start-Limited([string]$Script){
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 3
     if($runas.HasExited -and $runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
+    $null=Wait-Until {@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'"|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}).Count -gt 0} 15 200
+    return @(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}|ForEach-Object {Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue})
 }
 function Start-Probe {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),'3600')
@@ -83,6 +86,9 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
         Start-Sleep -Milliseconds $PollMilliseconds
     }
     return $clock.Elapsed.TotalSeconds
+}
+function Test-Closed([string]$Path){
+    try {[IO.File]::Open($Path,'Open','Read','None').Dispose();return $true} catch {return $false}
 }
 Add-Type -TypeDefinition @'
 using System;
@@ -124,8 +130,7 @@ function Invoke-Limited([string]$Script){
     $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru -Wait
     if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
     try {
-        if($null -eq (Wait-Until {Test-Path -LiteralPath $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
-        Start-Sleep -Milliseconds 300
+        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
     } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
@@ -488,7 +493,7 @@ public static class RooIndustriesGovernorDenied {
     Assert ($fileRefusal.status -ne 'completed' -and $fileRefusal.error.message -eq 'Governor and recovery-folder requests must be passed on standard input.' -and -not (Test-Path -LiteralPath (Join-Path $policyRoot 'governor.json.tmp'))) 'A governor request passed as a file is refused'
     Remove-Item -LiteralPath $requestFile -Force
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
-    Start-Limited (@'
+    $watchers=Start-Limited (@'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -523,12 +528,10 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Worker 'Sync'|Out-Null
     $decoy=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-decoy-'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($decoy,'{"policyRoot":"decoy","paused":false}',[Text.UTF8Encoding]::new($false))
-    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchOutput} 150 500)){throw 'The request watcher did not report.'}
+    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw 'The request watcher did not report.'}
     $decoyText=[IO.File]::ReadAllText($decoy);Remove-Item -LiteralPath $decoy -Force
-    Start-Sleep -Milliseconds 300
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force
-    $watchOutput=$null
     Note 'requestRace' ([ordered]@{elevated=$watch.elevated;passes=$watch.passes;errors=@($watch.errors);seen=@($watch.seen);rewritten=@($watch.rewritten)})
     Assert ($decoyText -match '"paused":true' -and @($watch.rewritten|Where-Object {$_ -ne $decoy}).Count -eq 0 -and @($watch.rewritten) -contains $decoy) 'The racing watcher does catch and rewrite a request file when one exists (positive control)'
     Assert ($watch.elevated -eq $false -and $raceResumed.paused -eq $false -and $raceResumed.worker.hostRunning -eq $true) 'A non-elevated process racing governor actions finds no governor request it can rewrite'
@@ -567,22 +570,23 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     Assert (Same (Read-Controls $first) $original) 'Removing the migrated governor restores the process'
 
 } finally {
+    foreach($watcher in $watchers){if(-not $watcher.WaitForExit(150000)){$cleanupProblems.Add('the request watcher '+$watcher.Id+' did not exit')}}
+    $fixtures=@($watchOutput,$decoy,$limitedOutput|Where-Object {$_})
+    if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
+    if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
+    foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
     if($moved -and (Test-Path -LiteralPath $moved)){if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force};[IO.Directory]::Move($moved,$policyRoot)}
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
         try {Worker 'Remove'|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}
         if(Test-Path -LiteralPath $legacyRoot){try {Worker 'Remove' $legacyRoot|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     }
-    if($taskName -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+    if($taskName -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)){try {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     if($sessionActive){try {& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $sessionRoot -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     foreach($probe in $probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit();$probe.Dispose()} catch {}}
-    Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
-    if($watchOutput){$null=Wait-Until {Test-Path -LiteralPath $watchOutput} 150 500}
-    if($watchOutput){Remove-Item -LiteralPath $watchOutput -Force -ErrorAction SilentlyContinue}
-    if($decoy){Remove-Item -LiteralPath $decoy -Force -ErrorAction SilentlyContinue}
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}
 }
-Assert (-not(Test-Path -LiteralPath $root) -and ($null -eq $taskName -or -not(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue))) 'Governor validation removes its scheduled task, processes and temporary state'
+Assert ($cleanupProblems.Count -eq 0 -and -not(Test-Path -LiteralPath $root) -and ($null -eq $taskName -or -not(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue))) 'Governor validation removes its scheduled task, processes and temporary state'

@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
@@ -25,6 +27,7 @@ static class PrunedOperationChecks
                         Walk(root, held, fileCut, folderCut, failures);
                         orders++;
                     }
+            Unlisted(check, root);
         }
         finally
         {
@@ -70,6 +73,36 @@ static class PrunedOperationChecks
         if (problem is not null) failures.Add((held ? "held" : "free") + " file " + fileCut + " folder " + folderCut + ": " + problem);
         if (Directory.Exists(operation)) Directory.Delete(operation, true);
         return step;
+    }
+
+    private static void Unlisted(Action<bool, string> check, string root)
+    {
+        var rules = new DirectoryInfo(Path.Combine(root, "rules"));
+        rules.Create();
+        File.WriteAllText(Path.Combine(rules.FullName, "unlisted.json"), "{}");
+        using var identity = WindowsIdentity.GetCurrent();
+        var denials = new[] { identity.User!, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) }
+            .Select(sid => new FileSystemAccessRule(sid, FileSystemRights.ListDirectory, AccessControlType.Deny)).ToArray();
+        var security = rules.GetAccessControl();
+        foreach (var denial in denials) security.AddAccessRule(denial);
+        rules.SetAccessControl(security);
+        try
+        {
+            foreach (var deep in new[] { false, true })
+            {
+                string result;
+                try { result = PolicyRootSecurity.Problem(root, deep) ?? "passed"; }
+                catch (Exception error) { result = error.GetType().Name; }
+                Console.WriteLine("Unlisted rules folder, " + (deep ? "deep" : "shallow") + ": " + result);
+                check(result == nameof(UnauthorizedAccessException), "A rules folder the " + (deep ? "deep" : "shallow") + " check cannot list is reported, not passed");
+            }
+        }
+        finally
+        {
+            security = rules.GetAccessControl();
+            foreach (var denial in denials) security.RemoveAccessRuleSpecific(denial);
+            rules.SetAccessControl(security);
+        }
     }
 
     private static SafeFileHandle Pending(string folder)
