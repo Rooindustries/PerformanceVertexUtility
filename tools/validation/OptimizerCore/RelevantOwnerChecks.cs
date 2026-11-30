@@ -10,7 +10,7 @@ static class RelevantOwnerChecks
     const string Applies = "applies", OwnedAtReview = "owned at review", OwnedAtApply = "owned at apply";
     const string ChangedAtReview = "changed at review", ChangedAtApply = "changed at apply";
 
-    sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, string Key, string Launchers, CleanupApplication App);
+    sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, CleanupApplication App);
 
     sealed record Row(string Id, string Text, string Outcome, string Pick, Func<Fixture, CleanupApplication[]> Peers)
     {
@@ -35,15 +35,8 @@ static class RelevantOwnerChecks
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         var previews = new List<ApplicationCleanupPreview>();
         var links = new List<string>();
-        var drives = new List<(string Name, string Target)>();
-        var letters = new Dictionary<string, string>();
         OwnedRegistryKey? owned = null;
-        void MapDrive(Fixture f, string target)
-        {
-            var name = AliasOwnershipChecks.Map(target);
-            drives.Add((name, target));
-            letters[f.Root] = name;
-        }
+
         string Link(string path, string target)
         {
             links.Add(path);
@@ -76,17 +69,6 @@ static class RelevantOwnerChecks
             new("G11", "A review and journal written by this version", Applies, "all", f => [Unrelated(f)]),
             new("G7", "A review saved before fingerprints, with a Store update", ChangedAtApply, "all",
                 f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], OldReview = true },
-            new("G8", "An unrelated app whose uninstaller and icon are on a network share", Applies, "all",
-                f => [Peer("g8", "Contoso Network", null) with { CommandPaths = [Offline + "\\uninstall.exe"], DisplayIcon = Offline + "\\notes.ico,0" }]),
-            new("G12", "An unrelated app whose uninstaller and icon are on a mapped network drive", Applies, "all",
-                f => [Peer("g12", "Contoso Mapped", null) with { CommandPaths = [letters[f.Root] + @"\uninstall.exe"], DisplayIcon = letters[f.Root] + @"\notes.ico,0" }])
-                { Arrange = f => MapDrive(f, @"\Device\Mup\192.0.2.139\RelevantOwnerFixture") },
-            new("G13", "An unrelated app whose uninstaller is on a subst drive that leads elsewhere", Applies, "all",
-                f => [Peer("g13", "Contoso Elsewhere", null) with { CommandPaths = [letters[f.Root] + @"\tool.exe"] }])
-                { Arrange = f => MapDrive(f, @"\??\" + Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName) },
-            new("F14", "An app whose uninstaller is on a subst drive that leads into the reviewed folder", OwnedAtReview, "folder",
-                f => [Peer("f14", "Fabrikam Calendar", null) with { CommandPaths = [letters[f.Root] + @"\" + Path.GetFileName(f.Folder) + @"\calendar-uninstall.exe"] }])
-                { Arrange = f => MapDrive(f, @"\??\" + f.Vendor) },
             new("F1", "An app installed inside the reviewed folder", OwnedAtReview, "folder", f => [Peer("f1", "Contoso Plugin", Path.Combine(f.Folder, "Plugins", "Contoso Plugin"))]),
             new("F2", "An app installed at the reviewed folder", OwnedAtReview, "folder", f => [Peer("f2", "Contoso Suite", f.Folder)]),
             new("F3", "An app installed at a folder that contains the reviewed folder", OwnedAtReview, "folder", f => [Peer("f3", "Contoso Suite", f.Vendor)]),
@@ -116,28 +98,13 @@ static class RelevantOwnerChecks
                     Directory.CreateSymbolicLink(parent, Offline);
                 },
             },
-            new("F11", "An app registered with its uninstaller inside the reviewed folder and no install location", OwnedAtReview, "folder",
-                f => [Peer("f11", "Fabrikam Calendar", null) with { CommandPaths = [Path.Combine(f.Folder, "calendar-uninstall.exe")] }]),
             new("F13", "A Store app whose external location is the reviewed folder", OwnedAtReview, "folder",
                 f => [Notes(f, "1.0.0.0") with { ExternalLocation = f.Folder }]),
-            new("F12", "An app whose icon is inside the reviewed folder", OwnedAtReview, "folder",
-                f => [Peer("f12", "Fabrikam Calendar", null) with { DisplayIcon = "\"" + Path.Combine(f.Folder, "calendar-uninstall.exe") + "\",0" }]),
             new("R1", "An app whose name matches the reviewed key apart from its version", OwnedAtReview, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
             new("R2", "An app named like a subkey of the reviewed key", OwnedAtReview, "key", f => [Peer("r2", "Fabrikam Helper", Path.Combine(f.Root, "Fabrikam Helper"))]),
             new("R3", "An app installed at a folder a value under the reviewed key names", OwnedAtReview, "key", f => [Peer("r3", "Contoso Shared Tool", f.Shared)]),
             new("R4", "An app installed at a folder the reviewed value names", OwnedAtReview, "value", f => [Peer("r4", "Contoso Shared Tool", f.Shared)]),
             new("R5", "An app installed on a network path, for the reviewed key", OwnedAtReview, "key", f => [Peer("r5", "Contoso Network", Offline + "\\Tool")]),
-            new("R6", "An app whose uninstall key name matches the reviewed key", OwnedAtReview, "key",
-                f => [Peer("r6", "Fabrikam Calendar", null) with { UninstallKeyName = f.App.DisplayName.Replace(" ", "") }]),
-            new("R7", "An app whose SettingsIdentifier names a key inside the reviewed key", OwnedAtReview, "key",
-                f => [Peer("r7", "Fabrikam Calendar", null) with { SettingsIdentifier = "HKEY_CURRENT_USER\\" + f.Key + "\\Fabrikam Helper" }]),
-            new("R8", "An app whose SettingsIdentifier names the reviewed value's key", OwnedAtReview, "value",
-                f => [Peer("r8", "Fabrikam Calendar", null) with { SettingsIdentifier = "Software\\Fabrikam Calendar; " + f.Launchers }]),
-            new("R9", "An MSI app whose SettingsIdentifier names a key inside the reviewed key in the documented company-relative form", OwnedAtReview, "key",
-                f => [Peer("r9", "Fabrikam Calendar", null) with
-                    { SettingsIdentifier = "Fabrikam\\Calendar\\1.0;" + f.Key["Software\\".Length..] + "\\Fabrikam Helper;Fabrikam\\Mail\\1.0" }]),
-            new("R10", "An Inno Setup app whose uninstall key is the reviewed key's name plus _is1", OwnedAtReview, "key",
-                f => [Peer("r10", "Fabrikam Calendar", null) with { UninstallKeyName = f.App.DisplayName.Replace(" ", "") + "_is1" }]),
         };
         try
         {
@@ -148,7 +115,6 @@ static class RelevantOwnerChecks
         {
             foreach (var preview in previews)
                 if (preview.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
-            foreach (var drive in drives) AliasOwnershipChecks.Unmap(drive.Name, drive.Target);
             foreach (var link in links.AsEnumerable().Reverse())
                 try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
             owned?.Dispose();
@@ -165,7 +131,6 @@ static class RelevantOwnerChecks
             var folder = Directory.CreateDirectory(Path.Combine(vendor, name)).FullName;
             var settings = Path.Combine(folder, "settings.txt");
             File.WriteAllText(settings, "fixture");
-            File.WriteAllText(Path.Combine(folder, "calendar-uninstall.exe"), "fixture");
             var shared = Path.Combine(dir, "Shared Tool");
             var scope = registryRoot + "\\" + row.Id;
             var keyPath = scope + "\\" + name;
@@ -184,7 +149,7 @@ static class RelevantOwnerChecks
                 AppId = "fixture:owner-" + row.Id, DisplayName = name, Publisher = "Fixture", InstallLocation = folder,
                 PackageFamilyName = "RooIndustries.Owner" + row.Id + "_fixture",
             };
-            var fixture = new Fixture(dir, vendor, folder, shared, brief, keyPath, launchers, app);
+            var fixture = new Fixture(dir, vendor, folder, shared, brief, app);
             var authority = new CleanupAuthority
             {
                 AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
@@ -275,8 +240,7 @@ static class RelevantOwnerChecks
         CleanupApplication paint = new() { AppId = "appx:contoso-paint", DisplayName = "Contoso.Paint", Publisher = "CN=Contoso", InstallLocation = null, PackageFamilyName = "Contoso.Paint_fixture" };
         var described = notes with
         {
-            CommandPaths = [@"C:\Fixture\Contoso Notes\uninstall.exe"], DisplayIcon = @"C:\Fixture\Contoso Notes\notes.ico", UninstallKeyName = "ContosoNotes",
-            SettingsIdentifier = @"Contoso\Notes", Registration = "registry:contoso-notes", Fingerprint = "contoso-notes",
+            ExternalLocation = @"C:\Fixture\Contoso Notes Data", Registration = "registry:contoso-notes", Fingerprint = "contoso-notes",
         };
         var authority = new CleanupAuthority
         {

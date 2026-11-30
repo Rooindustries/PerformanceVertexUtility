@@ -108,12 +108,7 @@ static class AliasOwnershipChecks
             throw new IOException("Could not create the disposable junction: " + Marshal.GetLastWin32Error());
     }
 
-    internal static void Unmap(string name, string target)
-    {
-        if (!DefineDosDevice(15, name, target)) throw new IOException("Could not remove own DOS mapping.");
-    }
-
-    internal static string Map(string target)
+    private static string Map(string target)
     {
         for (var letter = 'Z'; letter >= 'I'; letter--)
         {
@@ -164,7 +159,7 @@ static class AliasOwnershipChecks
             CheckPeer(check, root, Path.Combine(mount, target[Path.GetPathRoot(target)!.Length..]), "volume-guid-mount", false);
 
             mappedTarget = @"\??\" + target; mapping = Map(mappedTarget);
-            CheckPeer(check, root, mapping + @"\", "subst-root", true);
+            CheckPeer(check, root, mapping + @"\", "subst-root", false);
             if (!DefineDosDevice(15, mapping, mappedTarget)) throw new IOException("Could not remove own DOS mapping.");
             mapping = "";
 

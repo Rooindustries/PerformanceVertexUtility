@@ -7,7 +7,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
-. (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Convert-ToStableId {
@@ -59,33 +58,6 @@ $script:VersionOnlyValues = @(
     'DisplayVersion', 'Version', 'VersionMajor', 'VersionMinor',
     'MajorVersion', 'MinorVersion', 'EstimatedSize', 'InstallDate'
 )
-
-function Test-NetworkPath {
-    param([string]$Path)
-    $local = $Path.Replace('/', '\')
-    if ($local.StartsWith('\\')) { return $true }
-    return $local -match '^[A-Za-z]:' -and ([IO.DriveInfo]::new($local.Substring(0, 1))).DriveType -eq 'Network'
-}
-
-function Get-CommandPaths {
-    param([object]$Item)
-    $paths = foreach ($command in @($Item.UninstallString, $Item.QuietUninstallString, $Item.ModifyPath)) {
-        $text = ([string]$command -replace '\s', ' ' -replace '\\\\\?\\UNC\\', '\\' -replace '\\\\\?\\', '').Trim()
-        $program = [string](Split-RooIndustriesUninstallCommandLine $text).executable
-        if (-not $text -or (Test-NetworkPath $program)) { continue }
-        $resolved = Resolve-RooIndustriesUninstallCommandLine $text
-        if ($resolved) { $resolved.executable }
-        $arguments = if ($resolved) { [string]$resolved.arguments } else { $text }
-        foreach ($quoted in [regex]::Matches($arguments, '"([^"]+)"')) {
-            Expand-RooIndustriesUserVariables $quoted.Groups[1].Value
-        }
-        $first = [regex]::Match($arguments, '(?<!\S)[A-Za-z]:\\[^"]*')
-        if ($first.Success -and -not (Test-NetworkPath $first.Value)) {
-            (Resolve-RooIndustriesUninstallCommandLine ($first.Value -replace ',[^\\]*$', '')).executable
-        }
-    }
-    @($paths | Where-Object { $_ -match '^[A-Za-z]:\\' -and -not (Test-NetworkPath $_) } | Select-Object -Unique)
-}
 
 function Get-RegistrationFingerprint {
     param([object[]]$Fields)
@@ -188,9 +160,6 @@ function New-AppRecord {
         installLocation = if ($Item.InstallLocation) { [string]$Item.InstallLocation } else { $null }
         uninstallString = if ($Item.UninstallString) { [string]$Item.UninstallString } else { $null }
         quietUninstallString = if ($Item.QuietUninstallString) { [string]$Item.QuietUninstallString } else { $null }
-        commandPaths = @(Get-CommandPaths $Item)
-        displayIcon = if ($Item.DisplayIcon) { [string]$Item.DisplayIcon } else { $null }
-        settingsIdentifier = if ($Item.SettingsIdentifier) { [string]$Item.SettingsIdentifier } else { $null }
         sourceType = if ($isMsi) { 'msi' } else { $SourceType }
         packageId = if ($Item.PSChildName) { [string]$Item.PSChildName } else { $null }
         estimatedSizeBytes = Convert-EstimatedSizeBytes $Item.EstimatedSize

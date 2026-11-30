@@ -3854,24 +3854,6 @@
             "null"
           ]
         },
-        "commandPaths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "displayIcon": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "settingsIdentifier": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "externalLocation": {
           "type": [
             "string",

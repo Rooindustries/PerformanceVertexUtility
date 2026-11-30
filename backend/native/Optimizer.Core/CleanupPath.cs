@@ -16,15 +16,8 @@ internal sealed class CleanupPath
     public CleanupPath(string path)
     {
         Lexical = Normalize(path);
-        var target = NativeFiles.DriveTarget(Lexical);
-        if (target is null)
-        {
-            Walk = NativeFiles.PathWalk.OffComputer;
-            Forms = [Lexical];
-            return;
-        }
         var tail = new List<string>();
-        for (var current = target; ;)
+        for (var current = Lexical; ;)
         {
             var walked = NativeFiles.ResolvedPath(current);
             AfterResolveForTest?.Invoke(current, walked.Walk);
@@ -36,7 +29,7 @@ internal sealed class CleanupPath
         }
         string? resolved = null;
         if (_existing is not null) { _tail = tail.ToArray(); resolved = _tail.Length == 0 ? _existing : string.Join('\\', [_existing.TrimEnd('\\'), .. _tail]); }
-        Forms = new[] { Lexical, target, resolved }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        Forms = new[] { Lexical, resolved }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public string Lexical { get; }
