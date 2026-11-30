@@ -5,6 +5,8 @@ $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid
 [IO.Directory]::CreateDirectory($work)|Out-Null
 $wrapper=Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1'
 $router=Join-Path $PSScriptRoot 'Invoke-RooIndustriesCapability.ps1'
+& (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath | Out-Null
+if($LASTEXITCODE -ne 0){throw 'Optimizer helper build failed'}
 $capability='system-optimizations.windows-settings'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Assert([bool]$condition,[string]$name){if(-not $condition){throw $name};Write-Host ('PASS '+$name)}
