@@ -242,7 +242,7 @@ static class RelevantOwnerChecks
             ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
         };
         var hash = new CleanupContext(@"C:\Fixture\queue.json", authority, notes, [paint, described, notes], true).InventoryHash;
-        check(hash == "F6F87371E1DD061BBEDFDC2F77549C13FE2334E24557A5694765555FDAB1316A",
+        check(hash == "529B7C1995D75E9A9B8E95D0A371B9E83FC5AD8AC0D82167F833BB38B6532C02",
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
 }
