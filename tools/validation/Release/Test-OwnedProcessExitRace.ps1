@@ -79,7 +79,7 @@ function Add-EndAtKill($Process){
 }
 function Wait-Loaded($Process){
     $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    while(-not $Process.MainModule){
+    while(-not $Process.MainModule.FileName){
         if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
         Start-Sleep -Milliseconds 25
         $Process.Refresh()

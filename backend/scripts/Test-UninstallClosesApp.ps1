@@ -51,7 +51,7 @@ function Start-Held([string]$File,[string[]]$Arguments){
 }
 function Wait-Loaded($Process){
     $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    while(-not $Process.MainModule){
+    while(-not $Process.MainModule.FileName){
         if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
         Start-Sleep -Milliseconds 25
         $Process.Refresh()
@@ -162,7 +162,8 @@ function Get-Process([int]$Id,$ErrorAction) {
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
     $savedBody=@'
-param([int]$Target,[string]$Order)
+param([int]$Target,[string]$Order,[string]$Fixture)
+if($Order -eq 'refused'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
 function Get-Process([string]$Name,$ErrorAction){
     $candidate=[Diagnostics.Process]::GetProcessById($Target)
     if($Order -eq 'ends at kill'){$candidate=Add-EndAtKill $candidate}
@@ -174,7 +175,7 @@ function Get-Process([string]$Name,$ErrorAction){
     foreach($order in 'closed','ends at kill','refused','not confirmed'){
         $copy=Start-Held $copyExe @('wait')
         if($order -eq 'refused'){Deny $copy 0x100410;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
-        try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript -Target $copy.Id -Order $order|Out-Null;$code=$LASTEXITCODE}
+        try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript -Target $copy.Id -Order $order -Fixture (Resolve-Path -LiteralPath $fixture).Path|Out-Null;$code=$LASTEXITCODE}
         finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
         $wanted=if($order -in 'closed','ends at kill'){1}else{256}
         Expect ($code -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': '+$code+')')
