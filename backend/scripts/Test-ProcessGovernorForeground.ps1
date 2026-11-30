@@ -475,9 +475,9 @@ try {
     [void](Invoke-Undo $case $session)
 
     $busy.process.PriorityClass = $original
-    [void](Set-RooIndustriesValidationForeground $holder)
     $calmWindow = Start-RooIndustriesValidationWindowProbe $root 'RooIndustriesGovernorCalmWindowProbe.exe' -Busy
     $probes.Add($calmWindow.process) | Out-Null
+    [void](Set-RooIndustriesValidationForeground $holder)
     $calmWindow.process.Refresh()
     $calmWindowOriginal = [string]$calmWindow.process.PriorityClass
     $case = Start-Case 'count' 60 -Candidates @('RooIndustriesGovernorCalmWindowProbe.exe')
