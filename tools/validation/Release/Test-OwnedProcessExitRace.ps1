@@ -27,8 +27,9 @@ try {
     foreach($kind in @('creation','image')){
         $identity=[pscustomobject]@{pid=$owned.Identity.pid;creationTimeFileTimeUtc=$owned.Identity.creationTimeFileTimeUtc;imagePath=$owned.Identity.imagePath}
         if($kind -eq 'creation'){$identity.creationTimeFileTimeUtc=([long]$identity.creationTimeFileTimeUtc+1).ToString()}else{$identity.imagePath+='-foreign'}
-        $errorText='';try{Stop-OwnedProcessIdentity $identity}catch{$errorText=$_.Exception.Message}
-        Check ($errorText -eq '' -and -not$actor.HasExited) ('A present native actor with different '+$kind+' is left running and counts as gone') $errorText
+        $thrown=$null;try{Stop-OwnedProcessIdentity $identity}catch{$thrown=$_.Exception}
+        if($kind -eq 'creation'){Check ($null -eq $thrown -and -not$actor.HasExited) 'A present native actor with a different start time is left running and counts as gone' $thrown.Message}
+        else{Check ((Win32 $thrown 13) -and -not$actor.HasExited) 'A present native actor with its start time but a different image is left running and reported' $thrown.Message}
     }
     Stop-OwnedProcessIdentity $owned.Identity
     Check ($actor.WaitForExit(5000)) 'Only the exact started native identity is stopped'
@@ -87,6 +88,8 @@ foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
                 $stranger=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
                 $snapshot.Dispose();$snapshot=[Diagnostics.Process]::GetProcessById($stranger.Id)
                 $actor.Kill();[void]$actor.WaitForExit(15000)
+                $row=[pscustomobject]@{ProcessId=$stranger.Id;CreationDate=$row.CreationDate;ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine}
+                $identity.processId=$stranger.Id
             }
             'refused' {[RooIndustriesProcessFixture]::Allow($actor.get_Handle(),0);$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
             'not confirmed' {$snapshot=Add-NeverExits $snapshot;Set-StopHooks 0 0 $actor.Id}

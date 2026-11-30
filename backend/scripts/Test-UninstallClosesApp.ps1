@@ -124,7 +124,8 @@ function Get-Process([int]$Id,$ErrorAction) {
     $cleanup=Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1'
     $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $strangerList=@($strangers|ForEach-Object {[string]$_.process.Id+':'+$_.offset}) -join ','
-    $raceArgs=@('-Fixture',$fixture,'-StopSource',$stopSource,'-StopHooks',$stopHooks,'-Listed',$targets['listed'].ProcessId,'-Opened',$targets['opened'].ProcessId,'-Ending',$targets['ending'].ProcessId)
+    $stopArgs=if($stopSource){@('-StopSource',$stopSource,'-StopHooks',$stopHooks)}else{@()}
+    $raceArgs=@('-Fixture',$fixture)+$stopArgs+@('-Listed',$targets['listed'].ProcessId,'-Opened',$targets['opened'].ProcessId,'-Ending',$targets['ending'].ProcessId)
     $raceArgs+=@('-AppId',$process.Id,'-Strangers',$strangerList,'-Operations',$operations,'-HostDirectory',$hostDirectory)
     $output=@(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $race -Script $cleanup @raceArgs) -join "`n"
     $exit=$LASTEXITCODE
@@ -147,8 +148,8 @@ function Get-Process([int]$Id,$ErrorAction) {
     $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
+    $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks)'
     $savedBody=@'
-param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks)
 if($Order -in 'refused','unreadable'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
 if($StopSource){Add-Type -Path $StopSource,$StopHooks}
 Set-StopHooks 0 $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
@@ -165,16 +166,17 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
 }
 '@
     $payload=$text.Replace('SAVED-PATH',$copyExe).Replace('SAVED-STOP',$(if($stopSource){$stopSource}else{''}))
-    Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedBody,$helpers,$payload)
+    Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
     $counted=$iss.Contains('(Code >= 4096)')
     function Closed([long]$Code){if(-not $counted){return $Code -gt 0};$Code -ge 4096 -and ($Code-4096)%256 -gt 0 -and [Math]::Floor(($Code-4096)/256) -eq 0}
     foreach($order in 'closed','ends at kill','refused','not confirmed','unreadable'){
         $copy=Start-Held $copyExe @('wait');$other=$null
         if($order -eq 'refused'){Deny $copy 0x101410}
         if($order -eq 'unreadable'){$other=$copy;Deny $other 0;$copy=Start-Held $copyExe @('wait')}
-        $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture,'-StopSource',$stopSource,'-StopHooks',$stopHooks)
-        & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null
-        $code=$LASTEXITCODE
+        $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture)+$stopArgs
+        $ErrorActionPreference='Continue'
+        try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null;$code=$LASTEXITCODE}
+        finally{$ErrorActionPreference='Stop'}
         $wanted=$order -in 'closed','ends at kill'
         Expect ((Closed $code) -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
     }
