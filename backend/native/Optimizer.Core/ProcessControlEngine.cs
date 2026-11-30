@@ -134,7 +134,8 @@ public sealed class ProcessControlEngine
         preview.Owner.Verify();
         using var lease = OperationFiles.Lock(journalPath);
         using var instanceLease = InstanceLease(preview.Identity);
-        if (File.Exists(journalPath)) throw new InvalidDataException("This process already has a recovery journal.");
+        if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
+            throw new InvalidDataException("This process already has a recovery journal.");
         using var target = Open(preview.Identity.ProcessId, readControls: preview.Desired.Keys);
         preview.Identity.Verify(target.Identity());
         if (_excluded(preview.Identity)) throw new InvalidOperationException("This application is now excluded by the protection policy.");

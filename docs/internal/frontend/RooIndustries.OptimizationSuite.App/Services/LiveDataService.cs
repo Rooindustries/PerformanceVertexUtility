@@ -227,7 +227,7 @@ public sealed partial class LiveDataService
             if (File.Exists(ProcessApplyPath))
             {
                 if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Restore the last change first");
-                if (File.Exists(ProcessApplyPath)) return new(null, "The last apply is still finishing. Try again in a moment.");
+                if (File.Exists(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

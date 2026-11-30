@@ -570,7 +570,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (!CanApply || _review is null) return;
         Busy = true;
         try { using var running = RunningChanges.Begin(); _journal = _review.JournalPath; var result = await App.Operations.ApplyControlsAsync(_review); Invalidate(); ShowResult(result, restoring: false); }
-        catch (Exception error) { Status = "The change was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && File.Exists(_journal); }
+        catch (Exception error) { Status = "The change was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && OperationFiles.WriteStarted<ProcessControlJournal>(_journal); }
         finally { Busy = false; }
     }
 

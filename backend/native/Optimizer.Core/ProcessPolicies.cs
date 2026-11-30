@@ -808,7 +808,7 @@ public sealed partial class ProcessPolicyHost
             Progress();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {
-                if (instance.Status == "applying" && !File.Exists(instance.JournalPath)) Discard(instance);
+                if (instance.Status == "applying") Discard(instance);
                 else Finish(instance, "expired");
                 continue;
             }
@@ -1238,7 +1238,7 @@ public sealed partial class ProcessPolicyHost
 
     private void Discard(PolicyInstance instance)
     {
-        if (File.Exists(instance.JournalPath)) { Restore(instance); return; }
+        if (Recorded(instance)) { Restore(instance); return; }
         _state.Instances.Remove(instance);
         _watched.Remove(instance.JournalPath);
         _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);

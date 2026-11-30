@@ -29,6 +29,7 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
 
 public static class OperationFiles
 {
+    public const string Finishing = "The last apply is still finishing. Try again in a moment.";
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -278,6 +279,10 @@ public static class OperationFiles
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path))) { Thread.Sleep(5); }
             catch (FileNotFoundException) when (attempt < 41 && accept is not null && Recover(path, TimeSpan.FromSeconds(5), accept)) { }
+            catch (FileNotFoundException error) when (WriteInProgress(path))
+            {
+                throw new FileNotFoundException(Finishing, path, error);
+            }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
         }
     }
