@@ -6,9 +6,12 @@ if(-not $DotNetPath){
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
 }
 $catalog=Get-Content -LiteralPath (Join-Path $root 'backend\catalogs\windows-tweaks.json') -Raw|ConvertFrom-Json
-if($Build -eq 0){$Build=[int]$catalog.checkedThroughBuild+100}
+$checked=[int]$catalog.checkedThroughBuild
+if($Build -eq 0){$Build=$checked+100}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-newer-build-ui-'+[guid]::NewGuid().ToString('N'))
 $appRoot=Join-Path $work 'root'
+$appOut=Join-Path $work 'app\'
+$releaseOut=Join-Path $work 'release\'
 $fixture=Join-Path $work 'windows.json'
 $points=Join-Path $work 'restore-points.json'
 $switches=Join-Path $work 'newer-build-switch.json'
@@ -18,9 +21,11 @@ $saved=@{}
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $dot=' '+[char]0x00B7+' '
+$utf8=[Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System;
+using System.Runtime.InteropServices;
 public static class RooIndustriesNewerBuildUi {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -30,7 +35,12 @@ $A=[Windows.Automation.AutomationElement]
 $TS=[Windows.Automation.TreeScope]
 $CT=[Windows.Automation.ControlType]
 function Check([bool]$Condition,[string]$Name){
-    if($Condition){Write-Output ('PASS '+$Name)}else{Write-Output ('FAIL '+$Name);$failures.Add($Name)}
+    if($Condition){
+        Write-Output ('PASS '+$Name)
+        return
+    }
+    Write-Output ('FAIL '+$Name)
+    $failures.Add($Name)
 }
 function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
     $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
@@ -41,26 +51,26 @@ function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
     }
     throw ('Timed out waiting for '+$What)
 }
+function Has($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
+function Get-AppWindows{@($A::RootElement.FindAll($TS::Children,(Has $A::ProcessIdProperty $app.Id)))}
+function Get-Window{$A::RootElement.FindFirst($TS::Children,(Has $A::ProcessIdProperty $app.Id))}
+function Find-Id([string]$Id){(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))}
+function Find-Named([string]$Name){(Get-Window).FindFirst($TS::Descendants,(Has $A::NameProperty $Name))}
+function Get-Status{(Find-Id 'WindowsTweaksStatus').Current.Name}
+function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Wait-Enabled([string]$Id,[string]$What,[int]$Seconds=120){
+    Wait-Until {$found=Find-Id $Id;if($found -and $found.Current.IsEnabled){$found}} $What $Seconds
+}
+function Wait-Ready{Wait-Enabled 'WindowsTweaksRefresh' 'the page to finish loading' 300|Out-Null}
+function Focus-Window([IntPtr]$Handle){[RooIndustriesNewerBuildUi]::SetForegroundWindow($Handle)|Out-Null}
 function Invoke-Host([string]$Command,[hashtable]$Request){
     $hostDll=Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll'
     $output=($Request|ConvertTo-Json -Depth 10)|& $DotNetPath $hostDll $Command '-'
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
 }
-function Get-Window{
-    $condition=[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id)
-    $A::RootElement.FindFirst($TS::Children,$condition)
+function Find-ReleaseText([string]$File,[string]$Text){
+    [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut $File))).Contains($Text)
 }
-function Find-Id([string]$Id){
-    (Get-Window).FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))
-}
-function Find-Named([string]$Name){
-    (Get-Window).FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))
-}
-function Get-Status{(Find-Id 'WindowsTweaksStatus').Current.Name}
-function Wait-Ready{
-    Wait-Until {$button=Find-Id 'WindowsTweaksRefresh';$button -and $button.Current.IsEnabled} 'the page to finish loading' 300
-}
-function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
     $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
     foreach($key in $document.keys.PSObject.Properties){
@@ -70,31 +80,31 @@ function Read-FixtureValue([string]$KeySuffix,[string]$Name){
     }
     $null
 }
-function Submit-Review([scriptblock]$Open,[string]$What){
-    & $Open
+function Submit-Review([string]$OpenId,[string]$What){
+    Invoke-Element (Wait-Enabled $OpenId ('the button to review '+$What))
     $approval=Wait-Until {
         $box=Find-Named '2. Yes, these changes look right'
         if($box -and $box.Current.IsEnabled){$box}
     } ('the review of '+$What)
     $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Invoke-Element (Wait-Until {$apply=Find-Id 'WindowsTweaksApply';if($apply.Current.IsEnabled){$apply}} 'Apply')
+    Invoke-Element (Wait-Enabled 'WindowsTweaksApply' 'Apply')
     Wait-Until {
         $text=Get-Status
-        if($text -in 'Windows settings saved','Profile saved' -or $text -match 'failed|attention|not confirmed|Couldn'){$text}
+        $finished=$text -in 'Windows settings saved','Profile saved'
+        if($finished -or $text -match 'failed|attention|not confirmed|Couldn'){$text}
     } ('Apply of '+$What) 180
 }
 function Find-InApp([string]$Name){
-    $windows=$A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
-    foreach($window in @($windows)){
-        $found=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))
+    foreach($window in Get-AppWindows){
+        $found=$window.FindFirst($TS::Descendants,(Has $A::NameProperty $Name))
         if($found){return $found}
     }
     $null
 }
 function Choose-Preset([string]$Search,[string]$Name){
     $box=Wait-Until {Find-Id 'WindowsTweaksPreset'} 'the preset box'
-    $edit=$box.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Edit))
-    [RooIndustriesNewerBuildUi]::SetForegroundWindow([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))|Out-Null
+    $edit=$box.FindFirst($TS::Descendants,(Has $A::ControlTypeProperty $CT::Edit))
+    Focus-Window ([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))
     $edit.SetFocus()
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
     [Windows.Forms.SendKeys]::SendWait($Search)
@@ -105,8 +115,7 @@ function Choose-Preset([string]$Search,[string]$Name){
     Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
 }
 function Get-Sections{
-    $condition=[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)
-    @((Find-Id 'WindowsTweakSections').FindAll($TS::Children,$condition))
+    @((Find-Id 'WindowsTweakSections').FindAll($TS::Children,(Has $A::ControlTypeProperty $CT::ListItem)))
 }
 function Get-SectionRows{
     $counts=[ordered]@{}
@@ -115,8 +124,8 @@ function Get-SectionRows{
         $section.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Wait-Until {(Find-Id 'WindowsTweakSectionTitle').Current.Name -eq $name} ('the '+$name+' group') 20|Out-Null
         $count=Wait-Until {
-            $all=(Get-Window).FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Text))
-            @($all|Where-Object {$_.Current.Name -match '^\d+ settings?$'})[0]
+            $texts=(Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::Text))
+            @($texts|Where-Object {$_.Current.Name -match '^\d+ settings?$'})[0]
         } ('the '+$name+' setting count') 20
         $counts[$name]=[int]($count.Current.Name -replace '\D','')
     }
@@ -125,20 +134,23 @@ function Get-SectionRows{
 function Start-App([int]$AppBuild){
     $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
     $document.context.windowsBuild=$AppBuild
-    [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),$utf8)
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-    Wait-Until {$w=Get-Window;if($w -and (Find-Id 'WindowsTweaksList')){$w}} 'the Windows tweaks page' 240|Out-Null
-    Wait-Ready|Out-Null
+    Wait-Until {Find-Id 'WindowsTweaksList'} 'the Windows tweaks page' 240|Out-Null
+    Wait-Ready
 }
 function Stop-App{
-    if($script:app -and -not $script:app.HasExited){
-        $script:app.CloseMainWindow()|Out-Null
-        if(-not $script:app.WaitForExit(20000)){$script:app.Kill();$script:app.WaitForExit()}
-    }
+    if(-not $script:app -or $script:app.HasExited){return}
+    $script:app.CloseMainWindow()|Out-Null
+    if($script:app.WaitForExit(20000)){return}
+    $script:app.Kill()
+    $script:app.WaitForExit()
 }
+function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
 try {
-    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend') | Out-Null
-    $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory|Where-Object Name -notin 'native','bin','state'
+    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
+    $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
+    $backend=$backend|Where-Object Name -notin 'native','bin','state'
     $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
     foreach($name in $customFiles){
         $path=Join-Path $settings $name
@@ -147,41 +159,42 @@ try {
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+    $appProject=Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App'
+    $appProject=Join-Path $appProject 'RooIndustries.OptimizationSuite.App.csproj'
+    $quiet=@('-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
+    $hooks=@('-p:RooIndustriesTestHooks=true')+$quiet
     $hostOut=Join-Path $appRoot 'backend\bin\optimizer'
-    $hookArgs=@('-p:RooIndustriesTestHooks=true','-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
-    & $DotNetPath publish $hostProject --configuration Debug --self-contained false -o $hostOut @hookArgs
+    & $DotNetPath publish $hostProject -c Debug --self-contained false -o $hostOut @hooks
     if($LASTEXITCODE -ne 0){throw 'The helper test build failed'}
-    $appProject=Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
-    $appOut=Join-Path $work 'app\'
-    $appArgs=@('--configuration','Debug','-p:Platform=x64','-p:WindowsAppSDKSelfContained=true',"-p:OutDir=$appOut")
-    & $DotNetPath build $appProject @appArgs @hookArgs
+    $platform=@('-p:Platform=x64','-p:WindowsAppSDKSelfContained=true')
+    & $DotNetPath build $appProject -c Debug @platform "-p:OutDir=$appOut" @hooks
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
-    $releaseOut=Join-Path $work 'release\'
-    & $DotNetPath build $hostProject --configuration Release "-p:OutDir=$releaseOut" '--disable-build-servers' '-v' 'q'
+    & $DotNetPath build $hostProject -c Release "-p:OutDir=$releaseOut" @quiet
     if($LASTEXITCODE -ne 0){throw 'The helper release build failed'}
-    $releaseText=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut 'Optimizer.Core.dll')))
-    Check (-not $releaseText.Contains('ROO_INDUSTRIES_TEST_RESTORE_POINTS')) 'A release build carries no restore-point fixture hook'
-    & $DotNetPath build $appProject --configuration Release -p:Platform=x64 "-p:OutDir=$releaseOut" '--disable-build-servers' '-v' 'q'
+    & $DotNetPath build $appProject -c Release -p:Platform=x64 "-p:OutDir=$releaseOut" @quiet
     if($LASTEXITCODE -ne 0){throw 'The app release build failed'}
-    $appRelease=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut 'RooIndustries.OptimizationSuite.App.dll')))
-    Check (-not $appRelease.Contains('ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')) 'A release build carries no tweak fixture hook'
+    $hookInCore=Find-ReleaseText 'Optimizer.Core.dll' 'ROO_INDUSTRIES_TEST_RESTORE_POINTS'
+    Check (-not $hookInCore) 'A release build carries no restore-point fixture hook'
+    $hookInApp=Find-ReleaseText 'RooIndustries.OptimizationSuite.App.dll' 'ROO_INDUSTRIES_TEST_TWEAK_FIXTURE'
+    Check (-not $hookInApp) 'A release build carries no tweak fixture hook'
     Invoke-Host 'tweak-fixture-create' @{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}
-    $switch=@{Type='Registry';Header='Newer build switch';Params=@{Section='User';Path='Software\RooIndustriesNewerBuildUi'}}
-    $switch.Params.Name='Newer';$switch.Params.ValueOn='1';$switch.Params.ValueOff='0';$switch.Params.ValueKind='DWord'
-    [IO.File]::WriteAllText($switches,(@{switches=@{newer=$switch}}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+    $values=@{Section='User';Path='Software\RooIndustriesNewerBuildUi';Name='Newer'}
+    $values+=@{ValueOn='1';ValueOff='0';ValueKind='DWord'}
+    $switch=@{Type='Registry';Header='Newer build switch';Params=$values}
+    [IO.File]::WriteAllText($switches,(@{switches=@{newer=$switch}}|ConvertTo-Json -Depth 5),$utf8)
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
-    $checked=[int]$catalog.checkedThroughBuild
     Start-App $checked
     $expected=Get-SectionRows
     Stop-App
     Start-App $Build
     $seen=Get-SectionRows
-    Check ($seen.Count -gt 1) ('The page shows its tweak groups on Windows build '+$Build)
-    Check (($seen.Values|Measure-Object -Sum).Sum -gt 0) ('The page lists settings it can change on Windows build '+$Build)
+    $on=' on Windows build '+$Build
+    Check ($seen.Count -gt 1) ('The page shows its tweak groups'+$on)
+    Check (($seen.Values|Measure-Object -Sum).Sum -gt 0) ('The page lists settings it can change'+$on)
     foreach($name in @($expected.Keys)){
         $same=$name+' lists the same '+$expected[$name]+' settings on build '+$Build+' as on build '+$checked
         Check ($seen[$name] -eq $expected[$name]) ($same+': '+$seen[$name])
@@ -191,54 +204,59 @@ try {
     $advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Wait-Until {$button=Find-Id 'WindowsImportChoices';$button -and $button.Current.IsEnabled} 'the tools'|Out-Null
+    Wait-Enabled 'WindowsImportChoices' 'the tools'|Out-Null
     $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
     Choose-Preset 'Fullscreen Optimizations' $preset|Out-Null
-    $status=Submit-Review {Invoke-Element (Find-Id 'WindowsTweaksPreview')} 'the preset'
-    Check ($status -eq 'Windows settings saved') ('The '+$preset+' preset applies on Windows build '+$Build+': '+$status)
-    Check ((Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode') -eq 2) 'The preset writes its values'
-    $status=Submit-Review {Invoke-Element (Wait-Until {$b=Find-Id 'WindowsTweaksRestore';if($b.Current.IsEnabled){$b}} 'Undo')} 'undo'
-    Check ($status -eq 'Windows settings saved') ('Undo of the preset finishes on Windows build '+$Build+': '+$status)
-    Check ($null -eq (Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode')) 'Undo removes the preset values'
+    $status=Submit-Review 'WindowsTweaksPreview' 'the preset'
+    Check ($status -eq 'Windows settings saved') ('The '+$preset+' preset applies'+$on+': '+$status)
+    $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
+    Check ($mode -eq 2) 'The preset writes its values'
+    $status=Undo-All 'the preset'
+    Check ($status -eq 'Windows settings saved') ('Undo of the preset finishes'+$on+': '+$status)
+    $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
+    Check ($null -eq $mode) 'Undo removes the preset values'
     Invoke-Element (Find-Id 'WindowsRestorePoints')
     Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
     $fresh=Wait-Until {Find-Named 'Allow a new point even if Windows created one recently'} 'the restore point dialog'
     $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     Invoke-Element (Find-Id 'PrimaryButton')
     $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
-    Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created on Windows build '+$Build+': '+$status)
-    Check ($null -eq (Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency')) 'The creation-frequency policy is restored'
-    Wait-Ready|Out-Null
+    Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
+    $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
+    Check ($null -eq $frequency) 'The creation-frequency policy is restored'
+    Wait-Ready
     Invoke-Element (Find-Id 'WindowsImportChoices')
     $dialog=Wait-Until {
-        $windows=$A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
-        foreach($window in @($windows)){
+        foreach($window in Get-AppWindows){
             if($window.Current.ClassName -eq '#32770'){return $window}
-            $inner=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'#32770'))
+            $inner=$window.FindFirst($TS::Descendants,(Has $A::ClassNameProperty '#32770'))
             if($inner){return $inner}
         }
     } 'the file picker'
-    $dialogRoot=[RooIndustriesNewerBuildUi]::GetAncestor([IntPtr]::new([long]$dialog.Current.NativeWindowHandle),2)
-    [RooIndustriesNewerBuildUi]::SetForegroundWindow($dialogRoot)|Out-Null
+    Focus-Window ([RooIndustriesNewerBuildUi]::GetAncestor([IntPtr]::new([long]$dialog.Current.NativeWindowHandle),2))
     [Windows.Forms.SendKeys]::SendWait($switches)
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    $status=Wait-Until {$text=Get-Status;if($text -match 'imported|import'){$text}} 'the import'
-    Check ($status -eq 'Custom switches imported') ('The custom switch imports on Windows build '+$Build+': '+$status)
-    Wait-Ready|Out-Null
+    $status=Wait-Until {$text=Get-Status;if($text -match 'import'){$text}} 'the import'
+    Check ($status -eq 'Custom switches imported') ('The custom switch imports'+$on+': '+$status)
+    Wait-Ready
     Choose-Preset 'Newer build switch' ('Newer build switch'+$dot+'On')|Out-Null
-    $status=Submit-Review {Invoke-Element (Find-Id 'WindowsTweaksPreview')} 'the custom switch'
-    Check ($status -eq 'Windows settings saved') ('The imported switch applies on Windows build '+$Build+': '+$status)
-    Check ((Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer') -eq 1) 'The imported switch writes its value'
-    $status=Submit-Review {Invoke-Element (Wait-Until {$b=Find-Id 'WindowsTweaksRestore';if($b.Current.IsEnabled){$b}} 'Undo')} 'undo'
-    Check ($status -eq 'Windows settings saved') ('Undo of the imported switch finishes on Windows build '+$Build+': '+$status)
-    Check ($null -eq (Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer')) 'Undo removes the imported value'
+    $status=Submit-Review 'WindowsTweaksPreview' 'the custom switch'
+    Check ($status -eq 'Windows settings saved') ('The imported switch applies'+$on+': '+$status)
+    $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
+    Check ($newer -eq 1) 'The imported switch writes its value'
+    $status=Undo-All 'the custom switch'
+    Check ($status -eq 'Windows settings saved') ('Undo of the imported switch finishes'+$on+': '+$status)
+    $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
+    Check ($null -eq $newer) 'Undo removes the imported value'
 } catch {
     $failures.Add($_.Exception.Message)
     Write-Output ('FAIL '+$_.Exception.Message)
     if($app -and -not $app.HasExited -and (Get-Window)){
-        (Get-Window).FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {
-            try{'UI '+$_.Current.ControlType.ProgrammaticName+' | '+$_.Current.AutomationId+' | '+$_.Current.Name}catch{}
-        }|Select-Object -First 200
+        $everything=(Get-Window).FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)
+        $everything|Select-Object -First 200|ForEach-Object {
+            $current=$_.Current
+            try{'UI '+$current.ControlType.ProgrammaticName+' | '+$current.AutomationId+' | '+$current.Name}catch{}
+        }
     }
 } finally {
     Stop-App
