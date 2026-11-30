@@ -9,9 +9,8 @@ internal static class ProfilePointerChecks
 
     private sealed record Folder(LiveDataService Service, string Settings, string Pointer, string Apply, string Generation, string Backup);
 
-    public static async Task Run(Action<bool, string> check, string fixture, string repo)
+    public static async Task Run(List<string> failures, string fixture, string repo)
     {
-        var failures = new List<string>();
         var index = 0;
         Folder Fresh()
         {
@@ -134,8 +133,6 @@ internal static class ProfilePointerChecks
                 markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
             }
         });
-
-        check(failures.Count == 0, "Every profile record left under a temporary name keeps Restore" + string.Concat(failures.Select(item => "\n    " + item)));
     }
 
     private static void Strand(string record, object value, int seconds)

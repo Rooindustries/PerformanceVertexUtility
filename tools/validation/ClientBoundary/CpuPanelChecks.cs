@@ -28,9 +28,8 @@ static class CpuPanelChecks
         return ids.Take((int)needed).Order().ToArray();
     }
 
-    public static async Task Run(Action<bool, string> check, string repo, string fixture)
+    public static async Task Run(List<string> failures, string repo, string fixture)
     {
-        var failures = new List<string>();
         void Soft(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -53,8 +52,9 @@ static class CpuPanelChecks
             var chosen = read.Data!.Topology.First(cpu => cpu.Available && !original.Contains(cpu.Id)).Id;
             var review = await operations.PreviewCpuSetsAsync(probe.Id, [chosen], false);
             var applied = await operations.ApplyCpuSetsAsync(review);
-            check(applied.RestoreAvailable && Assigned(probe).SequenceEqual([chosen]),
-                "The CPU panel's backend gives the fixture one CPU, checked in Windows");
+            var given = applied.RestoreAvailable && Assigned(probe).SequenceEqual([chosen]);
+            Soft(given, "The CPU panel's backend gives the fixture one CPU, checked in Windows");
+            if (!given) return;
 
             var temporary = OperationFiles.TemporaryPath(review.JournalPath);
             File.Move(review.JournalPath, temporary);
@@ -73,9 +73,8 @@ static class CpuPanelChecks
             Soft(!page.CanRestore && back.SequenceEqual(original),
                 "Restore once that selection is saved puts back the original CPU selection, checked in Windows"
                 + " | got: " + page.Status + " " + page.Detail + " | " + string.Join(",", back));
-            check(failures.Count == 0, "Every CPU panel Restore of a selection under a temporary name holds"
-                + string.Concat(failures.Select(item => "\n    " + item)));
         }
+        catch (Exception error) { Soft(false, "The CPU panel check stopped: " + error.GetType().Name + ": " + error.Message); }
         finally
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
