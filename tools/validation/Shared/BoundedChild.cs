@@ -27,7 +27,7 @@ static class BoundedChild
             try { read.Wait(TimeSpan.FromSeconds(10)); }
             catch (AggregateException) { }
         }
-        var said = reads.OfType<Task<string>>().Where(read => read.IsCompletedSuccessfully).Select(read => read.Result?.Trim());
+        var said = reads.OfType<Task<string>>().Where(read => read.IsCompletedSuccessfully).Select(read => read.Result.Trim());
         throw new TimeoutException(message + ". Output: " + string.Join(" ", said));
     }
 }
