@@ -1462,7 +1462,7 @@ if (-not $restored.success) { exit 1 }
                 }
                 $staleRead=Test-Path -LiteralPath ($secondResult+'.ready')
                 if (-not $staleRead) {
-                    $second.WaitForExit()
+                    if (-not $second.WaitForExit(60000)) { throw 'Competing Undo did not exit after it refused' }
                     $busy=Get-Content -LiteralPath $secondResult -Raw|ConvertFrom-Json
                     Test-DependentCase ($second.ExitCode -eq 2 -and $busy.error -like '*Apply or Undo is running*' -and @($busy.calls).Count -eq 0 -and $busy.backupReads -eq 0 -and $clock.Elapsed.TotalSeconds -lt 10 -and (Get-FileHash -LiteralPath $BackupPath).Hash -ceq $hash) 'A competing confirmed Undo refuses as busy before selecting or reading a backup or any service write'
                 }
@@ -2052,12 +2052,12 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
                 $child=[Diagnostics.Process]::Start($run)
                 try {
                     $output=$child.StandardOutput.ReadToEndAsync()
-                    $errors=$child.StandardError.ReadToEnd()
-                    $child.WaitForExit()
+                    $errors=$child.StandardError.ReadToEndAsync()
+                    if (-not $child.WaitForExit(180000)) { $child.Kill(); throw ('-File '+$name+' did not exit: '+$errors.Result+$output.Result) }
                     $exit=$child.ExitCode
                 } finally { $child.Dispose() }
-                $fileRefused=$exit -ne 0 -and ($errors -replace "\x1b\[[0-9;]*m",'' -replace '[^A-Za-z]','') -clike ('*'+($busy -replace '[^A-Za-z]','')+'*') -and $errors -notlike '*No backups found*'
-                if (-not $fileRefused) { Write-Host ('-File run exited '+$exit+': '+$errors+$output.Result) }
+                $fileRefused=$exit -ne 0 -and ($errors.Result -replace "\x1b\[[0-9;]*m",'' -replace '[^A-Za-z]','') -clike ('*'+($busy -replace '[^A-Za-z]','')+'*') -and $errors.Result -notlike '*No backups found*'
+                if (-not $fileRefused) { Write-Host ('-File run exited '+$exit+': '+$errors.Result+$output.Result) }
                 Assert $fileRefused ('A confirmed '+$name+' started with -File refuses while another process holds the machine-wide change lock')
                 $refused=$null
                 $hashArgs=$runs[$name]

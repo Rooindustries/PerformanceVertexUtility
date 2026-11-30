@@ -346,15 +346,34 @@ try {
     Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $protectedExe -Force
 
     $busyReady = Join-Path $liveRoot 'busy.ready'
-    $busyCommand = "trap { [Diagnostics.Process]::GetCurrentProcess().Kill() }; `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Threading; public static class RooIndustriesRouterBurn { public static void Run() { while (true) { Thread.SpinWait(1000000); } } }'; `$method = [RooIndustriesRouterBurn].GetMethod('Run'); `$starter = [System.Delegate]::CreateDelegate([System.Threading.ThreadStart], `$method); `$threads = @(); for (`$i = 0; `$i -lt [Environment]::ProcessorCount; `$i++) { `$thread = [System.Threading.Thread]::new(`$starter); `$thread.IsBackground = `$true; `$thread.Start(); `$threads += `$thread }"
+    $busyStartSeconds = 30
+    $burnSource = 'public static class RooIndustriesRouterBurn { public static void Run() { while (true) { } } }'
+    $busyCommand = "trap { [Console]::Error.WriteLine(`$_); [Diagnostics.Process]::GetCurrentProcess().Kill() }"
+    $busyCommand += "; `$ErrorActionPreference = 'Stop'"
+    $busyCommand += "; Add-Type -TypeDefinition '$burnSource'"
+    $busyCommand += "; `$method = [RooIndustriesRouterBurn].GetMethod('Run')"
+    $busyCommand += "; `$starter = [System.Delegate]::CreateDelegate([System.Threading.ThreadStart], `$method)"
+    $busyCommand += "; `$threads = @(); for (`$i = 0; `$i -lt [Environment]::ProcessorCount; `$i++) {"
+    $busyCommand += " `$thread = [System.Threading.Thread]::new(`$starter); `$thread.IsBackground = `$true"
+    $busyCommand += "; `$thread.Start(); `$threads += `$thread }"
     $busyCommand += "; `$self = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName"
     $busyCommand += "; Set-Content -LiteralPath (Join-Path (Split-Path `$self) 'busy.ready') -Value ready"
     $busyCommand += '; [Threading.Thread]::Sleep(-1)'
 
-    $busyProbe = Start-Process -FilePath $busyExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',$busyCommand -WindowStyle Hidden -PassThru
+    $busyOutput = @((Join-Path $liveRoot 'busy.out'), (Join-Path $liveRoot 'busy.err'))
+    $busyArguments = @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', $busyCommand)
+    $busyProbe = Start-Process -FilePath $busyExe -ArgumentList $busyArguments -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $busyOutput[0] -RedirectStandardError $busyOutput[1]
     $protectedProbe = Start-Process -FilePath $protectedExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','[Threading.Thread]::Sleep(-1)' -WindowStyle Hidden -PassThru
+    $busyClock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path -LiteralPath $busyReady)) {
-        if ($busyProbe.HasExited) { throw 'Disposable governor busy probe exited before its spin threads started.' }
+        if ($busyProbe.HasExited -or $busyClock.Elapsed.TotalSeconds -gt $busyStartSeconds) {
+            $busyExited = $busyProbe.HasExited
+            if (-not $busyExited) { $busyProbe.Kill(); [void]$busyProbe.WaitForExit(30000) }
+            $busyText = (@(Get-Content -LiteralPath $busyOutput -ErrorAction SilentlyContinue) -join ' ').Trim()
+            $busyState = if ($busyExited) { 'exited' } else { "was not ready after $busyStartSeconds s" }
+            throw "Disposable governor busy probe $busyState before its spin threads started. Probe output: $busyText"
+        }
         Start-Sleep -Milliseconds 100
     }
 

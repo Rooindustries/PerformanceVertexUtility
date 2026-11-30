@@ -949,7 +949,7 @@ function Watch-ClaimsDuringHold($Holder,[Diagnostics.Process]$Probe,[string]$Fie
     $seen=New-Object System.Collections.Generic.List[string]
     while(-not (Test-Path -LiteralPath $Holder.released)){
         $seen.Add([string](Read-Field $Probe $Field))
-        Start-Sleep -Milliseconds 200
+        if($Holder.child.process.HasExited -and -not (Test-Path -LiteralPath $Holder.released)){Wait-ClaimsChild $Holder.child|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
     }
     return @($seen|Select-Object -Unique)
 }
