@@ -72,9 +72,18 @@ function Add-EndAtKill($Process){
         $end.Kill()
         $end.WaitForExit()
         $end.Dispose()
-        $this.psobject.BaseObject.Kill()
+        $real=[Diagnostics.Process].GetMethod('Kill',[Type[]]@())
+        try{[void]$real.Invoke($this.psobject.BaseObject,@())}catch{throw $_.Exception.GetBaseException()}
     }
     $wrapped
+}
+function Wait-Loaded($Process){
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while(-not $Process.MainModule){
+        if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
+        Start-Sleep -Milliseconds 25
+        $Process.Refresh()
+    }
 }
 function Get-Helper([string]$File,[string]$Name){
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source $File),[ref]$null,[ref]$null)
@@ -91,6 +100,7 @@ foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
     foreach($order in 'gone','ends at kill','different process','refused','not confirmed'){
         $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
         [void]$actor.get_Handle()
+        Wait-Loaded $actor
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$actor.Id)
         $started=$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc().ToString()
         $identity=[pscustomobject]@{processId=$actor.Id;created=$started;executable=$actor.get_MainModule().get_FileName()}
@@ -106,7 +116,7 @@ foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
             }
             'refused' {[RooIndustriesProcessFixture]::Allow($actor.get_Handle(),0);$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
             'not confirmed' {
-                $wait={param($Milliseconds) if($Milliseconds -eq 0){$this.psobject.BaseObject.WaitForExit(0)}else{$false}}
+                $wait={param($Milliseconds) if($Milliseconds -ne 0){return $false};[Diagnostics.Process].GetMethod('WaitForExit',[Type[]]@([int])).Invoke($this.psobject.BaseObject,@(0))}
                 Add-Member -InputObject $snapshot -MemberType ScriptMethod -Name WaitForExit -Force -Value $wait
             }
         }

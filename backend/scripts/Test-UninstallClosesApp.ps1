@@ -32,7 +32,8 @@ function Add-EndAtKill($Process){
         $end.Kill()
         $end.WaitForExit()
         $end.Dispose()
-        $this.psobject.BaseObject.Kill()
+        $real=[Diagnostics.Process].GetMethod('Kill',[Type[]]@())
+        try{[void]$real.Invoke($this.psobject.BaseObject,@())}catch{throw $_.Exception.GetBaseException()}
     }
     $wrapped
 }
@@ -45,7 +46,16 @@ function Start-Held([string]$File,[string[]]$Arguments){
     $started=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     [RooIndustriesProcessFixture]::Assign($job,$started.get_Handle())
     $held.Add($started)
+    Wait-Loaded $started
     $started
+}
+function Wait-Loaded($Process){
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while(-not $Process.MainModule){
+        if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
+        Start-Sleep -Milliseconds 25
+        $Process.Refresh()
+    }
 }
 function Release($Process){[void]$held.Remove($Process);$Process.Dispose()}
 function Identity($Process){
@@ -150,19 +160,22 @@ function Get-Process([int]$Id,$ErrorAction) {
     $text=[regex]::Match($iss,"(?s)function CloseSavedSettingsCopy.*?-Command `"(.*?)`"',").Groups[1].Value
     $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("''","'")
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
-    $payload=[scriptblock]::Create('$ErrorActionPreference=''Continue'';'+($text -replace ';exit ',';').Replace('SAVED-PATH',$copyExe))
+    $savedScript=Join-Path $base 'saved-copy.ps1'
+    $savedBody=@'
+param([int]$Target,[string]$Order)
+function Get-Process([string]$Name,$ErrorAction){
+    $candidate=[Diagnostics.Process]::GetProcessById($Target)
+    if($Order -eq 'ends at kill'){$candidate=Add-EndAtKill $candidate}
+    if($Order -eq 'not confirmed'){Add-Member -InputObject $candidate -MemberType ScriptMethod -Name WaitForExit -Force -Value {param($Milliseconds) $false}}
+    $candidate
+}
+'@
+    Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedBody,$waitGone,$text.Replace('SAVED-PATH',$copyExe))
     foreach($order in 'closed','ends at kill','refused','not confirmed'){
         $copy=Start-Held $copyExe @('wait')
-        $candidate=[Diagnostics.Process]::GetProcessById($copy.Id)
-        if($order -eq 'ends at kill'){$candidate=Add-EndAtKill $candidate}
-        if($order -eq 'not confirmed'){Add-Member -InputObject $candidate -MemberType ScriptMethod -Name WaitForExit -Force -Value {param($Milliseconds) $false}}
         if($order -eq 'refused'){Deny $copy 0x100410;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
-        function Get-Process([string]$Name,$ErrorAction){$candidate}
-        try{$code=@(& $payload)[-1]}
-        finally{
-            Remove-Item -LiteralPath Function:\Get-Process
-            if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
-        }
+        try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript -Target $copy.Id -Order $order|Out-Null;$code=$LASTEXITCODE}
+        finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
         $wanted=if($order -in 'closed','ends at kill'){1}else{256}
         Expect ($code -eq $wanted) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': '+$code+')')
     }
