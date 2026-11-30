@@ -83,6 +83,17 @@ try {
     try{$generation=(Read-RooIndustriesOperationJson (Join-Path $root 'journal.json')).data.generation}catch{}
     Remove-Item -LiteralPath Function:\Start-Sleep
     Assert ($generation -eq 3) 'A reader of journal.json keeps waiting while Journal.json, the same file on Windows, is still being written'
+    $denied=Join-Path $root 'denied'
+    [IO.File]::WriteAllBytes($denied+'.lock',[byte[]]@())
+    $security=[IO.File]::GetAccessControl($denied+'.lock','Access')
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'ReadData,WriteData','Deny'))
+    [IO.File]::SetAccessControl($denied+'.lock',$security)
+    $failure=$null
+    try{(Lock-RooIndustriesOperation $denied).Dispose()}catch{$failure=$_.Exception}
+    if($failure -is [Management.Automation.MethodInvocationException]){$failure=$failure.InnerException}
+    $refused=$failure -is [UnauthorizedAccessException] -and $failure.Message -like '*denied.lock*'
+    Assert $refused ('A lock file the user may not open still fails with access denied: '+$failure.Message)
     $claim=Join-Path $root 'claim'
     $share=[IO.FileShare]::ReadWrite
     $options=[IO.FileOptions]::DeleteOnClose
@@ -97,17 +108,6 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
-    $denied=Join-Path $root 'denied'
-    [IO.File]::WriteAllBytes($denied+'.lock',[byte[]]@())
-    $security=[IO.File]::GetAccessControl($denied+'.lock','Access')
-    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'ReadData,WriteData','Deny'))
-    [IO.File]::SetAccessControl($denied+'.lock',$security)
-    $failure=$null
-    try{(Lock-RooIndustriesOperation $denied).Dispose()}catch{$failure=$_.Exception}
-    if($failure -is [Management.Automation.MethodInvocationException]){$failure=$failure.InnerException}
-    $refused=$failure -is [UnauthorizedAccessException] -and $failure.Message -like '*denied.lock*'
-    Assert $refused ('A lock file the user may not open still fails with access denied: '+$failure.Message)
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

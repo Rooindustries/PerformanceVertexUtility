@@ -42,6 +42,15 @@ static class OperationFileChecks
             }
             OperationFiles.Write(path, replacement);
             check(OperationFiles.Read<Snapshot>(path).Generation == 2, "A failed replacement can be retried after the reader closes");
+            var deniedPath = Path.Combine(root, "denied");
+            File.WriteAllBytes(deniedPath + ".lock", []);
+            var denied = new FileInfo(deniedPath + ".lock").GetAccessControl();
+            var deny = FileSystemRights.ReadData | FileSystemRights.WriteData;
+            denied.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, deny, AccessControlType.Deny));
+            new FileInfo(deniedPath + ".lock").SetAccessControl(denied);
+            var refused = LockFailure(deniedPath);
+            check(refused is UnauthorizedAccessException && refused.Message == new Win32Exception(5).Message,
+                "A lock file the user may not open still fails with access denied, got " + refused?.GetType().Name);
             var lockPath = Path.Combine(root, "claim");
             using (var holder = OperationFiles.Lock(lockPath))
             {
@@ -50,14 +59,6 @@ static class OperationFileChecks
                 check(releasing is IOException { HResult: unchecked((int)0x80070020) },
                     "A lock taken while its holder is releasing it reads as busy, got " + releasing?.GetType().Name);
             }
-            File.WriteAllBytes(lockPath + ".lock", []);
-            var denied = new FileInfo(lockPath + ".lock").GetAccessControl();
-            var deny = FileSystemRights.ReadData | FileSystemRights.WriteData;
-            denied.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, deny, AccessControlType.Deny));
-            new FileInfo(lockPath + ".lock").SetAccessControl(denied);
-            var refused = LockFailure(lockPath);
-            check(refused is UnauthorizedAccessException && refused.Message == new Win32Exception(5).Message,
-                "A lock file the user may not open still fails with access denied, got " + refused?.GetType().Name);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
