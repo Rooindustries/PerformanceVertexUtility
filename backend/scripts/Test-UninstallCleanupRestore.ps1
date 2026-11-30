@@ -261,6 +261,17 @@ try {
         Add-Pass 'A file replacing a nested backup directory blocks the whole tree restore'
     } else { Add-Failure 'A file replacing a nested backup directory must block the whole tree restore' }
 
+    $plainRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('roo-industries-plain-cleanup-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.Directory]::CreateDirectory($plainRoot) | Out-Null
+        $plainArgs = @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $manifestPath; FixtureRoot = $plainRoot }
+        $plainPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') @plainArgs)
+        $plainGate = @($plainPreview.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+        if ($plainGate.Count -eq 1 -and $plainGate[0].name -eq 'Fixture root is inside temp' -and $plainGate[0].satisfied) {
+            Add-Pass 'Without the disposable fixture switch, cleanup fixture preview keeps its earlier temp-root gate'
+        } else { Add-Failure 'Without the disposable fixture switch, cleanup fixture preview must keep its earlier temp-root gate' }
+    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
+
     $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
     $links = New-Object System.Collections.Generic.List[string]
     try {
