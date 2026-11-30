@@ -11,7 +11,8 @@ try {
     $sid = (Get-LocalUser ValidationGuest).SID.Value
     [void][RooIndustries.UserProfile]::CreateProfile($sid, 'ValidationGuest', (New-Object Text.StringBuilder 260), 260)
     $registered = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue).ProfileImagePath
-    Check 'profile' ($registered -eq 'C:\Users\ValidationGuest' -and (Test-Path -LiteralPath 'C:\Users\ValidationGuest\NTUSER.DAT')) "the guest account's profile: $registered"
+    $expected = Join-Path $env:SystemDrive 'Users\ValidationGuest'
+    Check 'profile' ($registered -eq $expected -and (Test-Path -LiteralPath (Join-Path $expected 'NTUSER.DAT'))) "the guest account's profile: $registered"
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     foreach ($value in @{ AutoAdminLogon = '1'; DefaultUserName = 'ValidationGuest'; DefaultDomainName = '.'; DefaultPassword = $password }.GetEnumerator()) { Set-ItemProperty -LiteralPath $winlogon -Name $value.Key -Value $value.Value }
     Remove-Variable password
