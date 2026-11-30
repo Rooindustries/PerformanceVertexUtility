@@ -26,8 +26,7 @@ static partial class DataFolderChecks
     private static void TimerState(Action<bool, string> check)
     {
         using var probe = H.Start(["--probe-ready"]);
-        var probeReady = probe.StandardOutput.ReadLineAsync();
-        if (!probeReady.Wait(TimeSpan.FromSeconds(60))) BoundedChild.Stop(probe, "The ready probe did not report", probeReady);
+        BoundedChild.Line(probe, TimeSpan.FromSeconds(60), "The ready probe");
         using var lookalike = H.Start(["--timer-worker-fake"]);
         using var fake = H.Start(["--timer-worker-fake", "--timer-worker"]);
         var csrss = Process.GetProcessesByName("csrss").FirstOrDefault()?.Id ?? 4;

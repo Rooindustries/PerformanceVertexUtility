@@ -14,7 +14,7 @@ static class TemporaryRecordChecks
         using var probe = H.Start(["--probe-ready"]);
         try
         {
-            probe.StandardOutput.ReadLine();
+            BoundedChild.Line(probe, TimeSpan.FromSeconds(60), "The ready probe");
             var engine = new ProcessControlEngine(_ => false);
             (string Preview, string Hash, string Journal) Review(string folder, string priority)
             {

@@ -16,6 +16,13 @@ static class BoundedChild
         return (output.Result, error.Result);
     }
 
+    public static string? Line(Process process, TimeSpan limit, string label)
+    {
+        var line = process.StandardOutput.ReadLineAsync();
+        if (!line.Wait(limit)) Stop(process, label + " printed nothing within " + limit.TotalSeconds + " s", line);
+        return line.Result;
+    }
+
     [DoesNotReturn]
     public static void Stop(Process process, string message, params Task[] reads)
     {

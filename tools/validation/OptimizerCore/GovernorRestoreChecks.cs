@@ -96,7 +96,7 @@ static class GovernorRestoreChecks
             => " (got " + Priority() + ": " + string.Join(", ", Mine(state).Select(Shown)) + ")";
         try
         {
-            probe.StandardOutput.ReadLine();
+            BoundedChild.Line(probe, TimeSpan.FromSeconds(60), "The ready probe");
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Governor().Tick();
