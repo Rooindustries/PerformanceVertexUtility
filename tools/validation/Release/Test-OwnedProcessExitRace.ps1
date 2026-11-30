@@ -137,7 +137,7 @@ foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
             default {Check ($null -eq $thrown -and -not $alive) ($label+' counts a process that ends by itself as stopped') $thrown.Message}
         }
         if($order -ne 'gone'){if(-not $actor.HasExited){$actor.Kill()};$actor.Dispose()}
-        if($stranger){$stranger.Kill();$stranger.Dispose()}
+        if($stranger){if(-not $stranger.HasExited){$stranger.Kill()};$stranger.Dispose()}
     }
 }
 $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
