@@ -84,8 +84,11 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     Assert ($generation -eq 3) 'A reader of journal.json keeps waiting while Journal.json, the same file on Windows, is still being written'
     $claim=Join-Path $root 'claim'
-    $holder=[IO.FileStream]::new($claim+'.lock','Create','ReadWrite','ReadWrite',4096,[IO.FileOptions]::DeleteOnClose)
-    $watcher=[IO.FileStream]::new($claim+'.lock','Open','Read','ReadWrite, Delete')
+    $share=[IO.FileShare]::ReadWrite
+    $options=[IO.FileOptions]::DeleteOnClose
+    $holder=[IO.FileStream]::new($claim+'.lock',[IO.FileMode]::Create,[IO.FileAccess]::ReadWrite,$share,4096,$options)
+    $watching=$share -bor [IO.FileShare]::Delete
+    $watcher=[IO.FileStream]::new($claim+'.lock',[IO.FileMode]::Open,[IO.FileAccess]::Read,$watching)
     $holder.Dispose()
     $script:waits=0
     function Start-Sleep { param([int]$Milliseconds) $script:waits++; $watcher.Dispose() }
