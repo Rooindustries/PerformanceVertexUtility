@@ -8,12 +8,59 @@ function Move-ToTemporary([string]$Path,[int]$Seconds) {
     (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds($Seconds)
     return $temporary
 }
+$soft=New-Object Collections.Generic.List[string]
+function Check([bool]$Condition,[string]$Message) {
+    if ($Condition) {
+        Write-Host "PASS $Message"
+        return
+    }
+    Write-Host "FAIL $Message"
+    $soft.Add($Message)
+}
+function Set-Journal([string]$Path,[byte[]]$Bytes,[int]$Seconds) {
+    $folder=[IO.Path]::GetDirectoryName($Path)
+    Get-ChildItem -LiteralPath $folder -Filter ((Get-RooIndustriesTemporaryPrefix $Path)+'*') | Remove-Item -Force
+    [IO.File]::WriteAllBytes($Path,$Bytes)
+    if ($Seconds -ne 0) { return Move-ToTemporary $Path $Seconds }
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-cpu-sets-'+[guid]::NewGuid().ToString('N'))
 $scriptPath=Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1'
 $probe=$null; $control=$null
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     Initialize-RooIndustriesCpuSets
+    $record=Join-Path $root 'records\journal.json'
+    [IO.Directory]::CreateDirectory((Split-Path $record)) | Out-Null
+    $listed=${function:Get-RooIndustriesOperationTemporaries}
+    function Test-Raced([int]$Call,[scriptblock]$Look) {
+        $published=Set-Journal $record ([Text.Encoding]::UTF8.GetBytes('{"status":"applied"}')) -30
+        $script:calls=0
+        function Get-RooIndustriesOperationTemporaries([string]$Full) {
+            $found=& $listed $Full
+            $script:calls++
+            if ($script:calls -eq $Call -and [IO.File]::Exists($published)) { [IO.File]::Move($published,$Full) }
+            return $found
+        }
+        try { return [bool](& $Look) }
+        catch { return $false }
+        finally { Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue }
+    }
+    $found=Test-Raced 1 { Test-RooIndustriesOperationWriteStarted $record }
+    Check $found 'A record another reader publishes while the shared check looks for it is still found'
+    $read=Test-Raced 3 { (Read-RooIndustriesOperationJson $record).data.status -eq 'applied' }
+    Check $read 'A record another reader publishes while the shared reader looks for it is still read'
+    $reviewed=[Text.Encoding]::UTF8.GetBytes('{"status":"reviewed"}')
+    $older=Set-Journal $record $reviewed -60
+    $newer=New-RooIndustriesTemporaryPath $record
+    [IO.File]::WriteAllText($newer,'{"status":"other"}')
+    (Get-Item -LiteralPath $newer).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-30)
+    $hash=(Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash
+    try { $read=(Read-RooIndustriesOperationJson $record $hash).data.status } catch { $read=$_.Exception.Message }
+    $only='A reviewed record is published only from the temporary file with its hash | got: '+$read
+    Check ($read -eq 'reviewed' -and [IO.File]::Exists($newer)) $only
+    Set-Journal $record ([Text.Encoding]::UTF8.GetBytes('null')) -30 | Out-Null
+    try { $started=Test-RooIndustriesOperationWriteStarted $record } catch { $started=$true }
+    Check (-not $started) 'A temporary file holding only null is not a saved record'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -79,10 +126,12 @@ public static class CpuSetOracle {
     Assert ($applied.status -eq 'applied' -and -not $applied.dryRun -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($selected))) 'Confirmed CPU Set apply is visible through an independent Windows query'
     $again=Read-Result (& $scriptPath @a -ConfirmApply)
     Assert ($again.status -eq 'applied' -and $again.dryRun) 'Duplicate apply verifies state without writing it again'
-    Move-ToTemporary $journalPath -30|Out-Null
+    $applyJournal=[IO.File]::ReadAllBytes($journalPath)
+    Set-Journal $journalPath $applyJournal -30|Out-Null
     $stranded=Read-Result (& $scriptPath @a -ConfirmApply)
     $verified=$stranded.status -eq 'applied' -and $stranded.dryRun
-    Assert $verified 'Apply finds its journal left under a temporary name and only verifies'
+    Check $verified 'Apply finds its journal left under a temporary name and only verifies'
+    Set-Journal $journalPath $applyJournal 0
     $interrupted=(Read-RooIndustriesOperationJson $journalPath).data;$interrupted.status='apply-intent';Write-RooIndustriesOperationJson $interrupted $journalPath
     $reconciled=Read-Result (& $scriptPath @a -ConfirmApply)
     Assert ($reconciled.status -eq 'applied' -and -not $reconciled.changed) 'A crash after CPU Set mutation is reconciled from actual Windows assignment'
@@ -90,17 +139,19 @@ public static class CpuSetOracle {
     $conflict=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     Assert ($conflict.status -eq 'failed' -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($available[1].id))) 'Restore preserves an external CPU Set change'
     $control.Write([uint32[]]@($selected))
-    $temporary=Move-ToTemporary $journalPath 600
+    $restoreJournal=[IO.File]::ReadAllBytes($journalPath)
+    Set-Journal $journalPath $restoreJournal 600|Out-Null
     $waiting=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     $finishing='The last apply is still finishing. Try again in a moment.'
     $kept=Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($selected)
     $said=$waiting.status -eq 'failed' -and $waiting.errors[0].message -eq $finishing
-    Assert ($said -and $kept) 'Restore of a journal still being written says so and changes nothing'
-    (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-30)
+    Check ($said -and $kept) 'Restore of a journal still being written says so and changes nothing'
+    $control.Write([uint32[]]@($selected))
+    Set-Journal $journalPath $restoreJournal -30|Out-Null
     $restored=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     $back=Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original
     $cleared=$restored.status -eq 'restored' -and $back
-    Assert $cleared 'Restore reads a journal left under a temporary name and clears an empty default'
+    Check $cleared 'Restore reads a journal left under a temporary name and clears an empty default'
     $again=Read-Result (& $scriptPath -Action Restore -JournalPath $journalPath -ConfirmApply)
     Assert ($again.status -eq 'restored' -and $again.dryRun) 'Repeated restore performs no second mutation'
     $postRestore=Read-Result (& $scriptPath @a -ConfirmApply)
@@ -161,3 +212,5 @@ public static class CpuSetOracle {
     if (Test-Path -LiteralPath $root) {Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not (Test-Path $root)) 'All CPU Set test processes and disposable operation files are removed'
+$missed=($soft | ForEach-Object { [Environment]::NewLine+'    '+$_ }) -join ''
+Assert ($soft.Count -eq 0) ('Every record left under a temporary name is found'+$missed)

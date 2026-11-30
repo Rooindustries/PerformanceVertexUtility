@@ -169,11 +169,12 @@ try{
   Strand(launcherRecord);
   Oracle.SetIo(launcher,2);
   Oracle.SetMemory(launcher,5);
-  Oracle.SetGpu(game,3);var reconciled=session.Recover(conflictRoot,State(conflictRoot).Preview.OperationId);
-  Check(reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2,
-   "Reconciled GPU value restores its captured original from a record left under a temporary name");
-  Check(Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2,
-   "Recovery puts back the launcher's I/O and memory priority from a record left under a temporary name");
+  Oracle.SetGpu(game,3);var gpuBack=false;var recoverError="";
+  try{var reconciled=session.Recover(conflictRoot,State(conflictRoot).Preview.OperationId);gpuBack=reconciled.JobStatus=="cleared"&&reconciled.RegistryStatus=="restored"&&Oracle.Gpu(game)==2;}
+  catch(Exception error){recoverError=" | "+error.Message;}
+  var launcherBack=Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2;
+  Check(gpuBack&&launcherBack,"Recovery puts back the GPU value and the launcher's I/O and memory priority from records left under a temporary name"
+   +" | GPU: "+gpuBack+", launcher: "+launcherBack+recoverError);
   File.WriteAllText(Path.Combine(root,"game-4","stop"),"");CheckGame(game,4);
  }
  worker.Dispose();worker=null;

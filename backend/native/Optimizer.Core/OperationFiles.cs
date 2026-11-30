@@ -81,9 +81,16 @@ public static class OperationFiles
     public static string TemporaryPath(string path) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + ".tmp");
 
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? Listing { get; set; }
+#endif
+
     public static IEnumerable<string> Temporaries(string path)
     {
         var full = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        Listing?.Invoke(full);
+#endif
         var directory = Path.GetDirectoryName(full)!;
         if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));

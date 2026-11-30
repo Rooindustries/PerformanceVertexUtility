@@ -57,7 +57,13 @@ static partial class GovernorChecks
             OperationFiles.Write(store.StatePath, Host("stopped", records.ToArray(), owner: owner));
             var snapshot = GovernorProbe.Read(root);
             var (view, _) = await Show(snapshot);
-            check(snapshot.Unapplied!.Count == 0 && snapshot.Journals.ContainsKey(records[0].JournalPath)
+            var failures = new List<string>();
+            void Soft(bool passed, string message)
+            {
+                Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
+                if (!passed) failures.Add(message);
+            }
+            Soft(snapshot.Unapplied!.Count == 0 && snapshot.Journals.ContainsKey(records[0].JournalPath)
                 && GovernorDisplay.Holding(snapshot).Length == 3, StillChanged);
             const string shown = "Real snapshot paused with records under a temporary name says they were not put back,"
                 + " and one Restore could not read yet says it is still finishing";
@@ -66,7 +72,8 @@ static partial class GovernorChecks
                 + " | " + app + "Disk priority could not be put back · " + OperationFiles.Finishing
                 + " | " + app + "GPU priority still set by this rule"
                 + " | " + app + "Memory priority still set by this rule";
-            Expect(check, view, shown, "State: pausing", "Detail: " + NotPutBack, rows);
+            Expect(Soft, view, shown, "State: pausing", "Detail: " + NotPutBack, rows);
+            check(failures.Count == 0, "Every record left under a temporary name shows on the page" + string.Concat(failures.Select(item => "\n    " + item)));
         }
         finally
         {

@@ -35,6 +35,31 @@ static class TemporaryRecordChecks
                 return temporary;
             }
 
+#if GOVERNOR_TEST_HOOKS
+            var raced = Path.Combine(parent, "raced", "journal.json");
+            bool Raced(Func<bool> look)
+            {
+                OperationFiles.Write(raced, new { status = "applied" });
+                var published = Strand(raced, -30);
+                OperationFiles.Listing = full =>
+                {
+                    if (!string.Equals(full, raced, StringComparison.OrdinalIgnoreCase) || !File.Exists(published)) return;
+                    File.Move(published, raced);
+                };
+                try { return look(); }
+                catch (FileNotFoundException) { return false; }
+                finally
+                {
+                    OperationFiles.Listing = null;
+                    File.Delete(raced);
+                }
+            }
+            check(Raced(() => OperationFiles.WriteStarted<JsonElement>(raced)),
+                "A record another reader publishes while the shared check looks for it is still found");
+            check(Raced(() => OperationFiles.Read<JsonElement>(raced).ValueKind == JsonValueKind.Object),
+                "A record another reader publishes while the shared reader looks for it is still read");
+#endif
+
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var inherited = Review("adopt-" + Guid.NewGuid().ToString("N"), "BelowNormal");
             engine.Adopt(inherited.Preview, inherited.Hash, inherited.Journal);

@@ -8,7 +8,7 @@ using H = DataRootHarness;
 static class GovernorRestoreChecks
 {
     private sealed record Point(string Name, string? Saved, string? Temporary, bool Written,
-        bool Young = false, bool Earlier = false, bool Foreign = false);
+        bool Young = false, bool Earlier = false, bool Foreign = false, bool Published = false);
 
     private const string Torn = "{\"schemaVersion\":";
     private const string Recovery = "Restart recovery";
@@ -40,6 +40,10 @@ static class GovernorRestoreChecks
         new("while it saved the written control", "intent", "change", true),
         new("during its final save", "change", "applied", true),
         new("after its final save", "applied", null, true),
+#if GOVERNOR_TEST_HOOKS
+        new("after it wrote the control, its record published by another reader while the governor looks for it", null,
+            "applied", true, Published: true),
+#endif
     ];
 
     public static void Run(Action<bool, string> check)
@@ -118,6 +122,14 @@ static class GovernorRestoreChecks
             probe.PriorityClass = point.Foreign ? ProcessPriorityClass.Idle
                 : point.Written ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
             var recorded = point.Saved is not null || point.Temporary is not (null or "torn");
+#if GOVERNOR_TEST_HOOKS
+            if (point.Published)
+                OperationFiles.Listing = full =>
+                {
+                    if (!string.Equals(full, journal, StringComparison.OrdinalIgnoreCase) || !File.Exists(temporary)) return;
+                    File.Move(temporary, journal);
+                };
+#endif
             if (way == Closed)
             {
                 probe.Kill();
@@ -163,6 +175,9 @@ static class GovernorRestoreChecks
         }
         finally
         {
+#if GOVERNOR_TEST_HOOKS
+            OperationFiles.Listing = null;
+#endif
             if (!probe.HasExited) probe.Kill();
             probe.WaitForExit();
             File.Delete(store.StatePath);
