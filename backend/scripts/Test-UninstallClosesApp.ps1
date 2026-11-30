@@ -111,9 +111,6 @@ function Get-Process([int]$Id,$ErrorAction) {
         if($order -eq 'reused'){Check ($stopped -and -not $other.HasExited -and -not $actor.HasExited) 'A different process holding the ID is not stopped'}
         else{Check $stopped ('A process that ends by itself while it is stopped counts as stopped ('+$order+')')}
     }
-    $refused=$false
-    try{[void](Stop-RooIndustriesProcess 4 ([datetime]::MinValue) ([TimeSpan]::Zero) 1000)}catch{$refused=$true}
-    Check $refused 'A running process that cannot be ended is still a failure'
 }
 finally{
     foreach($open in $held){try{if(-not $open.HasExited){$open.Kill();[void]$open.WaitForExit(15000)}}catch{};$open.Dispose()}

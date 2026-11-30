@@ -273,6 +273,8 @@ public class RooIndustriesBulkFixture {
     $debug=[RooIndustriesBulkAccessFixture]::SetDebug($false)
     try {
         $openError=[RooIndustriesBulkAccessFixture]::OpenError($denied.Id)
+        $stopRefused=$false
+        try {[void](Stop-RooIndustriesProcess $denied.Id $denied.StartTime ([TimeSpan]::Zero) 1000)} catch {$stopRefused=$true}
         $unreadable=[RooIndustries.Optimization.ProcessOutput.Tree]::Probe($denied.Id,$deniedCreated) -ne 0
         $lastBoot=([datetime](Get-RooIndustriesBulkBootTime)).ToUniversalTime()
         $reusedAfterRestart=Test-RooIndustriesBulkInvocationLive ([pscustomobject]@{processId=$denied.Id;creationTimeFileTimeUtc=$lastBoot.AddHours(-2).ToFileTimeUtc().ToString();descendants=@()})
@@ -292,6 +294,7 @@ public class RooIndustriesBulkFixture {
     } finally {[RooIndustriesBulkAccessFixture]::RestoreDebug($debug)}
     Assert ($openError -eq 5) "The unreadable remover fixture refuses inspection with access denied (error $openError)"
     Assert $unreadable 'A remover Windows refuses to open is treated as still running, never as stopped'
+    Assert ($stopRefused -and -not $denied.HasExited) 'A running process that cannot be ended is still a failure'
     Assert (-not $reusedAfterRestart) 'A remover recorded well before the last restart is not running, even when its process ID now belongs to a process that cannot be opened'
     Assert $nearBoot 'A remover recorded just before the reported boot time is still checked, so a clock jump cannot make it look stopped'
     Assert ($currentBootId -and $bootIdOnly -and $bootTimeOnly -and -not $bothChanged -and $sameBoot) "An unreadable remover counts as gone only when both the boot ID changed and the boot time is later than its start (boot ID $currentBootId)"
