@@ -476,7 +476,6 @@ try {
                     if ($decision.blocked -and ($decision.candidateMatched -or $decision.profileProtected -or $decision.foregroundMatched)) {
                         $skipReason = ($decision.skipReasons -join ' ')
                         if ([string]::IsNullOrWhiteSpace($skipReason)) { $skipReason = 'Process is protected from governor restraint.' }
-                        $overThresholdSince.Remove($key)
                         if ($decision.foregroundMatched -and $activeRestraints.ContainsKey($key)) {
                             Invoke-GovernorActiveRestore @restoreArguments `
                                 -Key $key `
