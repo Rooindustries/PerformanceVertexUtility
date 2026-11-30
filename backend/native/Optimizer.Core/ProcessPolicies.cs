@@ -509,7 +509,7 @@ public sealed class ProcessPolicyStore
     }
 }
 
-public sealed class ProcessPolicyHost
+public sealed partial class ProcessPolicyHost
 {
     public const int TerminalHistory = 50;
     public const string KeepsChanging = "This app keeps changing it back, so the Governor stepped back.";
@@ -548,7 +548,8 @@ public sealed class ProcessPolicyHost
         public List<long> Reasserts { get; } = [];
     }
 
-    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity);
+    private sealed record Retry(string Kind, string Message, string? Field, long RetryAt, int Attempt, string Identity,
+        long Check, long Scheduled);
     private sealed record Gate(string? Kind, string? Message, RunningProcess? Identity, string? Topology);
 
     private static long Now => Monotonic();
@@ -742,6 +743,7 @@ public sealed class ProcessPolicyHost
 
     public PolicyHostState Tick()
     {
+        BeginCheck();
         Progress();
         _state.Errors = [];
         _state.Issues = [];
@@ -786,6 +788,7 @@ public sealed class ProcessPolicyHost
 #endif
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
+        Seen(enabled, processes);
         Maintain(enabled, processes);
         CaptureRecords(enabled, processes);
         Forget(processes);
@@ -957,11 +960,9 @@ public sealed class ProcessPolicyHost
 
     private void CaptureRecords((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
     {
-        var self = Environment.ProcessId;
         foreach (var (rule, hash) in enabled)
         {
-            var image = Path.GetFileName(rule.ExecutablePath);
-            foreach (var running in processes.Values.Where(process => process.ProcessId != self && string.Equals(process.ImageName, image, StringComparison.OrdinalIgnoreCase)))
+            foreach (var running in Candidates(rule, processes))
             {
                 Progress();
                 var gate = GetGate(running);
@@ -976,15 +977,16 @@ public sealed class ProcessPolicyHost
                 var identity = gate.Identity!;
                 if (RuleProblem(rule, hash, gate) is { } problem) { Issue(rule, running, identity.ExecutablePath, problem.Kind, problem.Message, null); continue; }
                 var pending = new List<(string Field, string Key)>();
+                var started = Now;
                 foreach (var field in ProcessPolicyStore.Fields(rule))
                 {
                     if (Held(identity, field)) continue;
                     if (field == "affinity" && gate.Topology != rule.AffinityTopologyHash) { Issue(rule, running, identity.ExecutablePath, "topology", TopologyChanged, field); continue; }
                     var key = rule.RuleId + "|" + hash + "|" + Key(identity) + "|" + field;
-                    if (_retries.TryGetValue(key, out var waiting) && Now < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
+                    if (_retries.TryGetValue(key, out var waiting) && started < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
                     pending.Add((field, key));
                 }
-                if (pending.Count > 0) Apply(rule, hash, identity, pending);
+                if (pending.Count > 0) LogCheck(identity, pending, started, Apply(rule, hash, identity, pending));
             }
         }
     }
@@ -1016,9 +1018,10 @@ public sealed class ProcessPolicyHost
         catch (Exception) { return ProcessTarget.ControlNames; }
     }
 
-    private void Apply(SavedProcessRule rule, string hash, RunningProcess identity, List<(string Field, string Key)> fields)
+    private List<string> Apply(SavedProcessRule rule, string hash, RunningProcess identity, List<(string Field, string Key)> fields)
     {
         var created = new List<(PolicyInstance Instance, string Key)>();
+        var done = new List<string>();
         foreach (var (field, key) in fields)
         {
             try
@@ -1043,7 +1046,7 @@ public sealed class ProcessPolicyHost
             catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { break; }
             catch (Exception error) { Rejected(rule, identity, field, key, error); }
         }
-        if (created.Count == 0) return;
+        if (created.Count == 0) return done;
         try { Save(); }
         catch (Exception error)
         {
@@ -1053,7 +1056,7 @@ public sealed class ProcessPolicyHost
                 _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
                 Rejected(rule, identity, instance.Field!, key, error);
             }
-            return;
+            return done;
         }
         foreach (var (instance, key) in created)
         {
@@ -1068,6 +1071,7 @@ public sealed class ProcessPolicyHost
                     throw new FieldFailure(failed?.Error ?? "Windows did not accept the requested value.", failed?.ErrorKind == "denied");
                 }
                 instance.Status = "active";
+                done.Add(instance.Field!);
                 _watched[instance.JournalPath] = new Watch { Desired = applied.Changes.ToDictionary(change => change.Name, change => change.Desired, StringComparer.Ordinal), NextCheck = Now + Recheck };
                 _retries.Remove(key);
             }
@@ -1080,12 +1084,13 @@ public sealed class ProcessPolicyHost
                 Rejected(rule, identity, instance.Field!, key, error);
             }
         }
+        return done;
     }
 
     private void Rejected(SavedProcessRule rule, RunningProcess identity, string field, string key, Exception error)
     {
         var kind = error is FieldFailure failure ? (failure.Denied ? "denied" : "error") : ProcessFailures.Denied(error) ? "denied" : "error";
-        Fail(key, kind, error.Message, field, Key(identity));
+        Fail(key, kind, error.Message, field, Key(identity), ProcessFailures.GpuStarting(error));
         _state.Issues.Add(new(rule.RuleId, identity.ProcessId, identity.ExecutablePath, error.Message) { Kind = kind, Field = field });
     }
 
@@ -1178,10 +1183,12 @@ public sealed class ProcessPolicyHost
     private void Issue(SavedProcessRule rule, SnapshotProcess running, string? path, string kind, string message, string? field) =>
         _state.Issues.Add(new(rule.RuleId, running.ProcessId, path, message) { Kind = kind, Field = field });
 
-    private void Fail(string key, string kind, string message, string? field, string identity)
+    private void Fail(string key, string kind, string message, string? field, string identity, bool starting = false)
     {
         var attempt = _retries.TryGetValue(key, out var earlier) ? earlier.Attempt + 1 : 0;
-        _retries[key] = new(kind, message, field, Now + Delay(attempt), attempt, identity);
+        var now = Now;
+        var retryAt = attempt == 0 && starting ? now : now + Delay(attempt);
+        _retries[key] = new(kind, message, field, retryAt, attempt, identity, _check, now);
     }
 
     private bool Due(string key, string identity)
@@ -1198,6 +1205,7 @@ public sealed class ProcessPolicyHost
         foreach (var key in _gates.Keys.Where(key => !alive.Contains(key)).ToArray()) _gates.Remove(key);
         foreach (var key in _imagePaths.Keys.Where(key => !alive.Contains(key)).ToArray()) _imagePaths.Remove(key);
         foreach (var key in _owners.Keys.Where(key => !alive.Contains(key)).ToArray()) _owners.Remove(key);
+        foreach (var key in _launches.Keys.Where(key => !alive.Contains(key)).ToArray()) _launches.Remove(key);
         foreach (var pair in _retries.Where(pair => !alive.Contains(pair.Value.Identity)).ToArray()) _retries.Remove(pair.Key);
         foreach (var key in _ruleChecks.Keys.Where(key => !alive.Contains(key[(key.IndexOf('|') + 1)..])).ToArray()) _ruleChecks.Remove(key);
         foreach (var key in _watched.Keys.Where(key => !journals.Contains(key)).ToArray()) _watched.Remove(key);
