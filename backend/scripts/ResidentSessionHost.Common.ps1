@@ -128,6 +128,10 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     static extern uint WaitForSingleObject(SafeProcessHandle h, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool TerminateProcess(SafeProcessHandle h, uint code);
+    [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CommandLineToArgvW(string line, out int count);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, IntPtr buffer, int size, out int returned);
     [DllImport("ntdll.dll")]
@@ -167,6 +171,17 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
         try { return new RooIndustriesGovernorHandle(opened, id); }
         catch { opened.Dispose(); throw; }
     }
+    public static string[] SplitArguments(string line) {
+        if (string.IsNullOrEmpty(line)) return new string[0];
+        int count;
+        var list = CommandLineToArgvW(line, out count);
+        if (list == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        try {
+            var parts = new string[count];
+            for (var i = 0; i < count; i++) parts[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size));
+            return parts;
+        } finally { LocalFree(list); }
+    }
     public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
     public double CpuSeconds {
         get {
@@ -199,39 +214,48 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
 '@
 }
 
-function Test-RooIndustriesGovernorCommandLine {
+function Test-RooIndustriesGovernorArguments {
     param([string]$CommandLine, [string]$PolicyRoot)
     $request = [IO.Path]::GetFullPath((Join-Path $PolicyRoot 'worker-request.json'))
-    $tokens = @([regex]::Matches($CommandLine, '"([^"]*)"|(\S+)') | ForEach-Object {
-        if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
-    })
-    return $tokens.Count -ge 3 -and $tokens[-2] -ceq 'policy-run' -and $tokens[-1] -ieq $request
+    $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
+    return $parts.Count -eq 3 -and $parts[1] -ceq 'policy-run' -and $parts[2] -ieq $request
+}
+
+function Test-RooIndustriesGovernorIdentity {
+    param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
+    $image = $Governor.ImagePath -ieq [IO.Path]::GetFullPath($HostExecutable)
+    return $image -and (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot) -and -not $Governor.Exited
 }
 
 function Open-RooIndustriesResidentGovernor {
-    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [switch]$Terminate)
+    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate)
     $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
     if ($null -eq $governor) { return $null }
-    $named = Test-RooIndustriesGovernorCommandLine $governor.CommandLine $PolicyRoot
-    if ($named -and [string]$governor.CreationFileTime -eq $CreationFileTime -and -not $governor.Exited) { return $governor }
+    $same = [string]$governor.CreationFileTime -eq $CreationFileTime
+    if ($same -and (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable)) { return $governor }
     $governor.Dispose()
     return $null
 }
 
 function Get-RooIndustriesResidentGovernors {
-    param([string]$PolicyRoot, [switch]$Terminate)
+    param([string]$PolicyRoot, [string]$HostExecutable, [switch]$Terminate)
     $found = New-Object System.Collections.Generic.List[object]
+    $errors = New-Object System.Collections.Generic.List[string]
     foreach ($row in @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%policy-run%'" -ErrorAction Stop)) {
-        if (-not (Test-RooIndustriesGovernorCommandLine ([string]$row.CommandLine) $PolicyRoot)) { continue }
-        $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
-        if ($null -eq $governor) { continue }
-        if ((Test-RooIndustriesGovernorCommandLine $governor.CommandLine $PolicyRoot) -and -not $governor.Exited) {
-            $found.Add($governor)
-        } else {
-            $governor.Dispose()
+        try {
+            if (-not (Test-RooIndustriesGovernorArguments ([string]$row.CommandLine) $PolicyRoot)) { continue }
+            $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
+            if ($null -eq $governor) { continue }
+            if (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable) {
+                $found.Add($governor)
+            } else {
+                $governor.Dispose()
+            }
+        } catch {
+            $errors.Add("process $($row.ProcessId): $($_.Exception.Message)")
         }
     }
-    return $found.ToArray()
+    return [pscustomobject]@{ governors = $found.ToArray(); errors = $errors.ToArray() }
 }
 
 function Get-RooIndustriesGovernorMeasurement {

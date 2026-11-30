@@ -2,6 +2,8 @@ param(
     [string]$PolicyRoot = '',
     [int]$ProcessId = 0,
     [string]$CreationFileTime = '',
+    [string]$HostExecutable = '',
+    [string]$ReadyPath = '',
     [int]$SampleDurationSeconds = 120,
     [int]$PollIntervalMilliseconds = 1000,
     [string]$BudgetProfilePath = '',
@@ -22,7 +24,8 @@ try {
     $process = $null
     if ($ProcessId -gt 0) {
         if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
-        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime
+        if (-not $HostExecutable) { throw 'Name the governor executable to measure a governor.' }
+        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime $HostExecutable
         if ($null -eq $process) { throw 'That process is not the governor of these rules.' }
     }
     $startedAtUtc = Get-RooIndustriesUtcStamp
@@ -34,6 +37,7 @@ try {
         $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_NAMED' $message 'warning' 'backend.footprint'))
     } else {
         $before = Get-RooIndustriesGovernorMeasurement $process
+        if ($ReadyPath) { [IO.File]::WriteAllText($ReadyPath, [string]$process.ProcessId) }
     }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -42,6 +46,7 @@ try {
         if ($remainingMs -le 0) { break }
         $sleepMs = [math]::Min($PollIntervalMilliseconds, $remainingMs)
         if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
+        if ($process.Exited) { throw 'The governor exited during the measurement.' }
         $sampleProcess = Get-RooIndustriesGovernorMeasurement $process
         $samples.Add([pscustomobject]@{
             capturedAtUtc = Get-RooIndustriesUtcStamp

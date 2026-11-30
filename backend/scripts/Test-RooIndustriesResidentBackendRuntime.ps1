@@ -106,14 +106,15 @@ function Start-Governor {
     $sync = Invoke-GovernorWorker 'Sync'
     $reported = $sync.data.worker.state.host
     $script:governor = $null
-    if ($reported) {
+    $named = [string]$sync.data.taskName -eq (Get-FixtureTaskName)
+    $running = $sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true
+    if ($running -and $named -and $reported) {
         $id = [int]$reported.processId
         $created = [string]$reported.creationTimeFileTimeUtc
-        try { $script:governor = Open-RooIndustriesResidentGovernor $policyRoot $id $created } catch { Write-Host "Open: $_" }
+        try { $script:governor = Open-RooIndustriesResidentGovernor $policyRoot $id $created $hostExe }
+        catch { Write-Host "Open: $_" }
     }
-    $named = $sync.status -ne 'completed' -or [string]$sync.data.taskName -eq (Get-FixtureTaskName)
-    $running = $sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true
-    return [pscustomobject]@{ sync = $sync; started = ($running -and $named -and $null -ne $script:governor) }
+    return [pscustomobject]@{ sync = $sync; started = ($null -ne $script:governor) }
 }
 
 function Assert-GovernorStarted {
@@ -128,17 +129,22 @@ function Assert-GovernorStarted {
 }
 
 function Invoke-Footprint {
-    param([string]$Root, [int]$ProcessId, [int]$Seconds, [string]$Created = '')
+    param([string]$Root, [int]$ProcessId, [int]$Seconds, [string]$Created = '', [string]$Ready = '')
     $arguments = @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1'),
         '-PolicyRoot', $Root, '-ProcessId', [string]$ProcessId, '-SampleDurationSeconds', [string]$Seconds,
-        '-CreationFileTime', $Created,
+        '-CreationFileTime', $Created, '-HostExecutable', $hostExe, '-ReadyPath', $Ready,
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
     )
     $arguments = Join-RooIndustriesWindowsArguments $arguments
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden `
-        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -Wait -PassThru
+        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -PassThru
+    if ($Ready) {
+        $null = Wait-Ready $Ready $proc
+        if ($script:onReady) { & $script:onReady }
+    }
+    $proc.WaitForExit()
     $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
     $missing = @($footprintRequired | Where-Object { $footprint.PSObject.Properties.Name -notcontains $_ })
     if ($missing.Count -eq 0) {
@@ -147,6 +153,15 @@ function Invoke-Footprint {
         Add-Failure "A $($footprint.status) footprint result is missing required fields: $($missing -join ', ')"
     }
     return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint }
+}
+
+function Wait-Ready {
+    param([string]$Path, [System.Diagnostics.Process]$Sampler)
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Path -LiteralPath $Path) -and -not $Sampler.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    return Test-Path -LiteralPath $Path
 }
 
 function Measure-Governor {
@@ -178,6 +193,21 @@ function Assert-Measured {
     if ((Measure-Governor $Label) -eq 'refused') { Add-Failure "${Label}: there is no verified governor to measure" }
 }
 
+function Start-ManualGovernor {
+    $manual = Start-Process -FilePath $hostExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($manual)
+    $script:governorStarted = $true
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $status = Invoke-GovernorWorker 'Status'
+        $worker = $status.data.worker
+        $running = [int]$worker.state.host.processId -eq $manual.Id -and $worker.hostRunning -eq $true
+        if (-not $running) { Start-Sleep -Milliseconds 200 }
+    } while (-not $running -and -not $manual.HasExited -and [DateTime]::UtcNow -lt $deadline)
+    if (-not $running) { throw "The governor started by hand did not run: exited=$($manual.HasExited)" }
+    return $manual
+}
+
 function Get-FixtureTask {
     $name = Get-FixtureTaskName
     return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $name })
@@ -193,17 +223,23 @@ function Remove-Governor {
         }
     } catch { $problems.Add("task: $($_.Exception.Message)") }
     try {
-        foreach ($found in @(Get-RooIndustriesResidentGovernors $policyRoot -Terminate)) {
+        $inventory = Get-RooIndustriesResidentGovernors $policyRoot $hostExe -Terminate
+        foreach ($problem in $inventory.errors) { $problems.Add($problem) }
+        foreach ($found in $inventory.governors) {
             try {
                 if (-not $found.Terminate()) { $problems.Add("governor $($found.ProcessId) did not end") }
+            } catch {
+                $problems.Add("governor $($found.ProcessId): $($_.Exception.Message)")
             } finally { $found.Dispose() }
         }
     } catch { $problems.Add("governors: $($_.Exception.Message)") }
     try {
         $tasksLeft = @(Get-FixtureTask).Count
-        $left = @(Get-RooIndustriesResidentGovernors $policyRoot)
-        foreach ($found in $left) { $found.Dispose() }
-        if ($tasksLeft -gt 0 -or $left.Count -gt 0) { $problems.Add("still present: tasks=$tasksLeft governors=$($left.Count)") }
+        $after = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
+        foreach ($found in $after.governors) { $found.Dispose() }
+        foreach ($problem in $after.errors) { $problems.Add("check: $problem") }
+        $left = @($after.governors).Count
+        if ($tasksLeft -gt 0 -or $left -gt 0) { $problems.Add("still present: tasks=$tasksLeft governors=$left") }
     } catch { $problems.Add("check: $($_.Exception.Message)") }
     $clean = $problems.Count -eq 0
     if ($clean) {
@@ -259,12 +295,76 @@ $governorStarted = $false
 $governor = $null
 $probe = $null
 $decoys = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
+$suspended = New-Object System.Collections.Generic.List[object]
+$onReady = $null
+if (-not ('RooIndustriesSuspendedProcess' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public sealed class RooIndustriesSuspendedProcess : IDisposable {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StartupInfo {
+        public int cb; public string reserved, desktop, title;
+        public int x, y, width, height, columns, rows, fill, flags;
+        public short show, reserved2; public IntPtr reserved3, input, output, error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo { public IntPtr process, thread; public int processId, threadId; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcess(string application, System.Text.StringBuilder line, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory,
+        ref StartupInfo startup, out ProcessInfo info);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr handle, uint code);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(
+        string sddl, int revision, out IntPtr descriptor, IntPtr size);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool SetKernelObjectSecurity(IntPtr handle, int information, IntPtr descriptor);
+    IntPtr process;
+    public readonly int Id;
+    public RooIndustriesSuspendedProcess(string executable, string arguments) {
+        var startup = new StartupInfo();
+        startup.cb = Marshal.SizeOf(startup);
+        ProcessInfo info;
+        var line = new System.Text.StringBuilder("\"" + executable + "\" " + arguments);
+        var created = CreateProcess(executable, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000004, IntPtr.Zero, null,
+            ref startup, out info);
+        if (!created)
+            throw new Win32Exception();
+        CloseHandle(info.thread);
+        process = info.process;
+        Id = info.processId;
+    }
+    public void DenyTermination() {
+        IntPtr descriptor;
+        const string denyTerminate = "D:(D;;0x1;;;WD)(A;;0x1FFFFF;;;WD)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(denyTerminate, 1, out descriptor, IntPtr.Zero))
+            throw new Win32Exception();
+        try { if (!SetKernelObjectSecurity(process, 4, descriptor)) throw new Win32Exception(); }
+        finally { LocalFree(descriptor); }
+    }
+    public bool Exited { get { return WaitForSingleObject(process, 0) == 0; } }
+    public void Dispose() {
+        if (process == IntPtr.Zero) return;
+        TerminateProcess(process, 1);
+        WaitForSingleObject(process, 5000);
+        CloseHandle(process);
+        process = IntPtr.Zero;
+    }
+}
+'@
+}
 
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     $hostDirectory = Join-Path $tempRoot 'host'
     $policyRoot = Join-Path $tempRoot 'process-rules'
+    $hostExe = [IO.Path]::GetFullPath((Join-Path $hostDirectory 'Optimizer.Host.exe'))
     $hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
     & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -o $hostDirectory | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Governor host publish failed.' }
@@ -283,7 +383,7 @@ try {
     }
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $saveJson = $saveRequest | ConvertTo-Json -Depth 16 -Compress
-    $saved = $saveJson | & (Join-Path $hostDirectory 'Optimizer.Host.exe') rule-save '-'
+    $saved = $saveJson | & $hostExe rule-save '-'
     if ($LASTEXITCODE -ne 0) { throw "Saving the probe rule failed: $saved" }
 
     $budgetProfilePath = Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json'
@@ -348,34 +448,37 @@ try {
         $cleanup = Remove-Governor
     } finally { $hold.Dispose() }
     $tasksLeft = @(Get-FixtureTask).Count
-    $strays = @(Get-RooIndustriesResidentGovernors $policyRoot)
+    $after = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
+    $strays = @($after.governors)
     foreach ($stray in $strays) { $stray.Dispose() }
-    if ($cleanup.removed.status -ne 'completed' -and $tasksLeft -eq 0 -and $strays.Count -eq 0) {
+    $nothingLeft = $tasksLeft -eq 0 -and $strays.Count -eq 0 -and $after.errors.Count -eq 0
+    if ($cleanup.removed.status -ne 'completed' -and $nothingLeft) {
         Add-Pass 'After Sync and Remove both failed, a fresh query shows the task and its governor gone'
     } else {
         Add-Failure "After Sync and Remove failed, cleanup left: tasks=$tasksLeft governors=$($strays.Count)"
     }
 
     $realWorker = ${function:Invoke-GovernorWorker}
+    $fixtureArguments = 'policy-run "' + (Join-Path $policyRoot 'worker-request.json') + '"'
+    $inspectorExe = Join-Path (Join-Path $tempRoot 'inspector') 'inspect.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path $inspectorExe -Parent) -Force
+    Copy-Item -LiteralPath $probeExe -Destination $inspectorExe
+    $inspector = Start-Process -FilePath $inspectorExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($inspector)
     $other = Start-Process -FilePath $probeExe -WindowStyle Hidden -PassThru
     $decoys.Add($other)
-    $impostorExe = Join-Path (Join-Path $tempRoot 'impostor') 'Optimizer.Host.exe'
-    $null = New-Item -ItemType Directory -Path (Split-Path $impostorExe -Parent) -Force
-    Copy-Item -LiteralPath $probeExe -Destination $impostorExe
-    $impostorArguments = 'policy-run "' + (Join-Path $policyRoot 'worker-request.json') + '"'
-    foreach ($case in @('another app', 'a stale receipt')) {
-        $target = if ($case -eq 'another app') { $other } else {
-            Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
-        }
-        if ($target -ne $other) { $decoys.Add($target) }
+    foreach ($case in @('another app', 'a stale receipt', 'a running state it could not confirm')) {
+        $target = if ($case -eq 'another app') { $other } else { Start-ManualGovernor }
         $targetHandle = [RooIndustriesGovernorHandle]::Open($target.Id, $false)
-        $earlier = [string]($targetHandle.CreationFileTime - 600000000)
+        $unconfirmed = $case -eq 'a running state it could not confirm'
+        $earlier = [string]($targetHandle.CreationFileTime - $(if ($unconfirmed) { 0 } else { 600000000 }))
         $targetHandle.Dispose()
         ${function:Invoke-GovernorWorker} = {
             param([string]$Action)
             $hostIdentity = [pscustomobject]@{ processId = $target.Id; creationTimeFileTimeUtc = $earlier }
             $state = [pscustomobject]@{ host = $hostIdentity }
-            $worker = [pscustomobject]@{ hostRunning = ($Action -eq 'Sync'); state = $state }
+            $running = if ($unconfirmed) { $null } else { $Action -eq 'Sync' }
+            $worker = [pscustomobject]@{ hostRunning = $running; state = $state }
             $data = [pscustomobject]@{ registered = ($Action -eq 'Sync'); taskName = (Get-FixtureTaskName); worker = $worker }
             return [pscustomobject]@{ status = 'completed'; data = $data }
         }
@@ -385,16 +488,22 @@ try {
             $cleanup = Remove-Governor
         } finally { ${function:Invoke-GovernorWorker} = $realWorker }
         $target.Refresh()
+        $inspector.Refresh()
         $endedAsExpected = if ($case -eq 'another app') { -not $target.HasExited } else { $target.HasExited }
-        if (-not $start.started -and $outcome -eq 'refused' -and $cleanup.clean -and $endedAsExpected) {
-            Add-Pass "When Sync reports $case, nothing is measured and cleanup ends only governors of these rules"
+        $kept = -not $inspector.HasExited
+        if (-not $start.started -and $outcome -eq 'refused' -and $cleanup.clean -and $endedAsExpected -and $kept) {
+            Add-Pass "When Sync reports $case, nothing is measured and cleanup ends only this fixture's governors"
         } else {
-            $seen = "adopted=$($start.started) measurement=$outcome clean=$($cleanup.clean) exited=$($target.HasExited)"
-            Add-Failure "When Sync reported $case, it was measured or the wrong process was ended: $seen"
+            $seen = "adopted=$($start.started) measurement=$outcome clean=$($cleanup.clean)"
+            $seen += " exited=$($target.HasExited) inspector=$kept"
+            Add-Failure "When Sync reported $case, the wrong process was measured or ended: $seen"
         }
     }
 
-    $impostor = Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
+    $impostorExe = Join-Path (Join-Path $tempRoot 'impostor') 'Optimizer.Host.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path $impostorExe -Parent) -Force
+    Copy-Item -LiteralPath $probeExe -Destination $impostorExe
+    $impostor = Start-Process -FilePath $impostorExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
     $decoys.Add($impostor)
     $replaced = Invoke-Footprint $policyRoot $impostor.Id 5 $lastCreated
     if ($replaced.result.status -eq 'failed' -and $null -eq $replaced.result.budgetEvaluation) {
@@ -408,16 +517,35 @@ try {
     $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
     if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
     if ($first) { $first.Dispose() }
-    $replacement = Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($replacement)
+    $replacement = Start-ManualGovernor
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
     try { $cleanup = Remove-Governor } finally { $hold.Dispose() }
     $replacement.Refresh()
-    if ($script:governorStarted -eq $false -and $cleanup.clean -and $replacement.HasExited) {
+    $inspector.Refresh()
+    if ($cleanup.clean -and $replacement.HasExited -and -not $inspector.HasExited) {
         Add-Pass 'When the first governor exited and another of these rules is running, cleanup ends the one running now'
     } else {
-        Add-Failure "Cleanup left a running governor of these rules: clean=$($cleanup.clean) exited=$($replacement.HasExited)"
+        $seen = "clean=$($cleanup.clean) exited=$($replacement.HasExited) inspector=$(-not $inspector.HasExited)"
+        Add-Failure "Cleanup left a running governor of these rules or ended another program: $seen"
     }
+
+    $open = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, $fixtureArguments
+    $denied = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, $fixtureArguments
+    $suspended.Add($open)
+    $suspended.Add($denied)
+    $denied.DenyTermination()
+    $refused = $false
+    try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
+    $partial = Remove-Governor
+    $named = @($partial.problems | Where-Object { $_ -like "process $($denied.Id):*" }).Count -gt 0
+    if ($refused -and -not $partial.clean -and $named -and $open.Exited) {
+        Add-Pass 'When one governor of these rules cannot be opened, cleanup still ends the others and reports that one'
+    } else {
+        $seen = "refused=$refused clean=$($partial.clean) named=$named firstEnded=$($open.Exited)"
+        Add-Failure "One governor that could not be opened stopped cleanup of the others: $seen"
+    }
+    $denied.Dispose()
+    Assert-Clean (Remove-Governor)
 
     Assert-GovernorStarted (Start-Governor) 'before the task and process queries fail'
     function Get-ScheduledTask {
@@ -440,19 +568,22 @@ try {
     }
     Assert-Clean (Remove-Governor)
 
-    $shortSource = 'public static class Q { public static void Main() { System.Threading.Thread.Sleep(15000); } }'
-    $shortExe = Join-Path (Join-Path $tempRoot 'short') 'Optimizer.Host.exe'
-    $null = New-Item -ItemType Directory -Path (Split-Path $shortExe -Parent) -Force
-    Add-Type -TypeDefinition $shortSource -OutputAssembly $shortExe -OutputType ConsoleApplication
-    $short = Start-Process -FilePath $shortExe -ArgumentList $decoyArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($short)
-    $failed = Invoke-Footprint $decoyRoot $short.Id 40
-    $code = @($failed.result.errors | ForEach-Object { $_.code }) -join ','
-    if ($failed.exitCode -ne 0 -and $failed.result.status -eq 'failed' -and $code -eq 'BACKEND_FOOTPRINT_MEASURE_FAILED') {
-        Add-Pass 'A governor that exits during the window fails the measurement instead of passing it'
+    $runner = Start-ManualGovernor
+    $runnerHandle = [RooIndustriesGovernorHandle]::Open($runner.Id, $false)
+    $runnerCreated = [string]$runnerHandle.CreationFileTime
+    $runnerHandle.Dispose()
+    $script:onReady = { Stop-RooIndustriesValidationProcess $runner }
+    try {
+        $failed = Invoke-Footprint $policyRoot $runner.Id 40 $runnerCreated (Join-Path $tempRoot 'sampler-ready.txt')
+    } finally { $script:onReady = $null }
+    $message = @($failed.result.errors | ForEach-Object { $_.message }) -join ' '
+    $exited = $failed.result.status -eq 'failed' -and $message -like '*exited during the measurement*'
+    if ($exited -and $null -eq $failed.result.budgetEvaluation) {
+        Add-Pass 'A governor that exits after the first reading fails the measurement instead of passing it'
     } else {
-        Add-Failure "A governor that exited during the window was not reported: exit=$($failed.exitCode) status=$($failed.result.status)"
+        Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message"
     }
+    Assert-Clean (Remove-Governor)
     foreach ($decoy in $decoys) { Stop-RooIndustriesValidationProcess $decoy }
 
     $residentOut = Join-Path $tempRoot 'resident-output.json'
@@ -552,6 +683,7 @@ try {
     }
     if ($probe) { try { Stop-RooIndustriesValidationProcess $probe } catch { } }
     foreach ($decoy in $decoys) { try { Stop-RooIndustriesValidationProcess $decoy } catch { } }
+    foreach ($item in $suspended) { $item.Dispose() }
     if (-not $cleanupDone) {
         try { Remove-GovernorMarker } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
         $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
