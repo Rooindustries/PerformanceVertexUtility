@@ -381,6 +381,8 @@ function Test-RooIndustriesAppMatch {
 
 function Get-RooIndustriesInstalledAppInventory {
     param([string]$InventoryPath,[switch]$IncludeAllAppxUsers,[string]$FixtureUninstallKey='',[switch]$AllowFixtureExecution)
+    if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+    if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
     if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) {
         $resolved = Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath
         return Read-RooIndustriesUninstallJsonFile $resolved
