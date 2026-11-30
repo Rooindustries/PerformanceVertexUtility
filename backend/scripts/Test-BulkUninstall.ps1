@@ -535,6 +535,8 @@ function global:Get-FileHash {
             {& $manifestScript -ScanPath $unswitched -FixtureDataRoot $dataRoot}),
         @('Get-InstalledAppInventory.ps1 -FixtureUninstallKey',$storage,
             {& $inventoryScript -FixtureUninstallKey $uninstallRoot}),
+        @('the installed-app inventory helper given a fixture uninstall key',$storage,
+            {Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $uninstallRoot}),
         @('New-BulkUninstallPlan.ps1 -FixtureUninstallKey',$storage,
             {& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory -FixtureUninstallKey $uninstallRoot}),
         @('Invoke-BulkUninstall.ps1 with a fixture uninstall key plan',$disposable,

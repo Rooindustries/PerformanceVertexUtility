@@ -43,11 +43,11 @@ try {
             $scriptName='New-BulkUninstallPlan.ps1';$allowed=@('schemaVersion','appIds','inventoryPath','quiet','includeAllAppxUsers','fixtureRoot','allowFixtureExecution','outputPath')
             $args.AppId=[string[]]@($request.appIds);$args.InventoryPath=[string]$request.inventoryPath;$args.Quiet=[bool]$request.quiet;$args.FixtureRoot=[string]$request.fixtureRoot
             $args.IncludeAllAppxUsers=[bool]$request.includeAllAppxUsers
-            $args.AllowFixtureExecution=[bool]$request.allowFixtureExecution
+            $args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
         } else {
             $scriptName='Invoke-BulkUninstall.ps1';$allowed=@('schemaVersion','inputPath','reviewSha256','journalPath','manualReviewApproved','allowFixtureExecution','timeoutSeconds','outputPath')
             $args.Action='Apply';$args.InputPath=[string]$request.inputPath;$args.ReviewSha256=[string]$request.reviewSha256;$args.JournalPath=[string]$request.journalPath
-            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved;$args.AllowFixtureExecution=[bool]$request.allowFixtureExecution
+            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved;$args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
             if($request.timeoutSeconds){$args.TimeoutSeconds=[int]$request.timeoutSeconds}
         }
     }

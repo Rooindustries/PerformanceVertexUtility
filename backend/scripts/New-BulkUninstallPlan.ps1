@@ -21,7 +21,7 @@ try {
     }
     if ($FixtureRoot) {$FixtureRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureRoot}
     $uninstallKey=if ($FixtureUninstallKey) {Assert-RooIndustriesFixtureKey $FixtureUninstallKey} else {''}
-    $scope=@{IncludeAllAppxUsers=$IncludeAllAppxUsers;FixtureUninstallKey=$uninstallKey}
+    $scope=@{IncludeAllAppxUsers=$IncludeAllAppxUsers;FixtureUninstallKey=$uninstallKey;AllowFixtureExecution=$AllowFixtureExecution}
     $inventory=Get-RooIndustriesInstalledAppInventory $InventoryPath @scope
     if($IncludeAllAppxUsers -and $inventory.complete -ne $true){throw 'All-user package inventory is incomplete. Refresh it before reviewing other accounts.'}
     $policy=Read-RooIndustriesUninstallPolicy ''; $protected=Read-RooIndustriesProtectedAppsCatalog ''

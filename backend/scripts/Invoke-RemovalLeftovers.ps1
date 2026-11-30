@@ -38,7 +38,7 @@ try {
         $scratch=Join-Path (Split-Path ([IO.Path]::GetFullPath($QueueJournalPath)) -Parent) ('leftover-discovery-'+[guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($scratch)|Out-Null
         $inventoryPath=Join-Path $scratch 'inventory.json';$scanPath=Join-Path $scratch 'scan.json'
-        $live=Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $uninstallKey
+        $live=Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $uninstallKey -AllowFixtureExecution:$AllowFixtureExecution
         $current=@(Get-RooIndustriesUninstallPropertyArray $live 'apps' | Where-Object {[string](Get-RooIndustriesUninstallPropertyValue $_ 'appId' '') -cne $AppId})
         Write-RooIndustriesOperationJson @{schemaVersion=1;complete=($live.complete -eq $true);errors=@($live.errors);apps=@(@($entry.appSnapshot)+$current)} $inventoryPath
         $scan=(& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -AppId $AppId -InventoryPath $inventoryPath -OutputPath $scanPath)|ConvertFrom-Json
