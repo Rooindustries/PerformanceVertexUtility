@@ -428,8 +428,9 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
             sessionId = "summary-governor", profileId = "governor-profile", backupId = "governor-backup", snapshots = new[] { new { processId = 123 } } }));
         File.WriteAllText(governorSession, JsonSerializer.Serialize(new { sessionId = "summary-governor", profileId = "governor-profile",
             dryRun = false, restorable = true, backupManifestPath = governorBackup }));
-        App.Live.GovernorText = JsonSerializer.Serialize(new { actionId = "performance.governor.startSession", dryRun = false, status = "restorable",
+        var governorRestorable = JsonSerializer.Serialize(new { actionId = "performance.governor.startSession", dryRun = false, status = "restorable",
             sessionId = "summary-governor", profileId = "governor-profile", sessionPath = governorSession, backupManifestPath = governorBackup, restorable = true });
+        App.Live.GovernorText = governorRestorable;
         await governorActions.StartGovernorCommand.ExecuteAsync(null);
         App.Live.GovernorRestoreText = JsonSerializer.Serialize(new { actionId = "performance.governor.stopSession", dryRun = false, status = "completed",
             sessionId = "summary-governor", sessionPath = governorSession, backupManifestPath = governorBackup, restorable = false,
@@ -438,6 +439,14 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         Capture("governor-action-restore", App.Live.GovernorRestoreText, governorActions);
         Verify(governorActions.GovernorDetail.Contains("Peer: CPU AboveNormal → Normal", StringComparison.Ordinal) && !governorActions.GovernorRestoreAvailable,
             "Governor confirmed restore retains actual restored control rows and closes its exact recovery");
+        var temporaryBackup = RooIndustries.Optimizer.OperationFiles.TemporaryPath(governorBackup);
+        File.Move(governorBackup, temporaryBackup);
+        File.SetLastWriteTimeUtc(temporaryBackup, DateTime.UtcNow.AddMinutes(-1));
+        App.Live.GovernorText = governorRestorable;
+        await governorActions.StartGovernorCommand.ExecuteAsync(null);
+        Capture("governor-action-temporary-backup", App.Live.GovernorText, governorActions);
+        Verify(governorActions.GovernorRestoreAvailable,
+            "Governor Restore stays available when the session backup was saved under its temporary name");
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_RESTORE_BACKEND_ARTIFACTS") is { Length: > 0 } backendArtifacts)
         {
         foreach (var afterUndo in new[] { false, true })

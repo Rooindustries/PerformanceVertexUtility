@@ -29,6 +29,11 @@ $faultShim = @'
 function global:Invoke-RooIndustriesFaultSample {
     param([int]$SampleIntervalMilliseconds = 500, [switch]$IncludeCommandLine)
     $index = @(Get-ChildItem -LiteralPath $env:ROO_INDUSTRIES_GOVERNOR_FAULTS -Filter '*.sample-start' -File).Count + 1
+    $pause = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "pause-sample-$index"
+    if (Test-Path -LiteralPath $pause) {
+        [IO.File]::WriteAllText("$pause.paused", '')
+        while (-not (Test-Path -LiteralPath "$pause.resume")) { Start-Sleep -Milliseconds 50 }
+    }
     [IO.File]::WriteAllText((Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "$index.sample-start"), '')
     $sample = & (Get-Command -Name Get-RooIndustriesGovernorCpuSample -CommandType Function) @PSBoundParameters
     [IO.File]::WriteAllText((Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "$index.sample-end"), '')
@@ -48,6 +53,15 @@ function global:Invoke-RooIndustriesFaultState {
         $state.gpuPriority = $null
         $state.gpuPriorityAvailable = $false
         [IO.File]::AppendAllText("$gpuFlag.reads", 'x')
+    }
+    $untilFlag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "gpu-unreadable-until-$id"
+    if ($state.exists -and $ReadGpu -and (Test-Path -LiteralPath $untilFlag)) {
+        $seen = if (Test-Path -LiteralPath "$untilFlag.reads") { (Get-Item -LiteralPath "$untilFlag.reads").Length } else { 0 }
+        if ($seen -lt [int][IO.File]::ReadAllText($untilFlag)) {
+            $state.gpuPriority = $null
+            $state.gpuPriorityAvailable = $false
+        }
+        [IO.File]::AppendAllText("$untilFlag.reads", 'x')
     }
     $state
 }
@@ -77,6 +91,12 @@ function global:Invoke-RooIndustriesFaultChange {
         [IO.File]::AppendAllText("$refuse.hits", 'x')
         throw "Windows kept a different value for $($Change.control)."
     }
+    $pause = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "pause-before-$step-$($Process.Id)"
+    if (Test-Path -LiteralPath $pause) {
+        Remove-Item -LiteralPath $pause
+        [IO.File]::WriteAllText("$pause.paused", '')
+        while (-not (Test-Path -LiteralPath "$pause.resume")) { Start-Sleep -Milliseconds 50 }
+    }
     & (Get-Command -Name Invoke-RooIndustriesProcessControlChange -CommandType Function) @PSBoundParameters
     if (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "crash-after-$step-$($Process.Id)")) { [Environment]::Exit(9) }
     if (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "unverified-$step-$($Process.Id)")) {
@@ -103,6 +123,23 @@ function global:Invoke-RooIndustriesFaultIdentity {
     }
     & (Get-Command -Name Get-RooIndustriesProcessGovernorLiveIdentity -CommandType Function) @PSBoundParameters
 }
+function global:Invoke-RooIndustriesFaultDecision {
+    param([object]$Process, [object]$Profile, [object]$ProtectedCatalog, [Nullable[int]]$ForegroundProcessId, [object]$Config)
+    $flag = Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS "pause-decision-$($Process.pid)"
+    if (Test-Path -LiteralPath $flag) {
+        Remove-Item -LiteralPath $flag
+        [IO.File]::WriteAllText("$flag.paused", '')
+        while (-not (Test-Path -LiteralPath "$flag.resume")) { Start-Sleep -Milliseconds 50 }
+    }
+    & (Get-Command -Name Get-RooIndustriesProcessGovernorDecision -CommandType Function) @PSBoundParameters
+}
+function global:Invoke-RooIndustriesFaultLock {
+    param([string]$Path)
+    if (Test-Path -LiteralPath (Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS 'mark-lock')) { [IO.File]::WriteAllText((Join-Path $env:ROO_INDUSTRIES_GOVERNOR_FAULTS 'lock-attempt'), '') }
+    & (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) @PSBoundParameters
+}
+Set-Alias -Name Get-RooIndustriesProcessGovernorDecision -Value Invoke-RooIndustriesFaultDecision -Scope Global
+Set-Alias -Name Lock-RooIndustriesOperation -Value Invoke-RooIndustriesFaultLock -Scope Global
 Set-Alias -Name Get-RooIndustriesGovernorCpuSample -Value Invoke-RooIndustriesFaultSample -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlState -Value Invoke-RooIndustriesFaultState -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlReadback -Value Invoke-RooIndustriesFaultReadback -Scope Global

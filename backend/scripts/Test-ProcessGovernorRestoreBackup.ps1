@@ -135,6 +135,156 @@ try {
         'Governor status and undo found a session and backup saved under their temporary names' `
         "Governor status and undo missed a session and backup saved under their temporary names: status $($recoveredStatus.status), restorable $($recoveredStatus.restorable), priority $($recoveryProbe.PriorityClass)"
     Stop-RooIndustriesValidationProcess $recoveryProbe
+
+    $holder = Start-RooIndustriesValidationWindowProbe $root 'RooIndustriesGovernorHolderProbe.exe'
+    $probes.Add($holder.process) | Out-Null
+    $staleWindow = Start-RooIndustriesValidationWindowProbe $root 'RooIndustriesGovernorBusyProbe.exe' -Busy
+    $probes.Add($staleWindow.process) | Out-Null
+    $staleId = $staleWindow.process.Id
+    $staleWindow.process.Refresh()
+    $staleOriginal = [string]$staleWindow.process.PriorityClass
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $case = Start-Case 'stalerelease' 30
+    [void](Wait-Case { (Test-Priority $staleWindow.process 'BelowNormal') -and (Test-Held $case $staleId) })
+    $pause = Join-Path $case.faults "pause-decision-$staleId"
+    [IO.File]::WriteAllText($pause, '')
+    [void](Set-RooIndustriesValidationForeground $staleWindow)
+    $pausedRelease = Wait-Case { Test-Path -LiteralPath "$pause.paused" }
+    [void](Invoke-Undo $case $null)
+    $undoneRelease = Test-Priority $staleWindow.process $staleOriginal
+    $staleWindow.process.PriorityClass = 'BelowNormal'
+    [IO.File]::WriteAllText("$pause.resume", '')
+    [void](Wait-Case { -not (Test-Held $case $staleId) })
+    $session = Complete-Case $case
+    Test-Case ($pausedRelease -and $undoneRelease -and (Test-Priority $staleWindow.process 'BelowNormal')) `
+        'Governor release in front after a finished Undo left the value another program set since' `
+        "Governor release in front after a finished Undo wrote again: paused $pausedRelease, undone $undoneRelease, priority now $($staleWindow.process.PriorityClass)"
+
+    $staleWindow.process.PriorityClass = $staleOriginal
+    [void](Set-RooIndustriesValidationForeground $holder)
+    $finalFaults = Join-Path $root 'stalefinal-faults'
+    New-Item -ItemType Directory -Path $finalFaults -Force | Out-Null
+    $finalPause = Join-Path $finalFaults 'pause-sample-2'
+    [IO.File]::WriteAllText($finalPause, '')
+    $case = Start-Case 'stalefinal' 1
+    $pausedFinal = Wait-Case { Test-Path -LiteralPath "$finalPause.paused" }
+    $heldFinal = (Test-Priority $staleWindow.process 'BelowNormal') -and (Test-Held $case $staleId)
+    [void](Invoke-Undo $case $null)
+    $undoneFinal = Test-Priority $staleWindow.process $staleOriginal
+    $staleWindow.process.PriorityClass = 'BelowNormal'
+    [void](Set-RooIndustriesValidationForeground $staleWindow)
+    [IO.File]::WriteAllText("$finalPause.resume", '')
+    $session = Complete-Case $case
+    Test-Case ($pausedFinal -and $heldFinal -and $undoneFinal -and (Test-Priority $staleWindow.process 'BelowNormal')) `
+        'Governor final sample after a finished Undo left the value another program set since' `
+        "Governor final sample after a finished Undo wrote again: paused $pausedFinal, held $heldFinal, undone $undoneFinal, priority now $($staleWindow.process.PriorityClass)"
+    $staleWindow.process.PriorityClass = $staleOriginal
+    [void](Set-RooIndustriesValidationForeground $holder)
+
+    $heldProbe = Start-BusyProbe 'RooIndustriesGovernorHeldProbe.exe' 300
+    $heldOriginal = [string]$heldProbe.PriorityClass
+    $case = Start-Case 'heldlock' 12 -Candidates @('RooIndustriesGovernorHeldProbe.exe')
+    [void](Wait-Case { Test-Priority $heldProbe 'BelowNormal' })
+    $session = Complete-Case $case
+    $undoFaults = Join-Path $root 'heldlock-undo-faults'
+    New-Item -ItemType Directory -Path $undoFaults -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $undoFaults 'mark-lock'), '')
+    $heldOutput = Join-Path $root 'heldlock-undo.json'
+    $lease = Lock-RooIndustriesOperation $session.backupManifestPath
+    try {
+        $heldUndo = Invoke-WithFaults $undoFaults (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') @('-SessionPath', $session.sessionPath, '-OutputPath', $heldOutput, '-ConfirmApply')
+        while (-not (Test-Path -LiteralPath (Join-Path $undoFaults 'lock-attempt')) -and -not $heldUndo.HasExited) { Start-Sleep -Milliseconds 20 }
+        Start-Sleep -Milliseconds 500
+    } finally { $lease.Dispose() }
+    if (-not $heldUndo.WaitForExit(60000)) { throw 'The undo that met a held backup did not finish.' }
+    $heldResult = if (Test-Path -LiteralPath $heldOutput) { Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json } else { $null }
+    Test-Case ($null -ne $heldResult -and $heldResult.status -ne 'failed' -and (Test-Priority $heldProbe $heldOriginal)) `
+        'Governor undo waited for a briefly held backup and put the original back' `
+        "Governor undo gave up on a briefly held backup: status $($heldResult.status), priority $($heldProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $heldProbe
+
+    $racedApply = Start-BusyProbe 'RooIndustriesGovernorRacedApplyProbe.exe' 300
+    $racedApplyOriginal = [string]$racedApply.PriorityClass
+    $case = Start-Case 'applyundo' 12 -Candidates @('RooIndustriesGovernorRacedApplyProbe.exe') -CooldownSeconds 60
+    $applyPause = Join-Path $case.faults "pause-before-apply-$($racedApply.Id)"
+    [IO.File]::WriteAllText($applyPause, '')
+    $pausedApply = Wait-Case { Test-Path -LiteralPath "$applyPause.paused" }
+    $applyUndoFaults = Join-Path $root 'applyundo-undo-faults'
+    New-Item -ItemType Directory -Path $applyUndoFaults -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $applyUndoFaults 'mark-lock'), '')
+    $applySession = @(Get-ChildItem -LiteralPath $case.state -Filter 'session.json' -Recurse -File)[0].FullName
+    $applyUndoOutput = Join-Path $root 'applyundo-undo.json'
+    $applyUndo = Invoke-WithFaults $applyUndoFaults (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') @('-SessionPath', $applySession, '-OutputPath', $applyUndoOutput, '-ConfirmApply')
+    while (-not (Test-Path -LiteralPath (Join-Path $applyUndoFaults 'lock-attempt')) -and -not $applyUndo.HasExited) { Start-Sleep -Milliseconds 20 }
+    Start-Sleep -Milliseconds 300
+    [IO.File]::WriteAllText("$applyPause.resume", '')
+    if (-not $applyUndo.WaitForExit(60000)) { throw 'The undo that met a restraint being written did not finish.' }
+    $undoneAfterApply = Test-Priority $racedApply $racedApplyOriginal
+    $session = Complete-Case $case
+    Test-Case ($pausedApply -and $undoneAfterApply -and (Test-Priority $racedApply $racedApplyOriginal)) `
+        'Governor undo waited for a restraint being written and then put the original back' `
+        "Governor undo ran beside a restraint being written and left it in place: paused $pausedApply, undone $undoneAfterApply, priority $($racedApply.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $racedApply
+
+    $newerProbe = Start-BusyProbe 'RooIndustriesGovernorNewerProbe.exe' 300
+    $newerOriginal = [string]$newerProbe.PriorityClass
+    $case = Start-Case 'olderquiet' 2 -Candidates @('RooIndustriesGovernorNobodyProbe.exe')
+    $older = Complete-Case $case
+    $case = Start-Case 'newer' 12 -Candidates @('RooIndustriesGovernorNewerProbe.exe')
+    [void](Wait-Case { Test-Priority $newerProbe 'BelowNormal' })
+    $newer = Complete-Case $case
+    $olderDirectory = Join-Path (Split-Path (Split-Path $newer.sessionPath -Parent) -Parent) (Split-Path (Split-Path $older.sessionPath -Parent) -Leaf)
+    Copy-Item -LiteralPath (Split-Path $older.sessionPath -Parent) -Destination $olderDirectory -Recurse
+    $olderSession = Join-Path $olderDirectory 'session.json'
+    [IO.File]::SetLastWriteTimeUtc($olderSession, [DateTime]::UtcNow.AddDays(-1))
+    [IO.File]::WriteAllText((New-RooIndustriesTemporaryPath $olderSession), '{"sessionId":"process-gov')
+    $latestStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -StateRoot $case.state | ConvertFrom-Json
+    $latestOutput = Join-Path $root 'latest-undo.json'
+    [void](Invoke-WithFaults $case.faults (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') @('-StateRoot', $case.state, '-OutputPath', $latestOutput, '-ConfirmApply') -Wait (Join-Path $root 'latest-undo.log'))
+    Test-Case ($latestStatus.sessionId -eq $newer.sessionId -and $latestStatus.restorable -eq $true -and (Test-Priority $newerProbe $newerOriginal)) `
+        'Governor status and undo found the latest restorable session past a half-written older one' `
+        "Governor status and undo took a half-written older session for the latest: status session $($latestStatus.sessionId), restorable $($latestStatus.restorable), priority $($newerProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $newerProbe
+
+    $fieldProbe = Start-BusyProbe 'RooIndustriesGovernorFieldProbe.exe' 300
+    $fieldOriginal = [string]$fieldProbe.PriorityClass
+    $case = Start-Case 'fields' 12 -Candidates @('RooIndustriesGovernorFieldProbe.exe') -GpuPriority 'BelowNormal'
+    [void](Wait-Case { (Test-Priority $fieldProbe 'BelowNormal') -and (Test-Held $case $fieldProbe.Id) })
+    $session = Complete-Case $case
+    [IO.File]::WriteAllText((Join-Path $case.faults "gpu-unreadable-until-$($fieldProbe.Id)"), '3')
+    $undo = Invoke-Undo $case $session
+    $fieldItem = @($undo.result.restoredItems | Where-Object { $_.processId -eq $fieldProbe.Id }) | Select-Object -First 1
+    Test-Case ($fieldItem -and [string]$fieldItem.restoredPriorityClass -eq $fieldOriginal -and $null -eq $fieldItem.restoredGpuPriority) `
+        'Governor undo reported only the settings it put back' `
+        "Governor undo reported a setting it did not put back: priority $($fieldItem.restoredPriorityClass), GPU $($fieldItem.restoredGpuPriority)"
+    [void](Invoke-Undo $case $session)
+    Stop-RooIndustriesValidationProcess $fieldProbe
+
+    $calmField = Start-BusyProbe 'RooIndustriesGovernorCalmFieldProbe.exe' 8
+    $calmFieldOriginal = [string]$calmField.PriorityClass
+    $case = Start-Case 'calmfields' 40 -Candidates @('RooIndustriesGovernorCalmFieldProbe.exe') -GpuPriority 'BelowNormal'
+    [void](Wait-Case { (Test-Priority $calmField 'BelowNormal') -and (Test-Held $case $calmField.Id) })
+    [IO.File]::WriteAllText((Join-Path $case.faults "gpu-unreadable-until-$($calmField.Id)"), '1')
+    [void](Wait-Case { -not (Test-Held $case $calmField.Id) })
+    $session = Complete-Case $case
+    $calmItems = @($session.restoredItems | Where-Object { $_.processId -eq $calmField.Id } | Sort-Object pollIndex)
+    Test-Case ($calmItems.Count -ge 2 -and [string]$calmItems[0].restoredPriorityClass -eq $calmFieldOriginal -and $null -eq $calmItems[0].restoredGpuPriority -and $null -eq $calmItems[-1].restoredPriorityClass) `
+        'Governor calm restore reported only the settings each restore put back' `
+        "Governor calm restore reported settings it did not put back: $(@($calmItems | ForEach-Object { "poll $($_.pollIndex) priority $($_.restoredPriorityClass) GPU $($_.restoredGpuPriority)" }) -join '; ')"
+    Stop-RooIndustriesValidationProcess $calmField
+
+    $duringProbe = Start-BusyProbe 'RooIndustriesGovernorDuringProbe.exe' 300
+    $duringOriginal = [string]$duringProbe.PriorityClass
+    $case = Start-Case 'during' 20 -Candidates @('RooIndustriesGovernorDuringProbe.exe') -CooldownSeconds 60
+    [void](Wait-Case { (Test-Priority $duringProbe 'BelowNormal') -and (Test-Held $case $duringProbe.Id) })
+    [void](Invoke-Undo $case $null)
+    $undoneDuring = Test-Priority $duringProbe $duringOriginal
+    $session = Complete-Case $case
+    $duringStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
+    Test-Case ($undoneDuring -and $session.restorable -eq $false -and $duringStatus.restorable -eq $false -and (Test-Priority $duringProbe $duringOriginal)) `
+        'Governor session that was undone while running ended with nothing left to restore' `
+        "Governor session that was undone while running still offered Restore: undone $undoneDuring, session $($session.restorable), status $($duringStatus.restorable), priority $($duringProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $duringProbe
 } catch {
     Add-Failure "Governor backup validation failed: $($_.Exception.Message)"
 } finally {
