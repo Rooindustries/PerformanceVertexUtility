@@ -11,7 +11,7 @@ function Stop-FixtureRow($Row){
         $null=$process.Handle
         $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$Row.ProcessId) -ErrorAction Stop
         if($current -and $current.CreationDate -eq $Row.CreationDate -and $current.ExecutablePath -ieq $Row.ExecutablePath -and $current.CommandLine -ceq $Row.CommandLine){$process.Kill()}
-    } finally {$process.Dispose()}
+    } catch {if(-not $process.HasExited){throw}} finally {$process.Dispose()}
 }
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}

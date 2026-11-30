@@ -29,6 +29,59 @@ try {
     Stop-OwnedProcessIdentity $owned.Identity
     Check $true 'An absent native PID is skipped'
 } finally {Stop-OwnedProcess $owned;$actor.Dispose()}
+$ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+foreach($step in -1,0,1){
+    $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
+    $owned=New-OwnedProcess $actor
+    $end=[Action]{$actor.Kill();[void]$actor.WaitForExit(15000)}.GetNewClosure()
+    try {
+        if($step -lt 0){$end.Invoke()}
+        [RooIndustriesValidationOwnership.Native]::StepForTests=[Action[int]]{param($at) if($at -eq $step){$end.Invoke()}}.GetNewClosure()
+        $created=[long]$owned.Identity.creationTimeFileTimeUtc
+        $errorText=''
+        try {[RooIndustriesValidationOwnership.Native]::Stop($owned.handle,$created,$owned.Identity.imagePath)}catch{$errorText=$_.Exception.Message}
+        Check ($errorText -eq '' -and $actor.HasExited) ('A native actor that ends by itself at stop step '+$step+' counts as stopped') $errorText
+    } finally {[RooIndustriesValidationOwnership.Native]::StepForTests=$null;Stop-OwnedProcess $owned;$actor.Dispose()}
+}
+Add-Type -Namespace RooIndustriesExitRace -Name Open -MemberDefinition @'
+[DllImport("kernel32.dll",SetLastError=true)] public static extern IntPtr OpenProcess(uint access,bool inherit,int id);
+[DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+'@
+$actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
+$owned=New-OwnedProcess $actor
+$limited=[RooIndustriesExitRace.Open]::OpenProcess(0x101000,$false,$actor.Id)
+try {
+    $created=[long]$owned.Identity.creationTimeFileTimeUtc
+    $errorText=''
+    try {[RooIndustriesValidationOwnership.Native]::Stop($limited,$created,$owned.Identity.imagePath)}catch{$errorText=$_.Exception.Message}
+    Check ($errorText -ne '' -and -not $actor.HasExited) 'A running native actor that cannot be ended is still a failure' $errorText
+} finally {[void][RooIndustriesExitRace.Open]::CloseHandle($limited);Stop-OwnedProcess $owned;$actor.Dispose()}
+function Get-Helper([string]$File,[string]$Name){
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source $File),[ref]$null,[ref]$null)
+    $found=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name},$true)
+    [scriptblock]::Create($found.Extent.Text)
+}
+. (Get-Helper 'tools\validation\LoadTimes\LauncherChecks.Common.ps1' 'Process-Row')
+. (Get-Helper 'tools\validation\LoadTimes\LauncherChecks.Common.ps1' 'Stop-ProcessRow')
+. (Get-Helper 'tools\validation\Governor\Test-GovernorSetupFallbacks.ps1' 'Stop-FixtureRow')
+. (Get-Helper 'tools\validation\SetupMigration\Test-SetupMigration.ps1' 'StopIdentity')
+foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
+    foreach($order in 'gone','opened'){
+        $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$actor.Id)
+        $started=$actor.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+        $identity=[pscustomobject]@{processId=$actor.Id;created=$started;executable=$actor.Path}
+        $snapshot=[Diagnostics.Process]::GetProcessById($actor.Id)
+        if($order -eq 'opened'){[void]$snapshot.Handle}
+        $actor.Kill();[void]$actor.WaitForExit(15000);$actor.Dispose()
+        function Get-Process {param([int]$Id,[object]$ErrorAction) $snapshot}
+        $errorText=''
+        try {if($helper -eq 'StopIdentity'){StopIdentity $identity}else{& $helper $row}}
+        catch {$errorText=$_.Exception.Message}
+        finally {Remove-Item -LiteralPath Function:\Get-Process;$snapshot.Dispose()}
+        Check ($errorText -eq '') ($helper+' counts a process that ends by itself ('+$order+') as stopped') $errorText
+    }
+}
 $passed=@($checks|Where-Object {-not$_.passed}).Count -eq 0
 @{passed=$passed;checks=$checks.ToArray()}|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 exit [int](-not$passed)

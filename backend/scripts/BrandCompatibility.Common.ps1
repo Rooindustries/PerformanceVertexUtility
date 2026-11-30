@@ -206,6 +206,20 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
+function Stop-RooIndustriesProcess([int]$ProcessId,[datetime]$StartedAt,[timespan]$Within,[int]$TimeoutMilliseconds) {
+    $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if(-not $process){return $true}
+    try {
+        try {
+            [void]$process.Handle
+            $offset=$process.StartTime.ToUniversalTime()-$StartedAt.ToUniversalTime()
+            if([Math]::Abs($offset.Ticks) -gt $Within.Ticks){return $true}
+            $process.Kill()
+        } catch {if(-not $process.HasExited){throw}}
+        return $process.WaitForExit($TimeoutMilliseconds)
+    } finally {$process.Dispose()}
+}
+
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }

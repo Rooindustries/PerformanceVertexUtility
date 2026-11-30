@@ -42,7 +42,17 @@ namespace RooIndustriesValidationOwnership {
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
   public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
-  public static void Stop(IntPtr h,long created,string image){if(Created(h)!=created||!String.Equals(Image(h),image,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Process identity changed; retained");if(WaitForSingleObject(h,0)==0)return;Check(TerminateProcess(h,1));Check(WaitForSingleObject(h,5000)==0);}
+  public static Action<int> StepForTests;
+  public static void Stop(IntPtr h,long created,string image){
+   if(Created(h)!=created)throw new InvalidOperationException("Process identity changed; retained");
+   try{
+    if(StepForTests!=null)StepForTests(0);
+    if(!String.Equals(Image(h),image,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Process identity changed; retained");
+    if(StepForTests!=null)StepForTests(1);
+    Check(TerminateProcess(h,1));
+   }catch{if(WaitForSingleObject(h,0)!=0)throw;}
+   Check(WaitForSingleObject(h,5000)==0);
+  }
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
   public static void Rename(SafeFileHandle h,string path){byte[] name=Encoding.Unicode.GetBytes(Native.Plain(path));int offset=Marshal.OffsetOf(typeof(RenameInfo),"fileName").ToInt32();byte[] data=new byte[offset+name.Length];Buffer.BlockCopy(BitConverter.GetBytes(name.Length),0,data,Marshal.OffsetOf(typeof(RenameInfo),"length").ToInt32(),4);Buffer.BlockCopy(name,0,data,offset,name.Length);Check(SetFileInformationByHandle(h,3,ref data[0],(uint)data.Length));}

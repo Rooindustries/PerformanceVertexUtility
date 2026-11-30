@@ -42,7 +42,7 @@ function ProcessIdentity($Process){
     if(-not $native -or -not $native.ExecutablePath){throw 'Process executable identity did not become available'}
     return @{processId=$Process.Id;created=$created;executable=[string]$native.ExecutablePath;commandLine=[string]$native.CommandLine;parentProcessId=$native.ParentProcessId}
 }
-function StopIdentity($Expected){$p=$null;try{$p=[Diagnostics.Process]::GetProcessById([int]$Expected.processId);[void]$p.Handle;if($p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -cne [string]$Expected.created -or $p.Path -ine [string]$Expected.executable){throw 'Cleanup identity mismatch'};$p.Kill();[void]$p.WaitForExit(10000)}catch [ArgumentException]{}finally{if($p){$p.Dispose()}}}
+function StopIdentity($Expected){$p=Get-Process -Id ([int]$Expected.processId) -ErrorAction SilentlyContinue;if(-not $p){return};try{[void]$p.Handle;if($p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -cne [string]$Expected.created -or $p.Path -ine [string]$Expected.executable){throw 'Cleanup identity mismatch'};$p.Kill();[void]$p.WaitForExit(10000)}catch{if(-not $p.HasExited){throw}}finally{$p.Dispose()}}
 function WaitFor([scriptblock]$Check,[int]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();do{if(& $Check){return $true};Start-Sleep -Milliseconds 100}while($clock.Elapsed.TotalSeconds -lt $Seconds);return $false}
 $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'

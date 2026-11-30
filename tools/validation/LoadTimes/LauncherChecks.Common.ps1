@@ -82,7 +82,7 @@ function Stop-ProcessRow($row) {
         $current=Process-Row $row.ProcessId
         if($current -and $current.CreationDate -eq $row.CreationDate -and $current.ExecutablePath -ieq $row.ExecutablePath -and $current.CommandLine -ceq $row.CommandLine){$process.Kill()}
         elseif($current){throw ('Process identity changed; kept pid '+$row.ProcessId)}
-    } finally {$process.Dispose()}
+    } catch {if(-not $process.HasExited){throw}} finally {$process.Dispose()}
 }
 function Child-Rows($parent) {
     if(-not $parent -or $parent.HasExited){return @()}

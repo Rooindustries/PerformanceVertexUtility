@@ -9,8 +9,7 @@ function Wait-RooIndustriesValidationProcess {
 function Stop-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process)
     if ($null -eq $Process) { return }
-    $Process.Refresh()
-    if (-not $Process.HasExited) { $Process.Kill() }
+    try { $Process.Kill() } catch { if (-not $Process.HasExited) { throw } }
     Wait-RooIndustriesValidationProcess $Process 5
 }
 

@@ -300,6 +300,20 @@ public class RooIndustriesBulkFixture {
     Assert ($deniedReconcile.status -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].state -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].error -like "*still running or can't be checked*" -and -not $deniedReconcile.data.entries[0].registrationAbsent) 'Check state reports an unreadable remover as still running or unchecked instead of removed'
     Assert ($deniedDismiss.status -eq 'failed' -and $deniedDismiss.errors[0].message -like "*still running or can't be checked*" -and (Test-Path -LiteralPath $deniedClaim) -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -ne 'dismissed') 'Start over refuses while a remover cannot be checked and keeps its claim'
     $denied.Kill();Assert ($denied.WaitForExit(10000)) 'Disposable unreadable remover is explicitly stopped and its exit verified'
+    $tree=[RooIndustries.Optimization.ProcessOutput.Tree]
+    $tree::NeverRanGraceSeconds=0
+    try {
+        foreach($step in 'check','stop'){
+            $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+            $suspended=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
+            $end=[Diagnostics.Process]::GetProcessById($suspended.Id)
+            $ending=[Action]{$end.Kill();$end.WaitForExit()}.GetNewClosure()
+            if($step -eq 'check'){$tree::BeforeNeverRanCheckForTests=$ending}else{$tree::BeforeNeverRanStopForTests=$ending}
+            try {$state=$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc)}
+            finally {$tree::BeforeNeverRanCheckForTests=$null;$tree::BeforeNeverRanStopForTests=$null;$suspended.Dispose();$end.Dispose()}
+            Assert ($state -eq 0) "A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
+        }
+    } finally {$tree::NeverRanGraceSeconds=60}
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {

@@ -23,6 +23,7 @@ public static class StandIn {
         if (args.Length == 1 && args[0] == "wait") { System.Threading.Thread.Sleep(600000); return; }
         Start(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -Command Start-Sleep -Seconds 600");
         Start(args[0], "wait");
+        Start(args[0], "wait");
         Start(args[1], "wait");
         File.WriteAllText(args[2], "ready");
         System.Threading.Thread.Sleep(600000);
@@ -45,13 +46,55 @@ public static class StandIn {
     $children=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$process.Id))
     $shell=Hold @($children|Where-Object {$_.Name -eq 'powershell.exe'})[0];$inside=Hold @($children|Where-Object {$_.ExecutablePath -ieq $helper})[0];$outsideTool=Hold @($children|Where-Object {$_.ExecutablePath -ieq $tool})[0]
     Check ($shell -and $inside -and $outsideTool) 'The stand-in app has a PowerShell helper, a helper in its install folder and a tool outside it'
-    $output=@(& (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1') -Action RemoveAll -OperationsRoot $operations -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
+    $ending=@($children|Where-Object {$_.ExecutablePath -ieq $helper -and $_.ProcessId -ne $inside.Id})[0]
+    Check ($null -ne $ending) 'The stand-in app has a second helper in its install folder'
+    $race=Join-Path $base 'exit-race.ps1'
+    Set-Content -LiteralPath $race -Encoding ASCII -Value @'
+param([string]$Script,[int]$EndsUnopened,[int]$EndsOpened,[string]$Operations,[string]$HostDirectory)
+function Get-Process([int]$Id,$ErrorAction) {
+    $found=Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue
+    if($found -and $Id -in $EndsUnopened,$EndsOpened){
+        if($Id -eq $EndsOpened){[void]$found.Handle}
+        $end=[Diagnostics.Process]::GetProcessById($Id)
+        $end.Kill()
+        $end.WaitForExit()
+        $end.Dispose()
+    }
+    $found
+}
+& $Script -Action RemoveAll -OperationsRoot $Operations -HostDirectory $HostDirectory -ConfirmApply
+'@
+    $cleanup=Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1'
+    $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $raceArgs=@('-EndsUnopened',$ending.ProcessId,'-EndsOpened',$inside.Id,'-Operations',$operations,'-HostDirectory',$hostDirectory)
+    $output=@(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $race -Script $cleanup @raceArgs) -join "`n"
     $exit=$LASTEXITCODE
     $result=$output|ConvertFrom-Json
     Check ($exit -eq 0 -and $result.status -eq 'completed') ('Uninstall cleanup completes (exit '+$exit+': '+(@($result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
     Check ($process.WaitForExit(15000)) 'Uninstall cleanup closes the app'
     Check ($shell.WaitForExit(15000) -and $inside.WaitForExit(15000)) 'It closes the PowerShell helper the app started and the helper in its install folder'
     Check (-not $outsideTool.HasExited) 'It leaves a program the user opened from the app running'
+    $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+    $other=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -WindowStyle Hidden -PassThru
+    $held.Add($other)
+    foreach($order in 'gone','opened','reused'){
+        $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -WindowStyle Hidden -PassThru
+        $held.Add($actor)
+        $started=$actor.StartTime
+        $found=[Diagnostics.Process]::GetProcessById($actor.Id)
+        if($order -eq 'opened'){[void]$found.Handle}
+        if($order -eq 'reused'){$found.Dispose();$found=[Diagnostics.Process]::GetProcessById($other.Id)}
+        else{$actor.Kill();[void]$actor.WaitForExit(15000)}
+        if($order -eq 'gone'){[void]$held.Remove($actor);$actor.Dispose()}
+        function Get-Process([int]$Id,$ErrorAction){$found}
+        try{$stopped=Stop-RooIndustriesProcess $actor.Id $started ([TimeSpan]::Zero) 5000}
+        finally{Remove-Item -LiteralPath Function:\Get-Process;$found.Dispose()}
+        if($order -eq 'reused'){Check ($stopped -and -not $other.HasExited -and -not $actor.HasExited) 'A different process holding the ID is not stopped'}
+        else{Check $stopped ('A process that ends by itself while it is stopped counts as stopped ('+$order+')')}
+    }
+    $refused=$false
+    try{[void](Stop-RooIndustriesProcess 4 ([datetime]::MinValue) ([TimeSpan]::Zero) 1000)}catch{$refused=$true}
+    Check $refused 'A running process that cannot be ended is still a failure'
 }
 finally{
     foreach($open in $held){try{if(-not $open.HasExited){$open.Kill();[void]$open.WaitForExit(15000)}}catch{};$open.Dispose()}
