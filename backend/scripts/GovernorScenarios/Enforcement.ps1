@@ -167,11 +167,34 @@ function Test-ScenarioRuleRestoredDuringRead {
     Save-Rule $rule|Out-Null
     Assert ($paused.Elapsed.TotalSeconds -lt 13) 'A third version was saved while the governor was still paused'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {$secondHash=([BitConverter]::ToString($sha.ComputeHash($second))).Replace('-','')} finally {$sha.Dispose()}
+    $enforced=Wait-Until {@(Get-Records $probe.Id|Where-Object {$_.ruleHash -eq $secondHash}).Count -gt 0} 10
+    Assert ($null -ne $enforced) 'The governor enforced the second version under its own hash before the third replaced it'
     $copy=$file+'.restore.tmp'
     [IO.File]::WriteAllBytes($copy,$second)
     [IO.File]::Replace($copy,$file,[NullString]::Value)
     Assert ([Linq.Enumerable]::SequenceEqual([byte[]]$second,[IO.File]::ReadAllBytes($file))) 'The second version is back on disk byte for byte'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 20)) 'The governor enforces the restored second version'
+}
+
+function Test-ScenarioCaseOnlyRuleCopy {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Case only copy'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $made=@(& fsutil.exe file setCaseSensitiveInfo $rules enable 2>&1) -join ' '
+    Assert ($LASTEXITCODE -eq 0) ('The rules folder is made case-sensitive: '+$made)
+    $file=Join-Path $rules ($rule.ruleId+'.json')
+    $copyName=$rule.ruleId.ToUpperInvariant()+'.json'
+    $copy=Join-Path $rules $copyName
+    [IO.File]::WriteAllBytes($copy,[IO.File]::ReadAllBytes($file))
+    Assert (@(Get-ChildItem -LiteralPath $rules -Filter '*.json').Count -eq 2) 'Two rule files differ only by case and hold the same bytes'
+    $named=Wait-Until {@((Get-GovernorState).errors|Where-Object {$_ -clike ('*'+$copyName+'*filename and identity disagree*')}).Count -gt 0} 10
+    Assert ($null -ne $named) 'The governor reports the copy as unreadable instead of reading the first rule twice'
+    Remove-Item -LiteralPath $copy -Force
 }
 
 function Test-ScenarioLockContention {

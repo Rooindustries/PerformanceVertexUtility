@@ -373,6 +373,7 @@ public sealed class ProcessPolicyStore
                 var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
                 if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
                 {
+                    RequireNamed(path, known.Rule);
                     read.Add(path);
                     found.Add((known.Rule, known.Hash));
                     continue;
@@ -387,7 +388,7 @@ public sealed class ProcessPolicyStore
 #endif
                 var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
                 Validate(rule);
-                if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+                RequireNamed(path, rule);
                 var hash = OperationFiles.Hash(bytes);
                 if (seen is not null) seen[path] = (bytes, rule, hash);
                 read.Add(path);
@@ -403,6 +404,11 @@ public sealed class ProcessPolicyStore
         }
         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
+    }
+
+    private static void RequireNamed(string path, SavedProcessRule rule)
+    {
+        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
     }
 
     public PolicyWorkerStatus Status()
