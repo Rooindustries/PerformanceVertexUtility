@@ -300,7 +300,7 @@ try {
                 } else {
                     $known = $snapshotsByKey[$snapshotKey]
                     $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
-                        $wrote = @(Get-RooIndustriesWrittenControlValues $_).Count -gt 0
+                        $wrote = $null -ne (Get-RooIndustriesWrittenControlValue $_)
                         (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
                     })
                     $recordedControls = @($kept | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
@@ -320,9 +320,9 @@ try {
                 $known = $snapshotsByKey[$snapshotKey]
                 foreach ($change in $entryControlChanges) {
                     $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
-                    $written = @($earlier | ForEach-Object { Get-RooIndustriesWrittenControlValues $_ })
+                    $written = @($earlier | ForEach-Object { Get-RooIndustriesWrittenControlValue $_ } | Where-Object { $null -ne $_ })
                     if ($written.Count -gt 0) {
-                        $change | Add-Member -NotePropertyName writtenValues -NotePropertyValue $written -Force
+                        $change | Add-Member -NotePropertyName writtenValue -NotePropertyValue $written[-1] -Force
                     } else {
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                     }

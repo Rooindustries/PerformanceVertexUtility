@@ -408,6 +408,110 @@ try {
             Stop-RooIndustriesValidationProcess $game
         }
     }
+
+    function CpuRecord([string]$Path) {
+        $backup = [string](Read-RooIndustriesJsonFile $Path).backupManifestPath
+        $records = @((Read-RooIndustriesJsonFile $backup).snapshots | ForEach-Object { $_.controlChanges })
+        return @($records | Where-Object control -eq 'priorityClass')[0]
+    }
+    function Targeted([string]$Name, [string]$Original, [string[]]$Targets, [string]$Final, [string]$Hook, [int]$Duration) {
+        $directory = Join-Path $root $Name
+        $game = Probe $directory
+        $game.PriorityClass = $Original
+        Set-RooIndustriesProcessMemoryPriority $game 2
+        $profile = Join-Path $directory 'profile.json'
+        $state = Join-Path $directory 'state'
+        $data = $probeProfile | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+        $data.foregroundGame.priorityClass = $Targets[0]
+        Write-RooIndustriesOperationJson $data $profile
+        $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+            "-PollIntervalSeconds 1 -MaxDurationSeconds $Duration -ConfirmApply"
+        $controller = StartedWith $Hook $command
+        $sessions = Join-Path $state 'game-tune-sessions'
+        $next = @($Targets | Select-Object -Skip 1) + @($Final | Where-Object { $_ })
+        $index = 0
+        foreach ($target in $Targets) {
+            $path = Wait-For {
+                try {
+                    $found = Get-RooIndustriesGameTuneLatestSessionFile $sessions
+                    $cpu = CpuRecord $found
+                    if ($cpu.outcome -ceq 'applied' -and $cpu.proposedValue -ceq $target) { $found }
+                } catch { $null }
+            }
+            if ($index -lt $next.Count) {
+                $data.foregroundGame.priorityClass = $next[$index]
+                Write-RooIndustriesOperationJson $data $profile
+            }
+            $index++
+        }
+        return [pscustomobject]@{ Path = $path; Game = $game; Controller = $controller }
+    }
+    function Closed($Run, [string]$Name, [string]$Kept) {
+        $values = (Priority $Run.Game) + ' ' + (Memory $Run.Game)
+        $stop = Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1'
+        $pressed = & $stop -SessionPath $Run.Path -ConfirmApply | ConvertFrom-Json
+        $after = Status $Run
+        $summary = 'Game Tune restore completed with 1 restored item(s) and 0 skipped item(s). Left as another ' +
+            "program set it: $probeName CPU priority ($Kept)."
+        $closed = $values -eq "$Kept 5" -and $pressed.status -eq 'completed' -and -not $pressed.restorable
+        $closed = $closed -and $after.completed -and -not $after.restorable -and $pressed.result.summary -ceq $summary
+        $closed = $closed -and (Priority $Run.Game) + ' ' + (Memory $Run.Game) -eq "$Kept 2"
+        Check $closed "$Name Restore keeps $Kept, puts back the rest, says so and closes"
+        Stop-RooIndustriesValidationProcess $Run.Game
+    }
+    function Refused($Run, [string]$Name, [string]$Kept) {
+        $reopen = Status $Run -Recover
+        $issue = @($reopen.errors | Where-Object code -eq 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION')
+        $refused = $reopen.failed -and $reopen.restorable -and [string]$issue[0].message -ceq $foreign
+        Check ($refused -and (Priority $Run.Game) -eq $Kept) "$Name reopening keeps $Kept and offers Restore"
+        Closed $Run $Name $Kept
+    }
+
+    $run = Targeted 'old-value-recover' 'Normal' @('AboveNormal', 'High') '' '' 120
+    Stop-RooIndustriesValidationProcess $run.Controller
+    $run.Game.PriorityClass = 'AboveNormal'
+    Refused $run 'old-value-recover' 'AboveNormal'
+
+    $run = Targeted 'old-value-restore' 'Normal' @('AboveNormal', 'High') '' '' 12
+    $ended = $run.Controller.WaitForExit(60000) -and $run.Controller.ExitCode -eq 0
+    $run.Game.PriorityClass = 'AboveNormal'
+    $offered = (Status $run).restorable
+    Check ($ended -and $offered) 'old-value-restore keeps Restore after the session ends'
+    Closed $run 'old-value-restore' 'AboveNormal'
+
+    foreach ($kept in 'Normal', 'AboveNormal') {
+        $name = 'third-target-other-' + $kept
+        $run = Targeted $name 'BelowNormal' @('Normal', 'AboveNormal', 'High') '' '' 120
+        Stop-RooIndustriesValidationProcess $run.Controller
+        $run.Game.PriorityClass = $kept
+        Refused $run $name $kept
+    }
+
+    $count = "`$global:rooReads = 1 + [int]`$global:rooReads"
+    $idle = "$count; if (`$global:rooReads -eq 2) { `$Process.PriorityClass = 'Idle' }"
+    $interfere = OnBreak 'Get-RooIndustriesProcessControlReadback' $retarget $idle
+    $failedSaved = "Set-PSBreakpoint -Command Write-RooIndustriesGameTuneJsonFile -Action { if (`$global:rooKill) { $kill } " +
+        "elseif ($retarget -and `$change.outcome -eq 'failed') { `$global:rooKill = `$true } } | Out-Null"
+    foreach ($back in $false, $true) {
+        $name = 'failed-retarget' + $(if ($back) { '-back' } else { '' })
+        $run = Targeted $name 'Normal' @('AboveNormal') 'High' ($interfere + '; ' + $failedSaved) 120
+        $killed = Stopped $run.Controller
+        $cpu = CpuRecord $run.Path
+        $landed = $killed -and $cpu.outcome -ceq 'failed' -and $cpu.proposedValue -ceq 'High'
+        $landed = $landed -and $cpu.writtenValue -ceq 'AboveNormal' -and (Priority $run.Game) -eq 'Idle'
+        Check $landed "$name stops after the failed write is saved"
+        if ($back) { $run.Game.PriorityClass = 'AboveNormal' }
+        $reopen = Status $run -Recover
+        $said = 'Game Tune restore completed with 1 restored item(s) and 0 skipped item(s).'
+        if (-not $back) { $said += " Left as another program set it: $probeName CPU priority (Idle)." }
+        $values = (Priority $run.Game) + ' ' + (Memory $run.Game)
+        $expected = if ($back) { 'Normal 2' } else { 'Idle 2' }
+        $done = $reopen.completed -and $reopen.recoveryPerformed -and -not $reopen.restorable
+        $done = $done -and @($reopen.errors).Count -eq 0 -and $values -eq $expected
+        $done = $done -and [string]@($reopen.latestLogs)[-1].message -ceq $said
+        Check $done "$name reopening finishes, says what it kept and offers no Restore"
+        Stop-RooIndustriesValidationProcess $run.Game
+    }
 } catch {
     $failures.Add($_.Exception.Message + ' :: ' + $_.ScriptStackTrace) | Out-Null
     Write-Host ('FAIL ' + $_.Exception.Message + ' :: ' + $_.ScriptStackTrace)

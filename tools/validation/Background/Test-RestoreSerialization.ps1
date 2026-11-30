@@ -1284,7 +1284,7 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
   if($mode -in @('mutex-busy','mutex-denied','mutex-type')){Require ($meter.releases -eq 0) 'Unacquired instance mutex was released.'}
   $readback=if($context.process.HasExited){$null}else{Read-Actual $context.process $field}
   if(-not $context.process.HasExited -and $meter.peerSetterAttempts -gt $baselinePeer){Require (Test-RooIndustriesControlValueEqual $peer (Read-Actual $context.process $peer) $peerOriginal) 'Attempted peer restore did not actually read back its original.'}
-  $uncertain=$mode -in @('native-before','protected-launcher','protected-game','governor','malformed','unknown-schema','sharing','mutex-busy','mutex-denied','mutex-type','identity-unknown','identity-denied','release-error','setter-denied','readback-mismatch','failed-apply-readback','failed-drift','failed-target','unknown-drift','missing-outcome','failed-ended','late-unverified','original-after-preview','kept-changed-back')
+  $uncertain=$mode -in @('native-before','protected-launcher','protected-game','governor','malformed','unknown-schema','sharing','mutex-busy','mutex-denied','mutex-type','identity-unknown','identity-denied','release-error','setter-denied','readback-mismatch','unknown-drift','missing-outcome','original-after-preview','kept-changed-back')
   if($mode -eq 'old-interleaving'){
    Require ($meter.hits -eq 1 -and $meter.receipt.outcome -ceq 'applied') 'Old source did not run the real successful competing Core actor.'
    Require ($readback.ToString() -eq $original.ToString() -and -not (Is-Pending $context $first)) 'Original b0 did not reproduce native actor overwrite/closed recovery.'
@@ -1318,14 +1318,14 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
   }elseif($mode -in @('verified-external','schema-records')){
    Require ($readback.ToString() -eq $external.ToString() -and -not (Is-Pending $context $first)) 'Verified external control was not kept.'
    Require (@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $external.ToString()}).Count -eq 1) 'Verified kept record missing.'
-  }elseif($mode -in @('pending-drift','pending-target','pending-ended')){
-   $kept=if($mode -eq 'pending-target'){$desired}else{$external}
+  }elseif($mode -in @('pending-drift','pending-target','pending-ended','failed-drift','failed-target','failed-ended','late-unverified','failed-apply-readback')){
+   $kept=if($mode -in @('pending-target','failed-target')){$desired}else{$external}
    $closed=$readback.ToString() -eq $kept.ToString() -and -not (Is-Pending $context $first)
-   Require ($closed -and $meter.setterAttempts -eq $baselineAttempts) 'A control the apply never started was written or kept its recovery.'
+   Require ($closed -and $meter.setterAttempts -eq $baselineAttempts) 'A control Game Tune did not confirm was written or kept its recovery.'
    $named=@($first.result.leftAsSetItems|Where-Object {$_.control -eq $field -and $_.currentValue.ToString() -eq $kept.ToString()})
    $named=$named.Count -eq 1 -and $named[0].reason -ceq 'Left as another program set it.'
    $said=[string]$first.result.summary -like '*Left as another program set it: *'
-   Require ($named -and $said) 'A never-started control was not named as kept.'
+   Require ($named -and $said) 'An unconfirmed control was not named as kept.'
    Require ($meter.peerSetterAttempts -eq $baselinePeer+1) 'Independent peer setter attempts were not exactly one.'
   }elseif($uncertain){
    Require (Is-Pending $context $first) 'Failure/uncertainty lost recovery.'
@@ -1351,21 +1351,14 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
     }
    }
    if($mode -notin @('setter-denied','readback-mismatch','release-error')){Require ($meter.setterAttempts -eq $baselineAttempts) 'Unapproved target setter attempt ran.'}
-   if($mode -in @('failed-apply-readback','failed-drift','failed-target','unknown-drift','missing-outcome','failed-ended','late-unverified')){
-    $unverifiedCurrent=if($mode -in @('failed-target','missing-outcome')){$desired}else{$external}
+   if($mode -in @('unknown-drift','missing-outcome')){
+    $unverifiedCurrent=if($mode -eq 'missing-outcome'){$desired}else{$external}
     Assert-Pending $context $first $unverifiedCurrent
     $repeat=Undo $context 'repeat';Assert-Pending $context $repeat $unverifiedCurrent
     & $setActual $external;$late=Undo $context 'late';Assert-Pending $context $late $external
     Require ($meter.peerSetterAttempts -eq $baselinePeer+1) 'Independent peer setter attempts were not exactly one.'
-    if($mode -eq 'failed-ended'){
-     Stop-OwnedProcess $context.owned;$context.process.WaitForExit()
-     $resolved=Undo $context 'ended-resolution'
-     Require (-not (Is-Pending $context $resolved)) 'Ended uncertain original instance did not resolve without writing.'
-     Require ($meter.setterAttempts -eq $baselineAttempts+1) 'Unverified Undo attempted a target setter before ended resolution.'
-    }else{
-     & $setActual $original;$resolved=Undo $context 'original-resolution';Require (-not (Is-Pending $context $resolved)) 'Actual original did not resolve without an uncertain write.'
-     Require ($meter.setterAttempts -eq $baselineAttempts+2) 'Unverified Undo attempted the target setter.'
-    }
+    & $setActual $original;$resolved=Undo $context 'original-resolution';Require (-not (Is-Pending $context $resolved)) 'Actual original did not resolve without an uncertain write.'
+    Require ($meter.setterAttempts -eq $baselineAttempts+2) 'Unverified Undo attempted the target setter.'
    }
   }elseif($mode -eq 'identity-reused'){
    Require (-not (Is-Pending $context $first)) 'Known ended saved instance did not close recovery.'
