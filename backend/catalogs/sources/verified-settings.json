@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "2026-09-19.1",
+  "checkedThroughBuild": 26200,
   "settings": [
     {
       "id": "privacy.advertising-id-policy",
@@ -8,7 +9,7 @@
       "category": "Privacy",
       "description": "Controls whether apps may use the advertising ID. Allowing user choice does not force the user preference on.",
       "minimumBuild": 14393,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -90,7 +91,7 @@
       "category": "Privacy",
       "description": "Activity-history policy. Disabling it can prevent Windows Backup for Organizations from running.",
       "minimumBuild": 16299,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -182,7 +183,7 @@
       "category": "Privacy",
       "description": "Activity-history policy. Disabling it can prevent Windows Backup for Organizations from running.",
       "minimumBuild": 16299,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -269,7 +270,7 @@
       "category": "Privacy",
       "description": "Activity-history policy. Disabling it can prevent Windows Backup for Organizations from running.",
       "minimumBuild": 17134,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -356,7 +357,7 @@
       "category": "Privacy",
       "description": "Controls use of diagnostic data for personalized Windows suggestions.",
       "minimumBuild": 15063,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -438,7 +439,7 @@
       "category": "Privacy",
       "description": "Controls Windows feedback-request notifications.",
       "minimumBuild": 14393,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Professional",
         "ProfessionalN",
@@ -520,7 +521,7 @@
       "category": "Desktop and File Explorer",
       "description": "Show or hide extensions for known file types. Existing Explorer windows may need to be reopened.",
       "minimumBuild": 10240,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",
@@ -590,7 +591,7 @@
       "category": "Desktop and File Explorer",
       "description": "Show hidden files. This does not expose protected operating-system files.",
       "minimumBuild": 10240,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",
@@ -660,7 +661,7 @@
       "category": "Desktop and File Explorer",
       "description": "Color preference for applications and Windows surfaces that support it.",
       "minimumBuild": 14393,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",
@@ -735,7 +736,7 @@
       "category": "Desktop and File Explorer",
       "description": "Color preference for applications and Windows surfaces that support it.",
       "minimumBuild": 14393,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",
@@ -810,7 +811,7 @@
       "category": "Desktop and File Explorer",
       "description": "Show or hide the Task View button on the taskbar.",
       "minimumBuild": 10240,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",
@@ -880,7 +881,7 @@
       "category": "Desktop and File Explorer",
       "description": "Align Windows 11 taskbar icons to the left or center.",
       "minimumBuild": 22000,
-      "maximumBuild": 26200,
+      "maximumBuild": null,
       "editions": [
         "Core",
         "CoreN",

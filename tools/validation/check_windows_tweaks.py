@@ -17,7 +17,7 @@ def edition_overlap_failures(catalog, exceptions):
             overlaps = any(
                 '*' in wildcard['editions'] and '*' not in restricted['editions'] and
                 max(setting['minimumBuild'], wildcard['minimumBuild'], restricted['minimumBuild']) <=
-                min(setting['maximumBuild'], wildcard['maximumBuild'], restricted['maximumBuild'])
+                min((build for build in (setting['maximumBuild'], wildcard['maximumBuild'], restricted['maximumBuild']) if build is not None), default=float('inf'))
                 for wildcard in gates for restricted in gates
             )
             if overlaps and (setting['id'], option['id']) not in exceptions:

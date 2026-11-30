@@ -36,7 +36,7 @@ public static class CustomTweaks
             var keys = settings[i].Options.SelectMany(Parts).Select(part => part.Key).Distinct().ToArray();
             if (keys.Length == 1) index.TryAdd(keys[0], i);
         }
-        foreach (var entry in entries.OrderBy(entry => entry.Id, StringComparer.Ordinal))
+        foreach (var entry in entries.OrderBy(entry => entry.Id, StringComparer.Ordinal).Select(entry => entry with { MaximumBuild = null }))
         {
             new TweakCatalog(1, "custom-validation", [entry], []).Validate();
             foreach (var option in entry.Options)
@@ -95,7 +95,7 @@ public static class CustomTweaks
         var address = new ControlAddress("file-ownership", "selected:" + FileLease.NormalizePath(path), "permissions");
         var read = FileAccessControl.Read(address);
         var definition = new TweakDefinition("ownership." + read.Id[..16].ToLowerInvariant(), "File ownership: " + Path.GetFileName(path), "File permissions",
-            "Set this item's owner to the current Windows user and add a non-inheriting Full Control entry. Existing deny entries still apply. Child items stay unchanged.", 10240, 26200, ["*"], "none",
+            "Set this item's owner to the current Windows user and add a non-inheriting Full Control entry. Existing deny entries still apply. Child items stay unchanged.", 10240, null, ["*"], "none",
             [new("take", "Take ownership", [], Controls: [new(address, ControlValues.From(new { takeOwnership = true }))])], [new("Built-in", "selected file", read.Identity)], Advanced: true);
         using var guard = OperationFiles.Lock(Store); var current = Read();
         var updated = current with { Entries = current.Entries.Where(entry => entry.Id != definition.Id).Append(definition).ToArray() };
@@ -159,7 +159,7 @@ public static class CustomTweaks
                 default: throw new InvalidDataException("Supported constructor types are Gp, Registry, Service and Scheduler.");
             }
             if (parameters.EnumerateObject().Any(property => !allowed.Contains(property.Name))) throw new InvalidDataException("The constructor includes unsupported parameters; they were not ignored.");
-            entries.Add(new("constructor." + OperationFiles.Hash(Encoding.UTF8.GetBytes(item.Name + "|" + kind + "|" + name))[..16].ToLowerInvariant(), name, "Custom settings", description, 10240, 26200, ["*"], "sign-out",
+            entries.Add(new("constructor." + OperationFiles.Hash(Encoding.UTF8.GetBytes(item.Name + "|" + kind + "|" + name))[..16].ToLowerInvariant(), name, "Custom settings", description, 10240, null, ["*"], "sign-out",
                 [new("on", "On", changesOn.ToArray(), Controls: controlsOn.ToArray()), new("off", "Off", changesOff.ToArray(), Controls: controlsOff.ToArray())], [new("Custom settings", "constructor import", "Explicit user-provided targets and values")], Advanced: true));
         }
         if (entries.Count is 0 or > 200) throw new InvalidDataException("Import between one and 200 switches.");

@@ -4,7 +4,7 @@ from pathlib import Path
 
 def sources(root):
     originals = {name: json.loads((root / 'backend/catalogs/sources' / (name + '.json')).read_text()) for name in ('oosu', 'wpd')}
-    availability = [{'minimumBuild': 10240, 'maximumBuild': 26200, 'editions': ['*']}]
+    availability = [{'minimumBuild': 10240, 'maximumBuild': None, 'editions': ['*']}]
     records = []
     for profile in ('Domain', 'Private', 'Public'):
         records.append({'id': 'firewall-' + profile.lower(), 'name': profile + ' network firewall', 'category': 'Security', 'refresh': 'none', 'availability': availability,

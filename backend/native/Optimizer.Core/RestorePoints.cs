@@ -16,10 +16,10 @@ public static class RestorePoints
 {
     public static WindowsRestorePoint[] List() => PowerShellControls.Invoke(new { action = "restore-points" }).Deserialize<WindowsRestorePoint[]>(OperationFiles.Json)
         ?? throw new InvalidDataException("Windows restore-point enumeration was incomplete.");
-    private static TweakEngine FrequencyEngine() => new(new TweakCatalog(1, "restore-point-frequency-v1", [new("restore-point-frequency", "Restore-point creation frequency", "Recovery",
-        "Temporarily allow a new restore point and restore the previous policy afterward.", 10240, 26200, ["*"], "none",
+    internal static TweakEngine FrequencyEngine(ITweakStore? store = null) => new(new TweakCatalog(1, "restore-point-frequency-v1", [new("restore-point-frequency", "Restore-point creation frequency", "Recovery",
+        "Temporarily allow a new restore point and restore the previous policy afterward.", 10240, null, ["*"], "none",
         [new("allow", "Allow creation", [new(new("LocalMachine", "Registry64", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", "value", "SystemRestorePointCreationFrequency"), 0)])],
-        [new("Microsoft", "https://learn.microsoft.com/en-us/windows/win32/sr/createrestorepoint-systemrestore", "Restore-point creation frequency")])], []), new RegistryTweakStore());
+        [new("Microsoft", "https://learn.microsoft.com/en-us/windows/win32/sr/createrestorepoint-systemrestore", "Restore-point creation frequency")])], []), store ?? new RegistryTweakStore());
     public static RestorePointPreview Preview(bool allowFresh)
     {
         var id = Guid.NewGuid().ToString("N"); var before = List();

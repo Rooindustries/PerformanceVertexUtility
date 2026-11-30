@@ -34,6 +34,15 @@ static class RestorePointChecks
         catch (InvalidDataException) { rejected = true; }
         check(rejected, "A native sequence outside the CIM key range cannot be truncated or marked as pending");
     }
+    public static void NewerBuild(string root, Action<bool, string> check)
+    {
+        foreach (var build in new[] { 26300, 40000 })
+        {
+            var store = FileTweakStore.Create(Path.Combine(root, "restore-frequency-" + build + ".json"), build);
+            var plan = RestorePoints.FrequencyEngine(store).Preview("restore-point-newer-build", [new("restore-point-frequency", "allow")]);
+            check(plan.Changes.Length == 1, "A fresh restore point can be allowed on Windows build " + build);
+        }
+    }
     public static void Native(string root, Action<bool, string> check)
     {
         var plan = RestorePoints.Preview(false);

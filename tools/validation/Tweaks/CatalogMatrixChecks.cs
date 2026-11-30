@@ -64,7 +64,7 @@ static class CatalogMatrixChecks
             var parts = text.Split(':'); var version = parts[0] == "edge" ? context.Edge : context.Profile;
             return version >= int.Parse(parts[1]) && version <= int.Parse(parts[2]);
         }
-        bool Gate(int minimum, int maximum, string[] editions, string[]? requirements) => context.Build >= minimum && context.Build <= maximum &&
+        bool Gate(int minimum, int? maximum, string[] editions, string[]? requirements) => context.Build >= minimum && context.Build <= (maximum ?? int.MaxValue) &&
             editions.Any(edition => edition.EndsWith('*') ? context.Edition.StartsWith(edition[..^1], StringComparison.OrdinalIgnoreCase) : string.Equals(edition, context.Edition, StringComparison.OrdinalIgnoreCase)) && (requirements ?? []).All(Requirement);
         return Gate(definition.MinimumBuild, definition.MaximumBuild, definition.Editions, definition.Requirements) &&
             (option.Availability is null || option.Availability.Any(gate => Gate(gate.MinimumBuild, gate.MaximumBuild, gate.Editions, gate.Requirements))) &&

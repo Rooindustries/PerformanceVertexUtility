@@ -17,6 +17,14 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 
+def ceiling(*builds):
+    return None if None in builds else max(builds)
+
+
+def reachable(gate):
+    return gate['maximumBuild'] is None or gate['minimumBuild'] <= gate['maximumBuild']
+
+
 def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()[:16]
 
@@ -160,9 +168,9 @@ def apply_availability(settings):
             if not option.get('controls') and all(not any(change.get(key) is not None for key in ('dword', 'value', 'token', 'bits', 'formula', 'selector')) and '{' not in change['address']['keyPath'] for change in changes):
                 for other in setting['options']:
                     other.setdefault('availability', [copy.deepcopy(original_gate)])
-                option['availability'] = [{'minimumBuild': 10240, 'maximumBuild': 26200, 'editions': ['*']}]
+                option['availability'] = [{'minimumBuild': 10240, 'maximumBuild': None, 'editions': ['*']}]
                 setting['minimumBuild'] = 10240
-                setting['maximumBuild'] = 26200
+                setting['maximumBuild'] = None
                 setting['editions'] = ['*']
 
 
@@ -187,7 +195,7 @@ def apply_policy_editions(catalog):
                     for gate in gates:
                         gate['editions'] = policy['editions'] if '*' in gate['editions'] else sorted(edition for edition in gate['editions'] if any(edition.casefold().startswith(allowed[:-1].casefold()) if allowed.endswith('*') else edition.casefold() == allowed.casefold() for allowed in policy['editions']))
                         gate['minimumBuild'] = max(gate['minimumBuild'], policy.get('minimumBuild', 0))
-                    gates = [gate for gate in gates if gate['editions'] and gate['minimumBuild'] <= gate['maximumBuild']]
+                    gates = [gate for gate in gates if gate['editions'] and reachable(gate)]
             if matched:
                 if not gates:
                     raise ValueError('A registry policy edition constraint excludes every source gate: ' + setting['id'] + '/' + option['id'])
@@ -622,7 +630,7 @@ def compile_catalog():
     inputs = [(file, json.loads(file.read_text())) for file in sorted(SOURCE.glob('*.json')) if file.name != 'verified-settings.json'] + extra_windows_tweaks.sources(ROOT)
     for file, source in inputs:
         for record_index, record in enumerate(source['records']):
-            gates = [gate for gate in record['availability'] if gate['maximumBuild'] >= gate['minimumBuild']]
+            gates = [gate for gate in record['availability'] if reachable(gate)]
             covered = {'product': source['product'], 'version': source['version'], 'sourceId': record['id'], 'name': record['name'], 'variant': record_index, 'options': []}
             if record.get('feature'): covered['feature'] = record['feature']
             for direction, effects in record['effects'].items():
@@ -664,7 +672,7 @@ def compile_catalog():
                     if key not in known:
                         setting = {'id': 'windows.' + digest(key), 'name': name, 'category': category(record, change),
                                    'description': 'Changes ' + name[:1].lower() + name[1:] + ('. Applies to this user.' if change['address'].get('hive') == 'CurrentUser' else '. Applies to this PC.'),
-                                   'minimumBuild': min(gate['minimumBuild'] for gate in gates), 'maximumBuild': max(gate['maximumBuild'] for gate in gates),
+                                   'minimumBuild': min(gate['minimumBuild'] for gate in gates), 'maximumBuild': ceiling(*(gate['maximumBuild'] for gate in gates)),
                                    'editions': sorted({edition for gate in gates for edition in gate['editions']}), 'refresh': record['refresh'], 'options': [], 'sources': []}
                         settings.append(setting)
                         known[key] = setting
@@ -705,7 +713,7 @@ def compile_catalog():
                                 option['availability'].append(copy.deepcopy(gate))
                     if setting['id'].startswith('windows.'):
                         setting['minimumBuild'] = min(setting['minimumBuild'], min(gate['minimumBuild'] for gate in gates))
-                        setting['maximumBuild'] = max(setting['maximumBuild'], max(gate['maximumBuild'] for gate in gates))
+                        setting['maximumBuild'] = ceiling(setting['maximumBuild'], *(gate['maximumBuild'] for gate in gates))
                         setting['editions'] = sorted(set(setting['editions']).union(*(gate['editions'] for gate in gates)))
                     if record['id'] == 'WPFchangedns' and direction.startswith('Mullvad'):
                         option['validUntilUtc'] = '2026-11-02T00:00:00Z'
