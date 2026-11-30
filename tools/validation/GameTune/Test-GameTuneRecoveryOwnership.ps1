@@ -73,7 +73,7 @@ function Check([bool]$Condition, [string]$Message) {
 }
 
 function Invoke-RestoreCase {
-    param([string]$Name, [string]$Mode, [object[]]$Controls, [string]$Conflict = '', [int]$InjectIdentity = 0, [int]$InjectReadback = 0, [switch]$Original, [string]$Outcome = 'applied', [switch]$MissingApplied, [switch]$MissingOriginal)
+    param([string]$Name, [string]$Mode, [object[]]$Controls, [string]$Conflict = '', [int]$InjectIdentity = 0, [int]$InjectReadback = 0, [switch]$Original, [string]$Outcome = 'applied', [switch]$MissingApplied, [switch]$MissingOriginal, [switch]$Written)
     $directory = Join-Path $Out $Name
     $sessionPath = Join-Path $directory 'session.json'
     $backupPath = Join-Path $directory 'backup.json'
@@ -82,7 +82,8 @@ function Invoke-RestoreCase {
     foreach ($control in $Controls) {
         $state.($control.name) = if ($Original) { $control.original } else { $control.applied }
         $snapshot | Add-Member -NotePropertyName $control.field -NotePropertyValue $(if ($MissingOriginal) { $null } else { $control.original })
-        $snapshot.controlChanges += [pscustomobject]@{ control = $control.name; currentValue = $control.original; proposedValue = if ($MissingApplied) { $null } else { $control.applied }; action = 'set'; outcome = $Outcome }
+        $snapshot.controlChanges += [pscustomobject]@{ control = $control.name; currentValue = $control.original; proposedValue = if ($MissingApplied) { $null } elseif ($Written) { $control.foreign } else { $control.applied }; action = 'set'; outcome = $Outcome }
+        if ($Written) { $snapshot.controlChanges[-1] | Add-Member -NotePropertyName writtenValues -NotePropertyValue @($control.applied) }
     }
     $foreign = if ($Conflict) { ($Controls | Where-Object name -eq $Conflict).foreign } else { $null }
     $global:RooIndustriesTuneFixture = @{ state = $state; control = $Conflict; foreign = $foreign; identityReads = 0; readbacks = 0; injectIdentity = $InjectIdentity; injectReadback = $InjectReadback; writes = (New-Object System.Collections.Generic.List[object]) }
@@ -131,6 +132,12 @@ function Invoke-RestoreCase {
         Check ($writes.Count -eq 0) "$Name writes no controls"
         if ($Mode -eq 'Preview') { Check ($saved.sessionStatus -eq 'completed' -and $saved.restorable -and $result.dryRun) "$Name preserves the session during preview" }
         else { Check (-not $saved.restorable -and $result.result.summary -ceq $summary) "$Name needs no further restore and says so" }
+    } elseif ($Written) {
+        $closed = -not $saved.restorable -and $saved.sessionStatus -eq 'completed' -and @($saved.leftAsSetItems).Count -eq 0
+        $restored = 'Restored the interrupted game session from its saved backup.'
+        $said = if ($Mode -eq 'Recovery') { [string]@($saved.logs)[-1].message -ceq $restored }
+        else { -not $result.restorable -and $result.result.summary -ceq $summary.Replace('0 restored', '1 restored') }
+        Check ($closed -and $said) "$Name puts back every control from a value it wrote earlier, says so and finishes"
     } elseif ($MissingApplied -or $MissingOriginal -or $Outcome -eq 'failed') {
         Check ($writes.Count -eq 0 -and $saved.restorable -and $saved.sessionStatus -ne 'completed') "$Name keeps values and evidence when saved control evidence is missing or unconfirmed"
     } elseif ($Outcome -eq 'pending') {
@@ -147,7 +154,7 @@ function Invoke-RestoreCase {
     }
     foreach ($control in $Controls) {
         if ($Mode -eq 'Preview' -or $MissingApplied -or $MissingOriginal -or $control.name -eq $Conflict) { continue }
-        if ($Outcome -cin 'failed', 'pending' -and -not $Original) {
+        if ($Outcome -cin 'failed', 'pending' -and -not $Original -and -not $Written) {
             Check ((Test-RooIndustriesControlValueEqual $control.name $state.($control.name) $control.applied) -and @($writes | Where-Object control -eq $control.name).Count -eq 0) "$Name keeps unconfirmed $($control.name) at its current value"
             continue
         }
@@ -186,6 +193,10 @@ try {
         Invoke-RestoreCase 'pending-original' 'Manual' $controls -Outcome pending -Original
         Invoke-RestoreCase 'intent-applied' 'Manual' $controls -Outcome applyIntent
         Invoke-RestoreCase 'intent-original' 'Manual' $controls -Outcome applyIntent -Original
+        foreach ($outcome in 'applied', 'applyIntent', 'pending', 'failed') {
+            Invoke-RestoreCase ('retarget-' + $outcome) 'Manual' $controls -Outcome $outcome -Written
+        }
+        Invoke-RestoreCase 'retarget-recovery' 'Recovery' $controls -Outcome applyIntent -Written
         Invoke-RestoreCase 'failed-before-write' 'Manual' $controls -Outcome failed -Original
         Invoke-RestoreCase 'failed-after-write' 'Manual' $controls -Outcome failed
         Invoke-RestoreCase 'failed-write-foreign' 'Manual' $controls -Outcome failed -Conflict priorityClass -InjectIdentity 1

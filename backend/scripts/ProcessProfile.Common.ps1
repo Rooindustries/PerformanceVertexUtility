@@ -1200,10 +1200,26 @@ function Test-RooIndustriesSnapshotReleased {
     return $false
 }
 
+function Get-RooIndustriesWrittenControlValues {
+    param($Record)
+    $values = @(Get-RooIndustriesPropertyArray $Record 'writtenValues')
+    $target = Get-RooIndustriesPropertyValue $Record 'proposedValue' $null
+    $written = [string](Get-RooIndustriesPropertyValue $Record 'outcome' '') -cin 'applied', 'applyIntent'
+    if ($written -and -not [string]::IsNullOrWhiteSpace([string]$target)) { $values += @($target) }
+    return $values
+}
+
 function Get-RooIndustriesAppliedControlValue {
-    param($Snapshot, [string]$Control)
+    param($Snapshot, [string]$Control, $Current = $null)
     $recorded = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $Control })
     $outcome = if ($recorded.Count -gt 0) { [string](Get-RooIndustriesPropertyValue $recorded[-1] 'outcome' '') } else { '' }
+    if ($recorded.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$Current)) {
+        foreach ($written in @(Get-RooIndustriesWrittenControlValues $recorded[-1])) {
+            if (Test-RooIndustriesControlValueEqual $Control $Current $written) {
+                return [pscustomobject]@{ known = $true; value = $written; verified = $true }
+            }
+        }
+    }
     $verified = $outcome -cin 'applied', 'applyIntent'
     $field = switch ($Control) { 'priorityClass' { 'PriorityClass' } 'affinityMask' { 'AffinityMask' } 'ioPriority' { 'IoPriority' } 'memoryPriority' { 'MemoryPriority' } 'gpuPriority' { 'GpuPriority' } default { $null } }
     if ($outcome -ceq 'pending') {
@@ -1305,7 +1321,7 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
             continue
         }
         $current = Get-RooIndustriesPropertyValue $change 'currentValue' $null
-        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control
+        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $current
         $savedOriginal = Get-RooIndustriesPropertyValue $change 'proposedValue' $null
         $validationReason = Get-RooIndustriesControlChangeValidationReason $change $CurrentState
         $readable = -not [string]::IsNullOrWhiteSpace([string]$current) -and [string]::IsNullOrWhiteSpace($validationReason)
@@ -1466,8 +1482,8 @@ function Confirm-RooIndustriesRestoreControl {
             if (-not $candidateEnded) {
                 $ownershipReason = Get-RooIndustriesRestoreControlOwnershipReason $Process $control
                 if (-not [string]::IsNullOrWhiteSpace($ownershipReason)) { throw $ownershipReason }
-                $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control
                 $now = Get-RooIndustriesProcessControlReadback $Process $control
+                $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
                 if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
                 if (Test-RooIndustriesControlValueEqual $control $now $original) {
                     $candidateConfirmed = $true
@@ -1494,6 +1510,7 @@ function Confirm-RooIndustriesRestoreControl {
                         if ($_.Exception.Message -cne $script:RooIndustriesChangedExternally) { throw }
                         $now = Get-RooIndustriesProcessControlReadback $Process $control
                         if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
+                        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
                         if (Test-RooIndustriesControlValueEqual $control $now $original) {
                             $candidateConfirmed = $true
                         } elseif ($applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $now $applied.value)) {
