@@ -13,7 +13,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         public string Name { get; internal set; }
     }
 
-    public sealed class Tree : IDisposable
+    public sealed partial class Tree : IDisposable
     {
         private sealed class Tracked
         {
@@ -107,13 +107,13 @@ namespace RooIndustries.Optimization.ProcessOutput
         }
 
         public static int NeverRanGraceSeconds = 60;
-        public static Action BeforeNeverRanCheckForTests;
-        public static Action BeforeNeverRanStopForTests;
+        static partial void NeverRanCheckHook();
+        static partial void NeverRanStopHook();
 
         private static bool TerminateIfNeverRan(int processId, long created)
         {
             if (DateTime.UtcNow.ToFileTimeUtc() - created < (long)NeverRanGraceSeconds * 10000000L) return false;
-            if (BeforeNeverRanCheckForTests != null) BeforeNeverRanCheckForTests();
+            NeverRanCheckHook();
             IntPtr snapshot = CreateToolhelp32Snapshot(4, 0);
             if (snapshot == new IntPtr(-1)) return false;
             int threads = 0;
@@ -147,7 +147,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             {
                 long check;
                 if (!Created(process, out check) || check != created) return false;
-                if (BeforeNeverRanStopForTests != null) BeforeNeverRanStopForTests();
+                NeverRanStopHook();
                 if (!TerminateProcess(process, 1)) return false;
                 return WaitForSingleObject(process, 5000) == 0;
             }

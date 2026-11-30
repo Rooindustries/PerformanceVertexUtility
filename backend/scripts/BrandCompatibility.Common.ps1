@@ -206,16 +206,17 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
-function Stop-RooIndustriesProcess([int]$ProcessId,[datetime]$StartedAt,[timespan]$Within,[int]$TimeoutMilliseconds) {
+function Stop-RooIndustriesProcess([int]$ProcessId,[long]$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
     $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if(-not $process){return $true}
     try {
         try {
-            [void]$process.Handle
-            $offset=$process.StartTime.ToUniversalTime()-$StartedAt.ToUniversalTime()
-            if([Math]::Abs($offset.Ticks) -gt $Within.Ticks){return $true}
+            [void]$process.get_Handle()
+            $started=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc()
+            if($started-$started%$Precision -ne $Created-$Created%$Precision -or $process.WaitForExit(0)){return $true}
+            if($process.get_MainModule().get_FileName() -ine $Image){return $true}
             $process.Kill()
-        } catch {if(-not $process.HasExited){throw}}
+        } catch {if($process.HasExited -ne $true){throw $_.Exception.GetBaseException()}}
         return $process.WaitForExit($TimeoutMilliseconds)
     } finally {$process.Dispose()}
 }

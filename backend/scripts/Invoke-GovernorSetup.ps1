@@ -497,22 +497,25 @@ function Get-Workers {
 }
 
 function Stop-GovernorIdentity([int]$ProcessId,[string]$Created){
-    $process=$null
+    $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if(-not $process){return $false}
     try {
-        $process=[Diagnostics.Process]::GetProcessById($ProcessId)
-        [void]$process.Handle
-        if($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -cne $Created){return $false}
-        $process.Kill()
-        return $true
-    } catch {return $false}
-    finally {if($process){$process.Dispose()}}
+        try {
+            [void]$process.get_Handle()
+            $started=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc().ToString()
+            if($started -cne $Created -or $process.WaitForExit(0)){return $false}
+            if($process.get_MainModule().get_FileName() -ine $hostExe){return $false}
+            $process.Kill()
+        } catch {if($process.HasExited -ne $true){throw $_.Exception.GetBaseException()}}
+        return $process.WaitForExit(10000)
+    } finally {$process.Dispose()}
 }
 
 function Stop-Leftovers($Tasks){
     $opened=@{}
     try {
         foreach($process in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){
-            try {[void]$process.Handle;if($process.Path -ieq $hostExe){$opened[$process.Id]=$process;continue}} catch {}
+            try {[void]$process.get_Handle();if($process.Path -ieq $hostExe){$opened[$process.Id]=$process;continue}} catch {}
             $process.Dispose()
         }
         $workers=@(Get-Workers)
@@ -521,18 +524,22 @@ function Stop-Leftovers($Tasks){
             Write-Log ($opened.Count.ToString()+' helper processes from the app folder may still be running; setup closes them before replacing files')
             return
         }
+        $ended=@();$unproven=@()
         foreach($worker in $workers){
             $process=$opened[[int]$worker.ProcessId]
-            if(-not $process -or -not $worker.CreationDate){continue}
-            $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
+            if(-not $worker.CreationDate){continue}
+            if(-not $process){$unproven+=$worker;continue}
+            $created=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc()
             if(($created-($created%10)) -ne $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){continue}
-            if(Stop-GovernorIdentity ([int]$worker.ProcessId) $created.ToString()){
-                Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
-            }
+            try {$process.Kill()} catch {if($process.HasExited -ne $true){throw $_.Exception.GetBaseException()}}
+            $ended+=$process
+            Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
         }
+        foreach($process in $ended){if(-not $process.WaitForExit(10000)){throw 'A Governor process is still running from the app folder.'}}
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while(@(Get-Workers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200}
-        if(@(Get-Workers).Count -gt 0 -and $script:WorkersKnown){throw 'A Governor process is still running from the app folder.'}
+        $left=@(Get-Workers).Count
+        if($(if($script:WorkersKnown){$left -gt 0}else{$unproven.Count -gt 0})){throw 'A Governor process is still running from the app folder.'}
     } finally {
         foreach($process in $opened.Values){$process.Dispose()}
     }

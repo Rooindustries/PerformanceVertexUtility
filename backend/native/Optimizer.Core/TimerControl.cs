@@ -113,6 +113,7 @@ public static class TimerControl
         catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
         try
         {
+            _ = process.Handle;
             if (!process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == state.CreationTime && string.Equals(process.MainModule?.FileName, state.Executable, StringComparison.OrdinalIgnoreCase)) return process;
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException or ArgumentException) { }
@@ -230,8 +231,8 @@ public static class TimerControl
         using var worker = Running(state);
         if (worker is null || CommandLine(worker) is not { } command || !SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
         found?.Invoke();
-        try { worker.Kill(); worker.WaitForExit(10000); }
-        catch (Exception error) when (error is InvalidOperationException or Win32Exception) { return false; }
+        worker.Kill();
+        if (!worker.WaitForExit(10000)) throw new Win32Exception(1460);
         return true;
     }
     internal static void StartAfterMove(string operations)

@@ -5,13 +5,8 @@ New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
-    $process=Get-Process -Id $Row.ProcessId -ErrorAction SilentlyContinue
-    if(-not $process){return}
-    try {
-        $null=$process.Handle
-        $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$Row.ProcessId) -ErrorAction Stop
-        if($current -and $current.CreationDate -eq $Row.CreationDate -and $current.ExecutablePath -ieq $Row.ExecutablePath -and $current.CommandLine -ceq $Row.CommandLine){$process.Kill()}
-    } catch {if(-not $process.HasExited){throw}} finally {$process.Dispose()}
+    $created=$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()
+    if(-not (Stop-RooIndustriesProcess $Row.ProcessId $created 10 $Row.ExecutablePath 10000)){throw ('Fixture process '+$Row.ProcessId+' did not exit')}
 }
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}

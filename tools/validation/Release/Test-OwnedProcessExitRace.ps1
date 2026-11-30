@@ -21,8 +21,8 @@ try {
     foreach($kind in @('creation','image')){
         $identity=[pscustomobject]@{pid=$owned.Identity.pid;creationTimeFileTimeUtc=$owned.Identity.creationTimeFileTimeUtc;imagePath=$owned.Identity.imagePath}
         if($kind -eq 'creation'){$identity.creationTimeFileTimeUtc=([long]$identity.creationTimeFileTimeUtc+1).ToString()}else{$identity.imagePath+='-foreign'}
-        $refused=$false;try{Stop-OwnedProcessIdentity $identity}catch{$refused=$_.Exception.Message -match 'Process identity changed'}
-        Check ($refused -and -not$actor.HasExited) ('A present native actor with different '+$kind+' remains strict and alive')
+        $errorText='';try{Stop-OwnedProcessIdentity $identity}catch{$errorText=$_.Exception.Message}
+        Check ($errorText -eq '' -and -not$actor.HasExited) ('A present native actor with different '+$kind+' is left running and counts as gone') $errorText
     }
     Stop-OwnedProcessIdentity $owned.Identity
     Check ($actor.WaitForExit(5000)) 'Only the exact started native identity is stopped'
@@ -56,49 +56,86 @@ try {
     try {[RooIndustriesValidationOwnership.Native]::Stop($limited,$created,$owned.Identity.imagePath)}catch{$errorText=$_.Exception.Message}
     Check ($errorText -ne '' -and -not $actor.HasExited) 'A running native actor that cannot be ended is still a failure' $errorText
 } finally {[void][RooIndustriesExitRace.Open]::CloseHandle($limited);Stop-OwnedProcess $owned;$actor.Dispose()}
+Add-Type -Path (Join-Path $Source 'tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs')
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 function Wait-Gone([int]$Id){
     $deadline=[DateTime]::UtcNow.AddSeconds(30)
-    for(;;){
-        $open=[RooIndustriesExitRace.Open]::OpenProcess(0x100000,$false,$Id)
-        if($open -eq [IntPtr]::Zero){return}
-        [void][RooIndustriesExitRace.Open]::CloseHandle($open)
+    while(-not [RooIndustriesProcessFixture]::Gone($Id)){
         if([DateTime]::UtcNow -gt $deadline){throw 'An ended process is still open elsewhere'}
         Start-Sleep -Milliseconds 50
     }
+}
+function Add-EndAtKill($Process){
+    $wrapped=[psobject]$Process
+    Add-Member -InputObject $wrapped -MemberType ScriptMethod -Name Kill -Force -Value {
+        $end=[Diagnostics.Process]::GetProcessById($this.Id)
+        $end.Kill()
+        $end.WaitForExit()
+        $end.Dispose()
+        $this.psobject.BaseObject.Kill()
+    }
+    $wrapped
 }
 function Get-Helper([string]$File,[string]$Name){
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source $File),[ref]$null,[ref]$null)
     $found=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name},$true)
     [scriptblock]::Create($found.Extent.Text)
 }
+. (Get-Helper 'tools\validation\LoadTimes\LauncherChecks.Common.ps1' 'Process-Row')
 . (Get-Helper 'tools\validation\LoadTimes\LauncherChecks.Common.ps1' 'Stop-ProcessRow')
 . (Get-Helper 'tools\validation\Governor\Test-GovernorSetupFallbacks.ps1' 'Stop-FixtureRow')
 . (Get-Helper 'tools\validation\SetupMigration\Test-SetupMigration.ps1' 'StopIdentity')
+. (Get-Helper 'backend\scripts\Validation.Common.ps1' 'Wait-RooIndustriesValidationProcess')
+. (Get-Helper 'backend\scripts\Validation.Common.ps1' 'Stop-RooIndustriesValidationProcess')
 foreach($helper in 'Stop-ProcessRow','Stop-FixtureRow','StopIdentity'){
-    foreach($order in 'gone','opened'){
+    foreach($order in 'gone','ends at kill','different process','refused','not confirmed'){
         $actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
-        $actorId=$actor.Id
-        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$actorId)
-        $started=$actor.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
-        $identity=[pscustomobject]@{processId=$actorId;created=$started;executable=$actor.Path}
-        $snapshot=[Diagnostics.Process]::GetProcessById($actorId)
-        if($order -eq 'gone'){$actor.Kill();[void]$actor.WaitForExit(15000);$actor.Dispose();Wait-Gone $actorId}
-        elseif($helper -eq 'StopIdentity'){[void]$snapshot.Handle;$actor.Kill();[void]$actor.WaitForExit(15000)}
-        function Get-Process {param([int]$Id,[object]$ErrorAction) $snapshot}
-        function Process-Row([int]$processId){$row;if($order -eq 'opened'){$actor.Kill();[void]$actor.WaitForExit(15000)}}
-        function Get-CimInstance {param([string]$ClassName,[string]$Filter,[object]$ErrorAction) $row;if($order -eq 'opened'){$actor.Kill();[void]$actor.WaitForExit(15000)}}
-        $errorText=''
-        try {if($helper -eq 'StopIdentity'){StopIdentity $identity}else{& $helper $row}}
-        catch {$errorText=$_.Exception.Message}
-        finally {
-            Remove-Item -LiteralPath Function:\Get-Process,Function:\Process-Row,Function:\Get-CimInstance
-            $snapshot.Dispose()
-            if($order -eq 'opened' -and -not $actor.HasExited){$actor.Kill()}
-            $actor.Dispose()
+        [void]$actor.get_Handle()
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$actor.Id)
+        $started=$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc().ToString()
+        $identity=[pscustomobject]@{processId=$actor.Id;created=$started;executable=$actor.get_MainModule().get_FileName()}
+        $snapshot=[Diagnostics.Process]::GetProcessById($actor.Id)
+        $stranger=$null;$debug=$null;$thrown=$null
+        switch($order){
+            'gone' {$actor.Kill();[void]$actor.WaitForExit(15000);$actor.Dispose();Wait-Gone $row.ProcessId}
+            'ends at kill' {$snapshot=Add-EndAtKill $snapshot}
+            'different process' {
+                $stranger=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
+                $snapshot.Dispose();$snapshot=[Diagnostics.Process]::GetProcessById($stranger.Id)
+                $actor.Kill();[void]$actor.WaitForExit(15000)
+            }
+            'refused' {[RooIndustriesProcessFixture]::Allow($actor.get_Handle(),0);$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+            'not confirmed' {
+                $wait={param($Milliseconds) if($Milliseconds -eq 0){$this.psobject.BaseObject.WaitForExit(0)}else{$false}}
+                Add-Member -InputObject $snapshot -MemberType ScriptMethod -Name WaitForExit -Force -Value $wait
+            }
         }
-        Check ($errorText -eq '') ($helper+' counts a process that ends by itself ('+$order+') as stopped') $errorText
+        function Get-Process {param([int]$Id,[object]$ErrorAction) $snapshot}
+        try {if($helper -eq 'StopIdentity'){StopIdentity $identity}else{& $helper $row}}
+        catch {$thrown=$_.Exception}
+        finally {
+            Remove-Item -LiteralPath Function:\Get-Process
+            if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+            $snapshot.Dispose()
+        }
+        $alive=$order -ne 'gone' -and -not $actor.HasExited
+        $label=$helper+' ('+$order+')'
+        switch($order){
+            'refused' {Check ($thrown -is [ComponentModel.Win32Exception] -and $thrown.NativeErrorCode -eq 5 -and $alive) ($label+' keeps the Windows error of a process it cannot end') $thrown.Message}
+            'different process' {Check ($null -eq $thrown -and -not $stranger.HasExited) ($label+' leaves a different process holding the ID running') $thrown.Message}
+            'not confirmed' {Check ($null -ne $thrown) ($label+' does not count a process whose exit is not confirmed as stopped')}
+            default {Check ($null -eq $thrown -and -not $alive) ($label+' counts a process that ends by itself as stopped') $thrown.Message}
+        }
+        if($order -ne 'gone'){if(-not $actor.HasExited){$actor.Kill()};$actor.Dispose()}
+        if($stranger){$stranger.Kill();$stranger.Dispose()}
     }
 }
+$actor=Start-Process -FilePath $ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden
+[void]$actor.get_Handle()
+$errorText=''
+try {Stop-RooIndustriesValidationProcess (Add-EndAtKill $actor)}catch{$errorText=$_.Exception.Message}
+Check ($errorText -eq '' -and $actor.HasExited) 'A validation process that ends by itself just before it is ended counts as stopped' $errorText
+$actor.Dispose()
 $passed=@($checks|Where-Object {-not$_.passed}).Count -eq 0
 @{passed=$passed;checks=$checks.ToArray()}|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 exit [int](-not$passed)

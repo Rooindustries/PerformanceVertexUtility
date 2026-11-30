@@ -233,12 +233,13 @@ begin
   Code := 0;
   try
     RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$n=0;foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq ''' + AppPath + ''' -and $_.MainWindowHandle -eq 0})){$p.Kill();[void]$p.WaitForExit(15000);$n++};exit $n"',
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$n=0;$f=0;foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue)){try{[void]$p.get_Handle()}catch{if(-not $p.HasExited -and $p.Path -ieq ''' + AppPath + '''){$f++};continue};if($p.Path -ine ''' + AppPath + ''' -or $p.MainWindowHandle -ne 0){continue};try{$p.Kill()}catch{};if($p.WaitForExit(15000)){$n++}else{$f++}};exit ($n+256*$f)"',
       ExpandConstant('{tmp}'), 60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
   end;
-  Result := Code > 0;
+  Result := (Code mod 256 > 0) and (Code div 256 = 0);
+  if Code div 256 > 0 then Log('The app running without a window for saved launch settings could not be closed.');
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 

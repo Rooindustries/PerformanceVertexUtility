@@ -78,11 +78,15 @@ function Stop-ProcessRow($row) {
     $process=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
     if(-not $process){return}
     try {
-        $null=$process.Handle
-        $current=Process-Row $row.ProcessId
-        if($current -and $current.CreationDate -eq $row.CreationDate -and $current.ExecutablePath -ieq $row.ExecutablePath -and $current.CommandLine -ceq $row.CommandLine){$process.Kill()}
-        elseif($current){throw ('Process identity changed; kept pid '+$row.ProcessId)}
-    } catch {if(-not $process.HasExited){throw}} finally {$process.Dispose()}
+        try {
+            [void]$process.get_Handle()
+            $started=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc()
+            if($started-$started%10 -ne $row.CreationDate.ToUniversalTime().ToFileTimeUtc() -or $process.WaitForExit(0)){return}
+            if($process.get_MainModule().get_FileName() -ine $row.ExecutablePath){return}
+            $process.Kill()
+        } catch {if($process.HasExited -ne $true){throw $_.Exception.GetBaseException()}}
+        if(-not $process.WaitForExit(10000)){throw ('Process '+$row.ProcessId+' did not exit')}
+    } finally {$process.Dispose()}
 }
 function Child-Rows($parent) {
     if(-not $parent -or $parent.HasExited){return @()}

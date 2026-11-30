@@ -27,6 +27,16 @@ function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What,$Dump=$null){$
 function Tree($Root){$items=@(foreach($element in @($Root.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition))){try{[ordered]@{type=$element.Current.ControlType.ProgrammaticName;name=$element.Current.Name;id=$element.Current.AutomationId;offscreen=$element.Current.IsOffscreen;patterns=@($element.GetSupportedPatterns()|ForEach-Object {$_.ProgrammaticName})}}catch{}});[IO.File]::WriteAllText((Join-Path $directory ('tree-'+[DateTime]::UtcNow.ToString('HHmmss')+'.json')),(ConvertTo-Json -InputObject $items -Depth 5),[Text.UTF8Encoding]::new($false))}
 function ById($Root,[string]$Id){$Root.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))}
 function Texts($Root){@($Root.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Text))|ForEach-Object {$_.Current.Name}|Where-Object {$_})}
+function Stop-Row($Row){
+ $live=Get-Process -Id $Row.ProcessId -ErrorAction SilentlyContinue
+ if(-not $live){return}
+ try{
+  [void]$live.get_Handle()
+  $started=$live.get_StartTime().ToUniversalTime().ToFileTimeUtc()
+  $same=$started-$started%10 -eq $Row.CreationDate.ToUniversalTime().ToFileTimeUtc()
+  if($same -and $live.get_MainModule().get_FileName() -ieq $Row.ExecutablePath){$live.Kill();[void]$live.WaitForExit(10000)}
+ }catch{}finally{$live.Dispose()}
+}
 function RowItem($Window){
  $item=ById $Window ($SettingId+'.details');if(-not$item){return $null}
  $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
@@ -51,7 +61,7 @@ function SettingsToggle([string]$Stage){
  if(@(Get-Process -Name 'SystemSettings' -ErrorAction SilentlyContinue).Count){throw 'Windows Settings is already open; this capture does not take over another window.'}
  # Settings starts through the shell rather than as a child of this script, so every SystemSettings that starts after the launch belongs to this capture.
  $opened=[DateTime]::Now;$owned=@{};$settingsWindow=$null;$state=$null;$popups=@()
- function Own{foreach($process in @(Get-Process -Name 'SystemSettings' -ErrorAction SilentlyContinue|Where-Object {$_.StartTime -ge $opened})){$owned[$process.Id]=$process}}
+ function Own{foreach($process in @(Get-Process -Name 'SystemSettings' -ErrorAction SilentlyContinue)){if($owned.ContainsKey($process.Id)){continue};try{[void]$process.get_Handle();if($process.get_StartTime() -ge $opened){$owned[$process.Id]=$process}}catch{}}}
  try{
   Start-Process $SettingsUri
   $settingsWindow=WaitFor {Own;$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ApplicationFrameWindow'),[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Settings')))} 60 'Windows Settings'
@@ -75,9 +85,9 @@ function SettingsToggle([string]$Stage){
   Own
   if($settingsWindow){try{$settingsWindow.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}catch{}}
   $deadline=[DateTime]::UtcNow.AddSeconds(20);while(@($owned.Values|Where-Object {-not$_.HasExited}).Count -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
-  foreach($process in @($owned.Values|Where-Object {-not$_.HasExited})){Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue}
+  foreach($process in @($owned.Values|Where-Object {-not$_.HasExited})){try{$process.Kill()}catch{};[void]$process.WaitForExit(10000)}
   $reports=@(if($owned.Count){Get-CimInstance Win32_Process -Filter "Name='WerFault.exe' or Name='WerFaultSecure.exe'"|Where-Object {$_.CommandLine -match ('\s-p\s+('+(@($owned.Keys) -join '|')+')(\s|$)')}})
-  foreach($report in $reports){Stop-Process -Id $report.ProcessId -Force -ErrorAction SilentlyContinue}
+  foreach($report in $reports){Stop-Row $report}
   # Windows itself (csrss) shows a system error that Settings raises, and this capture can't close it, so the run reports it and fails.
   $popups=@(SettingsPopups $opened)
   $evidence.settings[$Stage+'-cleanup']=[ordered]@{processes=@($owned.Keys);errorReports=@($reports|ForEach-Object {$_.ProcessId});systemErrors=$popups}

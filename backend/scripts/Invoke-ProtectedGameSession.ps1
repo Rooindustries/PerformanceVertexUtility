@@ -149,7 +149,8 @@ if($Action -eq 'RemoveAll'){
         foreach($process in $tree){
             # A helper can end by itself once the app is gone (its console host does), which counts as closed.
             try{
-                $closed=Stop-RooIndustriesProcess $process.ProcessId $process.CreationDate ([TimeSpan]::FromSeconds(1)) 15000
+                $created=$process.CreationDate.ToUniversalTime().ToFileTimeUtc()
+                $closed=Stop-RooIndustriesProcess $process.ProcessId $created 10 $process.ExecutablePath 15000
                 if(-not $closed){throw ($process.Name+' did not close.')}
             }
             catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}

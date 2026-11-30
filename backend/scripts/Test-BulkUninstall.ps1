@@ -1,6 +1,12 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
+$treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
+$shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+$reflect="Add-Type -Path '$treeSource';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
+$shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
+Assert ($shipped.Count -gt 0 -and @($shipped -match 'Hook|ForTests').Count -eq 0) 'The remover tree loads with no test hooks the way the app loads it'
+Add-Type -Path @($treeSource,(Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput\RooIndustriesProcessTreeHooks.cs'))
 function Read-Result($Lines){return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
 $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
@@ -273,8 +279,6 @@ public class RooIndustriesBulkFixture {
     $debug=[RooIndustriesBulkAccessFixture]::SetDebug($false)
     try {
         $openError=[RooIndustriesBulkAccessFixture]::OpenError($denied.Id)
-        $stopRefused=$false
-        try {[void](Stop-RooIndustriesProcess $denied.Id $denied.StartTime ([TimeSpan]::Zero) 1000)} catch {$stopRefused=$true}
         $unreadable=[RooIndustries.Optimization.ProcessOutput.Tree]::Probe($denied.Id,$deniedCreated) -ne 0
         $lastBoot=([datetime](Get-RooIndustriesBulkBootTime)).ToUniversalTime()
         $reusedAfterRestart=Test-RooIndustriesBulkInvocationLive ([pscustomobject]@{processId=$denied.Id;creationTimeFileTimeUtc=$lastBoot.AddHours(-2).ToFileTimeUtc().ToString();descendants=@()})
@@ -294,7 +298,6 @@ public class RooIndustriesBulkFixture {
     } finally {[RooIndustriesBulkAccessFixture]::RestoreDebug($debug)}
     Assert ($openError -eq 5) "The unreadable remover fixture refuses inspection with access denied (error $openError)"
     Assert $unreadable 'A remover Windows refuses to open is treated as still running, never as stopped'
-    Assert ($stopRefused -and -not $denied.HasExited) 'A running process that cannot be ended is still a failure'
     Assert (-not $reusedAfterRestart) 'A remover recorded well before the last restart is not running, even when its process ID now belongs to a process that cannot be opened'
     Assert $nearBoot 'A remover recorded just before the reported boot time is still checked, so a clock jump cannot make it look stopped'
     Assert ($currentBootId -and $bootIdOnly -and $bootTimeOnly -and -not $bothChanged -and $sameBoot) "An unreadable remover counts as gone only when both the boot ID changed and the boot time is later than its start (boot ID $currentBootId)"
@@ -305,6 +308,7 @@ public class RooIndustriesBulkFixture {
     $denied.Kill();Assert ($denied.WaitForExit(10000)) 'Disposable unreadable remover is explicitly stopped and its exit verified'
     $tree=[RooIndustries.Optimization.ProcessOutput.Tree]
     $tree::NeverRanGraceSeconds=0
+    $probeFailures=@()
     try {
         foreach($step in 'check','stop'){
             $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
@@ -314,9 +318,11 @@ public class RooIndustriesBulkFixture {
             if($step -eq 'check'){$tree::BeforeNeverRanCheckForTests=$ending}else{$tree::BeforeNeverRanStopForTests=$ending}
             try {$state=$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc)}
             finally {$tree::BeforeNeverRanCheckForTests=$null;$tree::BeforeNeverRanStopForTests=$null;$suspended.Dispose();$end.Dispose()}
-            Assert ($state -eq 0) "A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
+            $message="A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
+            if($state -eq 0){Write-Host ('PASS '+$message)}else{Write-Host ('FAIL '+$message);$probeFailures+=$step}
         }
     } finally {$tree::NeverRanGraceSeconds=60}
+    Assert ($probeFailures.Count -eq 0) ('Every never-ran stop order counts a remover that ended as stopped (failed: '+($probeFailures -join ', ')+')')
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {

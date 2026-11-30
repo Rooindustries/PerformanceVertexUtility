@@ -44,10 +44,10 @@ namespace RooIndustriesValidationOwnership {
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
   public static Action<int> StepForTests;
   public static void Stop(IntPtr h,long created,string image){
-   if(Created(h)!=created)throw new InvalidOperationException("Process identity changed; retained");
+   if(Created(h)!=created||WaitForSingleObject(h,0)==0)return;
    try{
     if(StepForTests!=null)StepForTests(0);
-    if(!String.Equals(Image(h),image,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Process identity changed; retained");
+    if(!String.Equals(Image(h),image,StringComparison.OrdinalIgnoreCase))return;
     if(StepForTests!=null)StepForTests(1);
     Check(TerminateProcess(h,1));
    }catch{if(WaitForSingleObject(h,0)!=0)throw;}
