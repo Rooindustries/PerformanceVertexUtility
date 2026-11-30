@@ -359,17 +359,37 @@ public sealed class ProcessPolicyStore
         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
-    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null)
+    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null)
     {
-        if (!Directory.Exists(RulesDirectory)) return [];
+        var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
-        foreach (var path in Directory.GetFiles(RulesDirectory, "*.json").Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
+        var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                var (rule, hash) = OperationFiles.ReadHashed<SavedProcessRule>(path);
+                var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
+                if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
+                {
+                    RequireNamed(path, known.Rule);
+                    read.Add(path);
+                    found.Add((known.Rule, known.Hash));
+                    continue;
+                }
+#if GOVERNOR_TEST_HOOKS
+                var readPause = Path.Combine(Root, "rule-read-pause.request");
+                if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
+                {
+                    File.Delete(readPause);
+                    Thread.Sleep(Math.Min(held, 60000));
+                }
+#endif
+                var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
                 Validate(rule);
-                if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+                RequireNamed(path, rule);
+                var hash = OperationFiles.Hash(bytes);
+                if (seen is not null) seen[path] = (bytes, rule, hash);
+                read.Add(path);
                 found.Add((rule, hash));
             }
             catch (Exception error)
@@ -380,7 +400,13 @@ public sealed class ProcessPolicyStore
                 else GovernorLog.Write(Root, "Skipped a damaged saved rule while reading the saved rules. " + named);
             }
         }
+        if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
+    }
+
+    private static void RequireNamed(string path, SavedProcessRule rule)
+    {
+        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
     }
 
     public PolicyWorkerStatus Status()
@@ -520,8 +546,7 @@ public sealed partial class ProcessPolicyHost
     private readonly ProcessControlEngine _engine;
     private readonly Func<RunningProcess, bool> _excluded;
     private readonly List<string> _pruned = [];
-    private readonly Dictionary<string, (DateTime Written, long Length)> _ruleStamps = new(StringComparer.OrdinalIgnoreCase);
-    private (SavedProcessRule Rule, string Hash)[]? _ruleSnapshot;
+    private readonly Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)> _ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     private long _rulesFailing = -1;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Retry> _retries = new(StringComparer.OrdinalIgnoreCase);
@@ -748,7 +773,7 @@ public sealed partial class ProcessPolicyHost
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
         var unreadable = new List<string>();
-        try { rules = ReadRules(unreadable); }
+        try { rules = _store.ReadRules(null, unreadable, _ruleFiles); }
         catch (Exception error)
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
@@ -1240,20 +1265,6 @@ public sealed partial class ProcessPolicyHost
         _state.Instances.Remove(instance);
         _watched.Remove(instance.JournalPath);
         _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
-    }
-
-    private (SavedProcessRule Rule, string Hash)[] ReadRules(List<string> unreadable)
-    {
-        var files = Directory.Exists(_store.RulesDirectory) ? new DirectoryInfo(_store.RulesDirectory).GetFiles("*.json") : [];
-        if (_ruleSnapshot is not null && files.Length == _ruleStamps.Count &&
-            files.All(file => _ruleStamps.TryGetValue(file.FullName, out var stamp) && stamp == (file.LastWriteTimeUtc, file.Length))) return _ruleSnapshot;
-        _ruleSnapshot = null;
-        _ruleStamps.Clear();
-        var rules = _store.ReadRules(null, unreadable);
-        if (unreadable.Count > 0) return rules;
-        foreach (var file in files) _ruleStamps[file.FullName] = (file.LastWriteTimeUtc, file.Length);
-        _ruleSnapshot = rules;
-        return rules;
     }
 
     private void Restore(PolicyInstance instance, Dictionary<int, SnapshotProcess>? processes = null)
