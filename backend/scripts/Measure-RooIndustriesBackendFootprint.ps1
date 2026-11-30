@@ -1,6 +1,7 @@
 param(
     [string]$PolicyRoot = '',
     [int]$ProcessId = 0,
+    [string]$CreationFileTime = '',
     [int]$SampleDurationSeconds = 120,
     [int]$PollIntervalMilliseconds = 1000,
     [string]$BudgetProfilePath = '',
@@ -18,7 +19,8 @@ try {
 
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
-    $process = Get-RooIndustriesResidentGovernorProcess $PolicyRoot $ProcessId
+    $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime
+    if ($null -eq $process -and $ProcessId -gt 0) { throw 'That process is not the governor of these rules.' }
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
     $samples = New-Object System.Collections.Generic.List[object]
@@ -27,8 +29,7 @@ try {
         $message = 'No saved-rules governor is running, so there is nothing to measure.'
         $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_RUNNING' $message 'warning' 'backend.footprint'))
     } else {
-        $startTime = $process.StartTime
-        $before = Get-RooIndustriesBackendScriptProcessMeasurement $process
+        $before = Get-RooIndustriesGovernorMeasurement $process
     }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -37,7 +38,7 @@ try {
         if ($remainingMs -le 0) { break }
         $sleepMs = [math]::Min($PollIntervalMilliseconds, $remainingMs)
         if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
-        $sampleProcess = Get-RooIndustriesBackendScriptProcessMeasurement $process
+        $sampleProcess = Get-RooIndustriesGovernorMeasurement $process
         $samples.Add([pscustomobject]@{
             capturedAtUtc = Get-RooIndustriesUtcStamp
             elapsedRuntimeSeconds = [math]::Round($watch.Elapsed.TotalSeconds, 3)
@@ -55,8 +56,8 @@ try {
     $residentProcess = $null
     $budgetEvaluation = $null
     if ($process) {
-        $after = Get-RooIndustriesBackendScriptProcessMeasurement $process
-        if ($process.HasExited -or $process.StartTime -ne $startTime) { throw 'The governor exited during the measurement.' }
+        if ($process.Exited) { throw 'The governor exited during the measurement.' }
+        $after = Get-RooIndustriesGovernorMeasurement $process
         $delta = Get-RooIndustriesBackendFootprintDelta $before $after $watch.Elapsed.TotalSeconds
         $residentProcess = [pscustomobject]@{
             processId = $after.processId
@@ -134,4 +135,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorResult $OutputPath
     exit 1
+} finally {
+    if ($process) { $process.Dispose() }
 }

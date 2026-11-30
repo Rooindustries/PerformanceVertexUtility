@@ -92,28 +92,48 @@ function Remove-GovernorMarker {
     }
 }
 
+function Get-FixtureTaskName {
+    $owner = Get-RooIndustriesOperationOwner
+    $text = $owner.userSid + '|' + [IO.Path]::GetFullPath($policyRoot).ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) } finally { $sha.Dispose() }
+    $suffix = ([BitConverter]::ToString($digest)).Replace('-', '').Substring(0, 20)
+    return 'RooIndustriesOptimizationSuite.ProcessRules.' + $suffix
+}
+
 function Start-Governor {
-    param([string]$Label)
     $script:governorStarted = $true
     $sync = Invoke-GovernorWorker 'Sync'
-    $governorId = [int]$sync.data.worker.state.host.processId
-    $script:taskName = [string]$sync.data.taskName
-    $script:governorProcess = Get-Process -Id $governorId -ErrorAction SilentlyContinue
-    if ($sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true) {
-        Add-Pass "Saving a rule started the resident governor $Label the way the app does: pid=$governorId"
+    $reported = $sync.data.worker.state.host
+    $script:governor = $null
+    if ($reported) {
+        $id = [int]$reported.processId
+        $created = [string]$reported.creationTimeFileTimeUtc
+        $script:governor = Open-RooIndustriesResidentGovernor $policyRoot $id $created -Terminate
+    }
+    $named = $sync.status -ne 'completed' -or [string]$sync.data.taskName -eq (Get-FixtureTaskName)
+    $running = $sync.status -eq 'completed' -and $sync.data.registered -and $sync.data.worker.hostRunning -eq $true
+    return [pscustomobject]@{ sync = $sync; started = ($running -and $named -and $null -ne $script:governor) }
+}
+
+function Assert-GovernorStarted {
+    param([object]$Start, [string]$Label)
+    if ($Start.started) {
+        $id = $script:governor.ProcessId
+        Add-Pass "Saving a rule started the resident governor $Label the way the app does: pid=$id"
     } else {
-        $reason = @($sync.errors | ForEach-Object { $_.message }) -join '; '
+        $reason = @($Start.sync.errors | ForEach-Object { $_.message }) -join '; '
         Add-Failure "The resident governor did not start ${Label}: $reason"
     }
-    return $governorId
 }
 
 function Invoke-Footprint {
-    param([string]$Root, [int]$ProcessId, [int]$Seconds)
+    param([string]$Root, [int]$ProcessId, [int]$Seconds, [string]$Created = '')
     $arguments = @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1'),
         '-PolicyRoot', $Root, '-ProcessId', [string]$ProcessId, '-SampleDurationSeconds', [string]$Seconds,
+        '-CreationFileTime', $Created,
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
     )
     $arguments = Join-RooIndustriesWindowsArguments $arguments
@@ -130,22 +150,22 @@ function Invoke-Footprint {
 }
 
 function Measure-Governor {
-    param([string]$Label, [int]$GovernorId)
-    $run = Invoke-Footprint $policyRoot $GovernorId $window
+    param([string]$Label)
+    $id = $script:governor.ProcessId
+    $run = Invoke-Footprint $policyRoot $id $window ([string]$script:governor.CreationFileTime)
     $footprint = $run.result
     if ($run.exitCode -ne 0) {
         $errorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
         Add-Failure "Footprint measurement host exited with code $($run.exitCode): $errorText"
     }
     $measured = $footprint.residentProcess
-    $governor = Get-Process -Id $GovernorId -ErrorAction SilentlyContinue
     $elapsed = $footprint.elapsedRuntimeSeconds
-    $covered = $footprint.status -eq 'completed' -and $measured.processId -eq $GovernorId -and $elapsed -ge $window
-    if ($footprint.actionId -eq 'backend.measureFootprint' -and $covered -and $governor) {
+    $covered = $footprint.status -eq 'completed' -and $measured.processId -eq $id -and $elapsed -ge $window
+    if ($footprint.actionId -eq 'backend.measureFootprint' -and $covered -and -not $script:governor.Exited) {
         $cpu = "$($measured.cpuTimeDeltaSeconds)s ($($measured.averageCpuPercent)%)"
         Add-Pass "$Label measured for ${elapsed}s: private $($measured.privateBytes), CPU $cpu"
     } else {
-        $seen = "measured=$($measured.processId) governor=$GovernorId running=$([bool]$governor) elapsed=$elapsed"
+        $seen = "measured=$($measured.processId) governor=$id exited=$($script:governor.Exited) elapsed=$elapsed"
         Add-Failure "$Label was not measured for the whole window: $seen"
     }
     Test-BudgetEvaluation $footprint.budgetEvaluation $Label
@@ -154,20 +174,24 @@ function Measure-Governor {
 function Remove-Governor {
     $removed = $null
     try { $removed = Invoke-GovernorWorker 'Remove' } catch { Write-Host "Removal: $($_.Exception.Message)" }
-    if ($script:taskName -and (Get-ScheduledTask -TaskName $script:taskName -ErrorAction SilentlyContinue)) {
-        try { Unregister-ScheduledTask -TaskName $script:taskName -Confirm:$false } catch { Write-Host "Task: $_" }
+    $name = Get-FixtureTaskName
+    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+        try { Unregister-ScheduledTask -TaskName $name -Confirm:$false } catch { Write-Host "Task: $_" }
     }
-    if ($script:governorProcess) {
-        try { Stop-RooIndustriesValidationProcess $script:governorProcess } catch { Write-Host "Governor: $_" }
-    }
-    $script:governorStarted = $false
-    $taskGone = -not ($script:taskName -and (Get-ScheduledTask -TaskName $script:taskName -ErrorAction SilentlyContinue))
-    $processGone = -not $script:governorProcess -or $script:governorProcess.HasExited
-    if ($taskGone -and $processGone) {
+    if ($null -eq $script:governor) { $script:governor = Open-RooIndustriesResidentGovernor $policyRoot -Terminate }
+    $ended = $null -eq $script:governor -or $script:governor.Terminate()
+    $left = Open-RooIndustriesResidentGovernor $policyRoot
+    $taskGone = $null -eq (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)
+    if ($taskGone -and $ended -and $null -eq $left) {
         Add-Pass 'The rules task is unregistered and its governor has exited'
+        $script:governorStarted = $false
+        if ($script:governor) { $script:governor.Dispose() }
+        $script:governor = $null
     } else {
-        Add-Failure "Cleanup left the rules task or its governor behind: taskGone=$taskGone processGone=$processGone"
+        $seen = "taskGone=$taskGone ended=$ended other=$($null -ne $left)"
+        Add-Failure "Cleanup left the rules task or its governor behind: $seen"
     }
+    if ($left) { $left.Dispose() }
     return $removed
 }
 
@@ -204,8 +228,7 @@ $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 $governorStarted = $false
-$taskName = $null
-$governorProcess = $null
+$governor = $null
 $probe = $null
 $decoys = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 
@@ -249,7 +272,7 @@ try {
     Copy-Item -LiteralPath $probeExe -Destination $decoyExe
     $decoys.Add((Start-Process -FilePath $decoyExe -ArgumentList $decoyArguments -WindowStyle Hidden -PassThru))
 
-    $governorId = Start-Governor 'with its app running'
+    Assert-GovernorStarted (Start-Governor) 'with its app running'
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {
         $probe.Refresh()
@@ -261,7 +284,7 @@ try {
     } else {
         Add-Failure 'The governor did not apply its rule within 30 seconds'
     }
-    Measure-Governor 'Resident governor holding a rule on a running app, beside another governor' $governorId
+    Measure-Governor 'Resident governor holding a rule on a running app, beside another governor'
     Stop-RooIndustriesValidationProcess $probe
     $removed = Remove-Governor
     if ($removed.status -eq 'completed' -and -not $removed.data.registered -and $removed.data.worker.hostRunning -eq $false) {
@@ -270,15 +293,75 @@ try {
         Add-Failure 'The worker did not remove the rules task and stop the governor'
     }
 
-    $governorId = Start-Governor 'with its app closed'
-    Measure-Governor 'Resident governor with a saved rule and its app closed' $governorId
-    $hold = [IO.FileStream]::new((Join-Path $policyRoot 'host.json'), 'Open', 'Read', 'None')
+    Assert-GovernorStarted (Start-Governor) 'with its app closed'
+    Measure-Governor 'Resident governor with a saved rule and its app closed'
+    $lastCreated = [string]$script:governor.CreationFileTime
+    $statePath = Join-Path $policyRoot 'host.json'
+    $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
     try { $removed = Remove-Governor } finally { $hold.Dispose() }
     if ($removed.status -ne 'completed') {
         Add-Pass 'With the governor state file held open, the worker reported that it could not remove the task'
     } else {
         Add-Failure 'The worker removed the task even though the governor state file was held open'
     }
+
+    $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
+    try {
+        $start = Start-Governor
+        $registered = $null -ne (Get-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction SilentlyContinue)
+        if ($start.sync.status -ne 'completed' -and $registered) {
+            Add-Pass 'With the state file held open, Sync failed after registering the rules task'
+        } else {
+            Add-Failure "Sync did not fail after registering the task: status=$($start.sync.status) registered=$registered"
+        }
+        $removed = Remove-Governor
+    } finally { $hold.Dispose() }
+    $stray = Open-RooIndustriesResidentGovernor $policyRoot
+    $taskLeft = $null -ne (Get-ScheduledTask -TaskName (Get-FixtureTaskName) -ErrorAction SilentlyContinue)
+    if ($removed.status -ne 'completed' -and -not $taskLeft -and $null -eq $stray) {
+        Add-Pass 'After Sync and Remove both failed, cleanup still removed the task and its governor'
+    } else {
+        Add-Failure "After Sync and Remove failed, cleanup left: task=$taskLeft governor=$($null -ne $stray)"
+    }
+    if ($stray) { $stray.Dispose() }
+
+    $other = Start-Process -FilePath $probeExe -WindowStyle Hidden -PassThru
+    $decoys.Add($other)
+    $otherHandle = [RooIndustriesGovernorHandle]::Open($other.Id, $false)
+    $earlier = [string]($otherHandle.CreationFileTime - 600000000)
+    $otherHandle.Dispose()
+    $realWorker = ${function:Invoke-GovernorWorker}
+    ${function:Invoke-GovernorWorker} = {
+        param([string]$Action)
+        $hostIdentity = [pscustomobject]@{ processId = $other.Id; creationTimeFileTimeUtc = $earlier }
+        $worker = [pscustomobject]@{ hostRunning = ($Action -eq 'Sync'); state = [pscustomobject]@{ host = $hostIdentity } }
+        $data = [pscustomobject]@{ registered = ($Action -eq 'Sync'); taskName = (Get-FixtureTaskName); worker = $worker }
+        return [pscustomobject]@{ status = 'completed'; data = $data }
+    }
+    try {
+        $start = Start-Governor
+        $null = Remove-Governor
+    } finally { ${function:Invoke-GovernorWorker} = $realWorker }
+    $other.Refresh()
+    if (-not $start.started -and -not $other.HasExited) {
+        Add-Pass 'When the reported governor ID now belongs to another app, that app is neither adopted nor ended'
+    } else {
+        Add-Failure "An app that reused the reported governor ID was adopted or ended: exited=$($other.HasExited)"
+    }
+
+    $impostorExe = Join-Path (Join-Path $tempRoot 'impostor') 'Optimizer.Host.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path $impostorExe -Parent) -Force
+    Copy-Item -LiteralPath $probeExe -Destination $impostorExe
+    $impostorArguments = 'policy-run "' + (Join-Path $policyRoot 'worker-request.json') + '"'
+    $impostor = Start-Process -FilePath $impostorExe -ArgumentList $impostorArguments -WindowStyle Hidden -PassThru
+    $decoys.Add($impostor)
+    $replaced = Invoke-Footprint $policyRoot $impostor.Id 5 $lastCreated
+    if ($replaced.result.status -eq 'failed' -and $null -eq $replaced.result.budgetEvaluation) {
+        Add-Pass 'A process that took the governor ID with the same command line is refused, with no budget result'
+    } else {
+        Add-Failure "A replacement process was measured as the governor: status=$($replaced.result.status)"
+    }
+    Stop-RooIndustriesValidationProcess $impostor
 
     $shortSource = 'public static class Q { public static void Main() { System.Threading.Thread.Sleep(15000); } }'
     $shortExe = Join-Path (Join-Path $tempRoot 'short') 'Optimizer.Host.exe'
