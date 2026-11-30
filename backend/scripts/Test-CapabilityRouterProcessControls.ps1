@@ -201,6 +201,7 @@ $manifestPath = Join-Path $repoRoot 'backend\capabilities\routing\process-contro
 $capabilityPath = Join-Path $repoRoot 'backend\capabilities\process-controls.json'
 
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 
 $stateBefore = Get-StateEntryCount $repoRoot
 Add-Check ($stateBefore -eq 0) 'backend/state is absent or empty before process-controls router validation' "backend/state is not empty before process-controls router validation: $stateBefore item(s)"
@@ -368,11 +369,9 @@ try {
     $busyClock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path -LiteralPath $busyReady)) {
         if ($busyProbe.HasExited -or $busyClock.Elapsed.TotalSeconds -gt $busyStartSeconds) {
-            $busyExited = $busyProbe.HasExited
-            if (-not $busyExited) { $busyProbe.Kill(); [void]$busyProbe.WaitForExit(30000) }
-            $busyText = (@(Get-Content -LiteralPath $busyOutput -ErrorAction SilentlyContinue) -join ' ').Trim()
-            $busyState = if ($busyExited) { 'exited' } else { "was not ready after $busyStartSeconds s" }
-            throw "Disposable governor busy probe $busyState before its spin threads started. Probe output: $busyText"
+            $busyState = if ($busyProbe.HasExited) { 'exited' } else { "was not ready after $busyStartSeconds s" }
+            $busyMessage = "Disposable governor busy probe $busyState before its spin threads started"
+            Stop-RooIndustriesValidationChild $busyProbe -Message $busyMessage -OutputPath $busyOutput
         }
         Start-Sleep -Milliseconds 100
     }
@@ -452,13 +451,7 @@ try {
     Add-Failure "Disposable governor router proof failed: $($_.Exception.Message)"
 } finally {
     foreach ($liveProbe in @($busyProbe, $protectedProbe)) {
-        if ($liveProbe -and -not $liveProbe.HasExited) {
-            foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($liveProbe.Id)" -ErrorAction SilentlyContinue)) {
-                Stop-Process -Id ([int]$child.ProcessId) -Force -ErrorAction SilentlyContinue
-            }
-            $liveProbe.Kill()
-            $liveProbe.WaitForExit()
-        }
+        if ($liveProbe) { Stop-RooIndustriesValidationTree $liveProbe }
     }
     $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     $fullLiveRoot = [System.IO.Path]::GetFullPath($liveRoot)

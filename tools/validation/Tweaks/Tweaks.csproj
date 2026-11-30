@@ -8,6 +8,7 @@
     <AssemblyName Condition="'$(TimerStartupFixture)' == 'true'">Optimizer.Host</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/BoundedChild.cs" Link="BoundedChild.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
   </ItemGroup>
 </Project>

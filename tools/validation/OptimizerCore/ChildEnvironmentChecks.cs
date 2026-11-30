@@ -205,9 +205,8 @@ static class ChildEnvironmentChecks
                 foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ". '" + script + "'; Expand-RooIndustriesUserVariables '%TEMP%\\x|%tmp%\\y|%LOCALAPPDATA%\\z'" }) shell.ArgumentList.Add(argument);
                 using (var child = Process.Start(shell)!)
                 {
-                    var answer = child.StandardOutput.ReadToEnd().Trim();
-                    var problem = child.StandardError.ReadToEnd().Trim();
-                    child.WaitForExit();
+                    var (answer, problem) = BoundedChild.Read(child, TimeSpan.FromSeconds(120), "The variable expansion script");
+                    (answer, problem) = (answer.Trim(), problem.Trim());
                     check(answer == string.Join("|", Path.Combine(realTemp, "x"), Path.Combine(realTemp, "y"), Path.Combine(profile, "AppData", "Local", "z")), "A script the Host starts expands %TEMP% and %TMP% in uninstall data to the user's real temp folder, not its own protected temp: " + answer + " " + problem);
                 }
             });

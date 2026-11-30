@@ -1007,7 +1007,8 @@ try {
         '-PollIntervalMilliseconds',
         '1000'
     )
-    $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -Wait -PassThru
+    $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -PassThru |
+        Wait-RooIndustriesValidationExit 120 'The bounded resident host' -OutputPath $residentOut, $residentErr
     if ($null -eq $residentProc.ExitCode -or $residentProc.ExitCode -eq 0) {
         Add-Pass "Bounded resident host process exited cleanly: pid=$($residentProc.Id)"
     } else {

@@ -268,15 +268,6 @@ function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     return $script:foundProbe
 }
 
-function Read-ChildOutput([Diagnostics.Process]$Child) {
-    $reads=@($Child.StandardOutput.ReadToEndAsync(),$Child.StandardError.ReadToEndAsync())
-    if(-not $Child.WaitForExit(120000)){
-        $Child.Kill()
-        throw ('The child did not exit within 120 s: '+$reads[1].Result+' '+$reads[0].Result)
-    }
-    return @($reads[0].Result,$reads[1].Result)
-}
-
 function New-ElevatedLauncherAction([string]$Launcher,[string]$Executable,[string[]]$ArgumentList=@()) {
     $saved=$script:RooIndustriesScriptsRoot
     $script:RooIndustriesScriptsRoot=Split-Path $Launcher -Parent
@@ -456,7 +447,7 @@ function Test-ScenarioLauncherOwnEnvironment {
             $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.CreateNoWindow=$true
             foreach($name in @('USERPROFILE','LOCALAPPDATA')){if($null -eq $poison[$name]){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$poison[$name]}}
             $child=[Diagnostics.Process]::Start($info);$script:probes.Add($child)
-            $answer,$problem=Read-ChildOutput $child
+            $answer,$problem=Read-RooIndustriesValidationChild $child 120 'The launcher child'
             $resolved=if($child.ExitCode -eq 0){$answer|ConvertFrom-Json}else{$null}
             Note ('direct-'+$poison.label) @{exitCode=$child.ExitCode;result=$resolved;error=$problem}
             Assert ($child.ExitCode -eq 0 -and (Test-SamePath $resolved.root $realRoot)) ('A direct script ignores '+$poison.label+' process folder values')
@@ -467,7 +458,7 @@ function Test-ScenarioLauncherOwnEnvironment {
         foreach($name in @('USERPROFILE','LOCALAPPDATA')){$value=if(Test-SameText $name 'USERPROFILE'){$productProfile}else{$poison[$name]};if($null -eq $value){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$value}}
         foreach($name in @('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP')){$info.EnvironmentVariables[$name]=Join-Path $marker $name}
         $child=[Diagnostics.Process]::Start($info);$script:probes.Add($child)
-        $answer,$problem=Read-ChildOutput $child
+        $answer,$problem=Read-RooIndustriesValidationChild $child 120 'The launcher child'
         Assert ($child.ExitCode -eq 0) ('The actual Windows control launcher starts PowerShell with '+$poison.label+' input: '+$problem)
         $result=$answer|ConvertFrom-Json;$values=$result.variables
         Note ('product-launch-'+$poison.label) $result

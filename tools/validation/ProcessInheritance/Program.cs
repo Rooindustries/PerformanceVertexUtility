@@ -101,7 +101,7 @@ static class Fixture
                     using (child)
                     {
                         if (!child.WaitForExit(5000)) { child.Kill(); child.WaitForExit(); }
-                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + child.StandardError.ReadToEnd());
+                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + ErrorText(child, "The inheritance child"));
                     }
                 }
                 catch (Exception error) { failures.Add(error); }
@@ -125,12 +125,18 @@ static class Fixture
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         return Process.Start(start) ?? throw new InvalidOperationException("Inheritance fixture did not start.");
     }
+    static string ErrorText(Process process, string label)
+    {
+        var error = process.StandardError.ReadToEndAsync();
+        if (!error.Wait(TimeSpan.FromSeconds(10))) BoundedChild.Stop(process, label + " kept its error output open", error);
+        return error.Result;
+    }
     static void WaitFor(string path, Process launcher)
     {
         var clock = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
-            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + launcher.StandardError.ReadToEnd());
+            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + ErrorText(launcher, "The launcher"));
             if (clock.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("The inheritance fixture did not report readiness.");
             Thread.Sleep(20);
         }

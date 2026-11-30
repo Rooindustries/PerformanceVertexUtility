@@ -303,10 +303,9 @@ static class TimerStartupChecks
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) start.ArgumentList.Add(argument);
         using var reader = Process.Start(start)!;
-        var output = reader.StandardOutput.ReadToEndAsync(); var error = reader.StandardError.ReadToEndAsync();
-        if (!reader.WaitForExit(15000)) { reader.Kill(); reader.WaitForExit(); throw new TimeoutException("The fixture process inventory did not finish."); }
-        if (reader.ExitCode != 0) throw new IOException(error.Result);
-        var json = output.Result.Trim();
+        var (output, error) = BoundedChild.Read(reader, TimeSpan.FromSeconds(15), "The fixture process inventory");
+        if (reader.ExitCode != 0) throw new IOException(error);
+        var json = output.Trim();
         if (json.Length == 0) return [];
         return JsonSerializer.Deserialize<Resident[]>(json.StartsWith('[') ? json : "[" + json + "]", new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
     }

@@ -2,6 +2,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
 $writer=$null;$holder=$null;$watcher=$null
@@ -50,7 +51,11 @@ try {
         while($reader -ne 'Read-SetupJson' -and $writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
             try{$null=& $reader $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
         }
-        $written=Receive-Job -Job $writer -Wait
+        if(-not (Wait-Job -Job $writer -Timeout 60)){
+            Stop-Job -Job $writer
+            throw ("The concurrent writer for $reader did not finish within 60 s: "+((Receive-Job -Job $writer) -join ' '))
+        }
+        $written=Receive-Job -Job $writer
         Remove-Job -Job $writer -Force
         $writer=$null
         $counts='writes='+$written.writes+' refused='+$written.refused+' reads='+$reads+' failures='+$failures
@@ -72,7 +77,10 @@ try {
         $start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.CreateNoWindow=$true
         $child=[Diagnostics.Process]::Start($start)
         try {
-            if($child.StandardOutput.ReadLine() -ne 'ready'){throw 'The killed writer never reached its loop'}
+            $line=$child.StandardOutput.ReadLineAsync()
+            if(-not $line.Wait(30000) -or $line.Result -ne 'ready'){
+                Stop-RooIndustriesValidationChild $child @($line) 'The killed writer never reached its loop'
+            }
             $until=[DateTime]::UtcNow.AddMilliseconds((Get-Random -Minimum 1 -Maximum 200))
             while([DateTime]::UtcNow -lt $until){$samples++;if(-not [IO.File]::Exists($killed)){$absent++}}
         } finally {if(-not $child.HasExited){$child.Kill()};$child.WaitForExit();$child.Dispose()}

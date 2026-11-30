@@ -117,8 +117,8 @@ if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]:
 }
 
 function Wait-ClaimsChild($Child,[int]$Seconds=240){
-    if(-not $Child.process.WaitForExit($Seconds*1000)){throw 'The child PowerShell did not finish in time.'}
-    if(-not (Test-Path -LiteralPath $Child.resultPath)){throw ('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+'): '+$Child.error.Result+' '+$Child.output.Result)}
+    if(-not $Child.process.WaitForExit($Seconds*1000)){Stop-RooIndustriesValidationChild $Child.process @($Child.error,$Child.output) 'The child PowerShell did not finish in time'}
+    if(-not (Test-Path -LiteralPath $Child.resultPath)){Stop-RooIndustriesValidationChild $Child.process @($Child.error,$Child.output) ('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+')')}
     $result=[IO.File]::ReadAllText($Child.resultPath)|ConvertFrom-Json
     if($result.error -is [string]){throw ('Child failed: '+$result.error)}
     return $result
@@ -939,8 +939,8 @@ $mutex.ReleaseMutex()
 '@
     $child=Start-ClaimsChild $body @{heldPath=$held;releasedPath=$released;hold=$Milliseconds}
     $null=Wait-Until {(Test-Path -LiteralPath $held) -or $child.process.HasExited} 30 20
-    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child|Out-Null;throw 'The gate holder did not take the governor gate.'}
-    return [pscustomobject]@{child=$child;held=$held;released=$released}
+    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 0|Out-Null;throw 'The gate holder did not take the governor gate.'}
+    return [pscustomobject]@{child=$child;held=$held;released=$released;deadline=[DateTime]::UtcNow.AddMilliseconds($Milliseconds+60000)}
 }
 
 function Get-ClaimsReleasedAt($Holder){return [DateTime]::Parse([IO.File]::ReadAllText($Holder.released),[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)}
@@ -949,7 +949,7 @@ function Watch-ClaimsDuringHold($Holder,[Diagnostics.Process]$Probe,[string]$Fie
     $seen=New-Object System.Collections.Generic.List[string]
     while(-not (Test-Path -LiteralPath $Holder.released)){
         $seen.Add([string](Read-Field $Probe $Field))
-        if($Holder.child.process.HasExited -and -not (Test-Path -LiteralPath $Holder.released)){Wait-ClaimsChild $Holder.child|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
+        if(-not (Test-Path -LiteralPath $Holder.released) -and ($Holder.child.process.HasExited -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 0|Out-Null;throw 'The gate holder ended before it released the governor gate.'}else{Start-Sleep -Milliseconds 200}
     }
     return @($seen|Select-Object -Unique)
 }

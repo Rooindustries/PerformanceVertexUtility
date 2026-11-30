@@ -26,7 +26,8 @@ static partial class DataFolderChecks
     private static void TimerState(Action<bool, string> check)
     {
         using var probe = H.Start(["--probe-ready"]);
-        probe.StandardOutput.ReadLine();
+        var probeReady = probe.StandardOutput.ReadLineAsync();
+        if (!probeReady.Wait(TimeSpan.FromSeconds(60))) BoundedChild.Stop(probe, "The ready probe did not report", probeReady);
         using var lookalike = H.Start(["--timer-worker-fake"]);
         using var fake = H.Start(["--timer-worker-fake", "--timer-worker"]);
         var csrss = Process.GetProcessesByName("csrss").FirstOrDefault()?.Id ?? 4;
@@ -149,10 +150,8 @@ static partial class DataFolderChecks
             var clock = Stopwatch.StartNew();
             while (Directory.Exists(strayRoot) && clock.Elapsed < TimeSpan.FromSeconds(40)) Thread.Sleep(50);
             using var writer = H.Start(["--child-writer", strayRoot, "9000", "6"]);
-            var childOutput = child.StandardOutput.ReadToEnd() + child.StandardError.ReadToEnd();
-            child.WaitForExit(60000);
-            var writerOutput = writer.StandardOutput.ReadToEnd();
-            writer.WaitForExit(30000);
+            var childOutput = string.Concat(BoundedChild.Read(child, TimeSpan.FromSeconds(60), "The data folder protection"));
+            var writerOutput = BoundedChild.Read(writer, TimeSpan.FromSeconds(30), "The folder writer").Output;
             check(child.ExitCode == 0 && childOutput.Contains("SECURED"), "A writer that recreates the data folder six times while it is being protected does not stop the migration: " + childOutput.Trim() + " / " + writerOutput.Trim());
             check(PolicyRootSecurity.Problem(strayRoot, DataFolder.Kind) is null && H.Read(Path.Combine(strayRoot, "A.txt")) == "A" && H.Read(Path.Combine(strayRoot, "B.txt")) == "B", "The protected data folder keeps the original data after the writer interfered");
             var count = int.Parse(System.Text.RegularExpressions.Regex.Match(writerOutput, @"recreated (\d+)").Groups[1].Value);

@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 
 function New-RooIndustriesFixtureFolder([string]$Path) {
     [IO.Directory]::CreateDirectory($Path)|Out-Null

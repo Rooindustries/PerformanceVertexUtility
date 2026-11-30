@@ -196,7 +196,8 @@ static class FeatureChecks
         static void Shift(string amount)
         {
             using var shift = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Set-Date -Adjust " + amount + " | Out-Null\"") { UseShellExecute = false })!;
-            shift.WaitForExit(); if (shift.ExitCode != 0) throw new InvalidOperationException("The clock could not be adjusted by " + amount);
+            if (!shift.WaitForExit(TimeSpan.FromSeconds(60))) BoundedChild.Stop(shift, "The clock adjustment did not finish");
+            if (shift.ExitCode != 0) throw new InvalidOperationException("The clock could not be adjusted by " + amount);
         }
         var before = RegistryTweakStore.CurrentBoot(); var clock = DateTimeOffset.UtcNow; string? after; TimeSpan moved;
         Shift("00:10:00");

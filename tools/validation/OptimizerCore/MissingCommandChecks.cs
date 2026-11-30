@@ -176,10 +176,9 @@ function Invoke-CimMethod {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Could not start Windows PowerShell.");
-        var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(120000)) { process.Kill(true); throw new IOException("Windows PowerShell timed out: " + command); }
-        if (process.ExitCode != 0) throw new IOException("Windows PowerShell failed: " + command + ": " + errors.Result.Trim());
-        return output.Result.Trim();
+        var (output, errors) = BoundedChild.Read(process, TimeSpan.FromSeconds(120), "Windows PowerShell running " + command);
+        if (process.ExitCode != 0) throw new IOException("Windows PowerShell failed: " + command + ": " + errors.Trim());
+        return output.Trim();
     }
 
     public static void RunReal(Action<bool, string> check, string repo, string evidence)

@@ -78,7 +78,7 @@ static class LaunchProfileChecks
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var schtasks = Process.Start(start)!;
-        var output = schtasks.StandardOutput.ReadToEnd(); schtasks.StandardError.ReadToEnd(); schtasks.WaitForExit();
+        var output = BoundedChild.Read(schtasks, TimeSpan.FromSeconds(60), "schtasks").Output;
         return (schtasks.ExitCode, output);
     }
     static Task<string?> UpdateBlocker(OptimizerService app) => new InstallGate(app.RecoverAndReadGameSessionsAsync,
@@ -88,7 +88,7 @@ static class LaunchProfileChecks
         if (link.Contains('"') || target.Contains('"')) throw new ArgumentException("A junction path can't contain quotes.");
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         using var cmd = Process.Start(start)!;
-        cmd.StandardOutput.ReadToEnd(); cmd.StandardError.ReadToEnd(); cmd.WaitForExit();
+        BoundedChild.Read(cmd, TimeSpan.FromSeconds(60), "mklink");
         return cmd.ExitCode;
     }
     static bool TaskExists(string sessionRoot) => Schtasks("/Query", "/TN", TaskName(sessionRoot)).Exit == 0;

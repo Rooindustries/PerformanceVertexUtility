@@ -198,7 +198,7 @@ static partial class DataFolderChecks
                 Console.WriteLine("MEASURE repairRace " + JsonSerializer.Serialize(new { paused, moved, root, swapped, victim }, OperationFiles.Json));
                 check(paused && !moved, "The created repair root is held against a concurrent namespace swap before its notice write");
                 var finished = child.WaitForExit(10000);
-                if (finished) Console.WriteLine("MEASURE repairChild exit=" + child.ExitCode + " " + child.StandardOutput.ReadToEnd() + child.StandardError.ReadToEnd());
+                if (finished) Console.WriteLine("MEASURE repairChild exit=" + child.ExitCode + " " + string.Concat(BoundedChild.Read(child, TimeSpan.FromSeconds(30), "The held repair")));
                 check(finished && child.ExitCode == 0 && File.Exists(Path.Combine(root, "data-root-recovery.json")), "The held repair completes its own notice at the same protected root");
                 check(!File.Exists(Path.Combine(victim, "data-root-recovery.json")) && File.ReadAllText(Path.Combine(victim, "keep.txt")) == "unrelated target bytes" && new DirectoryInfo(victim).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == security,
                     "A repair namespace race writes no privileged notice into the unrelated target and preserves its data and security");

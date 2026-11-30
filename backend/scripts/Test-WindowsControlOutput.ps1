@@ -12,6 +12,7 @@ function Add-DnsClientDohServerAddress {
  $script:entry
 }
 '@
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Run-Helper([string]$body,[int]$timeout=15000){
  $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
@@ -19,7 +20,7 @@ function Run-Helper([string]$body,[int]$timeout=15000){
  $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
  $process=[Diagnostics.Process]::new();$process.StartInfo=$start
- try{$process.Start()|Out-Null;$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync();if(-not $process.WaitForExit($timeout)){$process.Kill();$process.WaitForExit();throw 'Helper fixture timed out'};[Threading.Tasks.Task]::WaitAll(@($stdout,$stderr));if($process.ExitCode -ne 0){throw $stderr.Result};return $stdout.Result}finally{$process.Dispose()}
+ try{$process.Start()|Out-Null;$read=Read-RooIndustriesValidationChild $process ($timeout/1000) 'Helper fixture';if($process.ExitCode -ne 0){throw $read[1]};return $read[0]}finally{$process.Dispose()}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json

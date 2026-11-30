@@ -22,9 +22,8 @@ static class DataRootHarness
     public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000)
     {
         using var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(timeout)) { process.Kill(true); throw new TimeoutException(file + " did not finish."); }
-        return (process.ExitCode, output.Result + error.Result);
+        var (output, error) = BoundedChild.Read(process, TimeSpan.FromMilliseconds(timeout), file);
+        return (process.ExitCode, output + error);
     }
 
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
@@ -99,9 +98,8 @@ static class DataRootHarness
     public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = 180000)
     {
         using var process = Start(args, env);
-        var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(timeout)) { process.Kill(true); throw new TimeoutException("The child process did not finish: " + string.Join(" ", args)); }
-        return (process.ExitCode, (output.Result + error.Result).Trim());
+        var (output, error) = BoundedChild.Read(process, TimeSpan.FromMilliseconds(timeout), "The child process " + string.Join(" ", args));
+        return (process.ExitCode, (output + error).Trim());
     }
 
     public static string Standard(params string[] args)
