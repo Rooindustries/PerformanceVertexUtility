@@ -421,6 +421,7 @@ try {
                     $pressureMet = ([double](Get-RooIndustriesPropertyValue $sample 'totalCpuPercent' 0) -ge [double]$config.totalCpuPressureThresholdPercent -and $cpuPercent -ge [double]$config.perProcessCpuThresholdPercent)
 
                     if ($decision.blocked -and ($decision.candidateMatched -or $decision.profileProtected -or $decision.foregroundMatched)) {
+                        $overThresholdSince.Remove($key)
                         $skipReason = ($decision.skipReasons -join ' ')
                         if ([string]::IsNullOrWhiteSpace($skipReason)) { $skipReason = 'Process is protected from governor restraint.' }
                         if ($decision.foregroundMatched -and $activeRestraints.ContainsKey($key)) {
