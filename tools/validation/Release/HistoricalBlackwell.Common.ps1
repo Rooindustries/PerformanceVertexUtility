@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 function Initialize-HistoricalBlackwell([string]$Frame,[string]$Runner,[string]$ExpectedMachine,[string]$ExpectedUserSid) {
     if(-not $ExpectedMachine -or -not $ExpectedUserSid -or $env:COMPUTERNAME -cne $ExpectedMachine -or [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $ExpectedUserSid){throw 'Wrong historical machine or SID'}
     if(-not[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Recovery requires administrator token'}

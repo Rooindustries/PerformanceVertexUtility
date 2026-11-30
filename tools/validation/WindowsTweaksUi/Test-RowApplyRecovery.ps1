@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source)
 # Runs the row capture's recovery on disposable HKCU values: one value can't be written back, so recovery stops part-way, another program then
 # sets the values that were already put back, and the retry must leave those alone while it finishes the one it couldn't write.

@@ -1,4 +1,3 @@
-using module ..\..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$FixtureRoot,[Parameter(Mandatory)][string]$BuildOut,[Parameter(Mandatory)][string]$OutRoot)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Phase.Common.ps1')

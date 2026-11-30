@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param(
  [Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
  [Parameter(Mandatory)][string]$ActorExe,[Parameter(Mandatory)][string]$SourceCommit,

@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory=$true)][string]$ExpectedMachine,
     [Parameter(Mandatory=$true)][string]$RunRoot,

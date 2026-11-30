@@ -1,4 +1,3 @@
-import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse,importlib.util,json,subprocess,sys,uuid
 from pathlib import Path
 root=Path(__file__).resolve().parents[3]

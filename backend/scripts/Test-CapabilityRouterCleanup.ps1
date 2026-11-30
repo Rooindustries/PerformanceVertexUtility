@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $previousFixtureRoot = $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT

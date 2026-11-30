@@ -1,5 +1,4 @@
-﻿using module ..\SandboxVm\IsolationGuard.psm1
-param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot)
+﻿param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')

@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot)
 $ErrorActionPreference='Stop'
 $utf8=[Text.UTF8Encoding]::new($false)

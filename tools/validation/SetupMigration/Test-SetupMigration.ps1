@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Work,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -68,7 +67,7 @@ try {
     Assert ($LASTEXITCODE -eq 0) 'Inno test compiles the actual RunBounded include'
     Add-Type -Path (Join-Path $repo 'tools\validation\SetupMigration\FixtureHive.cs') -OutputAssembly (Join-Path $Work 'FixtureHive.dll')
     Save 'binary-hashes' @(Get-ChildItem -LiteralPath $hostDirectory,$startupDirectory -File|ForEach-Object {@{path=$_.FullName;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
-    Set-Content -LiteralPath (Join-Path $Work 'Invoke-FixtureResume.ps1') -Value @(Get-Content -LiteralPath (Join-Path $repo 'tools\validation\SetupMigration\Invoke-FixtureResume.ps1') | Select-Object -Skip 1)
+    Copy-Item -LiteralPath (Join-Path $repo 'tools\validation\SetupMigration\Invoke-FixtureResume.ps1') -Destination $Work
     [Reflection.Assembly]::LoadFrom((Join-Path $Work 'FixtureHive.dll'))|Out-Null
     $local=[SetupMigrationHive]::TokenLocal()
     Save 'token-local' @{local=$local;workAcl=(Get-Acl -LiteralPath $Work).Sddl}

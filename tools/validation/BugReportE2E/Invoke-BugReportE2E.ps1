@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedCommit,[ValidateSet('All','AppLog','Rendered')][string]$Scenario='All',[switch]$ReaderAdverse)
 $ErrorActionPreference='Stop'
 $context=$global:RooIndustriesVerificationInvocationContext

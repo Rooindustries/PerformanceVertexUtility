@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$UserSid)
 $ErrorActionPreference='Stop'
 $sid=$UserSid

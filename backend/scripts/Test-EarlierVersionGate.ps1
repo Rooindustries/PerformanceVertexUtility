@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}

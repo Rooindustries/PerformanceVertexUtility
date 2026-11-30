@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}

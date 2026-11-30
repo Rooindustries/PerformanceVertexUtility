@@ -1,6 +1,5 @@
 """Analyze paired offscreen GPU work without treating it as a presented-frame benchmark."""
 from __future__ import annotations
-import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
 
 import argparse
 import json

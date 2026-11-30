@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$Frame,[Parameter(Mandatory=$true)][string]$ExpectedMachine,[switch]$Before)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -cne $ExpectedMachine -or $Frame -cnotmatch '^C:\\RooBuild\\task-discovery-[a-f0-9]{32}$'){throw 'Fixture scope differs'}

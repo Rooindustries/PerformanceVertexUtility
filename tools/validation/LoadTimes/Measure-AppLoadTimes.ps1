@@ -1,5 +1,4 @@
-﻿using module ..\SandboxVm\IsolationGuard.psm1
-param(
+﻿param(
     [Parameter(Mandatory)][string]$Label,
     [Parameter(Mandatory)][string]$OutDir,
     [int]$ColdRuns = 3,

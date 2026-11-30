@@ -1,5 +1,4 @@
-﻿using module ..\SandboxVm\IsolationGuard.psm1
-param([Parameter(Mandatory)][string]$OutCsv, [Parameter(Mandatory)][string]$StopFile)
+﻿param([Parameter(Mandatory)][string]$OutCsv, [Parameter(Mandatory)][string]$StopFile)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.IO; using System.Text; using System.Threading; using System.Collections.Generic; using System.Runtime.InteropServices;

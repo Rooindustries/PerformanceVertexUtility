@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [string]$Source,
     [Parameter(Mandatory = $true)][string]$Out

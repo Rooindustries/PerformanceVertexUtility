@@ -1,5 +1,4 @@
-﻿using module ..\SandboxVm\IsolationGuard.psm1
-param(
+﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('preflight','validators','release-build','install-old','upgrade','install-other','static-checks','scenario','setup-fallbacks','uninstall','summary','cleanup')][string]$Phase,
     [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
     [string]$Source=(Join-Path $env:TEMP 'roo-industries-integration-src'),

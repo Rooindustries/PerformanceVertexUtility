@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Scratch,[string]$Scenario,[string]$Common,[string]$Fixture)
 $ErrorActionPreference='Stop'
 Import-Module Microsoft.PowerShell.Utility,Microsoft.PowerShell.Management -ErrorAction Stop

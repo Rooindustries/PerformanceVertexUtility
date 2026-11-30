@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$RequestPath,[int]$Minutes=45)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')

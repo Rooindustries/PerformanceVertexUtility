@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$Frame,[ValidatePattern('^[a-z0-9-]+$')][string]$RunName='proof',[ValidatePattern('^[a-z0-9]{8}$')][string]$CloneName='recovery',[Parameter(Mandatory)][string]$ExpectedMachine,[Parameter(Mandatory)][string]$ExpectedUserSid)
 $ErrorActionPreference='Stop'
 $clock=[Diagnostics.Stopwatch]::StartNew()

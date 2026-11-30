@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][ValidateSet('setup','after-upgrade','restart','after-uninstall','cleanup')][string]$Phase,[ValidateSet('','account-created')][string]$InterruptAfter='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('registry','discovery','cleanup','batch','cleanup-undo')][string[]]$Area=@('registry','discovery','cleanup','batch','cleanup-undo'))
 $ErrorActionPreference='Stop'
 $script:Failed=0

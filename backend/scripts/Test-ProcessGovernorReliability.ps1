@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 Set-RooIndustriesValidationNormalPriority

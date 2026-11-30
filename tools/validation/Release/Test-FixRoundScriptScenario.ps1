@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir|Out-Null

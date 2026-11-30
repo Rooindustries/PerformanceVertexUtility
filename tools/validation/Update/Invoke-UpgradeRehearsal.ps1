@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
  [string]$OldUrl,[string]$OldSha256,[string]$OldVersion,[string]$NewInstaller,[string]$NewVersion,
  [string]$HandoffProbe,[string]$PayloadHashes,[string]$SignedManifest,[switch]$PreflightOnly,[switch]$MoveAsideExistingState,[string]$RestoreStateId,[switch]$LiveFeed)

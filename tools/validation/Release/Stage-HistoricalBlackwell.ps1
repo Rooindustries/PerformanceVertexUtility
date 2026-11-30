@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 function New-HistoricalStage([string]$Source,$SourceRows,[string]$Fingerprint,[string]$Stage,[string]$Quarantine,[string]$Fallback='',$FallbackRows=$null) {
     Assert-SealedRecovery $Source
     $original=@{};$expected=[Collections.Generic.List[object]]::new();$sourceBy=@{};$fallbackBy=@{};$replacements=[Collections.Generic.List[object]]::new()

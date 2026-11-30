@@ -1,4 +1,3 @@
-import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import hashlib
 import importlib.util
@@ -266,7 +265,7 @@ execution = 'C:\\RooBuild\\roo-industries-source-boundary-execution-' + uuid.uui
 helper_path = execution + '\\ownership.ps1'
 (args.out / 'frame.json').write_text(json.dumps({'frame': frame, 'execution': execution, 'helperHash': hashlib.sha256(helper_file.read_bytes()).hexdigest()}, indent=2))
 w.invoke(args.host, args.expected_machine, w.REMOTE_GUARDS + "\nif([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne " + p(args.expected_sid) + "){throw 'Target SID differs'};New-ProtectedFrame " + p(frame) + ';New-ProtectedFrame ' + p(execution))
-w.run_transport(args.host, 'scp', [str(helper_file), args.host + ':' + helper_path.replace('\\', '/')], timeout=w.TRANSFER_TIMEOUT, capture_output=True)
+subprocess.run(['scp', *w.SSH_OPTIONS, str(helper_file), args.host + ':' + helper_path.replace('\\', '/')], check=True, capture_output=True)
 script = REMOTE.replace('__EXPECTED_SID__', p(args.expected_sid)).replace('__EXPECTED_MACHINE__', p(args.expected_machine)).replace('__SECOND_SID__', p(args.second_sid)).replace('__GUARDS__', w.REMOTE_GUARDS).replace('__FRAME__', p(frame)).replace('__PARENT_HELPER__', p(helper_path))
 script = script.replace('. ' + p(helper_path), "if((Get-FileHash -LiteralPath " + p(helper_path) + " -Algorithm SHA256).Hash -ine '" + hashlib.sha256(helper_file.read_bytes()).hexdigest() + "'){throw 'Fixture helper bytes differ'}; . " + p(helper_path), 1)
 for key, value in {'__ASSEMBLY__': ASSEMBLY, '__CHILD__': CHILD}.items():
@@ -275,12 +274,12 @@ for key, value in {'__ASSEMBLY__': ASSEMBLY, '__CHILD__': CHILD}.items():
 (args.out / 'input.json').write_text(json.dumps({'host': args.host, 'machine': args.expected_machine, 'sourceToolHash': hashlib.sha256((ROOT / 'tools/validation/windows_ssh.py').read_bytes()).hexdigest()}, indent=2))
 started = time.monotonic()
 try:
-    w.run_transport(args.host, 'scp', [str(args.out / 'native.ps1'), args.host + ':' + (execution + '\\native.ps1').replace('\\', '/')], timeout=w.TRANSFER_TIMEOUT, capture_output=True)
+    subprocess.run(['scp', *w.SSH_OPTIONS, str(args.out / 'native.ps1'), args.host + ':' + (execution + '\\native.ps1').replace('\\', '/')], check=True, capture_output=True)
     task_name = 'RooSourceBoundary_' + uuid.uuid4().hex
     wrapper = "$ErrorActionPreference='Stop';if((Get-FileHash -LiteralPath " + p(execution + '\\native.ps1') + " -Algorithm SHA256).Hash -ine '" + hashlib.sha256((args.out / 'native.ps1').read_bytes()).hexdigest() + "'){throw 'Native fixture bytes differ'};& " + p(execution + '\\native.ps1') + " | Set-Content -LiteralPath " + p(execution + '\\result.json')
     entry = args.out / 'entry.ps1'
     entry.write_text(wrapper)
-    w.run_transport(args.host, 'scp', [str(entry), args.host + ':' + (execution + '\\entry.ps1').replace('\\', '/')], timeout=w.TRANSFER_TIMEOUT, capture_output=True)
+    subprocess.run(['scp', *w.SSH_OPTIONS, str(entry), args.host + ':' + (execution + '\\entry.ps1').replace('\\', '/')], check=True, capture_output=True)
     setup = w.REMOTE_GUARDS + "\nif((Get-FileHash -LiteralPath " + p(helper_path) + " -Algorithm SHA256).Hash -ine '" + hashlib.sha256(helper_file.read_bytes()).hexdigest() + "'){throw 'Task helper bytes differ'};. " + p(helper_path) + ";$name=" + p(task_name) + ";$run=" + p(execution) + ";$system=[Environment]::SystemDirectory;$r=$null;try{if((Get-FileHash -LiteralPath (Join-Path $run 'entry.ps1') -Algorithm SHA256).Hash -ine '" + hashlib.sha256(entry.read_bytes()).hexdigest() + "'){throw 'Task entry bytes differ'};$r=Register-OwnedProbeTask $name (Join-Path $system 'conhost.exe') ('--headless \"'+(Join-Path $system 'WindowsPowerShell\\v1.0\\powershell.exe')+'\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+(Join-Path $run 'entry.ps1')+'\"') $system " + p(args.expected_sid) + " 3 3;$r|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $run 'task.json');Assert-OwnedTaskUnchanged $r;[void](Get-OwnedTaskFolder '\\').GetTask($name).Run($null);$deadline=[DateTime]::UtcNow.AddSeconds(100);while(-not[IO.File]::Exists((Join-Path $run 'result.json')) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100};if(-not[IO.File]::Exists((Join-Path $run 'result.json'))){throw 'Native scheduled fixture timeout'};Get-Content -Raw -LiteralPath (Join-Path $run 'result.json')}finally{if($r){Remove-OwnedTask $r;Assert-OwnedTaskAbsent $r.name}}"
     (args.out / 'task-setup.ps1').write_text(setup)
     result = w.invoke(args.host, args.expected_machine, setup, timeout=300)

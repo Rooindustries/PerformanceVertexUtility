@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[string]$ReceiptPath='',[string[]]$Scenario=@(),[ValidateSet('default','harness-blocked')][string]$Group='default')
 $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSVersion.Major -ne 5 -or -not[Environment]::Is64BitProcess){throw 'These required manual E2E gates need Windows PowerShell5.1 x64.'}

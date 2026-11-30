@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 # Registry reads and writes for the row capture, and its recovery journal. The caller sets $journal, the HKCU key path that holds the record.
 Add-Type @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices;

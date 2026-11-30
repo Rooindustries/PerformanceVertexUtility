@@ -1,4 +1,3 @@
-import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
 import yaml
 
 RUNNERS = {"ubuntu-24.04", "windows-2025"}

@@ -1,5 +1,4 @@
 [
-  {"file": "tools/validation/SandboxVm/Switch-HypervisorBoot.ps1", "target": "$mark", "reason": "The script writes this file itself to record the start entry it copied, and removes it only after deleting that entry; nothing else uses the name."},
   {"file": "backend/scripts/GovernorScenarios/Boundaries.ps1", "target": "'LOG'", "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own log file before the probe runs, and the probe expects the delete to be refused."},
   {"file": "backend/scripts/GovernorScenarios/Hardening.ps1", "target": "'@@RULE@@'", "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own rule file before the probe runs, and the probe expects the delete to be refused."},
   {"file": "backend/scripts/Test-ProcessPolicyWorker.ps1", "target": "'RULE'", "reason": "Placeholder in a limited-user probe script; it is replaced with this test's own rule file before the probe runs, and the probe expects the delete to be refused."},

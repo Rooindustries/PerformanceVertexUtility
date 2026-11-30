@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param(
     [Parameter(Mandatory=$true)][string]$Frame,
     [ValidateSet('before','after')][string]$Scenario='after',

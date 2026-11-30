@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$SourceTree,[Parameter(Mandatory=$true)][string]$OutDir,[Parameter(Mandatory=$true)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -ine $ExpectedMachine){throw 'Wrong machine'}

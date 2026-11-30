@@ -1,4 +1,3 @@
-using module ..\..\SandboxVm\IsolationGuard.psm1
 . (Join-Path $PSScriptRoot 'Contract.Common.ps1')
 function Get-RooIndustriesOriginalFile([string]$Path){
  $plain=Get-HarnessPlainPath $Path

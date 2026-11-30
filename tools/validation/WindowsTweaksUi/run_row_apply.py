@@ -1,5 +1,4 @@
 """Stage this checkout on a Windows test PC, optionally check the row capture's recovery on disposable values, run the named Tweaks and Windows settings page suites, then drive one setting choice through Apply and Undo in the real app and read Windows back after each step."""
-import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
 import json
 import re

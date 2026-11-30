@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 . (Get-HarnessToolPath (Join-Path $PSScriptRoot '..\Update\Harness.Common.ps1'))
 . (Get-HarnessToolPath (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1'))
 if(-not('RooIndustriesMemoryRegistry' -as [type])){

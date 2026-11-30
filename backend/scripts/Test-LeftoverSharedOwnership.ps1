@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$EvidencePath = '', [switch]$IncludeNetworkAliases)
 
 $ErrorActionPreference = 'Stop'

@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 function ConvertTo-RehearsalValue($Value){
  if($null -eq $Value){return $null}
  if($Value -is [string] -or $Value.GetType().IsValueType){return $Value}

@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Runner,[Parameter(Mandatory)][string]$OriginalFrame,[Parameter(Mandatory)][string]$Evidence,[switch]$InspectOnly,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Blackwell-only recovery'}

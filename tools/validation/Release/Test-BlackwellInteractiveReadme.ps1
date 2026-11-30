@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Installer,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][ValidatePattern('\A[A-Fa-f0-9]{64}\z')][string]$ExpectedSha256,[string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateRange(1,45)][int]$Minutes=45,[string]$ExpectedMachine=$env:ROO_TEST_COMPUTER,[string]$KvmUrl=$env:ROO_TEST_KVM_URL)
 $ErrorActionPreference='Stop'
 if([string]::IsNullOrWhiteSpace($ExpectedMachine) -or [string]::IsNullOrWhiteSpace($KvmUrl)){throw 'ExpectedMachine and KvmUrl are required; pass arguments or set ROO_TEST_COMPUTER and ROO_TEST_KVM_URL.'}

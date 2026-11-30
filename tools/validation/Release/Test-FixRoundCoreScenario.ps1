@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$OutDir,[Parameter(Mandatory=$true)][string[]]$Arguments,[ValidateSet('OptimizerCore','AppSweepUi','ProtectedSessions')][string]$Project='OptimizerCore')
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir|Out-Null

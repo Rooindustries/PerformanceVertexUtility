@@ -1,4 +1,3 @@
-using module ..\..\SandboxVm\IsolationGuard.psm1
 $script:RooIndustriesScenes=@('offline-empty','offline-attached','offline-saved','online-rate-limited','online-offline','online-failed','online-fallback-saved','online-sent')
 function Assert-RooIndustries([bool]$Ok,[string]$Message){if(-not$Ok){throw $Message}}
 function ConvertTo-RooIndustriesSha256([string]$Value){

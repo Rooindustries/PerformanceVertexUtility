@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference = 'Stop'
 
 $failures = New-Object System.Collections.Generic.List[string]

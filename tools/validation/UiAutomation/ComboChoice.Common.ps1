@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 function Get-ComboBox($Root, [string]$Id) {

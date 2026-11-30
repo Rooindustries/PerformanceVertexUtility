@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([string]$Source='',[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$SourceCommit,[string]$DriverPath='',[switch]$ExpectOldRace,[switch]$Producer,[ValidateSet('gate','ready','missing','malformed')][string]$ProducerMode='gate',[string]$Nonce='')
 $ErrorActionPreference='Stop'
 $utf8=[Text.UTF8Encoding]::new($false)

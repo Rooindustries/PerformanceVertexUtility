@@ -1,4 +1,3 @@
-using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[string]$FeedUrl=$env:ROO_TEST_UPDATE_FEED)
 $ErrorActionPreference='Stop'
 if([string]::IsNullOrWhiteSpace($FeedUrl)){throw 'FeedUrl is required; pass -FeedUrl or set ROO_TEST_UPDATE_FEED.'}

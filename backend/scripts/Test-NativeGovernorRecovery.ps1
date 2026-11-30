@@ -1,4 +1,3 @@
-using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-recovery-'+[Guid]::NewGuid().ToString('N'))
