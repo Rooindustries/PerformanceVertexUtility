@@ -297,7 +297,10 @@ try {
                 } else {
                     $done = $reopen.completed -and $reopen.recoveryPerformed -and -not $reopen.restorable
                     $done = $done -and @($reopen.errors).Count -eq 0 -and $values -eq 'Normal 2'
-                    Check $done "$name reopening puts back the original values and offers no Restore"
+                    $restored = if ($control -eq 'memoryPriority' -or $point.changed) { 1 } else { 0 }
+                    $said = "Game Tune restore completed with $restored restored item(s) and 0 skipped item(s)."
+                    $done = $done -and [string]@($reopen.latestLogs)[-1].message -ceq $said
+                    Check $done "$name reopening puts back the original values, says so and offers no Restore"
                 }
                 if ((Read-RooIndustriesJsonFile $path).restorable) {
                     & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $path -ConfirmApply | Out-Null

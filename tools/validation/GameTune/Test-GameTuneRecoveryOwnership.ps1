@@ -130,7 +130,7 @@ function Invoke-RestoreCase {
     } elseif ($Mode -eq 'Preview' -or $Original) {
         Check ($writes.Count -eq 0) "$Name writes no controls"
         if ($Mode -eq 'Preview') { Check ($saved.sessionStatus -eq 'completed' -and $saved.restorable -and $result.dryRun) "$Name preserves the session during preview" }
-        else { Check (-not $saved.restorable) "$Name needs no further restore" }
+        else { Check (-not $saved.restorable -and $result.result.summary -ceq $summary) "$Name needs no further restore and says so" }
     } elseif ($MissingApplied -or $MissingOriginal -or $Outcome -eq 'failed') {
         Check ($writes.Count -eq 0 -and $saved.restorable -and $saved.sessionStatus -ne 'completed') "$Name keeps values and evidence when saved control evidence is missing or unconfirmed"
     } elseif ($Outcome -eq 'pending') {

@@ -117,6 +117,9 @@ function Invoke-GameScenario([string]$name,[ValidateSet('before','race','back','
   if($after.priorityClass -ne 'BelowNormal'){throw ('Game Tune undo overwrote the priority another program set: '+$after.priorityClass)}
   if($after.affinityMask -ne $before.affinityMask){throw ('Game Tune undo did not restore the affinity it changed: '+$after.affinityMask+' instead of '+$before.affinityMask)}
   if(-not(Test-LeftItem $undo $p.Id 'priorityClass' 'BelowNormal')){throw 'Game Tune undo did not name the priority it left as another program set it'}
+  $said='Game Tune restore completed with 1 restored item(s) and 0 skipped item(s). Left as another program set it: '
+  $said+=$p.ProcessName+'.exe CPU priority (BelowNormal).'
+  if($Mode -eq 'pending' -and [string]$undo.result.summary -cne $said){throw ('Game Tune undo said something else: '+$undo.result.summary)}
   $keptName=[string](@($undo.result.leftAsSetItems|Where-Object {$_.processId -eq $p.Id -and $_.control -eq 'priorityClass'})[0].processName)
   if([string]::IsNullOrWhiteSpace($keptName) -or @($status.leftAsSetItems|Where-Object {$_.processId -eq $p.Id -and $_.processName -eq $keptName -and $_.control -eq 'priorityClass' -and $_.currentValue -eq 'BelowNormal'}).Count -ne 1){throw 'Game Tune status lost the persisted kept priority/name'}
   if($undo.status -ne 'completed' -or $undo.result.status -ne 'rolledBack' -or $undo.restorable -or $status.restorable){throw ('Game Tune undo did not finish: '+$undo.status+' '+$undo.result.status+' restorable '+$undo.restorable+' session '+$status.status)}
@@ -203,6 +206,8 @@ function Invoke-ProfileScenario([string]$name,[ValidateSet('before','race','back
   if($keptAfter.priorityClass -ne 'BelowNormal'){throw ('Profile restore overwrote the priority another program set: '+$keptAfter.priorityClass)}
   if($untouchedAfter.priorityClass -ne 'Normal'){throw ('Profile restore did not put back the untouched priority: '+$untouchedAfter.priorityClass)}
   if(-not(Test-LeftItem $undo $kept.process.Id 'priorityClass' 'BelowNormal')){throw 'Profile restore did not name the priority it left as another program set it'}
+  $said='Restore completed for 2 app(s). Left as another program set it: KeepValueTarget.exe CPU priority (BelowNormal).'
+  if($Mode -eq 'pending' -and [string]$undo.result.summary -cne $said){throw ('Profile restore said something else: '+$undo.result.summary)}
   if($undo.status -ne 'success' -or $undo.result.restorePendingCount -ne 0){throw ('Profile restore did not finish: '+$undo.status+' pending '+$undo.result.restorePendingCount)}
   Save $directory 'done' @{passed=$true;race=($Mode -eq 'race');kept='priorityClass BelowNormal';restored='priorityClass Normal'}
  } catch {Save $directory 'failure' @{error=$_.Exception.ToString();stack=$_.ScriptStackTrace};$failures.Add($name+': '+$_.Exception.Message)|Out-Null}
