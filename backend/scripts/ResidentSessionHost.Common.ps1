@@ -231,7 +231,7 @@ function Get-RooIndustriesResidentGovernors {
             $governor.Dispose()
         }
     }
-    return ,$found.ToArray()
+    return $found.ToArray()
 }
 
 function Get-RooIndustriesGovernorMeasurement {
