@@ -197,6 +197,8 @@ def check(root):
     policy_editions = json.loads((root / 'backend/catalogs/windows-policy-editions.json').read_text())
     exceptions = {(item['settingId'], item['optionId']) for item in policy_editions['allowedOverlaps'] if item.get('reference') and item.get('quote') and item.get('reason')}
     failures.extend(edition_overlap_failures(catalog, exceptions))
+    failures.extend('A removal limit must be below the checked-through build: ' + setting['id'] for setting in settings
+                    if any(build is not None and build >= catalog['checkedThroughBuild'] for build in [setting['maximumBuild']] + [gate['maximumBuild'] for option in setting['options'] for gate in option.get('availability', [])]))
     wildcard = {'minimumBuild': 10240, 'maximumBuild': 26100, 'editions': ['*']}
     restricted = {'minimumBuild': 26100, 'maximumBuild': 26200, 'editions': ['Enterprise']}
     fixture = {'settings': [{'id': 'fixture', 'minimumBuild': 10240, 'maximumBuild': 26200, 'options': [{'id': 'blocked', 'availability': [wildcard, restricted]}]}]}

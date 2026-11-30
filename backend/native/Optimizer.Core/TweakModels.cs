@@ -35,7 +35,6 @@ public sealed record TweakCatalog([property: JsonRequired] int SchemaVersion, [p
             {
                 if (string.IsNullOrWhiteSpace(option.Id) || !options.Add(option.Id) || option.Changes is null || option.Changes.Length == 0 && option.Controls is not { Length: > 0 }) throw new InvalidDataException("Invalid or duplicate tweak option.");
                 if (option.Availability is not null && (option.Availability.Length == 0 || option.Availability.Any(gate => gate.MinimumBuild < 10240 || gate.MaximumBuild < gate.MinimumBuild || gate.Editions is not { Length: > 0 }))) throw new InvalidDataException("Invalid Windows applicability.");
-                if (setting.MaximumBuild >= CheckedThroughBuild || option.Availability?.Any(gate => gate.MaximumBuild >= CheckedThroughBuild) == true) throw new InvalidDataException("Invalid Windows applicability.");
                 if (option.SameAs is { } twin && (twin == option.Id || setting.Options.SingleOrDefault(item => item.Id == twin) is not { SameAs: null })) throw new InvalidDataException("A hidden choice must name a visible choice of the same setting.");
                 foreach (var control in option.Controls ?? []) { control.Address.Validate(); if (control.Value.ValueKind == JsonValueKind.Undefined || control.Patch && (control.Value.ValueKind != JsonValueKind.Object || !control.Value.EnumerateObject().Any())) throw new InvalidDataException("A desired control value is required."); }
                 foreach (var change in option.Changes)
