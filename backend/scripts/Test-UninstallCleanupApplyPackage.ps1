@@ -221,13 +221,6 @@ public static class RooIndustriesFixtureProcesses {
     private static extern bool CloseHandle(IntPtr handle);
 }
 '@
-Add-Type -TypeDefinition @'
-public static class RooIndustriesRefreshPasses {
-    public static int Count;
-    public static readonly System.Func<bool> Hook = Next;
-    private static bool Next() { System.Threading.Interlocked.Increment(ref Count); return true; }
-}
-'@
 $primaryFailure=$null
 function Stop-FixtureProcesses {
     $running=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, 30000))
@@ -700,25 +693,62 @@ function global:Get-FileHash {
     $waitShell.Dispose()
     $refreshes=if ($waitResult.Count -eq 2) { [int]$waitResult[1] - 1 } else { -1 }
     Assert ($waitFinished -and $waitWatch.Elapsed.TotalSeconds -lt 10 -and $waitResult.Count -eq 2 -and -not $waitResult[0].completed -and -not $waitResult[0].rootRunning -and $refreshes -ge 1 -and $refreshes -le 30) "A remover tree whose helpers keep appearing and exiting returns at its 2 s deadline after a paced number of refreshes ($([math]::Round($waitWatch.Elapsed.TotalSeconds,1)) s, $refreshes refreshes)"
-    $refreshTarget='"' + (Join-Path $tempRoot 'refresh limit') + '" noop'
-    $refreshLaunch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($handoffExe, $refreshTarget, $tempRoot)
-    $refreshTree=[RooIndustries.Optimization.ProcessOutput.Tree]::new($refreshLaunch)
-    $refreshShell=[powershell]::Create()
-    $refreshScript='param($Tree) $watch=[Diagnostics.Stopwatch]::StartNew(); $Tree.Refresh(); $watch.Elapsed.TotalSeconds'
-    [void]$refreshShell.AddScript($refreshScript).AddArgument($refreshTree)
-    [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[RooIndustriesRefreshPasses]::Hook
+    $refreshScript=Join-Path $tempRoot 'refresh limit.ps1'
+    Set-Content -LiteralPath $refreshScript -Encoding UTF8 -Value @'
+param([string]$TreeSource, [string]$Executable, [string]$State)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $TreeSource
+Add-Type -TypeDefinition 'public static class RooIndustriesRefreshPasses {
+    public static int Count;
+    public static readonly System.Func<bool> Hook = Next;
+    private static bool Next() { System.Threading.Interlocked.Increment(ref Count); return true; }
+}'
+$launch = [RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($Executable, ('"' + $State + '" noop'), $null)
+try {
+    $tree = [RooIndustries.Optimization.ProcessOutput.Tree]::new($launch)
     try {
-        $refreshHandle=$refreshShell.BeginInvoke()
-        $refreshReturned=$refreshHandle.AsyncWaitHandle.WaitOne(15000)
-    } finally { [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=$null }
-    $refreshSeconds=[double]@($refreshShell.EndInvoke($refreshHandle))[0]
-    $refreshShell.Dispose()
-    $refreshTree.Dispose()
-    $refreshLaunch.Resume()
-    $refreshLaunch.Dispose()
-    $refreshPasses=[RooIndustriesRefreshPasses]::Count
-    $refreshLimited=$refreshReturned -and $refreshPasses -ge 5 -and $refreshSeconds -ge 1.9 -and $refreshSeconds -lt 4
+        [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests = [RooIndustriesRefreshPasses]::Hook
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $tree.Refresh()
+        $seconds = $watch.Elapsed.TotalSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+        $seconds + ' ' + [RooIndustriesRefreshPasses]::Count
+    } finally { $tree.Dispose() }
+} finally {
+    $launch.Resume()
+    $launch.Dispose()
+}
+'@
+    $refreshArguments='-NoProfile -ExecutionPolicy Bypass -File "' + $refreshScript + '"'
+    $refreshArguments+=' -TreeSource "' + $treeSource + '"'
+    $refreshArguments+=' -Executable "' + $handoffExe + '" -State "' + (Join-Path $tempRoot 'refresh limit') + '"'
+    $refreshStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $refreshArguments)
+    $refreshStart.UseShellExecute=$false
+    $refreshStart.CreateNoWindow=$true
+    $refreshStart.RedirectStandardOutput=$true
+    $refreshStart.RedirectStandardError=$true
+    $refreshChild=[Diagnostics.Process]::Start($refreshStart)
+    try {
+        $refreshOut=$refreshChild.StandardOutput.ReadToEndAsync()
+        $refreshErr=$refreshChild.StandardError.ReadToEndAsync()
+        $refreshReturned=$refreshChild.WaitForExit(15000)
+        if (-not $refreshReturned) {
+            $refreshChild.Kill()
+            [void]$refreshChild.WaitForExit(10000)
+        }
+        $refreshRead=[Threading.Tasks.Task]::WaitAll(@($refreshOut, $refreshErr), 10000)
+        $refreshExit=if ($refreshReturned) { $refreshChild.ExitCode } else { $null }
+    } finally { $refreshChild.Dispose() }
+    $refreshText=if ($refreshRead) { $refreshOut.Result.Trim() } else { '' }
+    $refreshErrors=if ($refreshRead) { $refreshErr.Result.Trim() } else { 'output not read' }
+    $refreshValues=@($refreshText -split ' ')
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    $refreshSeconds=if ($refreshValues.Count -eq 2) { [double]::Parse($refreshValues[0], $invariant) } else { -1 }
+    $refreshPasses=if ($refreshValues.Count -eq 2) { [int]$refreshValues[1] } else { -1 }
+    $refreshClean=$refreshReturned -and $refreshExit -eq 0 -and -not $refreshErrors
+    $refreshLimited=$refreshClean -and $refreshPasses -ge 5 -and $refreshSeconds -ge 1.9 -and $refreshSeconds -lt 2.5
     $refreshNote="$([math]::Round($refreshSeconds,2)) s, $refreshPasses passes"
+    if (-not $refreshReturned) { $refreshNote='did not return in 15 s' }
+    if ($refreshErrors) { $refreshNote+=", errors: $refreshErrors" }
     Assert $refreshLimited "One tree refresh that finds a new member on every pass stops at its 2 s limit ($refreshNote)"
     $simulateMember='[RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[Func[bool]]{ $true }'
     $newMemberEachPass="Add-Type -Path '$treeSource'`n$simulateMember"
@@ -734,19 +764,20 @@ function global:Get-FileHash {
     throw
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
-    $stopped=$false
-    try {
-        Stop-FixtureProcesses
-        $stopped=$true
-    } catch {
-        if ($null -eq $primaryFailure) { throw }
-        Write-Host "FAIL Fixture process cleanup also failed: $($_.Exception.Message)"
-    } finally {
-        $removal=if ($stopped) { 'Stop' } else { 'Continue' }
-        if (Test-Path -LiteralPath $tempRoot) {
-            Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction $removal
-        }
+    $cleanupFailure=$null
+    try { Stop-FixtureProcesses }
+    catch {
+        $cleanupFailure=$_
+        Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
     }
+    try {
+        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+    }
+    catch {
+        if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }
+        Write-Host "FAIL Fixture folder removal failed: $($_.Exception.Message)"
+    }
+    if ($null -eq $primaryFailure -and $null -ne $cleanupFailure) { throw $cleanupFailure }
 }
 $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
 Assert (-not $markers -or @($markers.GetValueNames() | Where-Object { $fixtureMarker -and ($_ -replace '\|protected-at$', '') -eq $fixtureMarker }).Count -eq 0) 'Restore tests remove the fixture folder protection marker'
