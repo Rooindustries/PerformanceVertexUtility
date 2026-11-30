@@ -68,7 +68,9 @@ function Start-Limited([string]$Script){
     Start-Sleep -Seconds 3
     if($runas.HasExited -and $runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
     $null=Wait-Until {@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'"|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}).Count -gt 0} 15 200
-    return @(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}|ForEach-Object {Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue})
+    $started=@(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -like ('*'+$encoded+'*')}|ForEach-Object {Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue})
+    foreach($process in $started){$null=$process.Handle}
+    return $started
 }
 function Start-Probe {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),'3600')
