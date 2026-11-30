@@ -29,6 +29,7 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
 
 public static class OperationFiles
 {
+    public const string Finishing = "The last apply is still finishing. Try again in a moment.";
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -80,9 +81,16 @@ public static class OperationFiles
     public static string TemporaryPath(string path) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + ".tmp");
 
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? Listing { get; set; }
+#endif
+
     public static IEnumerable<string> Temporaries(string path)
     {
         var full = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        Listing?.Invoke(full);
+#endif
         var directory = Path.GetDirectoryName(full)!;
         if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));
@@ -113,17 +121,19 @@ public static class OperationFiles
         return false;
     }
 
-    public static bool WriteStarted<T>(string path) => File.Exists(path) || Temporaries(path).Any(candidate =>
+    public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
+
+    public static bool WriteStarted(string path, Func<byte[], bool> accept) => File.Exists(path) || Temporaries(path).Any(candidate =>
     {
         try
         {
             using var file = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var bytes = new byte[checked((int)file.Length)];
             file.ReadExactly(bytes);
-            return Accepts<T>(bytes, null);
+            return accept(bytes);
         }
         catch { return false; }
-    });
+    }) || File.Exists(path);
 
     private static bool Accepts<T>(byte[] bytes, string? expectedHash)
     {
@@ -276,8 +286,12 @@ public static class OperationFiles
         for (var attempt = 0; ; attempt++)
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && Recover(path, TimeSpan.FromSeconds(5), accept)) { }
+            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
+            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
+            catch (FileNotFoundException error) when (WriteInProgress(path))
+            {
+                throw new FileNotFoundException(Finishing, path, error);
+            }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
         }
     }

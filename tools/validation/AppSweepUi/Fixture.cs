@@ -54,7 +54,8 @@ namespace RooIndustries.OptimizationSuite.Services
 
     public static class OptimizerService
     {
-        public static Task<T?> ReadJournalAsync<T>(string path) => throw new InvalidOperationException("Unexpected journal read.");
+        public static Task<T?> ReadJournalAsync<T>(string path) =>
+            Task.Run(() => OperationFiles.Read<JsonElement>(path).Deserialize<T>(OperationFiles.Json));
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
             : "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
     }
@@ -318,9 +319,11 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<OptimizerResult<CpuSetSnapshot>> ReadCpuSetsAsync(int processId, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Unexpected CPU read.");
         public Task<CpuSetReview> PreviewCpuSetsAsync(int processId, uint[] ids, bool resetDefault) => throw new InvalidOperationException("Unexpected CPU preview.");
         public Task<bool> ReleaseEndedCpuSessionAsync(string journal) => Task.FromResult(false);
+        public Exception? CpuApplyError { get; set; }
         public Task<OptimizerResult<CpuSetJournal>> ApplyCpuSetsAsync(CpuSetReview review)
         {
             CpuPointer = review.JournalPath;
+            if (CpuApplyError is { } error) return Task.FromException<OptimizerResult<CpuSetJournal>>(error);
             return ServiceSteps.Then("CPU selection", () => new OptimizerResult<CpuSetJournal> { Status = "success", Changed = true, RestoreAvailable = true });
         }
         public Task<OptimizerResult<CpuSetJournal>> RestoreCpuSetsAsync(string journal)
@@ -333,7 +336,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public ProcessControlSnapshot? ProcessSnapshot { get; set; }
         public GameSessionEntry[] GameSessions { get; set; } = [];
         public TweakRecovery? WindowsRecovery { get; set; } = new(null, null, null);
-        public string? FindLastJournal(string kind) => null;
+        public string? FindLastJournal(string kind) => kind == "process" ? ProcessPointer : kind == "cpu" ? CpuPointer : null;
         public Func<int, ProcessControlSnapshot>? ProcessReads { get; set; }
         public TaskCompletionSource? ProcessReadGate { get; set; }
         public Task<ProcessControlSnapshot> ReadProcessControlsAsync(int processId)

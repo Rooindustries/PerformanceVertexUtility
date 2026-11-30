@@ -194,11 +194,15 @@ static class HighIoChecks
 
             session = Arm("session-self-restart");
             game = Launch(session);
+            var stranded = OperationFiles.TemporaryPath(Io(session, game).JournalPath!);
+            File.Move(Io(session, game).JournalPath!, stranded);
+            File.SetLastWriteTimeUtc(stranded, DateTime.UtcNow.AddSeconds(-30));
             var replacement = Restart(game, session);
             Check(State(session).Games.Count == 2 && Io(session, game).JournalPath != Io(session, replacement).JournalPath && Oracle.Io(replacement) == 3 && Oracle.Affinity(replacement) == first,
                 "A game that restarts itself gets a distinct journal and the selected High I/O and CPUs on its replacement");
             Check(JournalOriginal(session, replacement) == baselineIo,
-                "The restarted copy's saved original is the first copy's original I/O priority, not the High it inherited from the session");
+                "The restarted copy's saved original is the first copy's original I/O priority, not the High it inherited"
+                + " from the session, though the first copy's record was left under a temporary name");
             Snapshot("game restarted itself", session, replacement);
             Lock(replacement);
             Oracle.SetIo(replacement, baselineIo);

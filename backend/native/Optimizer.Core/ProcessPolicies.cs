@@ -553,6 +553,7 @@ public sealed partial class ProcessPolicyHost
     private static long Now => Monotonic();
     private static long Delay(int attempt) => attempt < 7 ? 1000L << attempt : 300000;
     private static bool Terminal(PolicyInstance instance) => instance.Status is "restored" or "expired";
+    private static bool Recorded(PolicyInstance item) => OperationFiles.WriteStarted<ProcessControlJournal>(item.JournalPath);
     private static string Key(RunningProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
@@ -805,7 +806,7 @@ public sealed partial class ProcessPolicyHost
             Progress();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {
-                if (instance.Status == "applying" && !File.Exists(instance.JournalPath)) Discard(instance);
+                if (instance.Status == "applying") Discard(instance);
                 else Finish(instance, "expired");
                 continue;
             }
@@ -936,7 +937,7 @@ public sealed partial class ProcessPolicyHost
     {
         try
         {
-            if (instance.Status == "applying" && !File.Exists(instance.JournalPath)) { Discard(instance); return; }
+            if (instance.Status == "applying" && !Recorded(instance)) { Discard(instance); return; }
             var journal = _engine.Apply(instance.PreviewPath, instance.ReviewHash, instance.JournalPath);
             if (journal.Status is "restored" or "expired") { Finish(instance, journal.Status, journal); return; }
             if (journal.Changes.Any(change => change.Status is "pending" or "restoreIntent" or "restored" or "leftAsSet")) { Restore(instance); return; }
@@ -1235,7 +1236,7 @@ public sealed partial class ProcessPolicyHost
 
     private void Discard(PolicyInstance instance)
     {
-        if (File.Exists(instance.JournalPath)) { Restore(instance); return; }
+        if (Recorded(instance)) { Restore(instance); return; }
         _state.Instances.Remove(instance);
         _watched.Remove(instance.JournalPath);
         _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
@@ -1259,8 +1260,8 @@ public sealed partial class ProcessPolicyHost
     {
         try
         {
-            if (!File.Exists(instance.JournalPath) && instance.Status == "applying") { Finish(instance, "restored"); return; }
-            if (!File.Exists(instance.JournalPath)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
+            if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
+            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
             processes ??= ProcessSnapshot.Take();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {

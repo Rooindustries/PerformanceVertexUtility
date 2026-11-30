@@ -8,10 +8,17 @@ namespace RooIndustries.OptimizationSuite.Models;
 public sealed record RecoveryOperationGeneration(string Id);
 
 public sealed record GameTuneReview(string Path, string Sha256);
-public sealed record ProcessProfileApplyJournal(string Path, string Generation);
+public sealed record ProcessProfileApplyJournal(string Path, string Generation)
+{
+    public static bool Saved(string path) =>
+        RooIndustries.Optimizer.OperationFiles.WriteStarted<ProcessProfileApplyJournal>(path);
+}
 
 public sealed record ProcessProfileRecovery(string Path, string Id, string? Generation = null)
 {
+    public static bool Saved(string path) =>
+        RooIndustries.Optimizer.OperationFiles.WriteStarted<ProcessProfileRecovery>(path);
+
     public bool Valid()
     {
         try { return ValidationError() is null; }
@@ -22,10 +29,16 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
         try { return ValidationError(File.ReadAllText(Path)); }
+        catch (FileNotFoundException) when (RooIndustries.Optimizer.OperationFiles.WriteStarted(Path, Matches))
+        {
+            return File.Exists(Path) ? ValidationError() : null;
+        }
         catch (FileNotFoundException) { return "The process backup is missing."; }
         catch (DirectoryNotFoundException) { return "The process backup is missing."; }
         catch (ArgumentException) { return "The process backup path is invalid."; }
     }
+
+    private bool Matches(byte[] bytes) => ValidationError(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF')) is null;
 
     private string? ValidationError(string json)
     {

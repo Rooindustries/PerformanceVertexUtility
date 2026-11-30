@@ -135,6 +135,13 @@ static partial class DataFolderChecks
             Exception? confirmed = null;
             try { H.Api(typeof(PolicyRootSecurity), "RequireConfirmedEarlierVersion", carried, true); } catch (Exception error) { confirmed = error; }
             check(confirmed is null, "The same undo data is accepted once the user confirmed it");
+            var stranded = OperationFiles.TemporaryPath(carried);
+            File.Move(carried, stranded);
+            Exception? temporary = null;
+            try { H.Api(typeof(PolicyRootSecurity), "RequireConfirmedEarlierVersion", carried, false); } catch (Exception error) { temporary = error; }
+            File.Move(stranded, carried);
+            check(temporary?.GetType().Name == "EarlierVersionException",
+                "Undo data carried from before protection and left under its temporary name still needs confirmation | got: " + temporary?.Message);
             Thread.Sleep(100);
             var fresh = Path.Combine(root, "operations", "cpu-2", "journal.json");
             Directory.CreateDirectory(Path.GetDirectoryName(fresh)!); File.WriteAllText(fresh, "{}");

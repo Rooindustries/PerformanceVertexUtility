@@ -41,7 +41,14 @@ static class BoundChecks
 
     static OptimizerService Service(string state)
     {
-        var storage = Path.Combine(state, "operations");
+        var service = Leased(Path.Combine(state, "operations"));
+        foreach (var name in new[] { "GovernorTimeout", "TweakPreviewTimeout", "TweakApplyTimeout", "HostReadTimeout" })
+            typeof(OptimizerService).GetProperty(name)?.SetValue(service, Bound);
+        return service;
+    }
+
+    internal static OptimizerService Leased(string storage)
+    {
         Directory.CreateDirectory(storage);
         var service = new OptimizerService(new BackendLocator(), storage);
         var lease = (PolicyRootLease)RuntimeHelpers.GetUninitializedObject(typeof(PolicyRootLease));
@@ -50,8 +57,6 @@ static class BoundChecks
         typeof(PolicyRootLease).GetField("_handle", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, handle);
         typeof(PolicyRootLease).GetField("_opened", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, opened);
         typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, lease);
-        foreach (var name in new[] { "GovernorTimeout", "TweakPreviewTimeout", "TweakApplyTimeout", "HostReadTimeout" })
-            typeof(OptimizerService).GetProperty(name)?.SetValue(service, Bound);
         return service;
     }
 
@@ -359,6 +364,23 @@ static class BoundChecks
         }
         try
         {
+            await Scenario("process-pointer finds the last process change saved only under a temporary name", () =>
+            {
+                var storage = Path.Combine(NewState("process-pointer"), "operations");
+                var service = Service(Path.GetDirectoryName(storage)!);
+                var found = new List<bool>();
+                foreach (var seconds in new[] { 600, -30 })
+                {
+                    var journal = Path.Combine(storage, "process-" + Guid.NewGuid().ToString("N"), "journal.json");
+                    OperationFiles.Write(journal, new { status = "applied" });
+                    var temporary = OperationFiles.TemporaryPath(journal);
+                    File.Move(journal, temporary);
+                    File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(seconds));
+                    File.WriteAllText(Path.Combine(storage, "process-active.txt"), journal);
+                    found.Add(service.FindLastJournal("process") == journal && (seconds > 0 || File.Exists(journal)));
+                }
+                return Task.FromResult(found.All(item => item));
+            });
             await Scenario("cleanup-identity preserves a reused PID and terminates only a matching owned process", async () =>
             {
                 var state = NewState("cleanup-identity");

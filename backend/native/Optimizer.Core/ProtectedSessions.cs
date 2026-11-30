@@ -553,7 +553,7 @@ public sealed class ProtectedSessions
     private static ControlRead? SessionOriginal(ProtectedGameState game, JsonElement desired)
     {
         var field = game.Fields.SingleOrDefault(item => item.Name == "ioPriority");
-        if (field?.JournalPath is null || !File.Exists(field.JournalPath)) return null;
+        if (field?.JournalPath is null || !OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
         var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
         game.Identity.Verify(journal.Preview.Identity);
         var change = journal.Changes.SingleOrDefault(item => item.Name == "ioPriority");
@@ -592,7 +592,7 @@ public sealed class ProtectedSessions
             catch (Exception error) { errors.Add(error.Message); }
             foreach (var field in game.Fields.Where(field => field.JournalPath is not null))
                 try {
-                    if (!File.Exists(field.JournalPath))
+                    if (!OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath!))
                     {
                         if (exited) { field.Status = "expired"; field.Error = null; }
                         else if (field.Status is ("pending" or "conflict" or "unavailable") && field.PreviewHash is { } hash)
@@ -635,7 +635,7 @@ public sealed class ProtectedSessions
             foreach (var field in state.Games.SelectMany(game => game.Fields).Where(field => field.Route == "job")) field.Status = "released";
         }
         catch (Exception error) { errors.Add(error.Message); }
-        if (state.LauncherJournal is { } journal && File.Exists(journal))
+        if (state.LauncherJournal is { } journal && OperationFiles.WriteStarted<ProcessControlJournal>(journal))
             try { var result = engine.Restore(journal); if (result.Status is not ("restored" or "expired")) errors.Add("Launcher restoration needs reconciliation."); }
             catch (Exception error) { errors.Add(error.Message); }
         state.Errors = state.Errors.Concat(errors).Distinct(StringComparer.Ordinal).ToList();
