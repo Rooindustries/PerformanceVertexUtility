@@ -177,6 +177,17 @@ $buildExit = $null
 if ($BuildFrontend) {
     & (Join-Path $PSScriptRoot 'Build-Frontend.ps1') -Configuration Release -DotNetPath $DotNetPath
     $buildExit = $LASTEXITCODE
+    if ($buildExit -eq 0) {
+        . (Join-Path $PSScriptRoot 'Release.Checks.ps1')
+        $appBuild = Join-Path $repoRoot 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin'
+        $helper = Join-Path $repoRoot 'backend\bin\optimizer'
+        try {
+            $built = @(Get-ChildItem -LiteralPath $appBuild -Recurse -File | Where-Object { $_.Name -in 'RooIndustries.OptimizationSuite.App.dll', 'Optimizer.Core.dll' -and $_.FullName -like '*\Release\*' }) + @(Get-Item -LiteralPath (Join-Path $helper 'Optimizer.Host.dll'), (Join-Path $helper 'Optimizer.Core.dll'))
+            if (-not @($built | Where-Object { $_.Name -eq 'RooIndustries.OptimizationSuite.App.dll' }).Count) { throw 'The release app assembly was not found.' }
+            Assert-ReleaseAssembliesWithoutTestHooks @($built | ForEach-Object { $_.FullName })
+            Write-Host 'PASS The release app and helper assemblies carry no test hooks'
+        } catch { Write-Host ('FAIL ' + $_.Exception.Message); $buildExit = 1 }
+    }
 }
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }

@@ -179,6 +179,16 @@ function Assert-ReleaseHasNoGovernorHooks([string]$Assembly) {
     }
 }
 
+function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies) {
+    $marks = '-AllowFixtureExecution', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'roo-industries-fixture.marker', 'TestStorage'
+    foreach ($path in $Assemblies) {
+        $bytes = [IO.File]::ReadAllBytes((Get-ReleaseToolPath $path))
+        $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) + [Text.Encoding]::UTF8.GetString($bytes)
+        $found = @($marks | Where-Object { $text.Contains($_) })
+        if ($found.Count) { throw ((Split-Path $path -Leaf) + ' was built with test hooks: it contains ' + ($found -join ', ') + '.') }
+    }
+}
+
 function Compare-ReleaseVersion([string]$Left, [string]$Right) {
     $pattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
     if ($Left -notmatch $pattern) { throw "'$Left' is not a release version." }

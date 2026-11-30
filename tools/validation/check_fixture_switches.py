@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import tempfile
 
-SWITCH = re.compile(r'AllowFixtureExecution|AllowDisposableFixtureApply', re.IGNORECASE)
+SWITCH = re.compile(r'AllowFixtureExecution|AllowDisposableFixtureApply|FixtureMarkerKey', re.IGNORECASE)
 DIRECTIVE = re.compile(r'\s*#\s*(if|elif|else|endif)\b\s*(.*?)\s*$')
 HOOKS = {'ROO_INDUSTRIES_TEST_HOOKS', 'GOVERNOR_TEST_HOOKS'}
 PRODUCT = ('backend/native/Optimizer.Core', 'backend/native/Optimizer.Host', 'backend/native/Optimizer.SessionHost', 'docs/internal/frontend')

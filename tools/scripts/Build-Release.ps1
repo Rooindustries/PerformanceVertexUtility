@@ -24,6 +24,7 @@ if ($signing) {
 if ($TestHooks) { $env:RooIndustriesTestHooks = 'true' }
 elseif ($env:RooIndustriesTestHooks) { throw 'RooIndustriesTestHooks is set in this environment, so this build would contain test hooks. Remove it, or pass -TestHooks to build a test installer on purpose.' }
 if ($env:GovernorTestHooks) { throw 'GovernorTestHooks is set in this environment, so this build would contain governor test hooks. Remove it before building a release.' }
+if ($env:DefineConstants) { throw 'DefineConstants is set in this environment, so this build would compile extra symbols, test hooks included. Remove it before building a release.' }
 
 $repoRoot = (Resolve-Path (Get-ReleaseToolPath (Join-Path $PSScriptRoot '..\..'))).ProviderPath
 Assert-ReleasePathBound -RepoRoot $repoRoot
@@ -181,6 +182,7 @@ foreach ($config in @((Join-Path $hostOut 'Optimizer.Host.runtimeconfig.json'), 
 $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $hostOut 'Optimizer.Host.dll'), (Join-Path $sessionOut 'RooIndustries.SessionHost.dll'), (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.dll'))
 Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
 Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
+if (-not $TestHooks) { Assert-ReleaseAssembliesWithoutTestHooks $productAssemblies }
 
 foreach ($output in @($hostOut, $sessionOut, $appOut)) {
     Assert-ReleaseHasNoGovernorHooks (Join-Path $output 'Optimizer.Core.dll')
