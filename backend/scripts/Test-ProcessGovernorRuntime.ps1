@@ -515,6 +515,7 @@ try {
         $at.back = Set-RooIndustriesValidationForeground $holder
         [void](Wait-RooIndustriesValidationPriority $busy.process 'BelowNormal' $foregroundGovernor 'it restrained the probe after it left the front')
         $stage = 'another program'
+        Wait-RooIndustriesValidationActive $case.state $busyId $true $foregroundGovernor 'it saved the restraint'
         $busy.process.PriorityClass = 'AboveNormal'
         $at.otherFront = Set-RooIndustriesValidationForeground $busy
         Wait-RooIndustriesValidationActive $case.state $busyId $false $foregroundGovernor 'it ended the restraint of the probe in front'

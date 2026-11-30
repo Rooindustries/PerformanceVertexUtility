@@ -566,6 +566,7 @@ try {
         $frontAt.back = Set-RooIndustriesValidationForeground $frontHolder
         [void](Wait-RooIndustriesValidationPriority $frontProbe.process 'BelowNormal' $frontWorker 'it restrained the probe after it left the front')
         $frontStage = 'another program'
+        Wait-RooIndustriesValidationActive $frontRun.state $frontProbe.process.Id $true $frontWorker 'it saved the restraint'
         $frontProbe.process.PriorityClass = 'AboveNormal'
         [void](Set-RooIndustriesValidationForeground $frontProbe)
         Wait-RooIndustriesValidationActive $frontRun.state $frontProbe.process.Id $false $frontWorker 'it ended the restraint of the probe in front'
