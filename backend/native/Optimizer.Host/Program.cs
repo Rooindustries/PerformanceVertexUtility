@@ -72,10 +72,10 @@ try
             break;
         case "restore-point-list": data = RestorePoints.List(); break;
         case "restore-point-preview":
-            data = RestorePoints.Preview(request.AllowFreshRestorePoint == true); WriteNewTweakPreview(Require(request.OutputPath, "output path"), data); break;
+            data = RestorePoints.Preview(request.AllowFreshRestorePoint == true, TweakStore(request)); WriteNewTweakPreview(Require(request.OutputPath, "output path"), data); break;
         case "restore-point-create":
             RequireConfirmation(request);
-            data = RestorePoints.Create(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"), Require(request.JournalPath, "journal path")); break;
+            data = RestorePoints.Create(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"), Require(request.JournalPath, "journal path"), TweakStore(request)); break;
         case "tweak-fixture-create":
             RequireConfirmation(request);
             data = FileTweakStore.Create(Require(request.FixturePath, "fixture path")).Context;
@@ -335,8 +335,8 @@ static TweakCatalog ReadTweakCatalog(string root, bool custom = true)
     catalog.Validate();
     return custom ? CustomTweaks.Merge(catalog) : catalog;
 }
-static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot),
-    request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath));
+static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot), TweakStore(request));
+static ITweakStore TweakStore(HostRequest request) => request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath);
 static void WriteNewTweakPreview(string path, object plan) =>
     OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
 
