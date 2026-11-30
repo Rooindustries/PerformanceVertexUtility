@@ -185,8 +185,11 @@ function Test-ScenarioCaseOnlyRuleCopy {
     Use-Rule $rule|Out-Null
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
     $rules=Join-Path $script:policyRoot 'rules'
+    Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null
     $made=@(& fsutil.exe file setCaseSensitiveInfo $rules enable 2>&1) -join ' '
-    Assert ($LASTEXITCODE -eq 0) ('The rules folder is made case-sensitive: '+$made)
+    Assert ($LASTEXITCODE -eq 0 -and $made -notmatch 'Failed|error') ('The emptied rules folder is made case-sensitive: '+$made)
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule saved into the case-sensitive folder is applied'
     $file=Join-Path $rules ($rule.ruleId+'.json')
     $copyName=$rule.ruleId.ToUpperInvariant()+'.json'
     $copy=Join-Path $rules $copyName
