@@ -2,7 +2,33 @@ param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
 if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
-& $DotNetPath run --project (Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj') --configuration Release -- $root
-if ($LASTEXITCODE -ne 0) { throw "Client cleanup boundary regression failed with exit code $LASTEXITCODE." }
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary-' + [Guid]::NewGuid().ToString('N'))
+$markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
+$project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
+try {
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($fixture)
+    New-RooIndustriesFixtureFolder $fixture
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $fixture 'data'
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
+    $helper = Join-Path $fixture 'helper'
+    $env:GovernorTestHooks = 'true'
+    try { & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper } finally { Remove-Item Env:\GovernorTestHooks }
+    if ($LASTEXITCODE -ne 0) { throw 'Test helper build failed' }
+    foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @(); mode = @('--release-app') })) {
+        $output = Join-Path $fixture ('build-' + $run.name)
+        $work = Join-Path $fixture ('work-' + $run.name)
+        & $DotNetPath build $project --configuration Release -p:GovernorTestHooks=true @($run.build) -p:UseSharedCompilation=false --disable-build-servers -o $output
+        if ($LASTEXITCODE -ne 0) { throw ('Client boundary build failed: ' + $run.name) }
+        [IO.Directory]::CreateDirectory((Join-Path $work 'backend\bin')) | Out-Null
+        Copy-Item -LiteralPath $helper -Destination (Join-Path $work 'backend\bin\optimizer') -Recurse
+        & $DotNetPath (Join-Path $output 'ClientBoundary.dll') $root $work @($run.mode)
+        if ($LASTEXITCODE -ne 0) { throw "Client cleanup boundary regression failed with exit code $LASTEXITCODE." }
+    }
+} finally {
+    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT, Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false)
+    if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+}

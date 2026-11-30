@@ -29,7 +29,9 @@ if (args is [var boundsRepo, "--bounds", .. var boundsFilter]) { await BoundChec
 if (args is [_, "--child-environment", var childScenario, var childMode]) { await ChildEnvironmentChecks.Run(childScenario, childMode); return; }
 
 var repo = Path.GetFullPath(args[0]);
-var fixture = Path.Combine(Path.GetTempPath(), "roo-industries-client-boundary-" + Guid.NewGuid().ToString("N"));
+var fixture = Path.GetFullPath(args[1]);
+if (!RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal))
+    throw new InvalidOperationException("Run these checks through Test-ClientCleanupBoundary.ps1, which gives them their own data folder and marker key.");
 var previousRoot = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT");
 string? recoveryRoot = null;
 string? savedRollback = null;
@@ -41,17 +43,6 @@ void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
     Console.WriteLine("PASS " + message);
 }
-string RealDataFolderState()
-{
-    var real = RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot;
-    var entries = Directory.Exists(real)
-        ? Directory.EnumerateFileSystemEntries(real, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(path => path + "|" + (Directory.Exists(path) ? "directory" : new FileInfo(path).Length + "|" + File.GetLastWriteTimeUtc(path).Ticks))
-        : ["<missing>"];
-    using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey);
-    var values = markers is null ? ["<no marker key>"] : markers.GetValueNames().Where(name => !name.StartsWith(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(fixture), StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal).Select(name => name + "=" + markers.GetValue(name));
-    return string.Join("\n", entries.Concat(values));
-}
-var realBefore = RealDataFolderState();
 try
 {
     var scripts = Path.Combine(fixture, "backend", "scripts");
@@ -59,7 +50,6 @@ try
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
     File.Copy(Path.Combine(repo, "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
-    Directory.CreateSymbolicLink(Path.Combine(fixture, "backend", "bin"), Path.Combine(repo, "backend", "bin"));
     foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1" })
         File.Copy(Path.Combine(repo, "backend", "scripts", name), Path.Combine(scripts, name));
     File.WriteAllText(Path.Combine(scripts, "Invoke-CleanupExclusions.ps1"), "param([string]$Action,[string[]]$FileTarget)\n'{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"allowed\":true}}'\n");
@@ -120,16 +110,11 @@ try
     var rollback = applied.RootElement.GetProperty("rollback").GetProperty("rollbackManifestPath").GetString()!;
     recoveryRoot = Path.GetDirectoryName(rollback);
     Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
-    var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
-    using var restore = JsonDocument.Parse(restored!);
-    Check(restore.RootElement.GetProperty("status").GetString() == "success" && File.ReadAllText(original) == "reviewed original", "Client restores the original bytes through the real restore command");
-    var fixtureMarker = Path.Combine(fixture, "roo-industries-fixture.marker");
-    var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
-    var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
-    File.WriteAllText(restoreBackup, "fixture backup");
-    File.WriteAllText(fixtureMarker, "");
-    try
+    if (args is [_, _, "--release-app"])
     {
+        var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
+        var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
+        File.WriteAllText(restoreBackup, "fixture backup");
         foreach (var (name, manifestPath, run) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>)[]
         {
             ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync),
@@ -142,8 +127,11 @@ try
             var held = !File.Exists(target) && refused.Value?.Contains("requires AllowDisposableFixtureApply", StringComparison.Ordinal) == true;
             Check(held, "The app built without test hooks refuses a test fixture rollback through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
         }
+        return;
     }
-    finally { File.Delete(fixtureMarker); }
+    var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
+    using var restore = JsonDocument.Parse(restored!);
+    Check(restore.RootElement.GetProperty("status").GetString() == "success" && File.ReadAllText(original) == "reviewed original", "Client restores the original bytes through the real restore command");
     Check(await service.RequestUninstallCleanupApplyTextAsync(appId, true, true, true) is null && File.Exists(original), "The earlier app's approval cannot run once another app is reviewed");
     service.DiscardCleanupReview();
     Check(await service.RequestUninstallCleanupApplyTextAsync(appId, true, true, true) is null && File.Exists(later), "Discarded approval cannot be reused to remove newly discovered files");
@@ -205,7 +193,6 @@ try
     await CpuPanelChecks.Run(stranded, repo, fixture);
     await ProfilePointerChecks.Run(stranded, fixture, repo);
     Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
-    Check(RealDataFolderState() == realBefore, "The run left the real data folder and its protection markers exactly as it found them");
 }
 finally
 {
@@ -222,8 +209,6 @@ finally
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot);
     recoveryRoot ??= savedRollback is { } savedPath ? Path.GetDirectoryName(savedPath) : null;
     if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true);
-    var hostLink = Path.Combine(fixture, "backend", "bin");
-    if (Directory.Exists(hostLink) && new DirectoryInfo(hostLink).LinkTarget is not null) Directory.Delete(hostLink, false);
     if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
     foreach (var protectedRoot in new[] { fixtureOperations, gateRoot })
     {

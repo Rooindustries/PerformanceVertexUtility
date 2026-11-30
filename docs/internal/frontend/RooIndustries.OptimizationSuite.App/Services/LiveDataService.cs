@@ -600,8 +600,10 @@ public sealed partial class LiveDataService
 
 #if ROO_INDUSTRIES_TEST_HOOKS
     const string FixtureRestore = " -AllowDisposableFixtureApply";
+    static string FixtureMarkers => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key ? " -FixtureMarkerKey " + QuotePowerShell(key) : "";
 #else
     const string FixtureRestore = "";
+    const string FixtureMarkers = "";
 #endif
 
     public Task<LiveDataResult<string>> RestoreShaderCacheCleanupResultAsync(string rollbackManifestPath, CancellationToken ct = default)
@@ -750,7 +752,7 @@ public sealed partial class LiveDataService
         return await RunBackendScriptResultAsync(
             "Restore-UninstallCleanupExecution.ps1",
             ct,
-            "-RollbackManifestPath " + QuotePowerShell(rollbackManifestPath) + " -ConfirmApply" + FixtureRestore + " -AllowRealSystemExecution -UserApproved").ConfigureAwait(false);
+            "-RollbackManifestPath " + QuotePowerShell(rollbackManifestPath) + " -ConfirmApply" + FixtureRestore + FixtureMarkers + " -AllowRealSystemExecution -UserApproved").ConfigureAwait(false);
     }
     public async Task<string?> RestoreUninstallCleanupTextAsync(string rollbackManifestPath, CancellationToken ct = default)
         => (await RestoreUninstallCleanupResultAsync(rollbackManifestPath, ct)).Value;
