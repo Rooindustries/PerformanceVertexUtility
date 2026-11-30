@@ -268,17 +268,17 @@ try {
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $message = $_.Exception.Message
-                    $now = $null
-                    if ($message -ceq $script:RooIndustriesChangedExternally) { try { $now = Get-RooIndustriesProcessControlReadback $live $change.control } catch { } }
-                    $owned = Get-RooIndustriesAppliedControlValue $snapshot $change.control $now
-                    $settled = -not [string]::IsNullOrWhiteSpace([string]$now) -and ((Test-RooIndustriesControlValueEqual $change.control $now $change.proposedValue) -or
-                        ($owned.known -and $owned.verified -and -not (Test-RooIndustriesControlValueEqual $change.control $now $owned.value)))
+                    $observed = $null
+                    if ($message -ceq $script:RooIndustriesChangedExternally) { try { $observed = Get-RooIndustriesProcessControlReadback $live $change.control } catch { } }
+                    $owned = Get-RooIndustriesAppliedControlValue $snapshot $change.control $observed
+                    $settled = -not [string]::IsNullOrWhiteSpace([string]$observed) -and ((Test-RooIndustriesControlValueEqual $change.control $observed $change.proposedValue) -or
+                        ($owned.known -and $owned.verified -and -not (Test-RooIndustriesControlValueEqual $change.control $observed $owned.value)))
                     if (-not $settled) {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $message") | Out-Null
                         continue
                     }
-                    if (-not (Test-RooIndustriesControlValueEqual $change.control $now $change.proposedValue)) {
-                        $leftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $entry ([pscustomobject]@{ control = $change.control; currentValue = $now; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null
+                    if (-not (Test-RooIndustriesControlValueEqual $change.control $observed $change.proposedValue)) {
+                        $leftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $entry ([pscustomobject]@{ control = $change.control; currentValue = $observed; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null
                     }
                 }
                 Complete-RooIndustriesGovernorRestoreControl $snapshot $change.control

@@ -210,21 +210,21 @@ function Invoke-GovernorActiveRestore {
             $appliedRestoreControls.Add($change) | Out-Null
         } catch {
             $message = $_.Exception.Message
-            $now = $null
-            if ($message -ceq $script:RooIndustriesChangedExternally) { try { $now = Get-RooIndustriesProcessControlReadback $candidate.process $change.control } catch { } }
-            $owned = Get-RooIndustriesAppliedControlValue $snapshot $change.control $now
-            if ([string]::IsNullOrWhiteSpace([string]$now)) {
+            $observed = $null
+            if ($message -ceq $script:RooIndustriesChangedExternally) { try { $observed = Get-RooIndustriesProcessControlReadback $candidate.process $change.control } catch { } }
+            $owned = Get-RooIndustriesAppliedControlValue $snapshot $change.control $observed
+            if ([string]::IsNullOrWhiteSpace([string]$observed)) {
                 $restoreFailed = $true
                 $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
                 continue
             }
-            if (-not (Test-RooIndustriesControlValueEqual $change.control $now $change.proposedValue)) {
-                if (-not ($owned.known -and $owned.verified) -or (Test-RooIndustriesControlValueEqual $change.control $now $owned.value)) {
+            if (-not (Test-RooIndustriesControlValueEqual $change.control $observed $change.proposedValue)) {
+                if (-not ($owned.known -and $owned.verified) -or (Test-RooIndustriesControlValueEqual $change.control $observed $owned.value)) {
                     $restoreFailed = $true
                     $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
                     continue
                 }
-                $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot ([pscustomobject]@{ control = $change.control; currentValue = $now; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null
+                $LeftAsSetItems.Add((New-RooIndustriesLeftAsSetItem $snapshot ([pscustomobject]@{ control = $change.control; currentValue = $observed; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null
                 $keptCount++
             }
         }
