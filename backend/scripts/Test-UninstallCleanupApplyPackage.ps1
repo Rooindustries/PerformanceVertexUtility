@@ -221,6 +221,14 @@ public static class RooIndustriesFixtureProcesses {
     private static extern bool CloseHandle(IntPtr handle);
 }
 '@
+Add-Type -TypeDefinition @'
+public static class RooIndustriesRefreshPasses {
+    public static int Count;
+    public static readonly System.Func<bool> Hook = Next;
+    private static bool Next() { System.Threading.Interlocked.Increment(ref Count); return true; }
+}
+'@
+$primaryFailure=$null
 function Stop-FixtureProcesses {
     $running=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, 30000))
     if ($running.Count) { throw ('Fixture processes still running: ' + ($running -join '; ')) }
@@ -692,6 +700,26 @@ function global:Get-FileHash {
     $waitShell.Dispose()
     $refreshes=if ($waitResult.Count -eq 2) { [int]$waitResult[1] - 1 } else { -1 }
     Assert ($waitFinished -and $waitWatch.Elapsed.TotalSeconds -lt 10 -and $waitResult.Count -eq 2 -and -not $waitResult[0].completed -and -not $waitResult[0].rootRunning -and $refreshes -ge 1 -and $refreshes -le 30) "A remover tree whose helpers keep appearing and exiting returns at its 2 s deadline after a paced number of refreshes ($([math]::Round($waitWatch.Elapsed.TotalSeconds,1)) s, $refreshes refreshes)"
+    $refreshTarget='"' + (Join-Path $tempRoot 'refresh limit') + '" noop'
+    $refreshLaunch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($handoffExe, $refreshTarget, $tempRoot)
+    $refreshTree=[RooIndustries.Optimization.ProcessOutput.Tree]::new($refreshLaunch)
+    $refreshShell=[powershell]::Create()
+    $refreshScript='param($Tree) $watch=[Diagnostics.Stopwatch]::StartNew(); $Tree.Refresh(); $watch.Elapsed.TotalSeconds'
+    [void]$refreshShell.AddScript($refreshScript).AddArgument($refreshTree)
+    [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[RooIndustriesRefreshPasses]::Hook
+    try {
+        $refreshHandle=$refreshShell.BeginInvoke()
+        $refreshReturned=$refreshHandle.AsyncWaitHandle.WaitOne(15000)
+    } finally { [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=$null }
+    $refreshSeconds=[double]@($refreshShell.EndInvoke($refreshHandle))[0]
+    $refreshShell.Dispose()
+    $refreshTree.Dispose()
+    $refreshLaunch.Resume()
+    $refreshLaunch.Dispose()
+    $refreshPasses=[RooIndustriesRefreshPasses]::Count
+    $refreshLimited=$refreshReturned -and $refreshPasses -ge 5 -and $refreshSeconds -ge 1.9 -and $refreshSeconds -lt 4
+    $refreshNote="$([math]::Round($refreshSeconds,2)) s, $refreshPasses passes"
+    Assert $refreshLimited "One tree refresh that finds a new member on every pass stops at its 2 s limit ($refreshNote)"
     $simulateMember='[RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[Func[bool]]{ $true }'
     $newMemberEachPass="Add-Type -Path '$treeSource'`n$simulateMember"
     $case=New-HandoffCase 'endless-helpers' 'spawner' @([DateTime]::UtcNow.AddSeconds(90).Ticks.ToString()); $a=$case.args; $a.TimeoutSeconds=3
@@ -701,12 +729,18 @@ function global:Get-FileHash {
     [IO.File]::WriteAllText($case.remover+'.stop','stop')
     Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers, with a new tree member on every pass, is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
+} catch {
+    $primaryFailure=$_
+    throw
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
     $stopped=$false
     try {
         Stop-FixtureProcesses
         $stopped=$true
+    } catch {
+        if ($null -eq $primaryFailure) { throw }
+        Write-Host "FAIL Fixture process cleanup also failed: $($_.Exception.Message)"
     } finally {
         $removal=if ($stopped) { 'Stop' } else { 'Continue' }
         if (Test-Path -LiteralPath $tempRoot) {
