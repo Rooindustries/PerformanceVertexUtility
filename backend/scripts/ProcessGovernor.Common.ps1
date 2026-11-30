@@ -715,6 +715,8 @@ function Get-RooIndustriesGovernorRestorePlan {
         $Snapshot | Add-Member -NotePropertyName controlChanges -NotePropertyValue $records -Force
     }
     $changes = New-Object System.Collections.Generic.List[object]
+    $left = New-Object System.Collections.Generic.List[object]
+    $original = New-Object System.Collections.Generic.List[object]
     $controls = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') } | Select-Object -Unique)
     foreach ($control in $controls) {
         $restore = switch ($control) {
@@ -726,12 +728,36 @@ function Get-RooIndustriesGovernorRestorePlan {
             default { $null }
         }
         if ($null -eq $restore) { continue }
-        $original = Get-RooIndustriesPropertyValue $Snapshot $restore[0] $null
-        if ([string]::IsNullOrWhiteSpace([string]$original)) { continue }
-        if ($control -eq 'affinityMask') { $original = [int64]$original }
-        $changes.Add((New-RooIndustriesControlChange $control (Get-RooIndustriesControlStateValue $CurrentState $control) $original $restore[1] $restore[2])) | Out-Null
+        $saved = Get-RooIndustriesPropertyValue $Snapshot $restore[0] $null
+        if ([string]::IsNullOrWhiteSpace([string]$saved)) { continue }
+        if ($control -eq 'affinityMask') { $saved = [int64]$saved }
+        $current = Get-RooIndustriesControlStateValue $CurrentState $control
+        $change = New-RooIndustriesControlChange $control $current $saved $restore[1] $restore[2]
+        $unreadable = Get-RooIndustriesControlChangeValidationReason $change $CurrentState
+        if ($unreadable) {
+            $change.blocked = $true
+            $change.blockedReason = $unreadable
+            $changes.Add($change) | Out-Null
+            continue
+        }
+        if (Test-RooIndustriesControlValueEqual $control $current $saved) {
+            $original.Add([pscustomobject]@{ control = $control }) | Out-Null
+            continue
+        }
+        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $current
+        if (-not ($applied.known -and $applied.verified)) {
+            $change.blocked = $true
+            $change.blockedReason = $script:RooIndustriesUnprovenWrite
+        } elseif (-not (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
+            $left.Add([pscustomobject]@{ control = $control; currentValue = $current; appliedValue = $applied.value; originalValue = $saved; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }) | Out-Null
+            continue
+        } elseif (Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits') {
+            $original.Add([pscustomobject]@{ control = $control }) | Out-Null
+            continue
+        }
+        $changes.Add($change) | Out-Null
     }
-    return Split-RooIndustriesLeftAsSetRestoreChanges $Snapshot @($changes.ToArray()) $CurrentState -Feature 'Background limits'
+    return [pscustomobject]@{ changes = @($changes.ToArray()); leftAsSet = @($left.ToArray()); alreadyOriginal = @($original.ToArray()) }
 }
 
 function Complete-RooIndustriesGovernorRestoreControl {

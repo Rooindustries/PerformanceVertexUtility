@@ -397,13 +397,8 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesJsonFile $resolvedSessionPath
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($status -in @('partial', 'failed'))
-        $session.activeRestraints = @()
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = $skippedOut
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $fields = [ordered]@{ sessionStatus = $sessionStatus; status = $sessionStatus; restorable = ($status -in @('partial', 'failed')); activeRestraints = @(); restoredItems = @($restored.ToArray()); skippedItems = $skippedOut; completedAtUtc = Get-RooIndustriesUtcStamp }
+        foreach ($field in $fields.Keys) { $session | Add-Member -NotePropertyName $field -NotePropertyValue $fields[$field] -Force }
         Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
     }
