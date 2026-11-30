@@ -138,7 +138,7 @@ static class CleanupUndoChecks
             {
                 if (armed && appId == failing && ++calls == point.Call) Inject(appId);
                 return contexts[appId];
-            }, [runRoot], [new("CurrentUser", "Registry64", keys, "key", null)]);
+            }, [runRoot], [new("CurrentUser", "Registry64", keys, "key", null)], registrationsFolder: runRoot + "-maps");
             var batch = new CleanupBatch((_, appId) =>
             {
                 if (armed && point.Mode is ("direct" or "foreign") && appId != failing) CleanupBatch.Cancel(batchJournal);
