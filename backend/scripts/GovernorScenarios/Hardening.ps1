@@ -419,7 +419,7 @@ try {$name=$process.ProcessName} catch {}
 [IO.File]::WriteAllText($resultPath,(@{name=$name;controls=@(Get-RooIndustriesGovernorProcessControls $process)}|ConvertTo-Json -Compress))
 '@ @{processId=$probe.Id}
     Note 'nonExeOwnership' $result
-    Assert (@($result.controls) -contains 'cpuPriority') 'A file-name rule for a program that is not an .exe file is seen as owning its control by the PowerShell features'
+    Assert (Test-Listed $result.controls 'cpuPriority' -Exact) 'A file-name rule for a program that is not an .exe file is seen as owning its control by the PowerShell features'
 }
 
 function Test-ScenarioRestoreAfterExclusion {

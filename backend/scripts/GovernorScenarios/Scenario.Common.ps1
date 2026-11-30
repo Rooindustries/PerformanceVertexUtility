@@ -50,10 +50,10 @@ function Test-Exact($Left,$Right){
     return [string]::Equals([string]$Left,[string]$Right,[StringComparison]::Ordinal)
 }
 
+function Test-FullPath([string]$Path){return $Path -cmatch '^([A-Za-z]:[\\/]|\\\\)'}
+
 function Test-SamePath([string]$Left,[string]$Right){
-    if(-not $Left -or -not $Right){return $false}
-    try {return Test-SameText ([IO.Path]::GetFullPath($Left)) ([IO.Path]::GetFullPath($Right))}
-    catch [ArgumentException],[NotSupportedException],[IO.PathTooLongException] {return $false}
+    return (Test-FullPath $Left) -and (Test-FullPath $Right) -and (Test-SameText $Left $Right)
 }
 
 function Test-HasText([string]$Text,[string]$Part){return [bool]$Text -and $Text.IndexOf($Part,[StringComparison]::OrdinalIgnoreCase) -ge 0}
