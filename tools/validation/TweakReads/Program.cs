@@ -245,6 +245,7 @@ sealed class ReadStore : ITweakStore
     public void CheckRequirement(string requirement) { }
     public TweakControlRead ReadControl(ControlAddress address) => _controls.TryGetValue(address.Key, out var known)
         ? known.Read ?? throw new InvalidDataException(known.Error) : throw new FileNotFoundException("No known Windows read: " + address.Key);
+    public bool Reversible(TweakRead current, RegistryValueData? after) => true;
     public TweakState Commit(TweakPlan plan, string reviewHash) => throw new InvalidOperationException("The read walk never applies.");
     public void Apply(TweakPlan plan)
     {

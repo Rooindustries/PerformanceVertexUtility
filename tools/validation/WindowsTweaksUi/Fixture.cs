@@ -22,6 +22,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public bool FailApply { get; set; }
         public Func<RegistryAddress, Exception?>? RegistryReadError { get; set; }
         public Func<ControlAddress, Exception?>? ControlReadError { get; set; }
+        public Func<RegistryAddress, bool>? WriteRefused { get; set; }
         public TweakRecovery? Recovery { get; set; }
         public int Applies { get; private set; }
         public int Previews { get; private set; }
@@ -50,6 +51,11 @@ namespace RooIndustries.OptimizationSuite.Services
         {
             public new TweakRead Read(RegistryAddress address) => fixture.RegistryReadError?.Invoke(address) is { } error ? throw error : base.Read(address);
             public new TweakControlRead ReadControl(ControlAddress address) => fixture.ControlReadError?.Invoke(address) is { } error ? throw error : base.ReadControl(address);
+            protected override void Write(TweakFixture data, TweakRead before, RegistryValueData? after, List<TweakCreatedKey> created)
+            {
+                if (after is not null && fixture.WriteRefused?.Invoke(before.Address) == true) throw new UnauthorizedAccessException("Access is denied.");
+                base.Write(data, before, after, created);
+            }
         }
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());

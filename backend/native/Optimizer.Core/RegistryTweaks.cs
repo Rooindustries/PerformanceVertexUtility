@@ -87,6 +87,18 @@ public sealed class RegistryTweakStore : ITweakStore
         if (address.KeyPath.Contains("{office-major-version}", StringComparison.Ordinal)) address = address with { KeyPath = address.KeyPath.Replace("{office-major-version}", OfficeMajor().ToString(), StringComparison.Ordinal) };
         return RegistryNative.ReadTweak(address);
     }
+    public bool Reversible(TweakRead current, RegistryValueData? after)
+    {
+        try
+        {
+            using var transaction = RegistryTransaction.Begin();
+            RegistryNative.SetTweak(current.Address, current.NativeKey, after, transaction);
+            RegistryNative.SetTweak(current.Address, current.NativeKey, current.Value, transaction);
+            transaction.Rollback();
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
     private RegistryAddress PendingAddress => _stateAddress with { ValueName = "Pending" };
     public TweakState? ReadState()
     {

@@ -81,7 +81,8 @@ public sealed class TweakEngine
                     var controls = resolvedOptions.SelectMany(option => option.Controls ?? []).Select(change => change.Address).Distinct().ToDictionary(address => address, InspectControl);
                     var reads = readings.Values.DistinctBy(read => read.Id).ToArray();
                     if (readings.Values.Any(read => !read.Same(reads.Single(item => item.Id == read.Id)))) throw new InvalidDataException("A setting changed while being read.");
-                    var available = resolvedOptions.Where(option => (option.Controls ?? []).All(control => controls[control.Address].Allows(control.Value))).Select(option => option.Id).ToArray();
+                    var available = resolvedOptions.Where(option => (option.Controls ?? []).All(control => controls[control.Address].Allows(control.Value)) &&
+                        option.Changes.All(change => Reversible(new TweakClaim(definition.Id, option.Id, readings[change.Address], Desired(change), change.Token, change.Bits)))).Select(option => option.Id).ToArray();
                     var matches = resolvedOptions.Where(option => supported && available.Contains(option.Id) && option.Changes.All(change => TweakComposition.Matches(new(definition.Id, option.Id, readings[change.Address], Desired(change), change.Token, change.Bits), readings[change.Address].Value)) && (option.Controls ?? []).All(change => (change.Address.Kind != "windows-features" || controls[change.Address].Allows(change.Value)) && ControlComposition.Matches(new(definition.Id, option.Id, controls[change.Address], controls[change.Address].Expand(change.Value, allowPending: true), change.Patch), controls[change.Address].Value))).Select(option => option.Id).ToArray();
                     supported &= available.Length > 0;
                     return new TweakSettingStatus(definition.Id, definition.Name, supported, matches, reads, supported ? null : "No choice applies to this Windows version, edition or installed product.", available, controls.Values.ToArray());
@@ -238,6 +239,8 @@ public sealed class TweakEngine
                 continue;
             }
             left.AddRange(after.LeftAsChanged ?? []);
+            if (asks && !Reversible(observed, after.Value))
+                throw new InvalidDataException(Name(desired!.First(claim => !oldClaims.Contains(claim, ReferenceEqualityComparer.Instance)).SettingId) + " is not supported on this Windows build or edition.");
             if (!TweakRead.SameValue(observed.Value, after.Value)) changes.Add(new(observed, after.Value));
             if (desired is not null) next.Add(new(original?.Original ?? observed, after.Applied ?? after.Value, after.RestoreValue, after.Composed));
         }
@@ -328,6 +331,13 @@ public sealed class TweakEngine
             throw new TimeoutException(FeaturesTimedOut);
         }
         return read.GetAwaiter().GetResult();
+    }
+    private string Name(string id) => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? id;
+    private bool Reversible(TweakRead read, RegistryValueData? after) => TweakRead.SameValue(read.Value, after) || _store.Reversible(read, after);
+    private bool Reversible(TweakClaim claim)
+    {
+        try { return Reversible(claim.Target, TweakComposition.Resolve(claim.Target, null, [], [claim]).Value); }
+        catch (InvalidDataException) { return false; }
     }
     private TweakRead Read(RegistryAddress address) { var result = _store.Read(Local(address)); result.Validate(); return result; }
     private static RegistryValueData? Desired(TweakAssignment change) => change.Dword is { } value ? new(change.Address.ValueName!, 4, BitConverter.GetBytes(value)) : change.Value;

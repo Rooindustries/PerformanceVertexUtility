@@ -94,6 +94,32 @@ public class FileTweakStore : ITweakStore
         return new() { Address = address, NativeKey = native, KeyExists = key is not null,
             Value = key?.Values.GetValueOrDefault(address.ValueName!.ToUpperInvariant()), MissingKeys = missing.ToArray() };
     }
+    protected virtual void Write(TweakFixture fixture, TweakRead before, RegistryValueData? after, List<TweakCreatedKey> created)
+    {
+        var address = before.Address;
+        if (after is not null)
+        {
+            foreach (var path in Read(fixture, address).MissingKeys)
+            {
+                var native = Native(Context, address, path);
+                fixture.Keys.Add(native.ToUpperInvariant(), new(native, "inherited", []));
+                created.Add(new(address with { Kind = "key", ValueName = null, KeyPath = path }, native, "inherited"));
+            }
+            fixture.Keys[before.NativeKey.ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = after;
+        }
+        else if (fixture.Keys.TryGetValue(before.NativeKey.ToUpperInvariant(), out var key)) key.Values.Remove(address.ValueName!.ToUpperInvariant());
+    }
+    public bool Reversible(TweakRead current, RegistryValueData? after)
+    {
+        try
+        {
+            var fixture = Load();
+            Write(fixture, current, after, []);
+            Write(fixture, current, current.Value, []);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
     protected virtual void BeforeCommit(TweakFixture fixture) { }
     protected virtual void AfterCommit() { }
     public TweakState Commit(TweakPlan plan, string reviewHash)
@@ -110,22 +136,7 @@ public class FileTweakStore : ITweakStore
             { fixture.Controls[change.Before.Address.Key] = change.Before with { Value = change.After }; fixture.Writes++; }
         var next = TweakEngine.NextState(plan, reviewHash, fixture.State);
         var created = next.CreatedKeys.ToList();
-        foreach (var change in plan.Changes)
-        {
-            var address = change.Before.Address;
-            if (change.After is not null)
-            {
-                foreach (var path in Read(fixture, address).MissingKeys)
-                {
-                    var native = Native(Context, address, path);
-                    fixture.Keys.Add(native.ToUpperInvariant(), new(native, "inherited", []));
-                    created.Add(new(address with { Kind = "key", ValueName = null, KeyPath = path }, native, "inherited"));
-                }
-                fixture.Keys[change.Before.NativeKey.ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = change.After;
-            }
-            else if (fixture.Keys.TryGetValue(change.Before.NativeKey.ToUpperInvariant(), out var key)) key.Values.Remove(address.ValueName!.ToUpperInvariant());
-            fixture.Writes++;
-        }
+        foreach (var change in plan.Changes) { Write(fixture, change.Before, change.After, created); fixture.Writes++; }
         var notices = new List<string>();
         foreach (var key in created.OrderByDescending(item => item.NativeKey.Length).ToArray())
         {

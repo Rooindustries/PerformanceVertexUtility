@@ -1,10 +1,60 @@
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 
 static class RegistryTweakChecks
 {
     public const string Root = @"Software\RooIndustriesTweakTests\ec3d917cb672498785218eb3d0aa790f";
+    [DllImport("advapi32.dll")] static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr className, IntPtr classLength, IntPtr reserved, IntPtr subKeys,
+        IntPtr maxSubKey, IntPtr maxClass, IntPtr values, IntPtr maxValueName, IntPtr maxValue, IntPtr security, out long written);
+    public static void WayBack(Action<bool, string> check, Action<Action, string> reject)
+    {
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using (var existing = hive.OpenSubKey(Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
+        var parentExisted = false;
+        using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        var locked = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Locked", "value", "Locked");
+        var setting = new TweakDefinition("locked", "locked", "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
+            [new("zero", "Zero", [new(locked, 0)]), new("remove", "Remove this override", [new(locked, null)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
+        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting], []), new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" }));
+        (object?, RegistryValueKind, long) Locked()
+        {
+            using var key = hive.OpenSubKey(locked.KeyPath)!;
+            if (RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) != 0) throw new InvalidDataException("The fixture key time is unreadable.");
+            return (key.GetValue("Locked"), key.GetValueKind("Locked"), written);
+        }
+        string[] Offered() => engine.Detect().Settings.Single().AvailableChoices ?? [];
+        var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
+        void Deny(bool add)
+        {
+            using var key = hive.OpenSubKey(locked.KeyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+            var security = key.GetAccessControl();
+            if (add) security.AddAccessRule(deny); else security.RemoveAccessRule(deny);
+            key.SetAccessControl(security);
+        }
+        try
+        {
+            using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue("Locked", 1, RegistryValueKind.DWord);
+            var writable = Locked();
+            check(Offered() is ["zero", "remove"] && Locked() == writable, "A writable value offers both choices and their way-back check leaves its data, type and key write time unchanged");
+            Deny(true);
+            try
+            {
+                var refused = Locked();
+                check(Offered().Length == 0 && Locked() == refused, "A value Windows won't write offers neither the delete it couldn't undo nor the write, and the refused check leaves nothing behind");
+                reject(() => engine.Preview("locked", [new("locked", "remove")]), "Review refuses a delete whose undo Windows would refuse");
+                reject(() => engine.Preview("locked", [new("locked", "zero")]), "Review refuses a write Windows would refuse");
+                check(Locked() == refused, "Refused reviews leave the value, its type and its key write time unchanged");
+            }
+            finally { Deny(false); }
+            check(Offered() is ["zero", "remove"], "Both choices come back once Windows allows the write again");
+        }
+        finally { Remove(hive, parentExisted, check); }
+    }
     public static void Run(string files, Action<bool, string> check, Action<Action, string> reject)
     {
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
