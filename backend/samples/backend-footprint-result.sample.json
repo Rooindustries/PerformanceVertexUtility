@@ -24,7 +24,7 @@
     "cpuTimeSecondsBefore": 0.3125,
     "cpuTimeSecondsAfter": 0.328125,
     "cpuTimeDeltaSeconds": 0.015625,
-    "averageCpuPercent": 0.0163,
+    "averageCpuPercent": 0.0004,
     "processorCount": 32,
     "handleCount": 612,
     "handleCountAvailable": true

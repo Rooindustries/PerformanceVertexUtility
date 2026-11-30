@@ -1,4 +1,6 @@
 param(
+    [string]$PolicyRoot = '',
+    [int]$ProcessId = 0,
     [int]$SampleDurationSeconds = 120,
     [int]$PollIntervalMilliseconds = 1000,
     [string]$BudgetProfilePath = '',
@@ -16,7 +18,7 @@ try {
 
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
-    $process = Get-RooIndustriesResidentGovernorProcess
+    $process = Get-RooIndustriesResidentGovernorProcess $PolicyRoot $ProcessId
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
     $samples = New-Object System.Collections.Generic.List[object]
@@ -25,6 +27,7 @@ try {
         $message = 'No saved-rules governor is running, so there is nothing to measure.'
         $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_RUNNING' $message 'warning' 'backend.footprint'))
     } else {
+        $startTime = $process.StartTime
         $before = Get-RooIndustriesBackendScriptProcessMeasurement $process
     }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -53,6 +56,7 @@ try {
     $budgetEvaluation = $null
     if ($process) {
         $after = Get-RooIndustriesBackendScriptProcessMeasurement $process
+        if ($process.HasExited -or $process.StartTime -ne $startTime) { throw 'The governor exited during the measurement.' }
         $delta = Get-RooIndustriesBackendFootprintDelta $before $after $watch.Elapsed.TotalSeconds
         $residentProcess = [pscustomobject]@{
             processId = $after.processId
@@ -117,6 +121,7 @@ try {
         status = 'failed'
         sampleDurationSeconds = $SampleDurationSeconds
         pollIntervalMilliseconds = $PollIntervalMilliseconds
+        elapsedRuntimeSeconds = if ($watch) { [math]::Round($watch.Elapsed.TotalSeconds, 3) } else { $null }
         currentProcessCount = $null
         residentProcess = $null
         budgetProfilePath = $BudgetProfilePath

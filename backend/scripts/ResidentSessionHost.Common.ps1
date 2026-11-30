@@ -109,10 +109,16 @@ function New-RooIndustriesBackendBudgetEvaluation {
 }
 
 function Get-RooIndustriesResidentGovernorProcess {
-    $names = @('Optimizer.Host.exe', 'dotnet.exe')
-    foreach ($item in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-        if ($names -notcontains [string]$item.Name) { continue }
-        if ([string]$item.CommandLine -notmatch '\bpolicy-run\b.*\bworker-request\.json\b') { continue }
+    param([string]$PolicyRoot, [int]$ProcessId = 0)
+    if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
+    $request = [IO.Path]::GetFullPath((Join-Path $PolicyRoot 'worker-request.json'))
+    $query = @{ ClassName = 'Win32_Process'; ErrorAction = 'SilentlyContinue' }
+    if ($ProcessId -gt 0) { $query.Filter = "ProcessId=$ProcessId" }
+    foreach ($item in @(Get-CimInstance @query)) {
+        $tokens = @([regex]::Matches([string]$item.CommandLine, '"([^"]*)"|(\S+)') | ForEach-Object {
+            if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
+        })
+        if ($tokens.Count -lt 3 -or $tokens[-2] -cne 'policy-run' -or $tokens[-1] -ine $request) { continue }
         $live = Get-Process -Id ([int]$item.ProcessId) -ErrorAction SilentlyContinue
         if ($live) { return $live }
     }
