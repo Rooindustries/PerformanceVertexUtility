@@ -246,22 +246,23 @@ public class RooIndustriesHostRemover {
         }
     }
 } finally {
-    try {
-        $maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash+'.registrations.json')}})
-        if($ownedExclusionHash){
+    $maps=@();$removed=@()
+    $teardown=@(
+        {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
+        {if($ownedExclusionHash){
             if(-not(Test-Path $exclusionPath) -or (Get-FileHash $exclusionPath).Hash -ne $ownedExclusionHash){throw 'Cleanup settings changed outside the fixture; current exclusions were preserved'}
             if($null -eq $exclusionBefore){Remove-Item -LiteralPath $exclusionPath}else{[IO.File]::WriteAllBytes($exclusionPath,$exclusionBefore)}
-        }
-    } finally {
-        $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
-        if($markers){$markerName=Get-RooIndustriesDataRootMarkerName $operations;$markers.DeleteValue($markerName,$false);$markers.DeleteValue($markerName+'|protected-at',$false);$markers.Dispose()}
-        foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}
-        foreach($review in $reviews){if($review.preview.registry){$registry=(Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json);$hive.DeleteSubKeyTree($registry.receipt.keyPath,$false)}}
-        $hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()
-        if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
-        $removed=@($maps|Where-Object {Test-Path -LiteralPath $_})
-        foreach($map in $removed){Remove-Item -LiteralPath $map}
-    }
+        }},
+        {$markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+        if($markers){$markerName=Get-RooIndustriesDataRootMarkerName $operations;$markers.DeleteValue($markerName,$false);$markers.DeleteValue($markerName+'|protected-at',$false);$markers.Dispose()}},
+        {foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}},
+        {foreach($review in $reviews){if($review.preview.registry){$registry=(Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json);$hive.DeleteSubKeyTree($registry.receipt.keyPath,$false)}}},
+        {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
+        {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}},
+        {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}}
+    )
+    $failures=@(foreach($step in $teardown){try{& $step}catch{$_}})
+    if($failures.Count){throw $failures[0]}
 }
 Assert (-not(Test-Path -LiteralPath $root) -and @($maps|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) ('Host validation removes its registrations, receipts, binaries, journals, '+$removed.Count+' review fingerprints and leftovers')
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -SharedQueuePaths}
