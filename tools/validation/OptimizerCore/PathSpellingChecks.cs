@@ -455,7 +455,7 @@ static class PathSpellingChecks
             "LocalLow itself is a protected cleanup root while an app folder inside it stays eligible");
     }
 
-    static string? Alias(string path, string name, bool force = false)
+    internal static string? Alias(string path, string name, bool force = false)
     {
         var brief = ShortPath(path);
         if (force || brief is null || string.Equals(Path.GetFileName(brief), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase))

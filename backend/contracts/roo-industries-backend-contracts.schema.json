@@ -3804,6 +3804,31 @@
           "items": {
             "$ref": "#/$defs/uninstallApp"
           }
+        },
+        "locationErrors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "registrations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "registration",
+              "fingerprint"
+            ],
+            "properties": {
+              "registration": {
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -3849,6 +3874,12 @@
           ]
         },
         "quietUninstallString": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "externalLocation": {
           "type": [
             "string",
             "null"
