@@ -125,7 +125,10 @@ public static class ControlPlanning
             (JsonElement Desired, JsonElement? Restore, string[]? LeftAsChanged, JsonElement? Applied) composed = default;
             try
             {
-                observed = read(address); observed.Validate(); readable = true;
+                observed = read(address); observed.Validate();
+                if (address.Kind == "audio-endpoint" && original is not null && original.Original.Value.EnumerateObject().Any(endpoint => !observed.Value.TryGetProperty(endpoint.Name, out _)))
+                    throw new InvalidDataException("No devices expose this setting.");
+                readable = true;
                 if (!observed.RestartPending)
                 {
                     if (observed.Id != id) throw new InvalidDataException("A Windows control changed outside this profile: " + observed.Address.Target);
@@ -239,6 +242,15 @@ public static class ControlExecution
                 var current = store.Read(change.Before.Address);
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
                 if (current.Same(change.Before) && !current.LostLease) continue;
+                if (change.Before.Address.Kind == "audio-endpoint")
+                {
+                    var written = ControlValues.From(current.Value.EnumerateObject().ToDictionary(endpoint => endpoint.Name, endpoint =>
+                        change.Before.Value.TryGetProperty(endpoint.Name, out var original) && change.After.TryGetProperty(endpoint.Name, out var applied) &&
+                        ControlValues.Equal(endpoint.Value, applied) ? original : endpoint.Value));
+                    store.Write(current, written);
+                    if (!ControlValues.Equal(store.Read(current.Address).Value, written)) throw new InvalidDataException("Restoration readback differs from the original.");
+                    continue;
+                }
                 if (change.Fields is { Length: > 0 })
                 {
                     if (current.Id != change.Before.Id || current.Binding != change.Before.Binding || current.Value.ValueKind != JsonValueKind.Object ||

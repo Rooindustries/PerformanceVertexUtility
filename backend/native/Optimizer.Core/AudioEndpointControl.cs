@@ -13,7 +13,7 @@ static class AudioEndpointControl
         var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
         try
         {
-            Marshal.ThrowExceptionForHR(enumerator.EnumAudioEndpoints(Flow(address), 1, out var endpoints));
+            Marshal.ThrowExceptionForHR(enumerator.EnumAudioEndpoints(Flow(address), 15, out var endpoints));
             try
             {
                 Marshal.ThrowExceptionForHR(endpoints.GetCount(out var count));
