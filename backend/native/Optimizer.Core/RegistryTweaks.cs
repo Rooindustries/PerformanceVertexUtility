@@ -106,6 +106,21 @@ public sealed class RegistryTweakStore : ITweakStore
             journal.Attempted < 0 || journal.Attempted > journal.Plan.Controls.Changes.Length || journal.Phase is not ("applying" or "awaiting-restart")) throw new InvalidDataException("Windows control recovery is incomplete or belongs to another store.");
         return journal;
     }
+    private TweakState Owe(TweakState? state, ControlOwed[] owed) =>
+        (state ?? new() { SchemaVersion = 1, Context = Context, Revision = "", Profiles = [], Held = [], CreatedKeys = [], History = [], Notices = [] })
+        with { Revision = Guid.NewGuid().ToString("N"), Owed = [.. state?.Owed ?? [], .. owed] };
+    private void Settle(ControlOwed[] owed)
+    {
+        using var transaction = RegistryTransaction.Begin();
+        if (owed.Length > 0)
+        {
+            var saved = RegistryNative.ReadTweak(_stateAddress, transaction);
+            RegistryNative.SetTweak(_stateAddress, saved.NativeKey, new("State", 3, TweakEngine.SerializeState(Owe(Decode(saved.Value), owed))), transaction);
+        }
+        var pending = RegistryNative.ReadTweak(PendingAddress, transaction);
+        RegistryNative.SetTweak(PendingAddress, pending.NativeKey, null, transaction);
+        transaction.Commit();
+    }
     private void WritePending(ControlJournal? journal)
     {
         using var transaction = RegistryTransaction.Begin();
@@ -189,7 +204,11 @@ public sealed class RegistryTweakStore : ITweakStore
                 if (undone.Count > 0) notices.Add(FeaturesUndone + string.Join(", ", undone) + ".");
                 if (removed.Count > 0) notices.Add(FeaturesRemoved + string.Join(", ", removed) + ".");
             }
-            else ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls);
+            else
+            {
+                var owed = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls, journal.Reached);
+                if (owed.Length > 0) state = Owe(state, owed);
+            }
             using var transaction = RegistryTransaction.Begin();
             if (state is not null)
             {
@@ -259,7 +278,8 @@ public sealed class RegistryTweakStore : ITweakStore
             WritePending(journal);
             try
             {
-                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => { journal = journal with { Attempted = attempted }; WritePending(journal); });
+                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => { journal = journal with { Attempted = attempted, Reached = [] }; WritePending(journal); },
+                    reached => { journal = journal with { Reached = reached }; WritePending(journal); });
                 if (pending) { journal = journal with { Phase = "awaiting-restart", Boot = boot }; WritePending(journal); }
                 return CommitRegistry(plan, reviewHash, pending);
             }
@@ -267,7 +287,7 @@ public sealed class RegistryTweakStore : ITweakStore
             {
                 var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value);
                 if (state?.History.Any(item => item.OperationId == plan.OperationId && item.ReviewHash == reviewHash) == true) return state;
-                try { ControlExecution.Rollback(plan.Controls, journal.Attempted, _controls); WritePending(null); }
+                try { Settle(ControlExecution.Rollback(plan.Controls, journal.Attempted, _controls, journal.Reached)); }
                 catch (Exception recovery) { throw new InvalidOperationException(failure.Message + " Recovery remains pending: " + recovery.Message, failure); }
                 throw;
             }

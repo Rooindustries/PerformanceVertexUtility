@@ -372,7 +372,7 @@ public sealed class TweakEngine
     public static TweakState NextState(TweakPlan plan, string reviewHash, TweakState? previous) => new()
     {
         SchemaVersion = 1, Context = plan.Context, Revision = plan.AfterRevision, Profiles = plan.Profiles, Held = plan.Held,
-        CreatedKeys = previous?.CreatedKeys ?? [], Notices = [], Controls = plan.Controls?.Held ?? [],
+        CreatedKeys = previous?.CreatedKeys ?? [], Notices = [], Controls = plan.Controls?.Held ?? [], Owed = plan.Controls?.Owed,
         History = [.. (previous?.History.TakeLast(127) ?? []), new(plan.OperationId, reviewHash, plan.ProfileId, DateTime.UtcNow, plan.Changes, plan.Controls?.Changes)],
     };
 }

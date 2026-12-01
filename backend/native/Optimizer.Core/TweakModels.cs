@@ -128,6 +128,7 @@ public sealed record TweakState
     public required TweakHistory[] History { get; set; }
     public required string[] Notices { get; set; }
     public ControlHeld[]? Controls { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ControlOwed[]? Owed { get; init; }
 }
 public sealed record TweakPlan
 {

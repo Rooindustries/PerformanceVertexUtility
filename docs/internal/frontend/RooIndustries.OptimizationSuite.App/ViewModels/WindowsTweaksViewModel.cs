@@ -275,7 +275,7 @@ public partial class WindowsTweakRow : ObservableObject
             : status.ConfiguredChoices.Any(id => !HiddenHere(id)) ? string.Join(" / ", Choices.Where(choice => status.ConfiguredChoices.Contains(choice.Id) && !HiddenHere(choice.Id) && (!_resetIds.Contains(choice.Id) || AppliedChoice is null)).Select(choice => choice.Name)) : "Custom value";
         if (Current.Length == 0) Current = "Unknown value";
         if (status is { Error: null, Controls: [{ Address.Kind: "audio-endpoint", Value.ValueKind: System.Text.Json.JsonValueKind.Object } audio] }
-            && audio.Value.EnumerateObject().Select(endpoint => SystemEffects(endpoint.Value)).Distinct().ToArray() is { Length: > 0 } effects && effects.All(effect => effect is not null))
+            && audio.Value.EnumerateObject().Where(endpoint => audio.Present?.Contains(endpoint.Name) != false).Select(endpoint => SystemEffects(endpoint.Value)).Distinct().ToArray() is { Length: > 0 } effects && effects.All(effect => effect is not null))
             Current = effects.Length > 1 ? "Varies by device" : effects[0]!;
         if (status is { Error: null, Controls: [var control] } && control.Address.Kind == "timer") Current = control.Value.GetBoolean() ? "Active" : "Stopped";
         if (status is { Error: null, ConfiguredChoices.Length: 0, Controls: [{ Address.Kind: "service" } service] } && ServiceState(service) is { } state) Current = state;

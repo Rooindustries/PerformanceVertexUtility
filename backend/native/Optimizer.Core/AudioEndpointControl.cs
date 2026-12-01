@@ -9,7 +9,7 @@ static class AudioEndpointControl
     private static readonly PropertyKey DisableSysFx = new() { Format = new("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), Id = 5 };
     public static TweakControlRead Read(ControlAddress address)
     {
-        var values = new SortedDictionary<string, uint?>(StringComparer.Ordinal);
+        var values = new SortedDictionary<string, uint?>(StringComparer.Ordinal); var present = new List<string>();
         var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
         try
         {
@@ -20,7 +20,13 @@ static class AudioEndpointControl
                 for (uint index = 0; index < count; index++)
                 {
                     Marshal.ThrowExceptionForHR(endpoints.Item(index, out var device));
-                    try { Marshal.ThrowExceptionForHR(device.GetId(out var id)); values[id] = Get(device); }
+                    try
+                    {
+                        Marshal.ThrowExceptionForHR(device.GetId(out var id));
+                        Marshal.ThrowExceptionForHR(device.GetState(out var state));
+                        values[id] = Get(device);
+                        if (state == 1) present.Add(id);
+                    }
                     finally { Marshal.ReleaseComObject(device); }
                 }
             }
@@ -29,7 +35,7 @@ static class AudioEndpointControl
         finally { Marshal.ReleaseComObject(enumerator); }
         if (values.Count == 0) throw new InvalidDataException("No devices expose this setting.");
         var identity = address.Kind + ":" + address.Target + ":" + address.Property;
-        return new(address, identity, identity + ":" + string.Join('|', values.Keys), ControlValues.From(values));
+        return new(address, identity, identity + ":" + string.Join('|', values.Keys), ControlValues.From(values), Present: present.Order(StringComparer.Ordinal).ToArray());
     }
     public static void Write(TweakControlRead before, JsonElement after)
     {
@@ -100,6 +106,7 @@ static class AudioEndpointControl
         [PreserveSig] int Activate(ref Guid id, int context, IntPtr parameters, out IntPtr result);
         [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore store);
         [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IPropertyStore

@@ -18,7 +18,7 @@ public sealed record ControlAddress([property: JsonRequired] string Kind, [prope
     [JsonIgnore] public string Key => Kind.ToUpperInvariant() + "|" + Target.ToUpperInvariant() + "|" + Property.ToUpperInvariant();
 }
 public sealed record ControlAssignment([property: JsonRequired] ControlAddress Address, [property: JsonRequired] JsonElement Value, bool Patch = false);
-public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null)
+public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null, string[]? Present = null)
 {
     public JsonElement Expand(JsonElement value, bool allowPending = false)
     {
@@ -29,8 +29,12 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         if (Address.Kind == "power-plan") return PowerPlanControl.Expand(this, value);
         if (Address.Kind is not ("network-adapter" or "device-power" or "audio-endpoint")) return value;
         if (Value.ValueKind != JsonValueKind.Object || !Value.EnumerateObject().Any()) throw new InvalidDataException("The selected device values are incomplete.");
-        if (value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Any() && value.EnumerateObject().All(device => Value.TryGetProperty(device.Name, out _))) return value;
-        return ControlValues.From(Value.EnumerateObject().ToDictionary(property => property.Name, _ => value));
+        bool Usable(string device) => Present?.Contains(device, StringComparer.Ordinal) != false;
+        if (value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Any() && value.EnumerateObject().All(device => Value.TryGetProperty(device.Name, out _)))
+            return value.EnumerateObject().All(device => Usable(device.Name)) ? value : throw new InvalidDataException("No devices expose this setting.");
+        var devices = Value.EnumerateObject().Where(property => Usable(property.Name)).ToArray();
+        if (devices.Length == 0) throw new InvalidDataException("No devices expose this setting.");
+        return ControlValues.From(devices.ToDictionary(property => property.Name, _ => value));
     }
     public bool Allows(JsonElement value) => (Address.Kind != "hibernation" || !value.TryGetProperty("mode", out var mode) || mode.GetString() != "Full" || Binding == "power-capabilities:s4=True") &&
         (Address.Kind != "windows-features" || value.ValueKind != JsonValueKind.Object || Value.ValueKind == JsonValueKind.Object && value.EnumerateObject().All(feature => Value.TryGetProperty(feature.Name, out _))) &&
@@ -50,7 +54,8 @@ public sealed record ControlMutation([property: JsonRequired] TweakControlRead B
 public sealed record ControlRelease([property: JsonRequired] ControlHeld Held, bool Fields = false);
 public sealed record ControlPlan([property: JsonRequired] TweakControlRead[] Expected, [property: JsonRequired] ControlMutation[] Changes, [property: JsonRequired] ControlHeld[] Held, string[]? LeftAsChanged = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ControlRelease[]? Released = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SysMainGuard = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SysMainGuard = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ControlOwed[]? Owed = null)
 {
     private bool Unowned(TweakControlRead read) => !Changes.Any(change => change.Before.Id == read.Id) &&
         ((Released ?? []).Any(item => item.Held.Original.Id == read.Id) || read.Id == SysMainGuard);
@@ -83,7 +88,9 @@ public sealed record ControlPlan([property: JsonRequired] TweakControlRead[] Exp
             Took(current, reviewed.TryGetProperty(property.Name, out var before) ? before : default, property.Value, baseline.TryGetProperty(property.Name, out var original) ? original : default));
     }
 }
-public sealed record ControlJournal([property: JsonRequired] TweakPlan Plan, [property: JsonRequired] string ReviewHash, [property: JsonRequired] int Attempted, string Phase = "applying", string? Boot = null);
+public sealed record ControlJournal([property: JsonRequired] TweakPlan Plan, [property: JsonRequired] string ReviewHash, [property: JsonRequired] int Attempted, string Phase = "applying", string? Boot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Reached = null);
+public sealed record ControlOwed([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Device, [property: JsonRequired] JsonElement Original, [property: JsonRequired] JsonElement Written);
 
 public static class ControlValues
 {
@@ -126,7 +133,8 @@ public static class ControlPlanning
             try
             {
                 observed = read(address); observed.Validate();
-                if (address.Kind == "audio-endpoint" && original is not null && original.Original.Value.EnumerateObject().Any(endpoint => !observed.Value.TryGetProperty(endpoint.Name, out _)))
+                if (address.Kind == "audio-endpoint" && original is not null && original.Original.Value.EnumerateObject().Any(endpoint => !observed.Value.TryGetProperty(endpoint.Name, out _) &&
+                    original.Applied.TryGetProperty(endpoint.Name, out var applied) && !ControlValues.Equal(applied, endpoint.Value)))
                     throw new InvalidDataException("No devices expose this setting.");
                 readable = true;
                 if (!observed.RestartPending)
@@ -151,6 +159,19 @@ public static class ControlPlanning
             if (claims is not null) next.Add(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
                 released.Add(new(original, before.Length > 0 && before.All(claim => claim.Patch) || observed.Address.Kind is "device-power" or "network-adapter" or "audio-endpoint" && observed.Value.ValueKind == JsonValueKind.Object));
+        }
+        var owed = new List<ControlOwed>();
+        foreach (var group in (state?.Owed ?? []).GroupBy(item => item.Address.Key))
+        {
+            TweakControlRead observed;
+            try { observed = read(group.First().Address); observed.Validate(); }
+            catch (InvalidDataException) { owed.AddRange(group); continue; }
+            if (held.ContainsKey(observed.Id) || wanted.ContainsKey(observed.Id)) { owed.AddRange(group); continue; }
+            owed.AddRange(group.Where(item => !observed.Value.TryGetProperty(item.Device, out _)));
+            var restore = group.Where(item => observed.Value.TryGetProperty(item.Device, out var now) && ControlValues.Equal(now, item.Written)).ToDictionary(item => item.Device, item => item.Original);
+            if (restore.Count == 0) continue;
+            expected.Add(observed);
+            changes.Add(new(observed, ControlValues.From(observed.Value.EnumerateObject().ToDictionary(device => device.Name, device => restore.GetValueOrDefault(device.Name, device.Value)))));
         }
         var turnsOn = changes.Any(change => change.Before.Address.Kind == "memory" && change.After.ValueKind == JsonValueKind.True);
         var relevant = turnsOn || affected.Any(id => wanted.GetValueOrDefault(id)?.Any(claim => Linked(claim.Target.Address)) == true || held.TryGetValue(id, out var owned) && Linked(owned.Original.Address));
@@ -180,7 +201,7 @@ public static class ControlPlanning
             catch (FileNotFoundException) { features = null; }
             if (features?.RestartPending == true) throw new InvalidDataException(HypervisorPending);
         }
-        return new(expected.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray(), changes.OrderBy(ChangeOrder).ThenBy(change => change.Before.Id, StringComparer.Ordinal).ToArray(), next.ToArray(), left.Count > 0 ? left.Distinct().Order(StringComparer.Ordinal).ToArray() : null, released.Count > 0 ? released.OrderBy(item => item.Held.Original.Id, StringComparer.Ordinal).ToArray() : null, guard);
+        return new(expected.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray(), changes.OrderBy(ChangeOrder).ThenBy(change => change.Before.Id, StringComparer.Ordinal).ToArray(), next.ToArray(), left.Count > 0 ? left.Distinct().Order(StringComparer.Ordinal).ToArray() : null, released.Count > 0 ? released.OrderBy(item => item.Held.Original.Id, StringComparer.Ordinal).ToArray() : null, guard, Owed: owed.Count > 0 ? owed.ToArray() : null);
     }
     private static int ChangeOrder(ControlMutation change) => change.Before.Address.Kind == "windows-features" ? 40 : change.Before.Address.Kind == "timer" && change.After.ValueKind == JsonValueKind.False ? 0 : change.Before.Address.Kind == "memory" ? 25 : change.Before.Address.Property switch
     {
@@ -202,7 +223,7 @@ public static class ControlPlanning
 
 public static class ControlExecution
 {
-    public static bool Apply(ControlPlan plan, IControlStore store, Action<int> saveAttempt)
+    public static bool Apply(ControlPlan plan, IControlStore store, Action<int> saveAttempt, Action<string[]>? saveReached = null)
     {
         var pending = false;
         foreach (var expected in plan.Owned)
@@ -214,13 +235,45 @@ public static class ControlExecution
             saveAttempt(index + 1);
             var current = store.Read(change.Before.Address);
             if (!current.Same(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
-            store.Write(current, change.After);
+            if (current.Address.Kind == "audio-endpoint") WriteDevices(current, change.After, store, saveReached);
+            else store.Write(current, change.After);
             var after = store.Read(current.Address);
             pending |= after.RestartPending;
             if (after.Id != current.Id || after.Binding != current.Binding || !ControlValues.Equal(after.Value, change.After))
                 throw new InvalidOperationException("Windows control readback differs from the reviewed value: " + current.Address.Target);
         }
         return pending;
+    }
+    private static void WriteDevices(TweakControlRead current, JsonElement after, IControlStore store, Action<string[]>? saveReached)
+    {
+        var reached = new List<string>();
+        foreach (var device in after.EnumerateObject().Where(device => !ControlValues.Equal(device.Value, current.Value.GetProperty(device.Name))))
+        {
+            reached.Add(device.Name);
+            saveReached?.Invoke(reached.ToArray());
+            var next = ControlValues.From(current.Value.EnumerateObject().ToDictionary(item => item.Name, item => item.Name == device.Name ? device.Value : item.Value));
+            store.Write(current, next);
+            current = current with { Value = next };
+        }
+    }
+    private static ControlOwed[] RestoreDevices(ControlMutation change, string[]? reached, IControlStore store)
+    {
+        var devices = reached ?? change.After.EnumerateObject().Where(device => !ControlValues.Equal(device.Value, change.Before.Value.GetProperty(device.Name))).Select(device => device.Name).ToArray();
+        TweakControlRead current;
+        try { current = store.Read(change.Before.Address); }
+        catch (InvalidDataException) { return devices.Select(device => new ControlOwed(change.Before.Address, device, change.Before.Value.GetProperty(device), change.After.GetProperty(device))).ToArray(); }
+        var owed = new List<ControlOwed>(); var restore = new Dictionary<string, JsonElement>();
+        foreach (var device in devices)
+        {
+            var original = change.Before.Value.GetProperty(device); var written = change.After.GetProperty(device);
+            if (!current.Value.TryGetProperty(device, out var now)) owed.Add(new(change.Before.Address, device, original, written));
+            else if (ControlValues.Equal(now, written) && !ControlValues.Equal(written, original)) restore[device] = original;
+        }
+        if (restore.Count == 0) return owed.ToArray();
+        var target = ControlValues.From(current.Value.EnumerateObject().ToDictionary(device => device.Name, device => restore.GetValueOrDefault(device.Name, device.Value)));
+        store.Write(current, target);
+        if (!ControlValues.Equal(store.Read(current.Address).Value, target)) throw new InvalidDataException("Restoration readback differs from the original.");
+        return owed.ToArray();
     }
     private static bool KnownIntermediate(JsonElement current, JsonElement before, JsonElement after)
     {
@@ -231,26 +284,19 @@ public static class ControlExecution
             !names.SequenceEqual(after.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal))) return false;
         return names.All(name => KnownIntermediate(current.GetProperty(name), before.GetProperty(name), after.GetProperty(name)));
     }
-    public static void Rollback(ControlPlan plan, int attempted, IControlStore store)
+    public static ControlOwed[] Rollback(ControlPlan plan, int attempted, IControlStore store, string[]? reached = null)
     {
-        var failures = new List<string>();
-        foreach (var change in plan.Changes.Take(attempted).Reverse())
+        var failures = new List<string>(); var owed = new List<ControlOwed>();
+        for (var index = attempted - 1; index >= 0; index--)
         {
+            var change = plan.Changes[index];
             try
             {
                 if (store is WindowsControlStore && change.Before.Address.Kind == "hosts") { HostsControl.Rollback(change); continue; }
+                if (change.Before.Address.Kind == "audio-endpoint") { owed.AddRange(RestoreDevices(change, index == attempted - 1 ? reached : null, store)); continue; }
                 var current = store.Read(change.Before.Address);
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
                 if (current.Same(change.Before) && !current.LostLease) continue;
-                if (change.Before.Address.Kind == "audio-endpoint")
-                {
-                    var written = ControlValues.From(current.Value.EnumerateObject().ToDictionary(endpoint => endpoint.Name, endpoint =>
-                        change.Before.Value.TryGetProperty(endpoint.Name, out var original) && change.After.TryGetProperty(endpoint.Name, out var applied) &&
-                        ControlValues.Equal(endpoint.Value, applied) ? original : endpoint.Value));
-                    store.Write(current, written);
-                    if (!ControlValues.Equal(store.Read(current.Address).Value, written)) throw new InvalidDataException("Restoration readback differs from the original.");
-                    continue;
-                }
                 if (change.Fields is { Length: > 0 })
                 {
                     if (current.Id != change.Before.Id || current.Binding != change.Before.Binding || current.Value.ValueKind != JsonValueKind.Object ||
@@ -277,5 +323,6 @@ public static class ControlExecution
             catch (Exception error) { failures.Add(change.Before.Address.Target + ": " + error.Message); }
         }
         if (failures.Count > 0) throw new InvalidOperationException("Recovery still needs attention: " + string.Join("; ", failures));
+        return owed.ToArray();
     }
 }
