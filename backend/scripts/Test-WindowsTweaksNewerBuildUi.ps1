@@ -18,7 +18,6 @@ $fixture=Join-Path $work 'windows.json'
 $points=Join-Path $work 'restore-points.json'
 $switches=Join-Path $work 'newer-build-switch.json'
 $data=Join-Path $work 'data'
-$token=(Split-Path $work -Leaf).ToUpperInvariant()
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $dot=' '+[char]0x00B7+' '
@@ -27,9 +26,12 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class RooIndustriesNewerBuildUi {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+ [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+ public static extern uint GetLongPathName(string s, StringBuilder l, uint n);
 }
 '@
 $A=[Windows.Automation.AutomationElement]
@@ -144,12 +146,27 @@ function Stop-App{
     $script:app.Kill()
     $script:app.WaitForExit()
 }
+function Get-MarkerName([string]$Root){
+    $existing=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $rest=''
+    while(-not [IO.Directory]::Exists($existing) -and [IO.Path]::GetDirectoryName($existing)){
+        $rest=[IO.Path]::Combine((Split-Path $existing -Leaf),$rest)
+        $existing=[IO.Path]::GetDirectoryName($existing)
+    }
+    $buffer=[Text.StringBuilder]::new(1024)
+    $length=[RooIndustriesNewerBuildUi]::GetLongPathName($existing,$buffer,1024)
+    $long=if($length -eq 0 -or $length -ge 1024){$existing}else{$buffer.ToString()}
+    $path=if($rest){[IO.Path]::Combine($long,$rest)}else{$long}
+    [IO.Path]::GetFullPath($path).TrimEnd('\').ToUpperInvariant()
+}
 function Remove-FixtureMarkers{
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
     if(-not $key){return}
     try{
-        $own=@($key.GetValueNames()|Where-Object {$_.ToUpperInvariant().Contains($token)})
-        foreach($name in $own){$key.DeleteValue($name,$false)}
+        foreach($root in $data,(Join-Path $data 'operations')){
+            $name=Get-MarkerName $root
+            foreach($suffix in '','|protected-at','|repair'){$key.DeleteValue($name+$suffix,$false)}
+        }
     }finally{$key.Dispose()}
 }
 function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
