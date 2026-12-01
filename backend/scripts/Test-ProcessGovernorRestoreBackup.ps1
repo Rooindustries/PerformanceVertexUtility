@@ -285,6 +285,81 @@ try {
         'Governor session that was undone while running ended with nothing left to restore' `
         "Governor session that was undone while running still offered Restore: undone $undoneDuring, session $($session.restorable), status $($duringStatus.restorable), priority $($duringProbe.PriorityClass)"
     Stop-RooIndustriesValidationProcess $duringProbe
+
+    $preProbe = Start-BusyProbe 'RooIndustriesGovernorPreLockProbe.exe' 300
+    $case = Start-Case 'prelock' 12 -Candidates @('RooIndustriesGovernorPreLockProbe.exe')
+    $marker = Join-Path $case.faults 'lock-attempt'
+    [IO.File]::WriteAllText((Join-Path $case.faults 'mark-lock'), '')
+    [void](Wait-Case { @(Get-ChildItem -LiteralPath $case.state -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0 })
+    $preBackup = Join-Path (@(Get-ChildItem -LiteralPath $case.state -Filter 'session.json' -Recurse -File)[0].DirectoryName) 'backup.json'
+    $lease = Lock-RooIndustriesOperation $preBackup
+    try {
+        $heldFirst = -not (Test-Path -LiteralPath $marker)
+        while (-not (Test-Path -LiteralPath $marker) -and -not $script:governor.HasExited) { Start-Sleep -Milliseconds 20 }
+        $preProbe.PriorityClass = 'AboveNormal'
+    } finally { $lease.Dispose() }
+    [void](Wait-Case { Test-Priority $preProbe 'BelowNormal' })
+    $session = Complete-Case $case
+    [void](Invoke-Undo $case $session)
+    Test-Case ($heldFirst -and (Test-Priority $preProbe 'AboveNormal')) `
+        'Governor saved the value another program set while the restraint waited for the backup, and Undo put that value back' `
+        "Governor saved the value from before it waited for the backup: held first $heldFirst, priority after Undo $($preProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $preProbe
+
+    $checkProbe = Start-BusyProbe 'RooIndustriesGovernorPrecheckProbe.exe' 300
+    $case = Start-Case 'precheck' 12 -Candidates @('RooIndustriesGovernorPrecheckProbe.exe')
+    $checkPause = Join-Path $case.faults "pause-before-apply-$($checkProbe.Id)"
+    [IO.File]::WriteAllText($checkPause, '')
+    $pausedCheck = Wait-Case { Test-Path -LiteralPath "$checkPause.paused" }
+    $checkProbe.PriorityClass = 'AboveNormal'
+    [IO.File]::WriteAllText("$checkPause.resume", '')
+    $session = Complete-Case $case
+    [void](Invoke-Undo $case $session)
+    Test-Case ($pausedCheck -and (Test-Priority $checkProbe 'AboveNormal')) `
+        'Governor left a value another program set between its plan and its restraint write' `
+        "Governor wrote over a value another program set between its plan and its restraint write: paused $pausedCheck, priority after Undo $($checkProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $checkProbe
+
+    $flightProbe = Start-BusyProbe 'RooIndustriesGovernorFlightProbe.exe' 300
+    $flightOriginal = [string]$flightProbe.PriorityClass
+    $case = Start-Case 'inflight' 12 -Candidates @('RooIndustriesGovernorFlightProbe.exe')
+    [void](Wait-Case { Test-Priority $flightProbe 'BelowNormal' })
+    $flight = Complete-Case $case
+    $youngSession = Join-Path (Join-Path (Split-Path (Split-Path $flight.sessionPath -Parent) -Parent) 'process-governor-inflight') 'session.json'
+    New-Item -ItemType Directory -Path (Split-Path $youngSession -Parent) -Force | Out-Null
+    $youngTemporary = New-RooIndustriesTemporaryPath $youngSession
+    [IO.File]::WriteAllText($youngTemporary, [IO.File]::ReadAllText($flight.sessionPath))
+    [IO.File]::SetLastWriteTimeUtc($youngTemporary, [DateTime]::UtcNow)
+    $youngStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -StateRoot $case.state | ConvertFrom-Json
+    [IO.File]::SetLastWriteTimeUtc($youngTemporary, [DateTime]::UtcNow.AddSeconds(-20))
+    [IO.File]::WriteAllText((New-RooIndustriesTemporaryPath $youngSession), '{"sessionId":')
+    $tornStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -StateRoot $case.state | ConvertFrom-Json
+    $flightOutput = Join-Path $root 'inflight-undo.json'
+    [void](Invoke-WithFaults $case.faults (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') @('-StateRoot', $case.state, '-OutputPath', $flightOutput, '-ConfirmApply') -Wait (Join-Path $root 'inflight-undo.log'))
+    Test-Case ($youngStatus.sessionId -eq $flight.sessionId -and $youngStatus.restorable -eq $true -and $tornStatus.sessionId -eq $flight.sessionId -and $tornStatus.restorable -eq $true -and (Test-Priority $flightProbe $flightOriginal)) `
+        'Governor status and undo found the readable session while another session was still being saved' `
+        "Governor status and undo lost the readable session while another was being saved: young $($youngStatus.sessionId) $($youngStatus.restorable), torn $($tornStatus.sessionId) $($tornStatus.restorable), priority $($flightProbe.PriorityClass)"
+    Stop-RooIndustriesValidationProcess $flightProbe
+
+    $bomProbe = Start-BusyProbe 'RooIndustriesGovernorBomProbe.exe' 300
+    $case = Start-Case 'bom' 12 -Candidates @('RooIndustriesGovernorBomProbe.exe')
+    [void](Wait-Case { Test-Priority $bomProbe 'BelowNormal' })
+    $session = Complete-Case $case
+    foreach ($saved in @($session.sessionPath, $session.backupManifestPath)) { [IO.File]::WriteAllBytes($saved, [byte[]](0xEF, 0xBB, 0xBF) + [IO.File]::ReadAllBytes($saved)) }
+    $bomStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
+    $agedBackup = New-RooIndustriesTemporaryPath $session.backupManifestPath
+    [IO.File]::Move($session.backupManifestPath, $agedBackup)
+    [IO.File]::SetLastWriteTimeUtc($agedBackup, [DateTime]::UtcNow.AddSeconds(-20))
+    $freshBackup = New-RooIndustriesTemporaryPath $session.backupManifestPath
+    [IO.File]::WriteAllText($freshBackup, '{"actionId":')
+    $writingStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
+    Remove-Item -LiteralPath $freshBackup
+    [IO.File]::Move($agedBackup, $session.backupManifestPath)
+    [void](Invoke-Undo $case $session)
+    Test-Case ($bomStatus.restorable -eq $true -and $writingStatus.restorable -eq $false) `
+        'Governor status read files saved with a byte order mark and waited while a newer backup save was still being written' `
+        "Governor status misread saved files: with a byte order mark $($bomStatus.restorable), while a newer save was being written $($writingStatus.restorable)"
+    Stop-RooIndustriesValidationProcess $bomProbe
 } catch {
     Add-Failure "Governor backup validation failed: $($_.Exception.Message)"
 } finally {
