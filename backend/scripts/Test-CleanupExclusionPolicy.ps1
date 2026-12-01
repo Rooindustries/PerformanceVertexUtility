@@ -1,8 +1,10 @@
 using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-policy-'+[Guid]::NewGuid().ToString('N'))
 try {
+    New-RooIndustriesFixtureFolder $root
     $scripts=Join-Path $root 'scripts'
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
@@ -11,13 +13,14 @@ try {
     . (Join-Path $scripts 'UninstallCleanup.Common.ps1')
 
     $localData=Join-Path $root 'local'
+    $markerKey='Software\RooIndustriesPolicyFixture-'+[Guid]::NewGuid().ToString('N')
     [IO.Directory]::CreateDirectory($localData)|Out-Null
-    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData) -eq (Join-Path $localData 'RooIndustriesOptimizationSuite')) 'Without a legacy folder the current data folder holds cleanup exclusions'
+    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey) -eq (Join-Path $localData 'RooIndustriesOptimizationSuite')) 'Without a legacy folder the current data folder holds cleanup exclusions'
     $legacyData=Join-Path $localData $script:RooIndustriesLegacyIdentity.dataFolder
     [IO.Directory]::CreateDirectory($legacyData)|Out-Null
-    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData) -eq $legacyData) 'An existing legacy folder holds cleanup exclusions like the native host'
+    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey) -eq $legacyData) 'An existing legacy folder holds cleanup exclusions like the native host'
 
-    $dataRoot=Get-RooIndustriesLocalDataRoot -LocalData $localData
+    $dataRoot=Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey
     $policy=Join-Path $dataRoot 'cleanup-exclusions.json'
     $owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     function Save-Policy($Document){if($null -eq $Document){if(Test-Path -LiteralPath $policy){Remove-Item -LiteralPath $policy}}elseif($Document -is [string]){[IO.File]::WriteAllText($policy,$Document)}else{[IO.File]::WriteAllText($policy,($Document|ConvertTo-Json -Depth 8))}}
@@ -41,6 +44,32 @@ try {
     $before=Get-CheckCount
     Assert-RooIndustriesCleanupExclusions -Targets @() -DataRoot $dataRoot
     Assert ((Get-CheckCount) -eq $before) 'Cleanup with no targets needs no exclusion check'
+    $outside=Join-Path $root 'outside'
+    $linked=Join-Path $root 'linked-data'
+    [IO.Directory]::CreateDirectory($outside)|Out-Null
+    New-Item -ItemType Junction -Path $linked -Target $outside|Out-Null
+    $refused=$false
+    try {$null=Assert-RooIndustriesBulkFixtureRoot $linked} catch {$refused=$_.Exception.Message -like '*without reparse paths*'}
+    [IO.Directory]::Delete($linked)
+    Assert $refused 'A fixture data folder reached through a link is refused'
+    $oldSetting=Join-Path $root 'old-setting'
+    [IO.Directory]::CreateDirectory($oldSetting)|Out-Null
+    $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$oldSetting
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
+    try {
+        $before=Get-CheckCount
+        $standIn=$dataRoot
+        & {
+            function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $standIn}
+            Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt')
+        }
+        $markers=Get-RooIndustriesMarkerKey
+    } finally {Restore-RooIndustriesEnvironment $savedEnvironment}
+    $message='A script started with the old test data setting still checks the app data folder''s exclusion list'
+    Assert ((Get-CheckCount) -gt $before) $message
+    $product='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    Assert ($markers -ceq $product) 'A script started with the old test registry setting still reads the app''s protection markers'
 } finally {
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }

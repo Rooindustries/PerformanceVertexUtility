@@ -4,7 +4,8 @@ param(
     [switch]$ConfirmApply,
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
-    [switch]$UserApproved
+    [switch]$UserApproved,
+    [string]$FixtureMarkerKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,12 +54,23 @@ $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
 try {
+    if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
+        throw 'A fixture marker key requires AllowDisposableFixtureApply.'
+    }
+    if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
-    $fixtureRootInTemp = Test-CleanupRestorePathInsideTemp $fixtureRoot
+    if ($AllowDisposableFixtureApply) {
+        Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+        $fixtureRootInTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
+        $rootName, $rootReason = 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.'
+    } else {
+        $fixtureRootInTemp = Test-CleanupRestorePathInsideTemp $fixtureRoot
+        $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
+    }
     $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
@@ -79,7 +91,7 @@ try {
             (New-CleanupRestoreGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
             (New-CleanupRestoreGate 'real-system-restore-flag' 'Real-system restore allowed' $true ([bool]$AllowRealSystemExecution) 'Restoring real cleanup targets requires the real-system restore flag.' $null),
             (New-CleanupRestoreGate 'explicit-user-approval' 'Explicit restore approval captured' $true ([bool]$UserApproved) 'Restoring real cleanup targets requires explicit user approval.' $null),
-            (New-CleanupRestoreGate 'written-after-protection' 'Backup was made after the data folder was protected' $true (Test-RooIndustriesWrittenAfterProtection $manifestPath) ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path $manifestPath -Parent)+'.') $null),
+            (New-CleanupRestoreGate 'written-after-protection' 'Backup was made after the data folder was protected' $true (Test-RooIndustriesWrittenAfterProtection $manifestPath $FixtureMarkerKey) ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path $manifestPath -Parent)+'.') $null),
             (New-CleanupRestoreGate 'approved-restore-paths' 'Restore uses approved targets and backup storage' $true ($invalidBackups.Count -eq 0) 'Targets must match the saved allowlist; backups must stay inside the saved root without reparse paths.' $null),
             (New-CleanupRestoreGate 'backup-files-present' 'Backup files are present' $true ($missingBackups.Count -eq 0) 'Every backup referenced by the rollback manifest must exist.' ([pscustomobject]@{ missingBackupCount = $missingBackups.Count })),
             (New-CleanupRestoreGate 'restore-destinations-unchanged' 'Restore targets are unchanged since cleanup' $true ($conflicts.Count -eq 0) 'Some cleanup targets changed after cleanup, so nothing was restored. Move or rename the changed items listed here, then restore again.' ([pscustomobject]@{ conflictCount = $conflicts.Count; conflicts = @($conflicts | Select-Object -First 20) }))
@@ -88,7 +100,7 @@ try {
         $gates = @(
             (New-CleanupRestoreGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
             (New-CleanupRestoreGate 'disposable-fixture-flag' 'Disposable fixture restore allowed' $true ([bool]$AllowDisposableFixtureApply) 'Cleanup restore is allowed only for disposable temp fixtures.' $null),
-            (New-CleanupRestoreGate 'fixture-root-temp' 'Fixture root is inside temp' $true $fixtureRootInTemp 'Fixture restore root must be under the OS temp path.' ([pscustomobject]@{ fixtureRoot = $fixtureRoot })),
+            (New-CleanupRestoreGate 'fixture-root-temp' $rootName $true $fixtureRootInTemp $rootReason ([pscustomobject]@{ fixtureRoot = $fixtureRoot })),
             (New-CleanupRestoreGate 'restore-targets-inside-fixture' 'Restore targets stay inside fixture root' $true ($escapedTargets.Count -eq 0) 'Every restore target must resolve inside the disposable fixture root.' ([pscustomobject]@{ escapedTargetCount = $escapedTargets.Count })),
             (New-CleanupRestoreGate 'backup-files-present' 'Backup files are present' $true ($missingBackups.Count -eq 0) 'Every backup referenced by the rollback manifest must exist.' ([pscustomobject]@{ missingBackupCount = $missingBackups.Count })),
             (New-CleanupRestoreGate 'restore-destinations-unchanged' 'Restore targets are unchanged since cleanup' $true ($conflicts.Count -eq 0) 'Some cleanup targets changed after cleanup, so nothing was restored. Move or rename the changed items listed here, then restore again.' ([pscustomobject]@{ conflictCount = $conflicts.Count; conflicts = @($conflicts | Select-Object -First 20) }))
@@ -97,6 +109,13 @@ try {
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
     if ($canRestore) {
+        if (-not $realSystemRollback) {
+            $fixtureBackups = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'backupRoot' '')
+            if (-not (Test-RooIndustriesFixturePath $fixtureBackups -Recurse)) { throw 'The backup folder must be a marked test fixture folder, without links.' }
+            foreach ($backup in $backups) {
+                if (-not (Test-RooIndustriesCleanupPathWithin ([string]$backup.backupPath) $fixtureBackups)) { throw ("Restore backup is outside the fixture's backup folder: " + $backup.backupPath) }
+            }
+        }
         $lock = [System.IO.FileStream]::new($manifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         foreach ($backup in $backups) {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')

@@ -177,12 +177,16 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
     foreach ($name in ($calls.Keys | Sort-Object)) { if ($staged -notcontains $name) { throw "The product calls $name (see $($calls[$name])), but the release stage does not contain it." } }
 }
 
-function Assert-ReleaseHasNoGovernorHooks([string]$Assembly) {
-    $latin = [Text.Encoding]::GetEncoding(28591)
-    $text = $latin.GetString([IO.File]::ReadAllBytes((Get-ReleaseToolPath $Assembly)))
-    foreach ($marker in @('GovernorRunRecord', $latin.GetString([Text.Encoding]::Unicode.GetBytes('governor-runs')))) {
-        if ($text.Contains($marker)) { throw ($Assembly + ' contains the governor test-hook run record.') }
-    }
+function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch]$AllowAppHooks) {
+    $marks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'GovernorRunRecord', 'governor-runs')
+    if (-not $AllowAppHooks) { $marks += '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_' }
+    $hooked = @(foreach ($path in $Assemblies) {
+        $bytes = [IO.File]::ReadAllBytes((Get-ReleaseToolPath $path))
+        $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) + [Text.Encoding]::UTF8.GetString($bytes)
+        $found = @($marks | Where-Object { $text.Contains($_) })
+        if ($found.Count) { (Split-Path (Split-Path $path -Parent) -Leaf) + '\' + (Split-Path $path -Leaf) + ' (' + ($found -join ', ') + ')' }
+    })
+    if ($hooked.Count) { throw ('Release assemblies were built with test hooks: ' + ($hooked -join '; ') + '.') }
 }
 
 function Compare-ReleaseVersion([string]$Left, [string]$Right) {

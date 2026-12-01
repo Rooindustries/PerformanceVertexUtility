@@ -134,8 +134,10 @@
         "script": "backend/scripts/New-CleanupDeletionManifest.ps1",
         "args": [
           "-ScanPath",
-          "backend/samples/leftover-scan-preview.sample.json"
+          "backend/samples/leftover-scan-preview.sample.json",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixtureDataRoot",
         "timeoutSeconds": 60
       },
       "apply": {
@@ -168,7 +170,8 @@
         "script": "backend/scripts/Restore-UninstallCleanupExecution.ps1",
         "args": [
           "-RollbackManifestPath",
-          "{cleanupFixtureRoot}/deletion-fixture/_roo-cleanup-backup/rollback-manifest.json"
+          "{cleanupFixtureRoot}/deletion-fixture/_roo-cleanup-backup/rollback-manifest.json",
+          "-AllowDisposableFixtureApply"
         ],
         "timeoutSeconds": 30
       },
@@ -236,7 +239,8 @@
           "-Feature",
           "BulkUninstall",
           "-Action",
-          "Preview"
+          "Preview",
+          "-AllowFixtureExecution"
         ],
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 86400
@@ -248,7 +252,8 @@
           "BulkUninstall",
           "-Action",
           "Apply",
-          "-ConfirmApply"
+          "-ConfirmApply",
+          "-AllowFixtureExecution"
         ],
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 86400,

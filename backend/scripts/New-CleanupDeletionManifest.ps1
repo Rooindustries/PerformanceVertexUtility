@@ -5,7 +5,9 @@ param(
     [string[]]$ItemId = @(),
     [switch]$IncludeNonDefault,
     [string]$PolicyPath = '',
-    [string]$OutputPath = ''
+    [string]$OutputPath = '',
+    [string]$FixtureDataRoot = '',
+    [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +62,7 @@ function New-BackupRequirement {
 }
 
 try {
+    if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath
     $selected = New-Object System.Collections.Generic.List[object]
@@ -76,7 +79,9 @@ try {
         }
     }
 
-    Assert-RooIndustriesCleanupExclusions @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
+    $dataRoot = if ($FixtureDataRoot) { Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot } else { '' }
+    $fileTargets = @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
+    Assert-RooIndustriesCleanupExclusions $fileTargets -DataRoot $dataRoot
     $fileBackups = New-Object System.Collections.Generic.List[object]
     $registryExports = New-Object System.Collections.Generic.List[object]
     $serviceBackups = New-Object System.Collections.Generic.List[object]

@@ -2,6 +2,7 @@ using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 param([string]$EvidencePath = '')
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -50,7 +51,7 @@ function Write-RestoreManifest {
     param([object]$Case, [object[]]$Backups)
     [pscustomobject]@{
         schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; actionId = 'apps.rollbackCleanup'
-        manifestId = $Case.name; fixtureRoot = $Case.target; realSystemRollback = $false; fileBackups = $Backups
+        manifestId = $Case.name; fixtureRoot = $Case.target; backupRoot = $Case.backup; realSystemRollback = $false; fileBackups = $Backups
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $Case.manifest -Encoding UTF8
 }
 
@@ -95,6 +96,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-restore-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    New-RooIndustriesFixtureFolder $tempRoot
     $folderTarget = Join-Path $tempRoot 'FakeAppCache'
     $folderFile = Join-Path $folderTarget 'cache.txt'
     $fileTarget = Join-Path $tempRoot 'loose.txt'
@@ -162,6 +164,15 @@ try {
     } else { Add-Failure 'Changed file must block the whole restore before an absent target is copied' }
 
     $case = New-RestoreCase 'file-became-folder'
+    $outsideCase = New-RestoreCase 'outside-backup'
+    $foreign = Join-Path $tempRoot 'outside-backup.txt'; Write-FixtureFile $foreign 'not a backup'
+    $foreignTarget = Join-Path $outsideCase.target 'restored.txt'
+    Write-RestoreManifest $outsideCase @([pscustomobject]@{ itemId = 'foreign'; type = 'file'; source = $foreignTarget; backupPath = $foreign; copied = $true })
+    $foreignResult = Invoke-RestoreCase $outsideCase
+    if ($foreignResult.status -eq 'failed' -and $foreignResult.errors[0].message -like "*outside the fixture's backup folder*" -and -not (Test-Path -LiteralPath $foreignTarget)) {
+        Add-Pass 'A cleanup fixture restore refuses a backup from outside its backup folder'
+    } else { Add-Failure 'A cleanup fixture restore must refuse a backup from outside its backup folder' }
+
     $saved = Join-Path $case.backup 'record.txt'; $target = Join-Path $case.target 'original.txt'
     Write-FixtureFile $saved 'backed-up file'; Write-FixtureFile (Join-Path $target 'new.txt') 'new folder contents'
     Write-RestoreManifest $case @([pscustomobject]@{ itemId = 'file'; type = 'file'; source = $target; backupPath = $saved; copied = $true })
@@ -259,6 +270,77 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $target 'early.txt')) -and @($result.restoredItems).Count -eq 0) {
         Add-Pass 'A file replacing a nested backup directory blocks the whole tree restore'
     } else { Add-Failure 'A file replacing a nested backup directory must block the whole tree restore' }
+
+    $plainRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('roo-industries-plain-cleanup-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.Directory]::CreateDirectory($plainRoot) | Out-Null
+        $plainArgs = @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $manifestPath; FixtureRoot = $plainRoot }
+        $plainPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') @plainArgs)
+        $plainGate = @($plainPreview.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+        if ($plainGate.Count -eq 1 -and $plainGate[0].name -eq 'Fixture root is inside temp' -and $plainGate[0].satisfied) {
+            Add-Pass 'Without the disposable fixture switch, cleanup fixture preview keeps its earlier temp-root gate'
+        } else { Add-Failure 'Without the disposable fixture switch, cleanup fixture preview must keep its earlier temp-root gate' }
+        $plainManifest = Join-Path $plainRoot 'rollback.json'
+        foreach ($case in @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))) {
+            ([pscustomobject]@{ manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
+            $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
+            $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+            $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.' -and $restoreGate[0].satisfied -eq $case[2]
+            if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
+                Add-Pass ('Without the disposable fixture switch, cleanup restore keeps its earlier root gate for ' + $case[0] + ' root')
+            } else { Add-Failure ('Without the disposable fixture switch, cleanup restore must keep its earlier root gate for ' + $case[0] + ' root') }
+        }
+    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
+
+    $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
+    $links = New-Object System.Collections.Generic.List[string]
+    try {
+        $linkCases = foreach ($name in 'linked-apply', 'linked-restore') {
+            $outside = Join-Path $outsideBase $name
+            [IO.Directory]::CreateDirectory($outside) | Out-Null
+            [IO.File]::WriteAllText((Join-Path $outside 'sentinel.txt'), 'outside sentinel')
+            $root = Join-Path $tempRoot $name
+            New-Item -ItemType Junction -Path $root -Target $outside | Out-Null
+            $links.Add($root) | Out-Null
+            [pscustomobject]@{ name = $name; root = $root; sentinel = (Join-Path $outside 'sentinel.txt'); result = $null }
+        }
+        $applyCase = $linkCases[0]
+        $linkedManifest = Join-Path $tempRoot 'linked-cleanup-manifest.json'
+        $item = [pscustomobject]@{ itemId = 'sentinel'; type = 'file'; target = (Join-Path $applyCase.root 'sentinel.txt') }
+        $item | Add-Member -NotePropertyName protected -NotePropertyValue $false
+        $item | Add-Member -NotePropertyName defaultSelected -NotePropertyValue $true
+        $cleanup = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $cleanup.items = @($item)
+        $cleanup | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $linkedManifest -Encoding UTF8
+        $approvals = @{ ConfirmApply = $true; AllowDisposableFixtureApply = $true }
+        $approvals += @{ OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true }
+        $approvals += @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $linkedManifest; FixtureRoot = $applyCase.root }
+        $executor = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1'
+        $applyCase.result = ConvertFrom-ScriptJson (& $executor @approvals)
+        $restoreCase = $linkCases[1]
+        $replacement = Join-Path $tempRoot 'linked-restore-backup.txt'
+        [IO.File]::WriteAllText($replacement, 'replacement')
+        $backup = @{ itemId = 'sentinel'; type = 'file'; source = (Join-Path $restoreCase.root 'restored.txt') }
+        $backup += @{ backupPath = $replacement; copied = $true }
+        $rollback = @{ manifestId = 'linked-restore'; fixtureRoot = $restoreCase.root; realSystemRollback = $false }
+        $rollback += @{ fileBackups = @($backup) }
+        $rollbackPath = Join-Path $tempRoot 'linked-rollback.json'
+        $rollback | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rollbackPath -Encoding UTF8
+        $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+        $restoreCase.result = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $rollbackPath -ConfirmApply -AllowDisposableFixtureApply)
+        $labels = @{ 'linked-apply' = 'apply through a linked fixture root'; 'linked-restore' = 'restore into a linked fixture root' }
+        foreach ($case in $linkCases) {
+            $gate = @($case.result.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' -and $_.blocking })
+            $outsideFiles = @(Get-ChildItem -LiteralPath (Split-Path $case.sentinel -Parent) -Force)
+            $intact = $outsideFiles.Count -eq 1 -and [IO.File]::ReadAllText($case.sentinel) -eq 'outside sentinel'
+            if ($case.result.status -eq 'blocked' -and $gate.Count -eq 1 -and $intact) {
+                Add-Pass ('Cleanup fixture ' + $labels[$case.name] + ' is refused and the outside file is untouched')
+            } else { Add-Failure ('Cleanup fixture ' + $labels[$case.name] + ' must be refused without touching the outside file') }
+        }
+    } finally {
+        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        if (Test-Path -LiteralPath $outsideBase) { Remove-Item -LiteralPath $outsideBase -Recurse -Force }
+    }
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true

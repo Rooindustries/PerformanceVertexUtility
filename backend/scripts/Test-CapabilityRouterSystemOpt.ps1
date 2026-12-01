@@ -1,6 +1,7 @@
 using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
@@ -468,6 +469,7 @@ $cleanupPaths.Add($shaderTempRoot) | Out-Null
 $cleanupPaths.Add($serviceTempRoot) | Out-Null
 
 try {
+    New-RooIndustriesFixtureFolder $shaderTempRoot
     $shaderCacheRoot = Join-Path $shaderTempRoot 'shader-cache-root'
     $shaderCacheDir = Join-Path $shaderCacheRoot 'NVIDIA\DXCache'
     New-Item -ItemType Directory -Path $shaderCacheDir -Force | Out-Null

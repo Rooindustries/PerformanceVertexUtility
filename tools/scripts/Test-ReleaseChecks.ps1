@@ -47,9 +47,9 @@ try {
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'test-hooks.enabled') 'A production stage containing the test-hooks marker is refused' } finally { Remove-Item -LiteralPath $marker -Force }
     $assembly = Join-Path $work 'Optimizer.Core.dll'
     [IO.File]::WriteAllBytes($assembly, [byte[]](77, 90, 0, 0))
-    Assert-ReleaseHasNoGovernorHooks $assembly
+    Assert-ReleaseAssembliesWithoutTestHooks $assembly
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::Unicode.GetBytes('governor-runs'))
-    $carried = Refuses { Assert-ReleaseHasNoGovernorHooks $assembly } 'run record'
+    $carried = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'governor-runs'
     Assert $carried 'The build refuses a governor run record'
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
     [IO.File]::WriteAllText($unlisted, '# unlisted')

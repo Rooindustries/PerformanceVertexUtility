@@ -9,18 +9,25 @@ $caseId=[Guid]::NewGuid().ToString('N')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-contract-'+$caseId)
 $hostDirectory=Join-Path $root 'host'
 $operations=Join-Path $root 'operations'
-$registrationRoot='Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-unmarked-'+$caseId)
 $apps=@();$reviews=@();$reviewPaths=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-try {$null=Get-RooIndustriesLocalDataRoot -Protected}
-catch {throw ('This suite exercises the production removal queue, whose claims and cleanup exclusions live in the app''s protected data folder, and that folder is not protected on this PC: '+$_.Exception.Message+' Open the app once as an administrator (or run the verification runner''s validators phase, which protects it inside its backup frame) and run the suite again.')}
-$exclusionPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'cleanup-exclusions.json'
-$reviewMaps=Join-Path (Get-RooIndustriesLocalDataRoot) 'cleanup-reviews'
-$exclusionBefore=if(Test-Path $exclusionPath){[IO.File]::ReadAllBytes($exclusionPath)}else{$null}
-$ownedExclusionHash=$null
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$dataFolder=Join-Path $root 'data'
+$exclusionPath=Join-Path $dataFolder 'cleanup-exclusions.json'
+$reviewMaps=Join-Path $dataFolder 'cleanup-reviews'
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+function Get-HostHooks([string]$Directory){
+    $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
+        $bytes=[IO.File]::ReadAllBytes((Join-Path $Directory $name))
+        [Text.Encoding]::Unicode.GetString($bytes)+[Text.Encoding]::Unicode.GetString($bytes,1,$bytes.Length-1)
+    }
+    $settings='ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','roo-industries-fixture.marker','-AllowFixtureExecution'
+    return @($settings|Where-Object {($text -join '').Contains($_)})
+}
 if($Scenario -eq 'RequestFiles'){
     $caseRoot=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
     $stdinOnly='Requests must be passed on standard input.'
@@ -43,8 +50,13 @@ if($Scenario -eq 'RequestFiles'){
         if($LASTEXITCODE -ne 0){throw 'Release optimizer host publish failed.'}
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
+        $bareRepo=Join-Path $caseRoot 'bare-repo'
+        [IO.Directory]::CreateDirectory((Join-Path $bareRepo 'backend\profiles'))|Out-Null
+        $profiles=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+        Copy-Item -LiteralPath $profiles -Destination (Join-Path $bareRepo 'backend\profiles')
+        $bareFixture=Join-Path $caseRoot 'tweak-fixture.json'
         foreach($name in $applyActions){
-            $body=@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true}|ConvertTo-Json -Compress
+            $body=@{schemaVersion=1;repoRoot=$bareRepo;confirm=$true;fixturePath=$bareFixture}|ConvertTo-Json -Compress
             $file=Join-Path $caseRoot ($name+'.json')
             [IO.File]::WriteAllText($file,$body)
             $viaFile=Invoke-HostRaw $dll $name $file ''
@@ -90,6 +102,8 @@ if($Scenario -eq 'RequestFiles'){
         [Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics','1','Process')
         try {$onValue=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
+        $hooks=@(Get-HostHooks $releaseHost)
+        Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
@@ -109,16 +123,65 @@ function Core([string]$CoreAction,[object]$Fields){
     if($exitCode -ne 0 -or $result.status -ne 'completed'){throw ($CoreAction+' failed (exit '+$exitCode+'): '+$result.error.message)}
     return $result.data
 }
+function Get-HelperEnvironment {
+    $null=Core 'cleanup-authority' @{repoRoot=$probeRepo;queueJournalPath=$queue;appId=$apps[0].appId}
+    return @([IO.File]::ReadAllLines($helperLog))[-1]
+}
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 try {
-    [IO.Directory]::CreateDirectory($root)|Out-Null
+    New-RooIndustriesFixtureFolder $root
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root,$unmarked)
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot
     $rootSecurity=[Security.AccessControl.DirectorySecurity]::new()
     $rootSecurity.SetAccessRuleProtection($true,$false)
     foreach($sid in 'S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){$rootSecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
     ([IO.DirectoryInfo]::new($root)).SetAccessControl($rootSecurity)
-    & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
+    & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}
+    $hooks=@(Get-HostHooks $hostDirectory)
+    Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"
     if(($secured|ConvertFrom-Json).status -ne 'completed'){throw ('The fixture recovery folder could not be protected: '+$secured)}
+    $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($dataRoot)
+    try {$marked=$null -ne $markers -and $null -ne $markers.GetValue((Get-RooIndustriesDataRootMarkerName $operations))}
+    finally {if($markers){$markers.Dispose()}}
+    Assert $marked 'The recovery folder protection marker stays in this run''s registry key'
+    $outside=Join-Path $root 'outside'
+    $linked=Join-Path $root 'linked-data'
+    [IO.Directory]::CreateDirectory($outside)|Out-Null
+    New-Item -ItemType Junction -Path $linked -Target $outside|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$linked
+    $statusBody=@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress
+    $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+    try {$reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"}
+    finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($linked)}
+    $refused=($reply|ConvertFrom-Json).error.message -like '*without links*'
+    Assert $refused 'A test helper refuses a data folder reached through a link'
+    [IO.Directory]::CreateDirectory($unmarked)|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$unmarked
+    try {$reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"}
+    finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($unmarked)}
+    $refused=($reply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+    Assert $refused 'A test helper refuses a data folder outside a marked test fixture folder'
+    $probeRepo=Join-Path $root 'probe-repo'
+    $helperLog=Join-Path $root 'helper-environment.log'
+    $probeScripts=Join-Path $probeRepo 'backend\scripts'
+    $probeProfiles=Join-Path $probeRepo 'backend\profiles'
+    foreach($folder in $probeScripts,$probeProfiles){[IO.Directory]::CreateDirectory($folder)|Out-Null}
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $probeProfiles
+    $authority=@'
+param([string]$QueueJournalPath,[string]$AppId,[switch]$AllowFixtureExecution)
+$seen=[ordered]@{}
+foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
+    $seen[$name]=[Environment]::GetEnvironmentVariable($name)
+}
+[IO.File]::AppendAllText('@LOG@',($seen|ConvertTo-Json -Compress)+[Environment]::NewLine)
+& '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId -AllowFixtureExecution:$AllowFixtureExecution
+'@
+    $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
+    $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
+    [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'
 using System;
@@ -126,8 +189,8 @@ using System.IO;
 using Microsoft.Win32;
 public class RooIndustriesHostRemover {
  public static int Main(string[] args) {
-  if(args.Length!=3 || !args[0].StartsWith("RooIndustriesHostFixture-",StringComparison.Ordinal) || !args[2].StartsWith(@"Software\RooIndustriesHostFixture-",StringComparison.Ordinal) || !Path.GetFullPath(args[1]).StartsWith(Path.GetTempPath(),StringComparison.OrdinalIgnoreCase))return 2;
-  using(var root=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall",true))root.DeleteSubKeyTree(args[0],false);
+  if(args.Length!=3 || !args[0].StartsWith(@"Software\RooIndustriesHostUninstallFixture-",StringComparison.Ordinal) || !args[2].StartsWith(@"Software\RooIndustriesHostFixture-",StringComparison.Ordinal) || !Path.GetFullPath(args[1]).StartsWith(Path.GetTempPath(),StringComparison.OrdinalIgnoreCase))return 2;
+  Registry.CurrentUser.DeleteSubKeyTree(args[0],false);
   File.WriteAllText(Path.Combine(args[1],"vendor-created.txt"),"created by fixture vendor");
   using(var key=Registry.CurrentUser.CreateSubKey(args[2]))key.SetValue("VendorCreated",17,RegistryValueKind.DWord);
   return 0;
@@ -149,7 +212,7 @@ public class RooIndustriesHostRemover {
         $registration=$hive.CreateSubKey($registrationRoot+'\'+$keyName)
         try {
             $registration.SetValue('DisplayName',$display);$registration.SetValue('Publisher','Roo Industries');$registration.SetValue('DisplayVersion','1.0');$registration.SetValue('InstallLocation',$install)
-            $registration.SetValue('UninstallString',('"'+$remover+'" "'+$keyName+'" "'+$install+'" "'+$dataPath+'"'))
+            $registration.SetValue('UninstallString',('"'+$remover+'" "'+$registrationRoot+'\'+$keyName+'" "'+$install+'" "'+$dataPath+'"'))
         } finally {$registration.Dispose()}
         $apps+=@{keyName=$keyName;displayName=$display;install=$install;dataPath=$dataPath;label=$label}
     }
@@ -157,17 +220,30 @@ public class RooIndustriesHostRemover {
         $key=$hive.OpenSubKey($apps[0].dataPath,$true)
         try {$key.SetValue('SharedOwner',$apps[1].install,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
     }
-    $inventory=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json
+    $fixtureApps=@{FixtureUninstallKey=$registrationRoot;AllowFixtureExecution=$true}
+    $inventory=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
     Assert ($inventory.complete -eq $true) 'Production inventory explicitly reports complete ownership-provider reads'
     foreach($app in $apps){$matches=@($inventory.apps|Where-Object {$_.displayName -ceq $app.displayName});Assert ($matches.Count -eq 1) 'Disposable registration has one exact production inventory identity';$app.appId=$matches[0].appId}
     $planPath=Join-Path $root 'removal-review.json'
-    $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath)|ConvertFrom-Json
+    $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath @fixtureApps)|ConvertFrom-Json
     Assert ($plan.status -eq 'preview') 'Production removal planning accepts the exact disposable registry identities'
     $queue=Join-Path $root 'removal-journal.json'
-    $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved)|ConvertFrom-Json
+    $claims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$dataFolder}
+    $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
+    if(-not $SharedQueuePaths -and -not $Scenario){
+        $folderApp=Join-Path $root 'fixture-folder-app';[IO.Directory]::CreateDirectory($folderApp)|Out-Null;[IO.File]::WriteAllText((Join-Path $folderApp 'left.txt'),'left behind')
+        $folderEntry=@{entryId='folder-app';appId='fixture:folder-app';displayName='Roo Industries fixture folder app';protected=$false
+            appSnapshot=@{appId='fixture:folder-app';displayName='Roo Industries fixture folder app';installLocation=$folderApp};identity=@{kind='fixture';presencePath=(Join-Path $root 'folder-app.present')}}
+        $folderQueue=Join-Path $root 'fixture-folder-journal.json'
+        Write-RooIndustriesOperationJson @{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=Get-RooIndustriesOperationOwner;fixtureRoot=$root;entries=@($folderEntry)}
+            entries=@(@{entryId='folder-app';appId='fixture:folder-app';state='already-absent';registrationAbsent=$true;attemptCount=0;invocation=$null})} $folderQueue
+        $folderScan=Core 'cleanup-scan' @{queueJournalPath=$folderQueue;appId='fixture:folder-app'}
+        $folderItem=@($folderScan.candidates|Where-Object {$_.target -eq $folderApp})
+        Assert ($folderItem.Count -eq 1 -and @($folderItem[0].sharedOwners).Count -eq 0) 'The helper scan of a fixture folder removal names no installed app as a sharer'
+    }
     if($SharedQueuePaths){
-        $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))|ConvertFrom-Json
+        $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
         Assert ($fresh.complete -eq $true -and @($fresh.apps|Where-Object {$_.appId -in @($apps.appId)}).Count -eq 0) 'Both shared-resource owners are absent from fresh installed inventory'
         $scan=Core 'cleanup-scan' @{queueJournalPath=$queue;appId=$apps[0].appId}
         $folder=@($scan.candidates|Where-Object {$_.target -eq $apps[0].install})
@@ -210,6 +286,8 @@ public class RooIndustriesHostRemover {
             $reviewPath=Join-Path $root ($app.label+'-cleanup-review.json')
             $preview=Core 'cleanup-preview' @{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=$reviewPath;ownershipReviewed=$true;acceptKeyRecreation=$true}
             $reviews+=@{preview=$preview;operation=@{previewPath=$reviewPath;reviewHash=(Get-FileHash -LiteralPath $reviewPath -Algorithm SHA256).Hash;journalPath=(Join-Path $root ($app.label+'-cleanup-journal.json'))}}
+            $map=Join-Path $reviewMaps ($reviews[-1].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
+            Assert (Test-Path -LiteralPath $map) ('The '+$app.label+' cleanup review fingerprints are saved in the test data folder')
         }
         $batchPath=Join-Path $root 'batch-review.json'
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
@@ -217,26 +295,37 @@ public class RooIndustriesHostRemover {
         $originalExclusions=Core 'cleanup-exclusions-status' @{}
         $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@((Join-Path $apps[0].install 'preferences.txt'));registry=@($originalExclusions.exclusions.registry)}
         $savedExclusions=Core 'cleanup-exclusions-save' @{exclusions=$protectedExclusions;expectedRevision=$originalExclusions.revision;confirm=$true}
-        $ownedExclusionHash=$savedExclusions.revision
         $markerRoot=Join-Path $root 'poisoned-environment'
-        foreach($folder in @('profile','local','roaming','temp')){[IO.Directory]::CreateDirectory((Join-Path $markerRoot $folder))|Out-Null}
+        foreach($folder in 'profile','local','roaming','temp'){
+            [IO.Directory]::CreateDirectory((Join-Path $markerRoot $folder))|Out-Null
+        }
         $poison=[ordered]@{USERPROFILE=(Join-Path $markerRoot 'profile');LOCALAPPDATA=(Join-Path $markerRoot 'local');APPDATA=(Join-Path $markerRoot 'roaming');TEMP=(Join-Path $markerRoot 'temp');TMP=(Join-Path $markerRoot 'temp');ComSpec=(Join-Path $markerRoot 'cmd.exe')}
         $kept=@{};foreach($name in $poison.Keys){$kept[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
+        $plainHelpers=Get-HelperEnvironment
         try {
             foreach($name in $poison.Keys){[Environment]::SetEnvironmentVariable($name,$poison[$name],'Process')}
-            $poisonedStatus=Core 'cleanup-exclusions-status' @{}
+            $poisonedHelpers=Get-HelperEnvironment
         } finally {foreach($name in $poison.Keys){[Environment]::SetEnvironmentVariable($name,$kept[$name],'Process')}}
-        Assert ($poisonedStatus.revision -eq $savedExclusions.revision -and @($poisonedStatus.exclusions.paths).Count -eq @($protectedExclusions.paths).Count) 'A Host started with USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP and ComSpec pointing at marker values reads the same app data folder as without them'
+        $seen=@(($poisonedHelpers|ConvertFrom-Json).PSObject.Properties.Value)
+        $leaked=@($seen|Where-Object {$_ -like ($markerRoot+'*')})
+        $message='A Host started with USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP and ComSpec pointing at marker values'
+        $message+=' gives its helpers the same user folders as without them'
+        Assert ($poisonedHelpers -ceq $plainHelpers -and $leaked.Count -eq 0) $message
         $excluded=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath).Hash;journalPath=$batchJournal;confirm=$true}
         Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
-        $savedExclusions=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$ownedExclusionHash;confirm=$true}
-        $ownedExclusionHash=$savedExclusions.revision
+        $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
         $applied=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash;journalPath=$batchJournal;confirm=$true}
         Assert ($applied.status -eq 'applied') 'The public batch endpoint completes both reviewed cleanup operations'
+        foreach($review in $reviews){
+            $registry=Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json
+            $key=$hive.OpenSubKey($registry.receipt.keyPath)
+            $owned=$registry.receipt.keyPath -like ($dataRoot+'\*') -and $null -ne $key
+            if($key){$key.Dispose()}
+            Assert $owned 'Registry cleanup receipts stay in this run''s registry key'
+        }
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert (-not(Test-Path -LiteralPath $app.install) -and $null -eq $key) 'Independent Windows reads confirm the selected file and registry resources are absent'}finally{if($key){$key.Dispose()}}}
         [IO.File]::WriteAllText($exclusionPath,'{"schemaVersion":1}')
-        $ownedExclusionHash=(Get-FileHash $exclusionPath).Hash
         $partial=Core 'cleanup-batch-restore' @{journalPath=$batchJournal;restoreAppIds=@($apps[0].appId);confirm=$true}
         Assert ($partial.status -eq 'partiallyRestored' -and (Test-Path $apps[0].install) -and -not(Test-Path $apps[1].install)) 'Public selective recovery works despite an unreadable exclusion policy and leaves the other app deleted'
         $restored=Core 'cleanup-batch-restore' @{journalPath=$batchJournal;confirm=$true}
@@ -250,21 +339,17 @@ public class RooIndustriesHostRemover {
     $maps=@();$removed=@()
     $teardown=@(
         {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
-        {if($ownedExclusionHash){
-            if(-not(Test-Path $exclusionPath) -or (Get-FileHash $exclusionPath).Hash -ne $ownedExclusionHash){throw 'Cleanup settings changed outside the fixture; current exclusions were preserved'}
-            if($null -eq $exclusionBefore){Remove-Item -LiteralPath $exclusionPath}else{[IO.File]::WriteAllBytes($exclusionPath,$exclusionBefore)}
-        }},
-        {$markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
-        if($markers){$markerName=Get-RooIndustriesDataRootMarkerName $operations;$markers.DeleteValue($markerName,$false);$markers.DeleteValue($markerName+'|protected-at',$false);$markers.Dispose()}},
-        {foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}},
-        {foreach($review in $reviews){if($review.preview.registry){$registry=(Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json);$hive.DeleteSubKeyTree($registry.receipt.keyPath,$false)}}},
+        {Restore-RooIndustriesEnvironment $savedEnvironment},
+        {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
+        {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
-        {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}},
-        {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}}
+        {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}},
+        {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}
     )
     $failures=@(foreach($step in $teardown){try{& $step}catch{$_}})
     if($failures.Count){throw $failures[0]}
 }
-Assert (-not(Test-Path -LiteralPath $root) -and @($maps|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) ('Host validation removes its registrations, receipts, binaries, journals, '+$removed.Count+' review fingerprints and leftovers')
+$left=@(Test-Path -LiteralPath $root,('HKCU:\'+$dataRoot),('HKLM:\'+$dataRoot),('HKCU:\'+$registrationRoot))
+Assert ($left -notcontains $true -and @($maps|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) ('Host validation removes its registrations, receipts, markers, journals, '+$removed.Count+' review fingerprints and leftovers')
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -SharedQueuePaths}
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -Scenario RequestFiles}
