@@ -5,13 +5,14 @@ namespace RooIndustries.Optimizer;
 
 public static class ControlComposition
 {
-    public static bool Matches(ControlClaim claim, JsonElement value) => !claim.Patch ? ControlValues.Equal(claim.Desired, value)
+    private static bool Fields(ControlClaim claim) => claim.Patch || claim.Target.Address.Kind == "audio-endpoint" && claim.Desired.ValueKind == JsonValueKind.Object;
+    public static bool Matches(ControlClaim claim, JsonElement value) => !Fields(claim) ? ControlValues.Equal(claim.Desired, value)
         : claim.Desired.ValueKind == JsonValueKind.Object && value.ValueKind == JsonValueKind.Object &&
           claim.Desired.EnumerateObject().All(property => value.TryGetProperty(property.Name, out var current) && ControlValues.Equal(property.Value, current));
     public static void Check(ControlClaim[] claims)
     {
-        if (claims.Any(claim => claim.Patch) && claims.Any(claim => !claim.Patch)) throw new InvalidDataException("A complete Windows policy conflicts with individual policy fields.");
-        if (claims.All(claim => !claim.Patch))
+        if (claims.Any(Fields) && claims.Any(claim => !Fields(claim))) throw new InvalidDataException("A complete Windows policy conflicts with individual policy fields.");
+        if (claims.All(claim => !Fields(claim)))
         {
             if (claims.Any(claim => !ControlValues.Equal(claim.Desired, claims[0].Desired))) throw new InvalidDataException("Conflicting choices for Windows control: " + claims[0].Target.Address.Target);
             return;
@@ -82,12 +83,12 @@ public static class ControlComposition
             var applied = Assign(Revert(value, baseline, Free(value, F(released.Where(Intact)), F(after))), after);
             return (value, restore, left, applied);
         }
-        var restored = held is null ? current.Value : ControlValues.Equal(current.Value, held.Applied) || before.Any(claim => !claim.Patch) ? baseline
+        var restored = held is null ? current.Value : ControlValues.Equal(current.Value, held.Applied) || before.Any(claim => !Fields(claim)) ? baseline
             : Set(current.Value, before.SelectMany(claim => claim.Desired.EnumerateObject()).Select(property => new KeyValuePair<string, JsonElement>(property.Name, baseline.GetProperty(property.Name))));
         if (held is not null && current.Address.Kind == "mitigations" && current.Value.TryGetProperty(MitigationControl.SnapshotField, out _) && before.All(claim => claim.Patch))
             restored = MitigationControl.RestoreFields(current.Value, baseline, before.SelectMany(claim => claim.Desired.EnumerateObject()).Select(property => property.Name).Distinct().ToArray());
         if (after.Length == 0) return (restored, null, null, null);
-        if (!after[0].Patch)
+        if (!Fields(after[0]))
         {
             if (before.Any(claim => claim.Patch)) throw new InvalidDataException("Restore individual policy fields before replacing the complete policy.");
             return (after[0].Desired, null, null, null);
