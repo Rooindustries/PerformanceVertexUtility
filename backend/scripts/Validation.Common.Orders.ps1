@@ -475,20 +475,23 @@ try {
             $traces[$result.full] = $true
             if ($result.window) { $windows++ }
             $name = $result.names -join ' '
-            if ($result.problems.Count -gt 0) { $failures.Add("[$name]: $($result.problems -join '; ')") | Out-Null }
+            if ($result.problems.Count -gt 0) {
+                $failures.Add($name) | Out-Null
+                Write-Host "FAIL [$name]: $($result.problems -join '; ')"
+            }
             else { Write-Host "ORDER $schedules [$name]" }
         }
         if ($Limit -gt 0 -and $schedules -ge $Limit) { break }
         if (-not $explorer.NextBranch()) { break }
     }
 } catch {
-    $failures.Add("Governor restore order check ($Setup) failed: $($_.Exception.Message)") | Out-Null
+    $failures.Add('check') | Out-Null
+    Write-Host "FAIL Governor restore order check ($Setup) failed: $($_.Exception.Message)"
 } finally {
     foreach ($runspace in $runspaces.Values) { $runspace.Dispose() }
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
-foreach ($failure in $failures) { Write-Host "FAIL $failure" }
 $summary = "$schedules schedule(s), $redundantRuns stopped once they repeated a covered order, $($traces.Count) distinct trace(s) run, $($forms.Count) distinct two-writer trace(s), $windows with the other program's write between a check and its write"
 if ($failures.Count -gt 0) {
     Write-Host "FAIL Governor restore orders ($Setup): $($failures.Count) order(s) broke a rule; $summary."
