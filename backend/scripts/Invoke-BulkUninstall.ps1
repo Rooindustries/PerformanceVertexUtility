@@ -54,6 +54,7 @@ try {
         $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
     }
     if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
+    elseif($uninstallKey){throw 'A fixture uninstall key needs a fixture claim folder.'}
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
