@@ -387,7 +387,7 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
     }
     public void DenyTermination() {
         IntPtr descriptor;
-        const string denyTerminate = "D:(D;;0x1;;;WD)(A;;0x1FFFFF;;;WD)";
+        const string denyTerminate = "D:(D;;0x1;;;WD)(A;;0x1FFFFF;;;OW)(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(denyTerminate, 1, out descriptor, IntPtr.Zero))
             throw new Win32Exception();
         try { if (!SetKernelObjectSecurity(process, 4, descriptor)) throw new Win32Exception(); }
@@ -636,6 +636,30 @@ try {
     $suspended.Add($open)
     $suspended.Add($denied)
     $denied.DenyTermination()
+    $limitedOut = Join-Path $tempRoot 'limited-open.txt'
+    $limitedScript = @(
+        '$signature = ''[DllImport("kernel32.dll", SetLastError = true)]'''
+        '$signature += '' public static extern IntPtr OpenProcess(uint a, bool i, int p);'''
+        'Add-Type -MemberDefinition $signature -Name Opener -Namespace Limited'
+        ('$handle = [Limited.Opener]::OpenProcess(0x20, $false, ' + $denied.Id + ')')
+        '$code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()'
+        '$result = if ($handle -eq [IntPtr]::Zero) { "refused $code" } else { "opened" }'
+        ('[IO.File]::WriteAllText(''' + $limitedOut + ''', $result)')
+    ) -join "`n"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($limitedScript))
+    $console = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $limitedLine = '/trustlevel:0x20000 "' + $console + ' --headless powershell.exe -NoProfile -NonInteractive'
+    $limitedLine += ' -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
+    $runas = Join-Path $env:SystemRoot 'System32\runas.exe'
+    $null = Start-Process -FilePath $runas -ArgumentList $limitedLine -WindowStyle Hidden -PassThru -Wait
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) } else { 'no answer' }
+    if ($limitedResult -like 'refused*') {
+        Add-Pass "A user without administrator rights cannot open the fixture to write its memory: $limitedResult"
+    } else {
+        Add-Failure "A user without administrator rights could open the fixture to write its memory: $limitedResult"
+    }
     $tokenBefore = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
     $refused = $false
     try {
