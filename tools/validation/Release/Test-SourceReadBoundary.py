@@ -243,7 +243,7 @@ try {
 } catch {$results.error=$_.Exception.Message;$results.childDiagnostics=@(foreach($name in 'child-diagnostic.txt','child-error.txt'){if([IO.File]::Exists((Join-Path $output $name))){[IO.File]::ReadAllText((Join-Path $output $name))}})} finally {
  foreach($owned in $processes){if($owned){try{Stop-OwnedProcess $owned}catch{$results.error=($results.error+'; cleanup: '+$_.Exception.Message)}}}
  try {
-  if($childScriptReceipt){$r=Open-OwnedProbe $childScriptReceipt.Identity;$r.Remove()};if($helperReceipt){$r=Open-OwnedProbe $helperReceipt.Identity;$r.Remove()}
+  if($childScriptReceipt){$r=Open-OwnedProbe $childScriptReceipt.Identity;$r.Remove()};if($helperReceipt){$r=Open-OwnedProbe $helperReceipt.Identity;$r.Remove()};if($stopReceipt){$r=Open-OwnedProbe $stopReceipt.Identity;$r.Remove()}
   foreach($f in $sourceReceipts){$r=Open-OwnedProbe $f;$r.Remove()}
   foreach($f in $files){if([IO.File]::Exists($f.path)){$r=Open-OwnedProbe $f;$r.Remove()}}
   $knownOutput='child-diagnostic.txt','child-error.txt','build-stdout.txt','build-stderr.txt','runas-stdout.txt','runas-stderr.txt','process.json','dotnet-process.json','assembly.json','assembly-stdout.txt','assembly-stderr.txt','probe.json','release-assembly.txt','release-child.txt'
@@ -251,7 +251,7 @@ try {
   foreach($d in @($generatedDirs|Sort-Object {$_.Path.Length} -Descending)){$d.Remove()}
   for($i=$dirs.Count-1;$i -ge 0;$i--){$dirs[$i].Remove()}
   $results.cleanup=(-not[IO.Directory]::Exists($frame) -and -not[IO.Directory]::Exists($output))
- } catch {$results.cleanupError=$_.Exception.Message} finally {foreach($d in @($dirs)+@($generatedDirs)){$d.Dispose()};if($helperReceipt){$helperReceipt.Dispose()};if($childScriptReceipt){$childScriptReceipt.Dispose()};foreach($owned in $processes){if($owned){$owned.process.Dispose()}}}
+ } catch {$results.cleanupError=$_.Exception.Message} finally {foreach($d in @($dirs)+@($generatedDirs)){$d.Dispose()};if($helperReceipt){$helperReceipt.Dispose()};if($stopReceipt){$stopReceipt.Dispose()};if($childScriptReceipt){$childScriptReceipt.Dispose()};foreach($owned in $processes){if($owned){$owned.process.Dispose()}}}
  $results.durationMs=$clock.ElapsedMilliseconds
 }
 $results|ConvertTo-Json -Depth 12 -Compress
