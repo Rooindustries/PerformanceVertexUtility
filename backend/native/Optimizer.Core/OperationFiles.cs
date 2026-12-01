@@ -315,7 +315,7 @@ public static class OperationFiles
             try { return new FileStream(candidate ?? path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (candidate is not null) { candidate = null; }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && (File.Exists(path) || accept is not null && !WriteInProgress(path) && (candidate = Recoverable(path, TimeSpan.FromSeconds(5), accept)) is not null)) { }
+            catch (FileNotFoundException) when (attempt < 41 && (File.Exists(path) || accept is not null && !WriteInProgress(path) && (candidate = Recoverable(path, TimeSpan.FromSeconds(5), accept)) is not null || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);
