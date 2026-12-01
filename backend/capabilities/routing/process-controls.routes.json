@@ -253,7 +253,7 @@
         "reason": "read-only budget measurement",
         "nextRequiredStep": "Use preview to run Measure-RooIndustriesBackendFootprint.ps1; read-only budget measurement has no restore path."
       },
-      "notes": "Worked example route for read-only backend footprint budget measurement."
+      "notes": "Worked example route for read-only footprint budget measurement of the running saved-rules governor."
     },
     {
       "capabilityId": "process-controls.afftool-affinity-policy",

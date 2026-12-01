@@ -1,0 +1,447 @@
+using System.Text.Json;
+using Microsoft.Win32;
+using RooIndustries.Optimizer;
+
+static class RelevantOwnerChecks
+{
+    const string Refusal = "This leftover is protected, shared or has incomplete ownership evidence: ";
+    const string Changed = "Installed app ownership changed after review. Scan leftovers again.";
+    const string Incomplete = "Installed app ownership is incomplete. Refresh inventory before deleting leftovers.";
+    const string Offline = @"\\192.0.2.139\RelevantOwnerFixture";
+    const string Applies = "applies", OwnedAtReview = "owned at review", OwnedAtApply = "owned at apply";
+    const string ChangedAtReview = "changed at review", ChangedAtApply = "changed at apply";
+    const string IncompleteAtReview = "incomplete at review", IncompleteAtApply = "incomplete at apply", LinkedAtReview = "linked at review";
+    const string Lookalike = "{\"schemaVersion\":2,\"reviewHash\":\"unrelated draft\",\"registrations\":{\"Club member\":\"waitlisted\"}}";
+    static readonly (string, string) NotesKey = ("appx:Contoso.Notes_fixture", "contoso-notes"), UnrelatedKey = ("registry:contoso-notes", "contoso-notes");
+    static (string, string) FabrikamKey(string fingerprint) => ("registry:fabrikam-calendar", fingerprint);
+
+    sealed record Fixture(string Root, string Vendor, string Folder, string Shared, string? Short, CleanupApplication App);
+
+    sealed record Row(string Id, string Text, string Outcome, string Pick, Func<Fixture, CleanupApplication[]> Peers)
+    {
+        public Func<Fixture, CleanupApplication[]>? After { get; init; }
+        public (string, string)[] Keys { get; init; } = [];
+        public (string, string)[]? AfterKeys { get; init; }
+        public string? Unreadable { get; init; }
+        public string? Sibling { get; init; }
+        public bool SecondReview { get; init; }
+        public bool OtherStem { get; init; }
+        public string? Folder { get; init; }
+        public string? Map { get; init; }
+        public Action<Fixture>? Arrange { get; init; }
+        public Action<Fixture>? Change { get; init; }
+        public bool DuringReview { get; init; }
+        public bool OldReview { get; init; }
+        public bool OtherReview { get; init; }
+    }
+
+    static CleanupApplication Peer(string id, string name, string? location, string? family = null) => new()
+    {
+        AppId = "fixture:peer-" + id, DisplayName = name, Publisher = "Fixture vendor", InstallLocation = location, PackageFamilyName = family,
+    };
+
+    public static void Run(Action<bool, string> check)
+    {
+        GoldenInventoryHash(check);
+        ManyApps(check, 51);
+        ManyApps(check, 120);
+        ManyApps(check, 3, lockFirst: true);
+        var root = TestFixtures.InheritingRoot("relevant-owner");
+        var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        var previews = new List<ApplicationCleanupPreview>();
+        var links = new List<string>();
+        OwnedRegistryKey? owned = null;
+
+        string Link(string path, string target)
+        {
+            links.Add(path);
+            AliasOwnershipChecks.Junction(path, target);
+            return path;
+        }
+        CleanupApplication Notes(Fixture f, string version) => Peer("contoso.notes_" + version, "Contoso.Notes",
+            Path.Combine(f.Root, "WindowsApps", "Contoso.Notes_" + version + "_x64__fixture"), "Contoso.Notes_fixture");
+        CleanupApplication Unrelated(Fixture f) => Peer("unrelated", "Contoso Notes", Path.Combine(f.Root, "Contoso Notes"));
+        CleanupApplication Fabrikam(Fixture f) => Peer("fabrikam", "Fabrikam Calendar", Path.Combine(f.Root, "Fabrikam Calendar"));
+        var rows = new Row[]
+        {
+            new("G1", "An unrelated Store app updated to a new version and WindowsApps folder with an unchanged fingerprint", Applies, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], Keys = [NotesKey] },
+            new("G2", "An app whose uninstall key is deleted between review and apply while its saved queue entry stays", Applies, "all",
+                f => [Fabrikam(f)]) { Keys = [FabrikamKey("fabrikam")], AfterKeys = [] },
+            new("G9", "An app reinstalled between review and apply exactly as its saved queue entry", ChangedAtApply, "all",
+                f => [Fabrikam(f)]) { AfterKeys = [FabrikamKey("fabrikam")] },
+            new("G12", "An app whose uninstall key stays but loses its display name after review, so the app list leaves it out", ChangedAtApply, "all",
+                f => [Fabrikam(f)]) { After = _ => [], Keys = [FabrikamKey("fabrikam")], AfterKeys = [FabrikamKey("fabrikam-hidden")] },
+            new("G10", "A Store update under a fingerprint file that belongs to another review", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], Keys = [NotesKey], OtherReview = true },
+            new("G3", "A new app registered between review and apply", ChangedAtApply, "all", _ => []) { After = f => [Unrelated(f)], AfterKeys = [UnrelatedKey] },
+            new("G4", "An installed app whose fingerprint changed between review and apply", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { Keys = [NotesKey], AfterKeys = [(NotesKey.Item1, "contoso-notes-moved")] },
+            new("G5", "A new app registered while the review runs", ChangedAtReview, "all", _ => []) { After = f => [Unrelated(f)], AfterKeys = [UnrelatedKey], DuringReview = true },
+            new("G6", "A review saved before fingerprints, with no inventory change", Applies, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], OldReview = true },
+            new("G11", "A review and journal written by this version", Applies, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey] },
+            new("G7", "A review saved before fingerprints, with a Store update", ChangedAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], Keys = [NotesKey], OldReview = true },
+            new("L1", "An unrelated Store app whose external location can't be read while the review is prepared", IncompleteAtReview, "all",
+                f => [Notes(f, "1.0.0.0")]) { Keys = [NotesKey], Unreadable = "review" },
+            new("L2", "An unrelated Store app whose external location can't be read when the cleanup applies", IncompleteAtApply, "all",
+                f => [Notes(f, "1.0.0.0")]) { Keys = [NotesKey], Unreadable = "apply" },
+            new("L3", "An unrelated Store app whose external location can't be read before Undo", Applies, "all",
+                f => [Notes(f, "1.0.0.0")]) { Keys = [NotesKey], Unreadable = "undo" },
+            new("S1", "An unrelated file beside the review that reads like a fingerprint file", Applies, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Sibling = Lookalike },
+            new("S2", "A second review written to the same path", Applies, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], SecondReview = true },
+            new("S3", "A second review with the same name in the same folder, then an unrelated Store update", Applies, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], Keys = [NotesKey], OtherStem = true },
+            new("S4", "A review with no fingerprint file, beside an unrelated file named like the old one", Applies, "all",
+                f => [Unrelated(f)]) { Keys = [UnrelatedKey], OldReview = true, Sibling = "independent registration notes" },
+            new("P1", "A review while the fingerprint folder already holds more files than it keeps", Applies, "all",
+                f => [Unrelated(f)]) { Keys = [UnrelatedKey], Folder = "aged" },
+            new("P2", "A review whose fingerprint file a later review pruned for its age, after another app's uninstall key changed without changing its app-list entry", ChangedAtApply, "all",
+                f => [Unrelated(f)]) { Keys = [UnrelatedKey], AfterKeys = [(UnrelatedKey.Item1, "contoso-notes-uninstaller")], Map = "evicted" },
+            new("P3", "An unrelated file in the fingerprint folder whose name ends like a fingerprint file", Applies, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Folder = "unrelated" },
+            new("P4", "A fingerprint folder that is a junction to another folder", LinkedAtReview, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Folder = "junction" },
+            new("U1", "A fingerprint file another program holds open without sharing", ChangedAtApply, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Map = "locked" },
+            new("U2", "A fingerprint file whose permissions refuse reading", ChangedAtApply, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Map = "denied" },
+            new("T1", "A complete fingerprint file left under the writer's temporary name, then an unrelated Store update", Applies, "all",
+                f => [Notes(f, "1.0.0.0")]) { After = f => [Notes(f, "1.0.1.0")], Keys = [NotesKey], Map = "complete-temp" },
+            new("T2", "A fingerprint file cut short under the writer's temporary name", ChangedAtApply, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Map = "partial-temp" },
+            new("T3", "A fingerprint file in a later format with an extra member", ChangedAtApply, "all", f => [Unrelated(f)]) { Keys = [UnrelatedKey], Map = "later-format" },
+            new("F1", "An app installed inside the reviewed folder", OwnedAtReview, "folder", f => [Peer("f1", "Contoso Plugin", Path.Combine(f.Folder, "Plugins", "Contoso Plugin"))]),
+            new("F2", "An app installed at the reviewed folder", OwnedAtReview, "folder", f => [Peer("f2", "Contoso Suite", f.Folder)]),
+            new("F3", "An app installed at a folder that contains the reviewed folder", OwnedAtReview, "folder", f => [Peer("f3", "Contoso Suite", f.Vendor)]),
+            new("F4", "An app whose name matches the removed app apart from its version", OwnedAtReview, "folder", f => [Peer("f4", f.App.DisplayName + " 2.1", null)]),
+            new("F5", "An app from the removed app's package family", OwnedAtReview, "folder", f => [Peer("f5", "Contoso Companion", Path.Combine(f.Root, "Companion"), f.App.PackageFamilyName)]),
+            new("F6", "An app installed through a junction that leads into the reviewed folder", OwnedAtReview, "folder", f => [Peer("f6", "Contoso Linker", Path.Combine(f.Root, "Linked Tool"))])
+                { Arrange = f => Link(Path.Combine(f.Root, "Linked Tool"), f.Folder) },
+            new("F7", "An app installed at the reviewed folder's 8.3 short name", OwnedAtReview, "folder", f => [Peer("f7", "Contoso Short", f.Short)]),
+            new("F8", "An app installed on a network path", OwnedAtReview, "folder", f => [Peer("f8", "Contoso Network", Offline + "\\Tool")]),
+            new("F9", "An installed app's junction retargeted into the reviewed folder", OwnedAtApply, "folder", f => [Peer("f9", "Contoso Retarget", Path.Combine(f.Root, "Retarget Peer"))])
+            {
+                Arrange = f => Link(Path.Combine(f.Root, "Retarget Peer"), Directory.CreateDirectory(Path.Combine(f.Root, "Elsewhere")).FullName),
+                Change = f =>
+                {
+                    Directory.Delete(Path.Combine(f.Root, "Retarget Peer"));
+                    AliasOwnershipChecks.Junction(Path.Combine(f.Root, "Retarget Peer"), f.Folder);
+                },
+            },
+            new("F10", "An installed app's missing folder whose parent becomes a network link", OwnedAtApply, "folder", f => [Peer("f10", "Contoso Missing", Path.Combine(f.Root, "Peer Parent", "Missing Peer"))])
+            {
+                Arrange = f => Directory.CreateDirectory(Path.Combine(f.Root, "Peer Parent")),
+                Change = f =>
+                {
+                    var parent = Path.Combine(f.Root, "Peer Parent");
+                    Directory.Delete(parent);
+                    links.Add(parent);
+                    Directory.CreateSymbolicLink(parent, Offline);
+                },
+            },
+            new("F13", "A Store app whose external location is the reviewed folder", OwnedAtReview, "folder",
+                f => [Notes(f, "1.0.0.0") with { ExternalLocation = f.Folder }]) { Keys = [NotesKey] },
+            new("R1", "An app whose name matches the reviewed key apart from its version", OwnedAtReview, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
+            new("R2", "An app named like a subkey of the reviewed key", OwnedAtReview, "key", f => [Peer("r2", "Fabrikam Helper", Path.Combine(f.Root, "Fabrikam Helper"))]),
+            new("R3", "An app installed at a folder a value under the reviewed key names", OwnedAtReview, "key", f => [Peer("r3", "Contoso Shared Tool", f.Shared)]),
+            new("R4", "An app installed at a folder the reviewed value names", OwnedAtReview, "value", f => [Peer("r4", "Contoso Shared Tool", f.Shared)]),
+            new("R5", "An app installed on a network path, for the reviewed key", OwnedAtReview, "key", f => [Peer("r5", "Contoso Network", Offline + "\\Tool")]),
+        };
+        try
+        {
+            owned = OwnedRegistryKey.Create(hive, registryRoot);
+            foreach (var row in rows) Case(row);
+        }
+        finally
+        {
+            foreach (var preview in previews)
+                if (preview.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
+            foreach (var link in links.AsEnumerable().Reverse())
+                try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
+            owned?.Dispose();
+            Directory.Delete(root, true);
+        }
+        using (var left = hive.OpenSubKey(registryRoot))
+            check(!Directory.Exists(root) && left is null, "Relevant-owner checks remove their folders, links, keys and receipts");
+
+        void Case(Row row)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, row.Id)).FullName;
+            var vendor = Directory.CreateDirectory(Path.Combine(dir, "Vendor")).FullName;
+            var name = "Roo Industries Owner " + row.Id;
+            var folder = Directory.CreateDirectory(Path.Combine(vendor, name)).FullName;
+            var settings = Path.Combine(folder, "settings.txt");
+            File.WriteAllText(settings, "fixture");
+            var shared = Path.Combine(dir, "Shared Tool");
+            var scope = registryRoot + "\\" + row.Id;
+            var keyPath = scope + "\\" + name;
+            var launchers = scope + "\\Launchers";
+            using (var key = hive.CreateSubKey(keyPath)) key.SetValue("Plugin", "\"" + Path.Combine(shared, "plugin.dll") + "\"");
+            using (var key = hive.CreateSubKey(keyPath + "\\Fabrikam Helper")) key.SetValue("Setting", 1);
+            using (var key = hive.CreateSubKey(launchers)) key.SetValue(name, "\"" + Path.Combine(folder, "app.exe") + "\" --plugins \"" + shared + "\"");
+            var brief = row.Id == "F7" ? PathSpellingChecks.Alias(folder, "ROOOWN~1") : null;
+            if (row.Id == "F7" && brief is null)
+            {
+                Console.WriteLine("SKIP F7: the reviewed folder has no 8.3 short name on this volume");
+                return;
+            }
+            var app = new CleanupApplication
+            {
+                AppId = "fixture:owner-" + row.Id, DisplayName = name, Publisher = "Fixture", InstallLocation = folder,
+                PackageFamilyName = "RooIndustries.Owner" + row.Id + "_fixture",
+            };
+            var fixture = new Fixture(dir, vendor, folder, shared, brief, app);
+            var authority = new CleanupAuthority
+            {
+                AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
+                ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+            };
+            row.Arrange?.Invoke(fixture);
+            var after = row.After ?? row.Peers;
+            var afterKeys = row.AfterKeys ?? row.Keys;
+            var context = new CleanupContext(Path.Combine(dir, "queue.json"), authority, app, row.Peers(fixture), true) { Fingerprints = row.Keys };
+            var maps = Path.Combine(dir, "maps");
+            var calls = 0;
+            CleanupContext Current()
+            {
+                if (++calls == 2 && row.DuringReview) context = context with { Peers = after(fixture), Fingerprints = afterKeys };
+                return context;
+            }
+            var engine = new ApplicationCleanup(Current, [], [new("CurrentUser", "Registry64", scope, "key", null)], registrationsFolder: maps);
+            var unmapped = new ApplicationCleanup(Current, [], [new("CurrentUser", "Registry64", scope, "key", null)]);
+            string Values(string path)
+            {
+                using var key = hive.OpenSubKey(path);
+                return key is null ? "missing" : string.Join("|", key.GetValueNames().Order(StringComparer.Ordinal).Select(value => value + "=" + key.GetValue(value)));
+            }
+            string State() => (File.Exists(settings) ? File.ReadAllText(settings) : "missing") + ";" + Values(keyPath) + ";" + Values(keyPath + "\\Fabrikam Helper") + ";" + Values(launchers);
+            var before = State();
+            var found = engine.Scan(CancellationToken.None).Candidates;
+            var items = new Dictionary<string, LeftoverCandidate>
+            {
+                ["folder"] = found.Single(item => item.Target == folder),
+                ["key"] = found.Single(item => item.Kind == "registryKey"),
+                ["value"] = found.Single(item => item.Kind == "registryValue"),
+            };
+            var selection = row.Pick == "all" ? items.Values.ToArray() : [items[row.Pick]];
+            var reviewPath = Path.Combine(dir, "operation", "review.json");
+            var journalPath = Path.Combine(dir, "operation", "journal.json");
+            void Measure(object result) => Console.WriteLine("MEASURE relevantOwner " + JsonSerializer.Serialize(new { Row = row.Id, Result = result }));
+            ApplicationCleanupPreview plan;
+            var sibling = Path.ChangeExtension(reviewPath, ".registrations.json");
+            if (row.Sibling is { } text)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(sibling)!);
+                File.WriteAllText(sibling, text);
+            }
+            string Fill(string folder, int count, int days)
+            {
+                Directory.CreateDirectory(folder);
+                for (var index = 0; index < count; index++)
+                {
+                    var old = Path.Combine(folder, (days * 1000 + index).ToString("x64") + ".registrations.json");
+                    File.WriteAllText(old, "{}");
+                    File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-days).AddMinutes(-1 - index));
+                }
+                return folder;
+            }
+            var meeting = Path.Combine(maps, "meeting.registrations.json");
+            var outside = Path.Combine(dir, "outside");
+            if (row.Folder == "aged") Fill(Fill(maps, 5, 8), 55, 0);
+            if (row.Folder == "unrelated")
+            {
+                File.WriteAllText(Path.Combine(Fill(maps, 5, 8), "meeting.registrations.json"), "meeting notes");
+                File.SetLastWriteTimeUtc(meeting, DateTime.UtcNow.AddDays(-100));
+            }
+            if (row.Folder == "junction") Link(maps, Fill(outside, 51, 8));
+            if (row.SecondReview) previews.Add(engine.Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true));
+            if (row.Unreadable == "review") context = context with { LocationsComplete = false };
+            calls = 0;
+            try { plan = (row.OldReview ? unmapped : engine).Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true); }
+            catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException)
+            {
+                Measure(new { Review = error.Message });
+                var expected = row.Outcome switch
+                {
+                    OwnedAtReview => Refusal + selection[0].Target, ChangedAtReview => Changed, IncompleteAtReview => Incomplete, LinkedAtReview => DataFolder.NotProtected, _ => null,
+                };
+                var outsideKept = row.Folder != "junction" || Directory.GetFiles(outside).Length == 51;
+                check(error.Message == expected && outsideKept && !File.Exists(reviewPath) && State() == before,
+                    row.Id + ": " + row.Text + " is " + row.Outcome + ", so the review is refused and nothing changes: " + error.Message);
+                return;
+            }
+            previews.Add(plan);
+            if (row.Outcome is OwnedAtReview or ChangedAtReview or IncompleteAtReview or LinkedAtReview)
+            {
+                check(false, row.Id + ": " + row.Text + " is " + row.Outcome + ", so the review is refused and nothing changes: the review went through");
+                return;
+            }
+            var map = ApplicationCleanupRegistrations.PathFor(maps, OperationFiles.HashFile(reviewPath));
+            var mapped = File.Exists(map);
+            if (row.OtherStem) previews.Add(engine.Preview(Path.ChangeExtension(reviewPath, ".copy"), selection.Select(item => item.ItemId).ToArray(), true, true));
+            if (row.SecondReview)
+                check(OperationFiles.Read<ApplicationCleanupRegistrations>(map).ReviewHash == OperationFiles.HashFile(reviewPath),
+                    "S2: a second review to the same path gets its own fingerprint file, bound to its bytes");
+            if (row.Folder == "aged")
+            {
+                var kept = Directory.GetFiles(maps, "*.registrations.json");
+                check(kept.Length == 56 && kept.Contains(map, StringComparer.OrdinalIgnoreCase) && kept.All(file => File.GetLastWriteTimeUtc(file) > DateTime.UtcNow.AddDays(-7)),
+                    "P1: a review prunes fingerprint files older than seven days and keeps every newer one, its own among them: " + kept.Length);
+            }
+            if (row.Folder == "unrelated") check(File.Exists(meeting), "P3: pruning leaves an unrelated file whose name only ends like a fingerprint file");
+            if (row.Map == "evicted")
+            {
+                File.SetLastWriteTimeUtc(map, DateTime.UtcNow.AddDays(-8));
+                ApplicationCleanupRegistrations.Save(maps, 1000.ToString("x64"), []);
+                check(!File.Exists(map), "P2: a later review prunes a fingerprint file older than seven days");
+            }
+            if (row.Map is "complete-temp" or "partial-temp")
+            {
+                var bytes = File.ReadAllBytes(map);
+                var temporary = OperationFiles.TemporaryPath(map);
+                File.Delete(map);
+                File.WriteAllBytes(temporary, row.Map == "complete-temp" ? bytes : bytes[..(bytes.Length / 2)]);
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddMinutes(-1));
+            }
+            if (row.Map == "later-format")
+                File.WriteAllText(map, "{\"schemaVersion\":2,\"reviewHash\":\"" + OperationFiles.HashFile(reviewPath) + "\",\"registrations\":{},\"note\":\"later\"}");
+            if (row.OtherReview)
+                OperationFiles.Write(map, OperationFiles.Read<ApplicationCleanupRegistrations>(map) with { ReviewHash = new string('0', 64) });
+            if (!row.DuringReview) context = context with { Peers = after(fixture), Fingerprints = afterKeys };
+            if (row.Unreadable == "apply") context = context with { LocationsComplete = false };
+            row.Change?.Invoke(fixture);
+            void Deny(bool on)
+            {
+                var info = new FileInfo(map);
+                var acl = info.GetAccessControl();
+                var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                    System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.AccessControlType.Deny);
+                if (on) acl.AddAccessRule(rule); else acl.RemoveAccessRule(rule);
+                info.SetAccessControl(acl);
+            }
+            var held = row.Map == "locked" ? new FileStream(map, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+            if (row.Map == "denied") Deny(true);
+            ApplicationCleanupJournal result;
+            try { result = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath); }
+            catch (Exception error)
+            {
+                check(false, row.Id + ": " + row.Text + " is " + row.Outcome + ", so Apply answers instead of throwing: " + error.GetType().Name + ": " + error.Message);
+                return;
+            }
+            finally
+            {
+                held?.Dispose();
+                if (row.Map == "denied") Deny(false);
+            }
+            Measure(new { result.Status, result.Errors });
+            if (row.Id == "G11")
+            {
+                const string Preview = "schemaVersion,owner,operationId,source,appId,displayName,providerIdentityHash,inventoryHash,selection,registry,files";
+                const string Journal = "schemaVersion,previewPath,reviewHash,preview,status,restoreStarted,registryStatus,fileStatus,errors,updatedAtUtc";
+                string Members(string path, string? inner = null)
+                {
+                    var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                    return string.Join(",", (inner is null ? saved : saved[inner]!.AsObject()).Select(pair => pair.Key));
+                }
+                var shapes = new[] { Members(reviewPath), Members(journalPath), Members(journalPath, "preview") };
+                var again = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
+                check(again.Status == "applied", "G11: applying a review again after it applied keeps it applied, though its fingerprint file is gone: " + again.Status + " " + string.Join("; ", again.Errors));
+                check(shapes.SequenceEqual([Preview, Journal, Preview]) && mapped && !File.Exists(map) && !File.Exists(sibling),
+                    "G11: the review and journal keep exactly the members an earlier version reads, and the fingerprints sit in the app's own folder, not beside the review, until the review is applied: " + string.Join(" | ", shapes));
+            }
+            if (row.Outcome == Applies)
+            {
+                var removed = !Directory.Exists(folder) && Values(keyPath) == "missing" && Values(launchers) == "";
+                if (row.Unreadable == "undo") context = context with { LocationsComplete = false };
+                var restored = engine.Restore(journalPath);
+                var untouchedSibling = row.Sibling is null ? !File.Exists(sibling) : File.ReadAllText(sibling) == row.Sibling;
+                check(result.Status == "applied" && removed && restored.Status == "restored" && State() == before && untouchedSibling,
+                    row.Id + ": " + row.Text + " owns nothing reviewed, so the cleanup completes and Undo puts everything back: " + string.Join("; ", result.Errors));
+                return;
+            }
+            var untouched = !File.Exists(plan.Registry?.JournalPath) && !File.Exists(plan.Files?.JournalPath) && State() == before;
+            var refusal = row.Outcome switch { OwnedAtApply => Refusal + selection[0].Target, IncompleteAtApply => Incomplete, _ => Changed };
+            check(result.Status == "needsReconciliation" && result.Errors.SequenceEqual([refusal]) && untouched,
+                row.Id + ": " + row.Text + " is " + row.Outcome + ", so the cleanup stops before any backup or deletion: " + string.Join("; ", result.Errors));
+        }
+    }
+    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false)
+    {
+        var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
+        var maps = Path.Combine(root, "maps");
+        var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
+        try
+        {
+            var engines = new Dictionary<string, ApplicationCleanup>();
+            var parts = new List<CleanupPart>();
+            for (var index = 0; index < count; index++)
+            {
+                var name = "Roo Industries Batch " + index;
+                var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
+                File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
+                var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
+                var authority = new CleanupAuthority
+                {
+                    AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
+                    ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+                };
+                var context = new CleanupContext(Path.Combine(root, "queue.json"), authority, app, [], true) { Fingerprints = [UnrelatedKey] };
+                var engine = new ApplicationCleanup(() => context, [], [], registrationsFolder: maps);
+                engines[app.AppId] = engine;
+                var item = engine.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == folder);
+                var review = Path.Combine(root, "reviews", index + "-review.json");
+                engine.Preview(review, [item.ItemId], true, true);
+                parts.Add(new(review, OperationFiles.HashFile(review), Path.Combine(root, "reviews", index + "-journal.json")));
+            }
+            var batchPath = Path.Combine(root, "batch.json");
+            CleanupBatch.Preview(batchPath, parts.ToArray());
+            var batch = new CleanupBatch((_, appId) => engines[appId]);
+            var journal = Path.Combine(root, "batch-journal.json");
+            var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
+            CleanupBatchJournal applied;
+            using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var gone = Directory.GetDirectories(apps).Length == 0;
+            var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
+            var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var restored = batch.Restore(journal);
+            var back = Directory.GetDirectories(apps).Length == count;
+            var first = applied.Entries.FirstOrDefault(entry => entry.Status != "applied");
+            if (lockFirst)
+            {
+                var stayed = File.Exists(firstMap);
+                var other = engines["fixture:batch-1"];
+                var otherFolder = Path.Combine(apps, "Roo Industries Batch 1");
+                string[] Item() => [other.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == otherFolder).ItemId];
+                string? previewError = null;
+                if (stayed) File.SetLastWriteTimeUtc(firstMap, DateTime.UtcNow.AddDays(-8));
+                using (stayed ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                    try { other.Preview(Path.Combine(root, "reviews", "while-locked-review.json"), Item(), true, true); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { previewError = error.Message; }
+                var keptWhileLocked = File.Exists(firstMap);
+                other.Preview(Path.Combine(root, "reviews", "after-release-review.json"), Item(), true, true);
+                check(applied.Status == "applied" && gone && mapsLeft == 1 && stayed && previewError is null && keptWhileLocked && !File.Exists(firstMap) &&
+                    resumed.Status == "applied" && restored.Status == "restored" && back,
+                    "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full and keeps that file; once it is older than seven days a review prepared while it is still locked succeeds and leaves it, and the next review prunes it: " +
+                    applied.Status + ", fingerprint files left " + mapsLeft + ", review while locked " + (previewError ?? "prepared") + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+                return;
+            }
+            check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
+                "B" + count + ": a batch of " + count + " apps prepared and applied in full removes each review's fingerprint file once applied, stays applied when resumed, and Undo puts everything back: " +
+                applied.Status + ", fingerprint files left " + mapsLeft + ", resumed " + resumed.Status + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    static void GoldenInventoryHash(Action<bool, string> check)
+    {
+        CleanupApplication notes = new() { AppId = "registry:contoso-notes", DisplayName = "Contoso Notes", Publisher = "Contoso", InstallLocation = @"C:\Fixture\Contoso Notes", PackageFamilyName = null };
+        CleanupApplication paint = new() { AppId = "appx:contoso-paint", DisplayName = "Contoso.Paint", Publisher = "CN=Contoso", InstallLocation = null, PackageFamilyName = "Contoso.Paint_fixture" };
+        var described = notes with { ExternalLocation = @"C:\Fixture\Contoso Notes Data" };
+        var authority = new CleanupAuthority
+        {
+            AppId = notes.AppId, ProviderIdentityHash = new string('C', 64), Owner = new("FIXTURE", "S-1-5-21-0"),
+            ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+        };
+        var hash = new CleanupContext(@"C:\Fixture\queue.json", authority, notes, [paint, described, notes], true).InventoryHash;
+        check(hash == "529B7C1995D75E9A9B8E95D0A371B9E83FC5AD8AC0D82167F833BB38B6532C02",
+            "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
+    }
+}

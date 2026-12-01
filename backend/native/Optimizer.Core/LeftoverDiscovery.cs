@@ -14,6 +14,7 @@ public sealed record CleanupApplication
     public required string? Publisher { get; init; }
     public required string? InstallLocation { get; init; }
     public required string? PackageFamilyName { get; init; }
+    public string? ExternalLocation { get; init; }
 }
 
 public sealed class LeftoverCandidate
@@ -59,7 +60,8 @@ public sealed class LeftoverDiscovery
         _peers = otherApplications.Where(app => app.AppId != application.AppId).ToArray();
         _names = NameKeys(application.DisplayName);
         _peerNames = _peers.Select(peer => (peer, NameKeys(peer.DisplayName))).ToArray();
-        _peerPaths = _peers.Where(peer => !string.IsNullOrWhiteSpace(peer.InstallLocation)).Select(peer => (peer.DisplayName, Path: new CleanupPath(peer.InstallLocation!)))
+        _peerPaths = _peers.SelectMany(peer => new[] { peer.InstallLocation, peer.ExternalLocation }.Where(location => !string.IsNullOrWhiteSpace(location))
+                .Select(location => (peer.DisplayName, Path: new CleanupPath(location!))))
             .Where(peer => !string.IsNullOrWhiteSpace(peer.Path.Lexical)).ToArray();
         foreach (var peer in _peerPaths)
             if (peer.Path.Walk is not (NativeFiles.PathWalk.Local or NativeFiles.PathWalk.Absent)) _unprovedOwners.Add(peer.Name);

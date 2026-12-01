@@ -3,29 +3,28 @@
   "schemaVersion": 1,
   "productName": "Roo Industries Optimization Suite",
   "capturedAtUtc": "2026-06-30T09:50:00.0000000Z",
-  "startedAtUtc": "2026-06-30T09:49:57.0000000Z",
+  "startedAtUtc": "2026-06-30T09:48:00.0000000Z",
   "completedAtUtc": "2026-06-30T09:50:00.0000000Z",
   "dryRun": true,
   "status": "completed",
-  "sampleDurationSeconds": 3,
+  "sampleDurationSeconds": 120,
   "pollIntervalMilliseconds": 1000,
-  "elapsedRuntimeSeconds": 3.004,
+  "elapsedRuntimeSeconds": 120.004,
   "currentProcessCount": 214,
   "processCount": {
     "before": 214,
     "after": 214,
     "delta": 0
   },
-  "backendScriptProcess": {
+  "residentProcess": {
     "processId": 12000,
-    "processName": "powershell",
-    "scriptPath": "backend\\scripts\\Measure-RooIndustriesBackendFootprint.ps1",
-    "workingSetBytes": 68157440,
-    "privateBytes": 49283072,
+    "processName": "Optimizer.Host",
+    "workingSetBytes": 31457280,
+    "privateBytes": 24117248,
     "cpuTimeSecondsBefore": 0.3125,
     "cpuTimeSecondsAfter": 0.328125,
     "cpuTimeDeltaSeconds": 0.015625,
-    "averageCpuPercent": 0.0163,
+    "averageCpuPercent": 0.0004,
     "processorCount": 32,
     "handleCount": 612,
     "handleCountAvailable": true
@@ -33,8 +32,8 @@
   "budgetProfilePath": "backend\\profiles\\lightweight-governor-budget.profile.json",
   "budgetEvaluation": {
     "profileId": "lightweight-governor-budget",
-    "idleBackendCpuAveragePercentMax": 0.5,
-    "backendPowerShellPrivateBytesMax": 78643200,
+    "idleGovernorCpuAveragePercentMax": 0.5,
+    "governorPrivateBytesMax": 78643200,
     "backendStateEntryCountMaxAfterValidation": 0,
     "persistentUiProcessRequired": false,
     "withinBudget": true,
@@ -49,10 +48,10 @@
   },
   "samples": [
     {
-      "capturedAtUtc": "2026-06-30T09:49:58.0000000Z",
+      "capturedAtUtc": "2026-06-30T09:48:01.0000000Z",
       "elapsedRuntimeSeconds": 1.001,
-      "workingSetBytes": 68157440,
-      "privateBytes": 49283072,
+      "workingSetBytes": 31457280,
+      "privateBytes": 24117248,
       "cpuSeconds": 0.3125,
       "handleCount": 612,
       "handleCountAvailable": true

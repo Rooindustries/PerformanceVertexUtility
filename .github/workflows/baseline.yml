@@ -101,9 +101,11 @@ jobs:
           - shard: governor-2
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
           - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 2 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 2 -ShardIndex 1
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 1
+          - shard: suites-3
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 2
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -144,3 +146,19 @@ jobs:
           test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
           cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
           diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
+  suite-shards:
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-validation-*
+          path: shards
+      - name: Every suite ran in exactly one shard, each shard within its planned budget
+        run: python tools/validation/check_baseline_shards.py shards

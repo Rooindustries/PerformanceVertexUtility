@@ -350,7 +350,8 @@ static byte[] ReadInput()
 static string Require(string? value, string name) => string.IsNullOrWhiteSpace(value) ? throw new InvalidDataException("Missing " + name + ".") : value;
 static void RequireConfirmation(HostRequest request) { if (request.Confirm != true) throw new InvalidDataException("This operation needs explicit confirmation."); }
 static ApplicationCleanup Cleanup(HostRequest request) => new(() => CleanupContextFor(request),
-    currentExclusions: () => new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions);
+    currentExclusions: () => new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions,
+    registrationsFolder: ApplicationCleanupRegistrations.DefaultFolder);
 static CleanupBatch Batch(HostRequest request) => new((source, appId) => Cleanup(request with { QueueJournalPath = source, AppId = appId }));
 
 static CleanupAuthority Authority(HostRequest request)
@@ -378,7 +379,12 @@ static CleanupContext CleanupContextFor(HostRequest request)
     var inventory = RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", []);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
     var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
-    return new(source, authority, Application(app), peers, complete);
+    return new(source, authority, Application(app), peers, complete)
+    {
+        Fingerprints = inventory.GetProperty("registrations").EnumerateArray()
+            .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!)).ToArray(),
+        LocationsComplete = inventory.GetProperty("locationErrors").GetArrayLength() == 0,
+    };
 }
 
 static CleanupApplication Application(JsonElement app)
@@ -389,6 +395,7 @@ static CleanupApplication Application(JsonElement app)
         AppId = Text("appId") ?? throw new InvalidDataException("Inventory app identity is missing."),
         DisplayName = Text("displayName") ?? throw new InvalidDataException("Inventory app name is missing."),
         Publisher = Text("publisher"), InstallLocation = Text("installLocation"), PackageFamilyName = Text("packageFamilyName"),
+        ExternalLocation = Text("externalLocation"),
     };
 }
 
