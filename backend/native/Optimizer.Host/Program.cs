@@ -339,6 +339,8 @@ static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.R
     request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath));
 static Func<ITweakStore>? RestoreStore(HostRequest request) =>
 #if GOVERNOR_TEST_HOOKS
+    FixtureRestoreStore(request);
+static Func<ITweakStore>? FixtureRestoreStore(HostRequest request) =>
     request.FixturePath is { } fixture ? () => new FileTweakStore(fixture) : null;
 #else
     null;

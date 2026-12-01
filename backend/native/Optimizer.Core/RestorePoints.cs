@@ -14,10 +14,14 @@ public sealed record RestorePointJournal([property: JsonRequired] string ReviewH
 
 public static class RestorePoints
 {
+#if ROO_INDUSTRIES_TEST_HOOKS
+    private static string? FixturePoints =>
+        Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } path ? path : null;
+#endif
     public static WindowsRestorePoint[] List()
     {
 #if ROO_INDUSTRIES_TEST_HOOKS
-        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } fixture)
+        if (FixturePoints is { } fixture)
             return File.Exists(fixture) ? OperationFiles.Read<WindowsRestorePoint[]>(fixture) : [];
 #endif
         return PowerShellControls.Invoke(new { action = "restore-points" }).Deserialize<WindowsRestorePoint[]>(OperationFiles.Json)
@@ -117,7 +121,7 @@ public static class RestorePoints
     private static void Set(ref RestoreInfo info, out RestoreStatus status)
     {
 #if ROO_INDUSTRIES_TEST_HOOKS
-        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_POINTS") is { Length: > 0 } fixture)
+        if (FixturePoints is { } fixture)
         {
             var points = List();
             status = new() { Sequence = info.EventType == 100 ? points.Length + 1 : info.Sequence };
