@@ -216,15 +216,15 @@ function Stop-ValidationSession([string]$CacheRoot, [string]$Name) {
     Write-Host "Validation VM session removed: $Name"
 }
 
-function Remove-IdleValidationSessions([string]$CacheRoot, [int]$IdleMinutes = 60) {
+function Remove-IdleValidationSessions([string]$CacheRoot) {
     $sessions = Join-Path $CacheRoot 'sessions'
     if (-not (Test-Path -LiteralPath $sessions)) { return }
     foreach ($old in Get-ChildItem -LiteralPath $sessions -Directory -Force) {
         $mark = Join-Path $old.FullName 'mark.json'
-        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Get-Item -LiteralPath $mark).LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-$IdleMinutes)) { continue }
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Get-Item -LiteralPath $mark).LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-60)) { continue }
         try { $held = [IO.File]::Open((Join-Path $old.FullName 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { continue }
         $held.Dispose()
-        Write-Host "Removing validation VM session $($old.Name): unused for more than $IdleMinutes minutes and no command is using it"
+        Write-Host "Removing validation VM session $($old.Name): unused for more than an hour and no command is using it"
         Stop-ValidationSession $CacheRoot $old.Name
     }
 }
