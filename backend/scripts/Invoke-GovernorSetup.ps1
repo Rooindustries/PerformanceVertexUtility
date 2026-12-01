@@ -503,7 +503,7 @@ function Get-Workers {
     })
 }
 
-function Stop-GovernorIdentity([int]$ProcessId,[long]$Created,[long]$Precision,[string]$Image){
+function Stop-GovernorIdentity([int]$ProcessId,$Created,[long]$Precision,[string]$Image){
     $result=Stop-RooIndustriesProcess $ProcessId $Created $Precision $Image 10000
     if($result -eq 'Unverified'){throw 'A Governor process is still running from the app folder.'}
     $result
@@ -518,8 +518,7 @@ function Stop-Leftovers($Tasks){
         return
     }
     foreach($worker in $workers){
-        $created=if($worker.CreationDate){$worker.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{-1}
-        if((Stop-GovernorIdentity ([int]$worker.ProcessId) $created 10 $worker.ExecutablePath) -eq 'Stopped'){
+        if((Stop-GovernorIdentity ([int]$worker.ProcessId) $worker.CreationDate 10 $worker.ExecutablePath) -eq 'Stopped'){
             Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
         }
     }
@@ -550,9 +549,10 @@ function Stop-Governor($Task){
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
         if(Test-Alive $state.host $Task.userSid){
-            $created=[long]$state.host.creationTimeFileTimeUtc
-            if((Stop-GovernorIdentity ([int]$state.host.processId) $created 1 ([string]$state.host.executablePath)) -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
-            elseif(Test-Alive $state.host $Task.userSid){throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
+            $stopped=$null;$failure=$null
+            try {$stopped=Stop-GovernorIdentity ([int]$state.host.processId) $state.host.creationTimeFileTimeUtc 1 ([string]$state.host.executablePath)} catch {$failure=$_}
+            if($stopped -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
+            elseif(Test-Alive $state.host $Task.userSid){if($failure){throw $failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
         }
         else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
         return [pscustomobject]@{wasRunning=$true;state=$state}
