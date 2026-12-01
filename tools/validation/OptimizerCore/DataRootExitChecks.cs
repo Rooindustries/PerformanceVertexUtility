@@ -3,6 +3,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
+using RooIndustries.Optimization.ProcessOutput;
 using RooIndustries.Optimizer;
 using H = DataRootHarness;
 
@@ -280,6 +281,38 @@ static partial class DataFolderChecks
             check(failure is IOException && !File.Exists(Path.Combine(refusedControl, "retired.json")), "A timer worker that records a failed release is not retired: " + failure?.Message);
         }
         finally { if (!refusing.HasExited) refusing.Kill(); H.Delete(refusedControl); }
+        var opened = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("OpenForTest", flags);
+        foreach (var fails in new[] { true, false })
+        {
+            var goneControl = Path.Combine(H.Local, H.Name("goneatopen"));
+            Directory.CreateDirectory(goneControl);
+            var goneRoots = TimerControl.RootsOf(goneControl);
+            var goneState = Path.Combine(goneRoots.State, "session.json");
+            using var ending = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(goneState, WorkerState(goneRoots.Control, ending.Id, ending.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+                opened?.SetValue(null, (Action<int>)(id =>
+                {
+                    if (id != ending.Id) return;
+                    if (fails)
+                    {
+                        var state = JsonSerializer.Deserialize<TimerWorkerState>(File.ReadAllText(goneState), OperationFiles.Json)!;
+                        File.WriteAllText(goneState, JsonSerializer.Serialize(state with { ReleaseStatus = unchecked((int)0xC0000245), Error = "release refused by the fake worker" }, OperationFiles.Json));
+                    }
+                    ending.Kill();
+                    ending.WaitForExit();
+                }));
+                Exception? failure = null;
+                try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [goneRoots]); }
+                catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+                finally { opened?.SetValue(null, null); }
+                var retired = File.Exists(Path.Combine(goneControl, "retired.json"));
+                if (fails) check(opened is not null && failure is IOException && !retired && File.Exists(goneState), "A timer worker that records a failed release and ends before it is opened keeps its state: " + failure?.Message);
+                else check(opened is not null && failure is null && retired, "A timer worker that ends before it is opened with no failed release is retired: " + failure?.Message);
+            }
+            finally { if (!ending.HasExited) ending.Kill(); H.Delete(goneControl); }
+        }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
         foreach (var live in new[] { true, false })
         {
@@ -301,6 +334,35 @@ static partial class DataFolderChecks
             }
             finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
         }
+    }
+
+    private static void StopIdentity(Action<bool, string> check)
+    {
+        var failure = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("IdentityFailureForTest", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var copy = Path.Combine(H.Local, H.Name("identity") + Path.GetExtension(Environment.ProcessPath));
+        File.Copy(Environment.ProcessPath!, copy);
+        using var live = H.Start(["--timer-worker-fake"]);
+        try
+        {
+            var created = live.StartTime.ToUniversalTime().ToFileTimeUtc();
+            var different = ProcessStop.Open(live.Id, created, 1, copy, out var first, out var differentError);
+            first?.Dispose();
+            check(different.ToString() == "Different" && differentError == 0 && !live.HasExited, "A live process whose image is a different file is reported as a different process: " + different + " " + differentError);
+            failure?.SetValue(null, 13);
+            ProcessStopResult failed;
+            int failedError;
+            try
+            {
+                failed = ProcessStop.Open(live.Id, created, 1, @"\\?\" + Environment.ProcessPath, out var second, out failedError);
+                second?.Dispose();
+            }
+            finally { failure?.SetValue(null, 0); }
+            check(failure is not null && failed == ProcessStopResult.Error && failedError == 13 && !live.HasExited, "A file identity read that fails with Windows error 13 stays that error: " + failed + " " + failedError);
+            var same = ProcessStop.Open(live.Id, created, 1, @"\\?\" + Environment.ProcessPath, out var third, out var sameError);
+            third?.Dispose();
+            check(same == ProcessStopResult.Running && sameError == 0, "The same file under another spelling is the same process: " + same + " " + sameError);
+        }
+        finally { if (!live.HasExited) live.Kill(); File.Delete(copy); }
     }
 
     private static void TimerUnwind(Action<bool, string> check)

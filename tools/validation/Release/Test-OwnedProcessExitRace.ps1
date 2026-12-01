@@ -29,7 +29,7 @@ try {
         if($kind -eq 'creation'){$identity.creationTimeFileTimeUtc=([long]$identity.creationTimeFileTimeUtc+1).ToString()}else{$identity.imagePath=Join-Path ([Environment]::SystemDirectory) 'cmd.exe'}
         $thrown=$null;try{Stop-OwnedProcessIdentity $identity}catch{$thrown=$_.Exception}
         if($kind -eq 'creation'){Check ($null -eq $thrown -and -not$actor.HasExited) 'A present native actor with a different start time is left running and counts as gone' $thrown.Message}
-        else{Check ((Win32 $thrown 13) -and -not$actor.HasExited) 'A present native actor with its start time but a different image is left running and reported' $thrown.Message}
+        else{Check ($null -eq $thrown -and -not$actor.HasExited) 'A present native actor with its start time but a different image is left running and counts as gone' $thrown.Message}
     }
     $errorText='';try{Stop-OwnedProcessIdentity $owned.Identity}catch{$errorText=$_.Exception.Message}
     Check ($errorText -eq '' -and $actor.WaitForExit(5000)) 'Only the exact started native identity is stopped' $errorText

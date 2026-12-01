@@ -13,6 +13,7 @@ static partial class DataFolderChecks
         scenarios.Add(("timer-refused", TimerRefused));
         scenarios.Add(("timer-late-exit", TimerLateExit));
         scenarios.Add(("timer-unwind", TimerUnwind));
+        scenarios.Add(("stop-identity", StopIdentity));
         scenarios.Add(("marked-missing", check => MarkedRootRecovery(check, "missing")));
         scenarios.Add(("marked-damaged", check => MarkedRootRecovery(check, "damaged")));
         scenarios.Add(("marked-reparse", check => MarkedRootRecovery(check, "reparse")));

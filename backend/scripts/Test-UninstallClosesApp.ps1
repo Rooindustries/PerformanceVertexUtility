@@ -34,6 +34,12 @@ function Start-Held([string]$File,[string[]]$Arguments){
     Wait-Loaded $started
     $started
 }
+function Link([string]$Target,[string]$Path){
+    [void][IO.Directory]::CreateDirectory((Split-Path $Path))
+    & fsutil.exe hardlink create $Path $Target|Out-Null
+    if(-not (Test-Path -LiteralPath $Path)){throw 'A hard link fixture could not be made'}
+    $Path
+}
 function Release($Process){[void]$held.Remove($Process);$Process.Dispose()}
 function Identity($Process){
     [pscustomobject]@{
@@ -149,18 +155,20 @@ function Get-Process([int]$Id,$ErrorAction) {
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
     $elsewhere=Join-Path $base 'elsewhere\saved-settings-copy.exe';[void][IO.Directory]::CreateDirectory((Split-Path $elsewhere));Copy-Item -LiteralPath $standIn -Destination $elsewhere
+    $linked=Link $copyExe (Join-Path $base 'linked\saved-settings-copy.exe')
     $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks,[string]$StopFile)'
     $savedBody=@'
 if($Order -in 'refused','unreadable'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
 if($StopSource -and $Order -notin 'production loader','missing loader'){Add-Type -Path $StopSource,$StopHooks}
-Set-StopHooks $(if($Order -eq 'outside vanishes'){$Target}else{0}) $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
+if($Order -eq 'identity fails'){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::IdentityFailureForTests=13}
+Set-StopHooks $(if($Order -in 'outside vanishes','gone at open'){$Target}else{0}) $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
 $candidates=@($Target)+@(if($Other){$Other})
 function Get-CimInstance{
     foreach($id in $candidates){
         $row=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$id)
-        if($id -ne $Target -or $Order -notin 'no start time','no image'){$row;continue}
+        if($id -ne $Target -or $Order -notin 'no start time','no image','reused'){$row;continue}
         $image=if($Order -eq 'no image'){$null}else{$row.ExecutablePath}
-        $start=if($Order -eq 'no start time'){$null}else{$row.CreationDate}
+        $start=switch($Order){'no start time'{$null};'reused'{$row.CreationDate.AddSeconds(-5)};default{$row.CreationDate}}
         [pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$image;CreationDate=$start}
     }
 }
@@ -178,20 +186,24 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
     $counted=$iss.Contains('(Code >= 4096)')
     function Closed([long]$Code){if(-not $counted){return $Code -gt 0};$Code -ge 4096 -and ($Code-4096)%256 -gt 0 -and [Math]::Floor(($Code-4096)/256) -eq 0}
-    foreach($order in 'closed','production loader','missing loader','outside vanishes','ends at kill','no start time','no image','refused','not confirmed','unreadable'){
+    foreach($order in 'closed','production loader','missing loader','outside vanishes','gone at open','reused','ends at kill','no start time','no image','refused','not confirmed','unreadable','outside live','identity fails'){
         $copy=Start-Held $(if($order -eq 'outside vanishes'){$elsewhere}else{$copyExe}) @('wait');$other=$null
         if($order -eq 'refused'){Deny $copy 0x101410}
         if($order -eq 'unreadable'){$other=$copy;Deny $other 0;$copy=Start-Held $copyExe @('wait')}
         if($order -eq 'no image'){$other=Start-Held $copyExe @('wait')}
+        if($order -eq 'outside live'){$other=Start-Held $elsewhere @('wait')}
+        if($order -eq 'identity fails'){$other=Start-Held $linked @('wait')}
         $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture)+$stopArgs
         $stopFile=if($order -eq 'missing loader'){Join-Path $base 'missing-loader.cs'}else{$stopSource}
         if($stopFile){$savedArgs+=@('-StopFile',$stopFile)}
         $ErrorActionPreference='Continue'
         try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null;$code=$LASTEXITCODE}
         finally{$ErrorActionPreference='Stop'}
-        $wanted=$order -in 'closed','production loader','ends at kill','no start time','no image'
-        $ended=-not $wanted -or ($copy.WaitForExit(5000) -and (-not $other -or $other.WaitForExit(5000)))
-        $exact=($order -ne 'outside vanishes' -or $code -eq 4096) -and ($order -ne 'missing loader' -or -not $copy.HasExited)
+        $wanted=$order -in 'closed','production loader','gone at open','reused','ends at kill','no image','outside live'
+        $kept=switch($order){{$_ -in 'missing loader','reused','no start time'}{$copy};{$_ -in 'outside live','identity fails'}{$other};default{$null}}
+        $exactCode=switch($order){'outside vanishes'{4096};{$_ -in 'gone at open','reused','outside live'}{4097};'identity fails'{4353};default{$null}}
+        $ended=-not $wanted -or (($copy -eq $kept -or $copy.WaitForExit(5000)) -and (-not $other -or $other -eq $kept -or $other.WaitForExit(5000)))
+        $exact=(-not $kept -or -not $kept.HasExited) -and ($null -eq $exactCode -or $code -eq $exactCode)
         Expect ((Closed $code) -eq $wanted -and $ended -and $exact) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
     }
 
@@ -215,12 +227,19 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     }
     finally{& subst.exe ($drive+':') /d|Out-Null;$drive=$null}
     $identityProbe=Join-Path $base 'identity-probe.exe';Copy-Item -LiteralPath $standIn -Destination $identityProbe
-    foreach($case in @(@('a different file',$spelled,13),@('a file that cannot be opened',(Join-Path $base 'missing-image.exe'),2))){
+    $probeLink=Link $identityProbe (Join-Path $base 'linked\identity-probe.exe')
+    foreach($case in @(@('a different file',$spelled,0),@('a file that cannot be opened',(Join-Path $base 'missing-image.exe'),2),@('its own file whose identity read fails with Windows error 13',$probeLink,13))){
         $probe=Start-Held $identityProbe @('wait')
         $created=$probe.get_StartTime().ToUniversalTime().ToFileTimeUtc()
-        $thrown=$null
-        try{[void](Stop-RooIndustriesProcess $probe.Id $created 1 $case[1] 10000)}catch{$thrown=$_.Exception}
-        Expect ((Win32 $thrown $case[2]) -and -not $probe.HasExited) ('A live process checked against '+$case[0]+' keeps running with Windows error '+$case[2]+' ('+$thrown.Message+')')
+        $thrown=$null;$result=$null;$failing=$false
+        try{
+            if($case[2] -eq 13){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::IdentityFailureForTests=13;$failing=$true}
+            $result=Stop-RooIndustriesProcess $probe.Id $created 1 $case[1] 10000
+        }
+        catch{$thrown=$_.Exception}
+        finally{if($failing){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::IdentityFailureForTests=0}}
+        $reported=if($case[2]){Win32 $thrown $case[2]}else{$null -eq $thrown -and [string]$result -eq 'Different'}
+        Expect ($reported -and -not $probe.HasExited) ('A live process checked against '+$case[0]+' keeps running and is reported as '+$(if($case[2]){'Windows error '+$case[2]}else{'a different process'})+' ('+$result+$thrown.Message+')')
     }
 
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
@@ -277,8 +296,10 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
     function Write-Log([string]$Text){}
     function Invoke-Schtasks{}
-    foreach($order in 'at kill','not confirmed','different start','refused'){
-        $governor=Start-Held $hostExe @('wait')
+    $otherHost=Join-Path $base 'other-host\Optimizer.Host.exe';[void][IO.Directory]::CreateDirectory((Split-Path $otherHost));Copy-Item -LiteralPath $standIn -Destination $otherHost
+    $linkedHost=Link $hostExe (Join-Path $base 'linked-host\Optimizer.Host.exe')
+    foreach($order in 'at kill','not confirmed','different start','refused','different image','identity fails'){
+        $governor=Start-Held $(switch($order){'different image'{$otherHost};'identity fails'{$linkedHost};default{$hostExe}}) @('wait')
         $created=(Identity $governor).creationTimeFileTimeUtc
         $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
         switch($order){
@@ -288,9 +309,14 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
             'refused' {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
         }
         function Get-Process([int]$Id,$ErrorAction){$found}
-        $thrown=$null
-        try{[void](Stop-GovernorIdentity $governor.Id $created)}catch{$thrown=$_.Exception}
+        $thrown=$null;$failing=$false
+        try{
+            if($order -eq 'identity fails'){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::IdentityFailureForTests=13;$failing=$true}
+            [void](Stop-GovernorIdentity $governor.Id $created)
+        }
+        catch{$thrown=$_.Exception}
         finally{
+            if($failing){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::IdentityFailureForTests=0}
             Remove-Item -LiteralPath Function:\Get-Process
             Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
@@ -299,7 +325,8 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
         switch($order){
             'not confirmed' {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
-            'different start' {Expect ($null -eq $thrown -and -not $governor.HasExited) $label}
+            {$_ -in 'different start','different image'} {Expect ($null -eq $thrown -and -not $governor.HasExited) $label}
+            'identity fails' {Expect ((Win32 $thrown 13) -and -not $governor.HasExited) $label}
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
