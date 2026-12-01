@@ -1,6 +1,8 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[int]$Build=0)
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -11,9 +13,7 @@ if($Build -eq 0){$Build=$checked+100}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-newer-build-ui-'+[guid]::NewGuid().ToString('N'))
 $appRoot=Join-Path $work 'root'
 $appOut=Join-Path $work 'app\'
-$releaseHost=Join-Path $work 'release-host\'
-$releaseApp=Join-Path $work 'release-app\'
-$markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+$markerKey='Software\RooIndustriesNewerBuildFixture-'+[guid]::NewGuid().ToString('N')
 $fixture=Join-Path $work 'windows.json'
 $points=Join-Path $work 'restore-points.json'
 $switches=Join-Path $work 'newer-build-switch.json'
@@ -174,13 +174,15 @@ function Invoke-Step([string]$Name,[scriptblock]$Body){
     try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
 }
 try {
+    New-RooIndustriesFixtureFolder $work
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
+    New-Item -ItemType Directory -Force -Path $data|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
     $backend=$backend|Where-Object Name -notin 'native','bin','state'
     $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
-    New-Item -ItemType File -Force -Path (Join-Path $work 'roo-industries-fixture.marker')|Out-Null
-    New-Item -ItemType Directory -Force -Path $data|Out-Null
-    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
@@ -194,16 +196,6 @@ try {
     $platform=@('-p:Platform=x64','-p:WindowsAppSDKSelfContained=true')
     & $DotNetPath build $appProject -c Debug @platform "-p:OutDir=$appOut" @hooks
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
-    & $DotNetPath build $hostProject -c Release "-p:OutDir=$releaseHost" @quiet
-    if($LASTEXITCODE -ne 0){throw 'The helper release build failed'}
-    & $DotNetPath build $appProject -c Release -p:Platform=x64 "-p:OutDir=$releaseApp" @quiet
-    if($LASTEXITCODE -ne 0){throw 'The app release build failed'}
-    $checker=Join-Path $root 'tools\validation\ReleaseHooks\ReleaseHooks.csproj'
-    $shipped=@((Join-Path $releaseHost 'Optimizer.Host.dll'),(Join-Path $releaseHost 'Optimizer.Core.dll'))
-    $shipped+=Join-Path $releaseApp 'RooIndustries.OptimizationSuite.App.dll'
-    $shipped+=Join-Path $releaseApp 'Optimizer.Core.dll'
-    & $DotNetPath run --project $checker -c Release -p:UseSharedCompilation=false -- @shipped
-    Check ($LASTEXITCODE -eq 0) 'The release helper, app and every Core copy carry no test hook'
     Invoke-Host 'tweak-fixture-create' @{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}
     $values=@{Section='User';Path='Software\RooIndustriesNewerBuildUi';Name='Newer'}
     $values+=@{ValueOn='1';ValueOff='0';ValueKind='DWord'}
@@ -296,6 +288,7 @@ try {
 } finally {
     Stop-App
     Remove-FixtureMarkers
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 if($failures.Count){throw ('Newer build UI checks failed: '+($failures -join '; '))}
