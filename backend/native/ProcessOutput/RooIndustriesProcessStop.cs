@@ -26,10 +26,10 @@ namespace RooIndustries.Optimization.ProcessOutput
             SafeProcessHandle process;
             ProcessStopResult result = Open(processId, created, precision, image, out process, out error);
             if (result != ProcessStopResult.Running) return result;
-            using (process) return End(processId, process, timeoutMilliseconds, out error);
+            using (process) return Terminate(processId, process, timeoutMilliseconds, out error);
         }
 
-        public static ProcessStopResult End(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
+        public static ProcessStopResult Terminate(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
         {
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
