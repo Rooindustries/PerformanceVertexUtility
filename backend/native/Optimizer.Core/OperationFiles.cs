@@ -107,6 +107,30 @@ public static class OperationFiles
             .Where(file => shape.IsMatch(Path.GetFileName(file)));
     }
 
+    public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept, FileStream lease)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        ObjectDisposedException.ThrowIf(!lease.CanWrite, lease);
+        var full = Path.GetFullPath(path);
+        if (File.Exists(full)) return false;
+        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+            if (file.IsInvalid) continue;
+            using var stream = new FileStream(file, FileAccess.Read, 1);
+            bool complete;
+            try
+            {
+                var bytes = new byte[checked((int)stream.Length)];
+                stream.ReadExactly(bytes);
+                complete = accept(bytes);
+            }
+            catch { complete = false; }
+            if (complete && Rename(file, full, RenameInfo, 0)) return true;
+        }
+        return false;
+    }
+
     private static string? Recoverable(string path, TimeSpan age, Func<byte[], bool> accept)
     {
         foreach (var candidate in Temporaries(path).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
@@ -145,6 +169,7 @@ public static class OperationFiles
     }
 
     private const uint WriteAndDelete = 0x40010000;
+    private const uint ReadAndDelete = 0x80010000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
