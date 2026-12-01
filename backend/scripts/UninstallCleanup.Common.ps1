@@ -92,7 +92,7 @@ function Read-RooIndustriesUninstallJsonFile {
     if (-not (Test-Path -LiteralPath $Path)) {
         throw "JSON file not found: $Path"
     }
-    $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $text = Read-RooIndustriesSharedText $Path
     if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
     return $text | ConvertFrom-Json
 }
