@@ -77,10 +77,12 @@ try {& {
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runasStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'),('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"'))
     $runas=[RooIndustriesJobChild]::Start($runasStart)
-    $limitedLaunches.Add([pscustomobject]@{runas=$runas;command=$encoded;marker=$marker})
+    $launch=[pscustomobject]@{runas=$runas;command=$encoded;marker=$marker}
+    $limitedLaunches.Add($launch)
     if(-not $runas.WaitForExit(60000)){$runas.Stop('runas /trustlevel did not finish')}
     if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode+': '+$runas.Output+$runas.Error)}
     if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw ('The non-elevated process did not start: '+$runas.Output+$runas.Error)}
+    return $launch
 }
 function Read-LaunchMarker([string]$Path){
     if(-not (Test-Path -LiteralPath $Path)){return $null}
@@ -166,9 +168,9 @@ function Same($Left,$Right){return (($Left|ConvertTo-Json -Compress) -eq ($Right
 function Get-WorkerIdentity{$status=Core 'policy-status';if($status.hostRunning -eq $true){return $status.state.host};return $null}
 function Invoke-Limited([string]$Script){
     Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
-    Start-Limited $Script
+    $launch=Start-Limited $Script
     try {
-        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
+        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+$launch.runas.Output+$launch.runas.Error)}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
     } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
@@ -551,7 +553,7 @@ public static class RooIndustriesGovernorDenied {
     Remove-Item -LiteralPath $requestFile -Force
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
     $watchReady=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-ready-'+[Guid]::NewGuid().ToString('N'))
-    Start-Limited (@'
+    $watchLaunch=Start-Limited (@'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -577,7 +579,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
 '@).Replace('PARENT',$policyParent).Replace('OUT',$watchOutput).Replace('READY',$watchReady)
-    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw 'The request watcher did not start its scan.'}
+    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+$watchLaunch.runas.Output+$watchLaunch.runas.Error)}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
     Worker 'Sync'|Out-Null
@@ -587,7 +589,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Worker 'Sync'|Out-Null
     $decoy=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-decoy-'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($decoy,'{"policyRoot":"decoy","paused":false}',[Text.UTF8Encoding]::new($false))
-    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw 'The request watcher did not report.'}
+    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+$watchLaunch.runas.Output+$watchLaunch.runas.Error)}
     $decoyText=[IO.File]::ReadAllText($decoy);Remove-Item -LiteralPath $decoy -Force
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force

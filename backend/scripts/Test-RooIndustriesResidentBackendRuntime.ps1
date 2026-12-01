@@ -144,12 +144,11 @@ function Invoke-Footprint {
     $sampler = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
         RedirectStandardError = $true; Arguments = $arguments }
     $proc = [RooIndustriesJobChild]::Start($sampler)
-    $readySeen = $false
-    if ($Ready) {
-        $readySeen = Wait-Ready $Ready $proc.Process
+    try {
+        $readySeen = $Ready -and (Wait-Ready $Ready $proc.Process)
         if ($readySeen -and $script:onReady) { & $script:onReady }
-    }
-    try { $proc.Finish(($Seconds + 120) * 1000, 'The footprint sampler') } finally { $proc.Dispose() }
+        $proc.Finish(($Seconds + 120) * 1000, 'The footprint sampler')
+    } finally { $proc.Dispose() }
     $footprint = $proc.Output | ConvertFrom-Json
     $missing = @($footprintRequired | Where-Object { $footprint.PSObject.Properties.Name -notcontains $_ })
     if ($missing.Count -eq 0) {
@@ -157,7 +156,7 @@ function Invoke-Footprint {
     } else {
         Add-Failure "A $($footprint.status) footprint result is missing required fields: $($missing -join ', ')"
     }
-    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen; error = $proc.Error }
+    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen; said = $proc.Output + $proc.Error }
 }
 
 function Wait-Ready {
@@ -176,7 +175,7 @@ function Measure-Governor {
     $run = Invoke-Footprint $policyRoot $id $window ([string]$script:governor.CreationFileTime)
     $footprint = $run.result
     if ($run.exitCode -ne 0) {
-        $errorText = $run.error
+        $errorText = $run.said
         Add-Failure "Footprint measurement host exited with code $($run.exitCode): $errorText"
     }
     $measured = $footprint.residentProcess
@@ -653,7 +652,8 @@ try {
     try { $limitedRun.Finish(60000, 'runas and its limited check') } finally { $limitedRun.Dispose() }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) } else { 'no answer' }
+    $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) }
+    else { 'no answer: ' + $limitedRun.Output + $limitedRun.Error }
     if ($limitedResult -like 'refused*') {
         Add-Pass "A user without administrator rights cannot open the fixture to write its memory: $limitedResult"
     } else {
@@ -972,7 +972,7 @@ try {
     if (-not $silent.readySeen -and -not $runner.HasExited -and $silent.result.status -eq 'failed') {
         Add-Pass 'When the sampler never signals a first reading, the governor is not stopped and the case fails'
     } else {
-        $seen = "signal=$($silent.readySeen) ended=$($runner.HasExited)"
+        $seen = "signal=$($silent.readySeen) ended=$($runner.HasExited) sampler: $($silent.said)"
         Add-Failure "The governor was stopped without a first-reading signal: $seen"
     }
     if ($runner.HasExited) { $runner = Start-ManualGovernor }
@@ -988,7 +988,7 @@ try {
     if ($failed.readySeen -and $exited -and $null -eq $failed.result.budgetEvaluation) {
         Add-Pass 'A governor that exits after the first reading fails the measurement instead of passing it'
     } else {
-        Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message"
+        Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message $($failed.said)"
     }
     Assert-Clean (Remove-Governor)
     foreach ($decoy in $decoys) { Stop-RooIndustriesValidationProcess $decoy }

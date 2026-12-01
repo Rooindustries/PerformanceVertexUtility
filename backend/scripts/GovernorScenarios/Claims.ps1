@@ -1102,7 +1102,7 @@ function Test-ScenarioClaimsGameUndoLateField {
     $rule=New-Rule $path @{ioPriority=1}
     Save-ClaimsRule $rule $script:claimsRules $repo|Out-Null
     $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 24 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
-    Assert ($null -ne (Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 20 100)) 'Game priority raised the CPU priority while a rule owned the I/O priority'
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 20 100;Assert ($null -ne $raised) ('Game priority raised the CPU priority while a rule owned the I/O priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
     Start-Sleep -Milliseconds 2500
     $holder=Start-ClaimsGateHolder 5000
     Assert ((Read-Field $probe 'ioPriority') -eq 1) 'The rule-owned I/O priority was left alone'
