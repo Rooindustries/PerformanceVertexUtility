@@ -18,9 +18,9 @@ static class AudioEndpointChecks
         for (var row = 0; row < rows.Length; row++)
         {
             try { originals[row] = native.Read(addresses[row]); }
-            catch (InvalidDataException) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+            catch (InvalidDataException) { Missing(); return; }
             fixtures[row] = originals[row].Value.EnumerateObject().Select(endpoint => endpoint.Name).Where(Fixture).ToArray();
-            if (fixtures[row].Length == 0) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+            if (fixtures[row].Length == 0) { Missing(); return; }
         }
         var fixtureRows = rows.Select((row, index) => row with
         {
@@ -84,6 +84,12 @@ static class AudioEndpointChecks
             }
         }
         check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Audio validation ends with every endpoint at its captured value");
+    }
+    private static void Missing()
+    {
+        var reason = "Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed";
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") throw new InvalidDataException(reason);
+        Console.WriteLine("SKIP " + reason);
     }
     private static bool Fixture(string endpoint)
     {

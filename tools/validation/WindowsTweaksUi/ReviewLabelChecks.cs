@@ -78,6 +78,8 @@ static class ReviewLabelChecks
             && Undo(Defender) == "Never send samples → Windows default",
             "Undo lines show the applied choice going back to the original value: " + string.Join(" | ", new[] { DynamicTicks, Hypervisor, Ipv6, Sehop, DevicePower, Defender }.Select(Undo)));
 
+        await Audio(root, catalog, check);
+
         var timerFixture = new Fixture(Path.Combine(root, "review-labels-timer"), catalog) { Missing = false };
         var timerPath = Path.Combine(root, "review-labels-timer", "windows.json");
         var timerState = OperationFiles.Read<TweakFixture>(timerPath);
@@ -106,6 +108,37 @@ static class ReviewLabelChecks
         Print(sampleModel);
         check(sampleModel.Changes.Count == 1 && sampleModel.Changes[0].Before == "Send all samples automatically" && sampleModel.Changes[0].After == "Never send samples",
             "A Defender sample choice the app doesn't offer is named in words, not its number: " + string.Join(" | ", sampleModel.Changes.Select(change => change.Before + " → " + change.After)));
+    }
+
+    private static async Task Audio(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var fixture = new Fixture(Path.Combine(root, "review-labels-audio"), catalog) { Missing = false };
+        var path = Path.Combine(root, "review-labels-audio", "windows.json");
+        var speakers = new ControlAddress("audio-endpoint", "render", "disable-sysfx");
+        var first = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555551}";
+        var second = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555552}";
+        App.Operations = fixture; var model = new WindowsTweaksViewModel();
+        async Task<WindowsTweakRow> Read(uint? one, uint? two)
+        {
+            var state = OperationFiles.Read<TweakFixture>(path);
+            foreach (var address in new[] { speakers, speakers with { Target = "capture" } })
+                state.Controls[address.Key] = new(address, address.Key, "fixture", ControlValues.From(new Dictionary<string, uint?> { [first] = one, [second] = two }));
+            OperationFiles.Write(path, state);
+            await model.RefreshCommand.ExecuteAsync(null);
+            return model.Rows.Single(row => row.Id == "windows.aaa540980436f504");
+        }
+        foreach (var (one, two, expected) in new (uint?, uint?, string)[] { (0, 0, "Enabled"), (null, 0, "Enabled"), (null, null, "Enabled"), (0, 1, "Varies by device"), (1, 1, "Disabled") })
+        {
+            var row = await Read(one, two);
+            check(row.Current == expected, "Audio Enhancements reads " + (one?.ToString() ?? "unset") + " and " + (two?.ToString() ?? "unset") + " as " + expected + ": " + row.Current);
+        }
+        var mixed = await Read(0, 1);
+        mixed.Selected = mixed.Choices.Single(choice => choice.Id == "choice-c4697634bc8964cb");
+        await model.ReviewCommand.ExecuteAsync(null);
+        Print(model);
+        var line = model.Changes.Single(change => change.Name == mixed.Name);
+        check(line.Before.Contains("Enabled", StringComparison.Ordinal) && line.Before.Contains("Disabled", StringComparison.Ordinal) && !System.Text.RegularExpressions.Regex.IsMatch(line.Before, @"\b[01] on ") && line.After == "Enabled",
+            "The audio review names each endpoint state in words, never raw numbers: " + line.Before + " → " + line.After);
     }
 
     private static void Print(WindowsTweaksViewModel model)
