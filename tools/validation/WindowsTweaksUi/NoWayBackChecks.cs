@@ -80,7 +80,7 @@ static class NoWayBackChecks
         TweakDefinition Row(string id, RegistryAddress target, params (string Id, uint Value)[] options) => new(id, id, "System", "Fixture", 10240, 26200, ["*"], "none",
             options.Select(option => new TweakOption(option.Id, option.Id, [new(target, option.Value)])).ToArray(), [new("Fixture", "fixture", "isolated UI validation")]);
         var edit = Row("edit", address, ("one", 1), ("two", 2));
-        var extra = Row("extra", other, ("on", 1));
+        var extra = Row("extra", other, ("on", 1), ("off", 0));
         var off = news.Options.Single(option => option.Changes.Single().Dword == 0).Id;
         var remove = news.Options.Single(option => option.Changes.Single().Dword is null).Id;
         var subset = catalog with { Settings = [news, edit, extra], Presets = [new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]), new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")])], Incompatible = null };
@@ -149,8 +149,8 @@ static class NoWayBackChecks
                     "A preset skips the refused pick, leaves its target and the profile's earlier claim alone, and changes only the other pick");
                 Apply(held, plan);
                 check(Now(held, address) is null && TweakRead.SameValue(Now(held, other), Dword(1) with { Name = "Other" }), "That preset applies its writable pick and nothing for the skipped one");
-                plan = held.Engine.Preview("my-settings", [new("extra", "on")]);
-                check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address != address) && plan.Selections.Contains(new(news.Id, remove)),
+                plan = held.Engine.Preview("my-settings", [new("extra", "off")]);
+                check(plan.Skipped.Contains(news.Name) && plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Selections.Contains(new(news.Id, remove)),
                     "Dropping a pick whose release would write a value Windows refuses keeps that claim and its target as they are");
                 return Task.CompletedTask;
             }),
