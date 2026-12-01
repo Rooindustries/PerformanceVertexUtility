@@ -8,8 +8,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = 'tools/scripts/baseline-shards.json'
 GOVERNOR = 'Test-GovernorScenarios.ps1'
-LAYOUT = (f'baseline.yml: each suites shard must run -ExcludeTestName {GOVERNOR} -ShardCount N -ShardIndex I,'
-          ' I = 0..N-1 once each, with -BuildFrontend on index 0 only')
+LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {GOVERNOR}'
+          ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only')
 
 
 def plan(names, count, table):
@@ -23,25 +23,33 @@ def plan(names, count, table):
     return loads, shards
 
 
+def options(arguments):
+    tokens, found = arguments.split(), {}
+    while tokens:
+        name = tokens.pop(0).lower()
+        value = tokens.pop(0) if tokens and not tokens[0].startswith('-') else True
+        found[name if name.startswith('-') else ''] = value
+    return found
+
+
 def suites(root):
     workflow = yaml.safe_load((root / '.github/workflows/baseline.yml').read_text(encoding='utf-8'))
-    shards, shared, builds = [], set(), []
+    rows, shared = [], set()
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
-        tokens = entry['arguments'].split()
-        if '-ShardIndex' not in tokens:
+        found = options(entry['arguments'])
+        if found.get('-testname') == GOVERNOR:
             continue
-        at = tokens.index('-ShardIndex')
-        index, rest = int(tokens[at + 1]), tokens[:at] + tokens[at + 2:]
-        shards.append((index, entry['shard']))
-        if '-BuildFrontend' in rest:
-            builds.append(index)
-            rest.remove('-BuildFrontend')
-        shared.add(' '.join(rest))
-    pattern = rf'-ExcludeTestName {re.escape(GOVERNOR)} -ShardCount (\d+)'
-    count = re.fullmatch(pattern, min(shared)) if len(shared) == 1 else None
-    if not count or builds != [0] or sorted(index for index, _ in shards) != list(range(int(count[1]))):
+        rows.append((str(found.pop('-shardindex', '')), entry['shard'], found.pop('-buildfrontend', None)))
+        shared.add(tuple(sorted(found.items())))
+    common = dict(min(shared)) if len(shared) == 1 else {}
+    count = str(common.pop('-shardcount', ''))
+    if common != {'-excludetestname': GOVERNOR} or not count.isdigit():
         return None
-    return [name for _, name in sorted(shards)]
+    if sorted(index for index, _, _ in rows) != sorted(map(str, range(int(count)))):
+        return None
+    if [(index, build) for index, _, build in rows if build is not None] != [('0', True)]:
+        return None
+    return [name for _, name, _ in sorted(rows, key=lambda row: int(row[0]))]
 
 
 def expected(root):
@@ -67,15 +75,17 @@ def check(root):
 def coverage(root, folder):
     failures = check(root)
     shards, tests = suites(root), expected(root)
-    loads, planned = plan(tests, len(shards), json.loads((root / TABLE).read_text(encoding='utf-8'))) if shards else ([], [])
+    table = json.loads((root / TABLE).read_text(encoding='utf-8'))
+    loads, planned = plan(tests, len(shards), table) if shards else ([], [])
     ran = {}
     for path in sorted(Path(folder).glob('**/summary.json')):
         summary = json.loads(path.read_text(encoding='utf-8-sig'))
         index = summary['shardIndex']
-        seconds = sum(test['seconds'] for test in summary['tests'])
-        if shards:
+        records = [test for test in summary['tests'] if test['test'] != GOVERNOR]
+        if shards and records:
+            seconds = sum(test['seconds'] for test in records)
             print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
-        for test in summary['tests']:
+        for test in records:
             ran.setdefault(test['test'], []).append(index)
     for name in sorted(set(tests) | set(ran)):
         where = ran.get(name, [])

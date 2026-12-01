@@ -122,7 +122,7 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - uses: actions/download-artifact@v4
         with:
-          pattern: windows-validation-suites-*
+          pattern: windows-validation-*
           path: shards
       - name: Every suite ran in exactly one shard, each shard within its planned budget
         run: python tools/validation/check_baseline_shards.py shards
