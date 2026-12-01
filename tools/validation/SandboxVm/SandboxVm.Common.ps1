@@ -56,6 +56,7 @@ function Add-OwnedTreeType {
     if ('RooIndustriesOwnedTree' -as [type]) { return }
     Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -66,6 +67,60 @@ public static class RooIndustriesOwnedTree {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool DeleteVolumeMountPointW(string mount);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetVolumePathNamesForVolumeNameW(string volume, char[] names, uint length, out uint returned);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetDiskFreeSpaceExW(string path, out ulong available, out ulong total, out ulong free);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle handle, uint code, ref long input, uint inputLength, byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetVolumePathNameW(string path, StringBuilder volume, uint length);
+    public static string VolumePath(string path) {
+        StringBuilder volume = new StringBuilder(32768);
+        if (!GetVolumePathNameW(path, volume, (uint)volume.Capacity)) throw new Win32Exception(Marshal.GetLastWin32Error(), path);
+        return volume.ToString();
+    }
+    static byte[] Bitmap(string volume) {
+        using (SafeFileHandle handle = CreateFileW(volume, 0x80000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), volume);
+            long start = 0; uint returned; byte[] head = new byte[24];
+            DeviceIoControl(handle, 0x9006F, ref start, 8, head, (uint)head.Length, out returned, IntPtr.Zero);
+            byte[] map = new byte[16 + (BitConverter.ToInt64(head, 8) + 7) / 8];
+            if (!DeviceIoControl(handle, 0x9006F, ref start, 8, map, (uint)map.Length, out returned, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), volume);
+            return map;
+        }
+    }
+    public static long HeldBlocks(string[] copies, string[] files, int clusterBytes) {
+        List<long[]> extents = new List<long[]>();
+        foreach (string file in files)
+            using (SafeFileHandle handle = CreateFileW(file, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), file);
+                long vcn = 0; uint returned; byte[] buffer = new byte[65536];
+                while (true) {
+                    bool done = DeviceIoControl(handle, 0x90073, ref vcn, 8, buffer, (uint)buffer.Length, out returned, IntPtr.Zero);
+                    int error = Marshal.GetLastWin32Error();
+                    if (!done && error == 38) break;
+                    if (!done && error != 234) throw new Win32Exception(error, file);
+                    long previous = BitConverter.ToInt64(buffer, 8);
+                    for (int index = 0; index < BitConverter.ToInt32(buffer, 0); index++) {
+                        long next = BitConverter.ToInt64(buffer, 16 + index * 16), lcn = BitConverter.ToInt64(buffer, 24 + index * 16);
+                        if (lcn >= 0) extents.Add(new long[] { lcn, next - previous });
+                        previous = next;
+                    }
+                    if (done) break;
+                    vcn = previous;
+                }
+            }
+        extents.Sort((a, b) => a[0].CompareTo(b[0]));
+        List<byte[]> maps = new List<byte[]>();
+        foreach (string copy in copies) maps.Add(Bitmap(copy));
+        int perBlock = Math.Max(1, 16384 / clusterBytes);
+        long held = 0, last = -1;
+        foreach (long[] extent in extents)
+            for (long block = Math.Max(extent[0] / perBlock, last + 1); block <= (extent[0] + extent[1] - 1) / perBlock; block++) {
+                last = block;
+                foreach (byte[] map in maps) {
+                    bool used = false;
+                    for (long cluster = block * perBlock; cluster < (block + 1) * perBlock && cluster < BitConverter.ToInt64(map, 8); cluster++) used |= (map[16 + cluster / 8] & (1 << (int)(cluster % 8))) != 0;
+                    if (used) { held++; break; }
+                }
+            }
+        return held * Math.Max(16384, clusterBytes);
+    }
     public static long FreeBytes(string folder) {
         ulong available, total, free;
         if (!GetDiskFreeSpaceExW(folder.TrimEnd('\\') + @"\", out available, out total, out free)) throw new Win32Exception(Marshal.GetLastWin32Error(), folder);
@@ -249,6 +304,7 @@ function Remove-IdleValidationSessions([string]$CacheRoot) {
 function Enter-ValidationSession([string]$Name) {
     $found = Get-ValidationSessionVm (Join-Path $env:ProgramData 'RooIndustriesValidationVm') $Name
     if ($found.Vm.Count -ne 1 -or $found.Vm[0].State -ne 'Running') { throw "No running validation VM session named $Name; start one with windows_ssh.py vm-start." }
+    Assert-ShadowRoom $found.Folder @($found.Folder) 'This command in the validation VM session'
     $script:SessionUse = [IO.File]::Open((Join-Path $found.Folder 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
     [IO.File]::SetLastWriteTimeUtc((Join-Path $found.Folder 'mark.json'), [DateTime]::UtcNow)
     New-PSSession -VMId $found.Vm[0].Id -Credential (Get-GuestCredential $found.Base)
@@ -383,4 +439,34 @@ function Join-HardwareRun([string]$Name) {
     [RooIndustriesHardwareJob]::Join($Name)
     $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name
     $env:MSBUILDDISABLENODEREUSE = '1'
+}
+
+function Get-ShadowCopyNames($Copies) {
+    $points = @(Get-CimInstance -Namespace root/default -ClassName SystemRestore -ErrorAction SilentlyContinue)
+    foreach ($copy in @($Copies | Sort-Object InstallDate)) {
+        $point = @($points | Where-Object { [math]::Abs(([Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime) - $copy.InstallDate).TotalMinutes) -lt 5 })
+        '{0} of {1:yyyy-MM-dd HH:mm}{2}' -f $copy.ID, $copy.InstallDate, $(if ($point.Count) { " (restore point $($point[0].SequenceNumber), $($point[0].Description))" })
+    }
+}
+
+function Assert-ShadowRoom([string]$OnVolume, [string[]]$Folders, [string]$Doing) {
+    Add-OwnedTreeType
+    $files = @(foreach ($folder in $Folders) { (Get-OwnedTree $folder).Files })
+    if (-not $files.Count) { return }
+    $mount = [RooIndustriesOwnedTree]::VolumePath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OnVolume))
+    $volume = Get-CimInstance Win32_Volume | Where-Object Name -eq $mount
+    $copies = @(Get-CimInstance Win32_ShadowCopy | Where-Object VolumeName -eq $volume.DeviceID)
+    if (-not $copies.Count) { return }
+    $held = [RooIndustriesOwnedTree]::HeldBlocks([string[]]@($copies | ForEach-Object DeviceObject), [string[]]$files, [int]$volume.BlockSize)
+    $storage = Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq $volume.DeviceID }
+    $room = [math]::Min([decimal]$storage.MaxSpace - $storage.UsedSpace, [decimal][RooIndustriesOwnedTree]::FreeBytes($storage.DiffVolume.DeviceID) + $storage.AllocatedSpace - $storage.UsedSpace)
+    if ($held -gt $room) {
+        throw ('{0} would delete or rewrite {1:N2} GB of validation files that shadow copies of {2} still hold, and its shadow storage has {3:N2} GB of room, so Windows could delete these shadow copies, oldest first: {4}. Nothing was changed. Run it again once they are gone, or pass -CacheRoot on a drive without shadow copies.' -f $Doing, ($held / 1GB), $mount, ($room / 1GB), ((Get-ShadowCopyNames $copies) -join '; '))
+    }
+}
+
+function Assert-ShadowCopiesKept($Before, [string]$Doing) {
+    $now = @(Get-CimInstance Win32_ShadowCopy | ForEach-Object ID)
+    $gone = @($Before | Where-Object { $_.ID -notin $now })
+    if ($gone.Count) { throw ('Shadow copies were deleted while {0}: {1}.' -f $Doing, ((Get-ShadowCopyNames $gone) -join '; ')) }
 }
