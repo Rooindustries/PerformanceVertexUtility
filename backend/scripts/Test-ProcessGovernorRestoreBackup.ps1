@@ -183,10 +183,14 @@ try {
     $case = Start-Case 'latecooldown' 30 0.3 4
     [void](Wait-Case { (Test-Priority $staleWindow.process 'BelowNormal') -and (Test-Held $case $staleId) })
     $lateBackup = (Get-RooIndustriesValidationSession $case.state).backupManifestPath
+    $latePause = Join-Path $case.faults "pause-decision-$staleId"
+    [IO.File]::WriteAllText($latePause, '')
+    [void](Set-RooIndustriesValidationForeground $staleWindow)
+    [void](Wait-Case { Test-Path -LiteralPath "$latePause.paused" })
     $lease = Lock-RooIndustriesOperation $lateBackup
     try {
-        [void](Set-RooIndustriesValidationForeground $staleWindow)
-        Start-Sleep -Seconds 2
+        [IO.File]::WriteAllText("$latePause.resume", '')
+        Start-Sleep -Milliseconds 2500
     } finally { $lease.Dispose() }
     [void](Wait-Case { Test-Priority $staleWindow.process $staleOriginal })
     [void](Set-RooIndustriesValidationForeground $holder)
