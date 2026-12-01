@@ -840,12 +840,10 @@
     "section": "devices"
   },
   "windows.09f86440438b2b8e": {
-    "section": "devices",
-    "name": "Audio Enhancements · capture"
+    "section": "devices"
   },
   "windows.aaa540980436f504": {
-    "section": "devices",
-    "name": "Audio Enhancements · render"
+    "section": "devices"
   },
   "windows.7ef93bb6784cada0": {
     "section": "devices"

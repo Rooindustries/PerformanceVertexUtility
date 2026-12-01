@@ -541,6 +541,9 @@ def apply_labels(settings):
                 number = option['changes'][0].get('dword')
                 option['name'] = 'Windows default' if number is None else ('Remove Recall and its snapshots' if number == 0 else 'Allow Recall') if availability else ('Off and delete saved snapshots' if number == 1 else 'Allow snapshot recording')
             continue
+        if kind == 'audio-endpoint':
+            setting.update(name='Audio Enhancements: ' + {'render': 'speakers', 'capture': 'microphones'}[change['address']['target']], advanced=True)
+            continue
         if kind in ('file-acl', 'download-blocker', 'hosts', 'timer', 'timer-startup', 'power-plan', 'firewall-profile'):
             target = change['address']['target']
             names = {'store-search': 'Microsoft Store search database access', 'razer-downloads': 'Razer download folder writes', 'logitech-downloads': 'Logitech download folder writes', 'telemetry-consent': 'Windows customer experience program launch', 'compatibility-telemetry': 'Compatibility telemetry launch', 'diagnostic-runner': 'Diagnostic runner launch', 'application-telemetry': 'Application telemetry launch', 'device-census': 'Device Census launch'}

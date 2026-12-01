@@ -38,7 +38,7 @@ static class AudioEndpointControl
         var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
         try
         {
-            foreach (var endpoint in after.EnumerateObject())
+            foreach (var endpoint in after.EnumerateObject().Where(endpoint => !ControlValues.Equal(endpoint.Value, before.Value.GetProperty(endpoint.Name))))
             {
                 var value = new PropVariant();
                 if (endpoint.Value.ValueKind != JsonValueKind.Null) { value.Type = 19; value.Data = (IntPtr)endpoint.Value.GetUInt32(); }
