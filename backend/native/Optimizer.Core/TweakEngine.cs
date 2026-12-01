@@ -273,7 +273,7 @@ public sealed class TweakEngine
             {
                 var settings = oldClaims.Concat(desired ?? []).Where(mine.Contains).Select(claim => claim.SettingId).Distinct(StringComparer.Ordinal).ToArray();
                 RegistryValueData? baseline = null; var restorable = true;
-                try { var future = observed with { Value = after.Value }; future.Validate(); baseline = desired is null ? after.Value : TweakComposition.Resolve(future, holding, desired, []).Value; }
+                try { var future = after.Value is null ? observed with { Value = null } : observed with { Value = after.Value, KeyExists = true, MissingKeys = [] }; future.Validate(); baseline = desired is null ? after.Value : TweakComposition.Resolve(future, holding, desired, []).Value; }
                 catch (InvalidDataException) { restorable = false; }
                 var writes = new[] { after.Value, baseline }.Where((value, index) => index == 0 ? !TweakRead.SameValue(observed.Value, value) : !TweakRead.SameValue(after.Value, value)).ToArray();
                 if (!restorable || !observed.KeyExists && baseline is not null && writes.Length > 0) refusedTargets.AddRange(settings);
