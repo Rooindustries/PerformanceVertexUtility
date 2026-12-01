@@ -29,6 +29,84 @@ function Stop-RooIndustriesValidationProcess {
     Wait-RooIndustriesValidationProcess $Process 5
 }
 
+function Publish-RooIndustriesValidationHost {
+    param([string]$DotNetPath,[string]$RepoRoot,[string]$BuildRoot,[string]$Output,[string[]]$Properties=@())
+    $DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+    $paths=$ExecutionContext.SessionState.Path
+    $RepoRoot=$paths.GetUnresolvedProviderPathFromPSPath($RepoRoot)
+    $BuildRoot=$paths.GetUnresolvedProviderPathFromPSPath($BuildRoot)
+    $Output=$paths.GetUnresolvedProviderPathFromPSPath($Output)
+    $copy=Join-Path $BuildRoot 'source'
+    $inputs=@('backend/native/Optimizer.Host','backend/native/Optimizer.Core','backend/native/CpuSets','global.json')
+    $inputs+=@('backend/catalogs/adobe-hosts.txt','tools/release/update-keys.json','NuGet.config')
+    $refuseLinks={
+        param($relative)
+        $path=[IO.Path]::GetFullPath((Join-Path $RepoRoot $relative))
+        for(;$path.Length -gt $RepoRoot.Length;$path=Split-Path $path -Parent){
+            $item=Get-Item -LiteralPath $path -Force
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('A build input passes through a link: '+$relative)}
+        }
+    }
+    $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
+    if($git -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))){
+        $files=@(& $git.Source -C $RepoRoot ls-files -- @inputs)
+        if($LASTEXITCODE -ne 0){throw 'The tracked build files could not be listed.'}
+    } else {
+        $manifest=Join-Path $RepoRoot 'source-verification.json'
+        $refusal='This source copy has neither git metadata nor a source manifest, so its tracked build files are unknown.'
+        if(-not(Test-Path -LiteralPath $manifest -PathType Leaf)){throw $refusal}
+        & $refuseLinks 'source-verification.json'
+        $unsafe='This source copy''s manifest lists an unsafe path, so its tracked build files are unknown: '
+        $listed=@(([IO.File]::ReadAllText($manifest)|ConvertFrom-Json).files.PSObject.Properties.Name|ForEach-Object {
+            $key=$_.Replace('\','/')
+            if($key -match '^(/|[A-Za-z]:)' -or @($key.Split('/')|Where-Object {$_ -in '','.','..'}).Count){throw ($unsafe+$_)}
+            $key
+        })
+        $files=@($listed|Where-Object {$name=$_;@($inputs|Where-Object {$name -eq $_ -or $name.StartsWith($_+'/')}).Count})
+    }
+    foreach($file in $files){
+        & $refuseLinks $file
+        $target=Join-Path $copy $file
+        [IO.Directory]::CreateDirectory((Split-Path $target -Parent))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $RepoRoot $file) -Destination $target
+    }
+    $extensions=[IO.Directory]::CreateDirectory((Join-Path $BuildRoot 'user-extensions')).FullName
+    $off=@('ImportUserLocationsByWildcardBeforeMicrosoftCommonProps','ImportUserLocationsByWildcardAfterMicrosoftCommonProps')
+    $off+=@('ImportUserLocationsByWildcardBeforeMicrosoftCommonTargets','ImportUserLocationsByWildcardAfterMicrosoftCommonTargets')
+    $off+=@('ImportByWildcardBeforeMicrosoftCommonProps','ImportByWildcardAfterMicrosoftCommonProps')
+    $off+=@('ImportByWildcardBeforeMicrosoftCommonTargets','ImportByWildcardAfterMicrosoftCommonTargets')
+    $off+=@('ImportDirectoryBuildProps','ImportDirectoryBuildTargets','ImportDirectoryPackagesProps')
+    $switches=@($off|ForEach-Object {'-p:'+$_+'=false'})
+    $switches+=@('-p:MSBuildUserExtensionsPath='+$extensions,'-p:NuGetLockFilePath=packages.lock.json')
+    $switches+=@('-p:RestoreOutputPath=obj\')
+    $switches+=@('--disable-build-servers','-p:UseSharedCompilation=false','-noAutoResponse')
+    $project=Join-Path $copy 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+    $arguments=@('publish',$project,'-c','Release','--self-contained','false','-o',$Output)+$switches+$Properties
+    $start=New-Object Diagnostics.ProcessStartInfo
+    $start.FileName=$DotNetPath
+    $start.Arguments=Join-RooIndustriesWindowsArguments $arguments
+    $start.WorkingDirectory=$copy
+    $start.UseShellExecute=$false
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.EnvironmentVariables.Clear()
+    $keep=@('PATH','SystemRoot','windir','TEMP','TMP','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','ProgramData')
+    $keep+=@('ProgramFiles','ProgramFiles(x86)','ProgramW6432','PROCESSOR_ARCHITECTURE','NUGET_PACKAGES')
+    foreach($name in $keep){
+        $value=[Environment]::GetEnvironmentVariable($name)
+        if($value){$start.EnvironmentVariables[$name]=$value}
+    }
+    $start.EnvironmentVariables['DOTNET_CLI_TELEMETRY_OPTOUT']='1'
+    $process=[Diagnostics.Process]::Start($start)
+    $stdout=$process.StandardOutput.ReadToEndAsync()
+    $stderr=$process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $code=$process.ExitCode
+    $log=$stdout.Result+$stderr.Result
+    $process.Dispose()
+    if($code -ne 0){throw ('The optimizer host publish failed: '+$log.Substring([Math]::Max(0,$log.Length-2000)))}
+}
+
 function Set-RooIndustriesValidationNormalPriority {
     $current = [System.Diagnostics.Process]::GetCurrentProcess()
     $current.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal

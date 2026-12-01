@@ -23,6 +23,9 @@ try
     if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(args[2]), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
+#if GOVERNOR_TEST_HOOKS
+    if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
+#endif
     if (request.Progress == true && action is "data-secure" or "operations-secure" or "policy-secure")
     {
         var progressOptions = new JsonSerializerOptions(OperationFiles.Json) { WriteIndented = false };

@@ -2,6 +2,7 @@ param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[switch]$SharedQueuePat
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
+$DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $caseId=[Guid]::NewGuid().ToString('N')
@@ -113,8 +114,8 @@ if($Scenario -eq 'RequestFiles'){
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
         $releaseHost=Join-Path $caseRoot 'release-host'
-        & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:RooIndustriesRelease=true -o $releaseHost|Out-Null
-        if($LASTEXITCODE -ne 0){throw 'Release optimizer host publish failed.'}
+        $build=Join-Path $caseRoot 'build'
+        Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
         $bareRepo=Join-Path $caseRoot 'bare-repo'
@@ -205,8 +206,7 @@ try {
     $rootSecurity.SetAccessRuleProtection($true,$false)
     foreach($sid in 'S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){$rootSecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
     ([IO.DirectoryInfo]::new($root)).SetAccessControl($rootSecurity)
-    & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory|Out-Null
-    if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}
+    Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $root 'build') $hostDirectory @('-p:GovernorTestHooks=true')
     $hooks=@(Get-HostHooks $hostDirectory)
     Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"

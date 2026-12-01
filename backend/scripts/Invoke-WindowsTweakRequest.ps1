@@ -1,12 +1,15 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
-    [string]$RequestPath='', [switch]$ConfirmApply, [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE
+    [string]$RequestPath='', [switch]$ConfirmApply, [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
+    [string]$FixturePath='', [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+if($FixturePath -and -not $AllowFixtureExecution){throw 'FixturePath requires AllowFixtureExecution.'}
+if($FixturePath -and $RequestPath){throw 'Put the fixture path in the request instead.'}
 if(-not $RequestPath){
     if($Action -ne 'Preview'){throw 'RequestPath is required.'}
-    & (Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1') -Action Catalog -DotNetPath $DotNetPath
+    & (Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1') -Action Catalog -DotNetPath $DotNetPath -FixturePath $FixturePath
     return
 }
 if($Action -ne 'Preview' -and -not $ConfirmApply){throw 'This action requires ConfirmApply.'}

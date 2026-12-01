@@ -1,25 +1,84 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
-$root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$source=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
 if($LASTEXITCODE -ne 0){throw 'The optimizer helper did not build.'}
-$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($work)|Out-Null
-$wrapper=Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1'
-$router=Join-Path $PSScriptRoot 'Invoke-RooIndustriesCapability.ps1'
-$capability='system-optimizations.windows-settings'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet (Join-Path $source 'backend\bin\optimizer')}
+$DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path $work 'repo'
+$scripts=Join-Path $root 'backend\scripts'
+$wrapper=Join-Path $scripts 'Invoke-WindowsTweaks.ps1'
+$router=Join-Path $scripts 'Invoke-RooIndustriesCapability.ps1'
+$capability='system-optimizations.windows-settings'
 function Assert([bool]$condition,[string]$name){if(-not $condition){throw $name};Write-Host ('PASS '+$name)}
 function Read-Json($lines){($lines -join [Environment]::NewLine)|ConvertFrom-Json}
 function Save($path,$value){[IO.File]::WriteAllText($path,($value|ConvertTo-Json -Depth 20),[Text.UTF8Encoding]::new($false))}
+function Get-SourceBuildState {
+    $files=@(Get-ChildItem -LiteralPath (Join-Path $source 'backend\native') -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $lines=@($files|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$_.Length+'|'+$_.LastWriteTimeUtc.Ticks})
+    return ($lines -join "`n")
+}
 try {
+    $sourceBefore=Get-SourceBuildState
+    New-RooIndustriesFixtureFolder $work
+    $backend=[IO.Directory]::CreateDirectory((Join-Path $root 'backend')).FullName
+    foreach($name in @('scripts','capabilities','catalogs','profiles')){
+        Copy-Item -LiteralPath (Join-Path $source ('backend\'+$name)) -Destination $backend -Recurse
+    }
+    $hostDirectory=Join-Path $root 'backend\bin\optimizer'
+    $redirected=Join-Path $work 'inherited'
+    $inherited=@{BaseOutputPath=(Join-Path $redirected 'bin\');BaseIntermediateOutputPath=(Join-Path $redirected 'obj\')}
+    $previous=@{}
+    foreach($name in @($inherited.Keys)){$previous[$name]=[Environment]::GetEnvironmentVariable($name)}
+    foreach($name in @($inherited.Keys)){[Environment]::SetEnvironmentVariable($name,$inherited[$name])}
+    $hooks=@('-p:GovernorTestHooks=true')
+    try {Publish-RooIndustriesValidationHost $DotNetPath $source (Join-Path $work 'build') $hostDirectory $hooks}
+    finally {foreach($name in @($inherited.Keys)){[Environment]::SetEnvironmentVariable($name,$previous[$name])}}
+    Assert (-not(Test-Path -LiteralPath $redirected)) 'Inherited build output settings do not move the test build'
+    $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+    $core=[IO.File]::ReadAllBytes((Join-Path $hostDirectory 'Optimizer.Core.dll'))
+    $coreText=[Text.Encoding]::Unicode.GetString($core)+[Text.Encoding]::Unicode.GetString($core,1,$core.Length-1)
+    Assert ($coreText.Contains('roo-industries-fixture.marker')) 'The test helper carries the tweak fixture folder'
     $fixture=Join-Path $work 'fixture.json'
     $null=& $wrapper -Action CreateFixture -FixturePath $fixture -ConfirmApply -DotNetPath $DotNetPath
-    $catalog=Read-Json (& $router -CapabilityId $capability -Action preview)
+    $OutputEncoding=[Text.UTF8Encoding]::new($false)
+    $constructor=Join-Path $work 'constructor.json'
+    $edge=@{Section='User';Path='SOFTWARE\Policies\Microsoft\Edge';Name='AIGenThemesEnabled';ValueOn='1';ValueOff='0'}
+    $own=@{Section='User';Path='SOFTWARE\RooIndustriesTweakRoutes';Name='Probe';ValueOn='1';ValueOff='0'}
+    $switches=@{edge=@{Type='Gp';Header='Edge';Params=$edge};own=@{Type='Gp';Header='Own';Params=$own}}
+    Save $constructor @{switches=$switches}
+    $import=@{schemaVersion=1;repoRoot=$root;confirm=$true;fixturePath=$fixture;customSettingsPath=$constructor}
+    $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
+    $imported=Join-Path $work 'settings\custom-windows-settings.json'
+    Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder'
+    $catalog=Read-Json (& $router -CapabilityId $capability -Action preview -FixtureRoot $fixture)
     $expectedCatalog=Get-Content -LiteralPath (Join-Path $root 'backend/catalogs/windows-tweaks.json') -Raw|ConvertFrom-Json
-    $customStore=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\custom-windows-settings.json'
-    $customCount=if(Test-Path -LiteralPath $customStore){@((Get-Content -LiteralPath $customStore -Raw|ConvertFrom-Json).entries).Count}else{0}
-    Assert ($catalog.status -eq 'completed' -and $catalog.evidence.data.catalog.settings.Count -eq ($expectedCatalog.settings.Count+$customCount)) 'Capability preview exposes the executable catalog plus the PC custom settings'
+    $edgeKey='CurrentUser|'+$edge.Path+'|'+$edge.Name
+    $edgeSetting=@($expectedCatalog.settings|Where-Object {
+        $keys=@($_.options.changes|ForEach-Object {$_.address.hive+'|'+$_.address.keyPath+'|'+$_.address.valueName})
+        $keys -contains $edgeKey
+    })[0]
+    $merged=$catalog.evidence.data.catalog
+    $mergedEdge=@($merged.settings|Where-Object {$_.id -eq $edgeSetting.id})[0]
+    $customPresets=@($merged.presets|Where-Object {$_.id -like 'custom.*'}).Count
+    $exposed=$catalog.status -eq 'completed' -and $merged.settings.Count -eq ($expectedCatalog.settings.Count+1)
+    $edgeGrew=$mergedEdge.options.Count -eq ($edgeSetting.options.Count+1)
+    Assert ($exposed -and $edgeGrew -and $customPresets -eq 4) 'Capability preview merges the fixture custom settings into the catalog'
+    $requestScript=Join-Path $scripts 'Invoke-WindowsTweakRequest.ps1'
+    $accepted=try {
+        $null=& $requestScript -Action Preview -FixturePath $fixture -DotNetPath $DotNetPath
+        $true
+    } catch {$false}
+    Assert (-not $accepted) 'A fixture path needs the explicit fixture switch'
+    [IO.Directory]::CreateDirectory($unmarked)|Out-Null
+    $stray=@{schemaVersion=1;repoRoot=$root;fixturePath=(Join-Path $unmarked 'fixture.json')}|ConvertTo-Json
+    $refused=Read-Json ($stray|& $DotNetPath $hostDll 'tweak-catalog' '-')
+    $markerRefusal=$refused.error.message -like '*marked test fixture folder*'
+    Assert ($refused.status -eq 'failed' -and $markerRefusal) 'A temp folder without the fixture marker is refused'
     $preview=Join-Path $work 'preview.json';$request=Join-Path $work 'request.json'
     Save $request @{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;profileId='route-test';presetId='explorer-details';outputPath=$preview}
     $planned=Read-Json (& $router -CapabilityId $capability -Action preview -RequestPath $request)
@@ -39,4 +98,9 @@ try {
     Assert ($restored.status -eq 'completed' -and $restored.data.state.profiles.Count -eq 0) 'Explicit empty selection restores the profile through the public wrapper'
     $raw=[IO.File]::ReadAllText($fixture)|ConvertFrom-Json
     Assert (@($raw.keys.PSObject.Properties).Count -eq 0) 'Public restore removes the fixture-created setting keys'
-} finally {Remove-Item -LiteralPath $work -Recurse -Force}
+    $sourceAfter=Get-SourceBuildState
+    Assert ($sourceAfter -ceq $sourceBefore) 'The run leaves the source build files untouched'
+} finally {
+    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+    if(Test-Path -LiteralPath $unmarked){Remove-Item -LiteralPath $unmarked -Recurse -Force}
+}

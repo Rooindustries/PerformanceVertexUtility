@@ -13,7 +13,7 @@ internal static class TestStorage
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
         : null;
 
-    private static string Folder(string path)
+    internal static string Folder(string path)
     {
         var full = Path.GetFullPath(path);
         var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }

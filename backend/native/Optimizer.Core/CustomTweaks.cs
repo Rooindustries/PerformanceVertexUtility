@@ -9,7 +9,14 @@ public sealed record CustomTweakFile([property: JsonRequired] int SchemaVersion,
 
 public static class CustomTweaks
 {
+#if GOVERNOR_TEST_HOOKS
+    private static string? fixtureStore;
+    public static void UseCustomSettingsFixture(string fixture) =>
+        fixtureStore = Path.Combine(TestStorage.Folder(Path.GetDirectoryName(Path.GetFullPath(fixture))!), "settings", "custom-windows-settings.json");
+    private static string Store => fixtureStore ?? Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json");
+#else
     private static string Store => Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json");
+#endif
     private static CustomTweakFile Read()
     {
         if (!File.Exists(Store)) return new(1, OperationOwner.Current(), []);

@@ -298,8 +298,10 @@
         "script": "backend/scripts/Invoke-WindowsTweakRequest.ps1",
         "args": [
           "-Action",
-          "Preview"
+          "Preview",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600
       },
