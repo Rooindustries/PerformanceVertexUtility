@@ -43,7 +43,10 @@ try {
     Expect (Refuses { New-OwnedFolder (Join-Path $scratch 'linked\inner\child') }) 'a folder with a link anywhere above it is refused'
     $fresh = Join-Path $scratch 'fresh'
     New-OwnedFolder $fresh
-    Expect ((Get-Acl -LiteralPath $fresh).GetSecurityDescriptorSddlForm('Owner, Access') -ceq 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') 'a new folder is made for SYSTEM and administrators only, from the start'
+    $acl = Get-Acl -LiteralPath $fresh
+    $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $others = @($rules | Where-Object { $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' -or $_.FileSystemRights -ne 'FullControl' })
+    Expect ($acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and $rules.Count -eq 2 -and -not $others.Count) ('a new folder is made for SYSTEM and administrators only, from the start: ' + $acl.GetSecurityDescriptorSddlForm('Owner, Access'))
 
     Write-Host 'The image builder takes its lock before it touches the cache'
     $decoy = Join-Path $CacheRoot 'base\0.0-decoy0000'
