@@ -59,6 +59,18 @@ public sealed class RooIndustriesOrderScheduler {
         }
     }
 }
+public sealed class RooIndustriesOrderLease : IDisposable {
+    private readonly RooIndustriesOrderScheduler scheduler;
+    private readonly string actor;
+    private IDisposable lease;
+    public RooIndustriesOrderLease(RooIndustriesOrderScheduler scheduler, string actor, IDisposable lease) { this.scheduler = scheduler; this.actor = actor; this.lease = lease; }
+    public void Dispose() {
+        if (lease == null) { return; }
+        IDisposable held = lease;
+        lease = null;
+        try { scheduler.Step(actor, "unlock|lock|w"); } finally { held.Dispose(); }
+    }
+}
 public sealed class RooIndustriesOrderFrame {
     public string[] Enabled;
     public Dictionary<string, string> Pending;
@@ -164,16 +176,8 @@ public sealed class RooIndustriesOrderExplorer {
         for (int j = 0; j < Frames.Count; j++) {
             string actor = Frames[j].Choice;
             string step = Frames[j].Pending[actor];
-            Dictionary<string, int> clock = clocks.ContainsKey(actor) ? new Dictionary<string, int>(clocks[actor]) : new Dictionary<string, int>();
-            for (int i = j - 1; i >= 0; i--) {
-                string other = Frames[i].Choice;
-                if (other == actor || Independent(Frames[i].Pending[other], step)) { continue; }
-                int seen = clock.ContainsKey(other) ? clock[other] : 0;
-                if (eventClocks[i][other] <= seen) { continue; }
-                if (Array.IndexOf(Frames[i].Enabled, actor) >= 0) { Frames[i].Backtrack.Add(actor); }
-                else { foreach (string candidate in Frames[i].Enabled) { Frames[i].Backtrack.Add(candidate); } }
-                break;
-            }
+            Dictionary<string, int> baseClock = clocks.ContainsKey(actor) ? new Dictionary<string, int>(clocks[actor]) : new Dictionary<string, int>();
+            Dictionary<string, int> clock = new Dictionary<string, int>(baseClock);
             for (int k = 0; k < j; k++) {
                 string other = Frames[k].Choice;
                 if (other == actor || Independent(Frames[k].Pending[other], step)) { continue; }
@@ -182,7 +186,36 @@ public sealed class RooIndustriesOrderExplorer {
             clock[actor] = j + 1;
             eventClocks.Add(clock);
             clocks[actor] = clock;
+            for (int i = j - 1; i >= 0; i--) {
+                string other = Frames[i].Choice;
+                if (other == actor || Independent(Frames[i].Pending[other], step)) { continue; }
+                if (Frames[i].Pending[other].StartsWith("unlock|") && step.StartsWith("lock|")) { continue; }
+                int seen = baseClock.ContainsKey(other) ? baseClock[other] : 0;
+                if (eventClocks[i][other] <= seen) { continue; }
+                List<int> later = new List<int>();
+                for (int k = i + 1; k < j; k++) { if (!HappensBefore(eventClocks, i, k)) { later.Add(k); } }
+                later.Add(j);
+                List<string> initials = new List<string>();
+                for (int m = 0; m < later.Count; m++) {
+                    bool first = true;
+                    for (int n = 0; n < m; n++) { if (HappensBefore(eventClocks, later[n], later[m])) { first = false; break; } }
+                    string candidate = Frames[later[m]].Choice;
+                    if (first && Array.IndexOf(Frames[i].Enabled, candidate) >= 0 && !initials.Contains(candidate)) { initials.Add(candidate); }
+                }
+                bool covered = false;
+                foreach (string candidate in initials) { if (Frames[i].Backtrack.Contains(candidate)) { covered = true; } }
+                if (!covered) {
+                    if (initials.Contains(actor)) { Frames[i].Backtrack.Add(actor); }
+                    else if (initials.Count > 0) { Frames[i].Backtrack.Add(initials[0]); }
+                    else { foreach (string candidate in Frames[i].Enabled) { Frames[i].Backtrack.Add(candidate); } }
+                }
+                break;
+            }
         }
+    }
+    private bool HappensBefore(List<Dictionary<string, int>> clocks, int earlier, int later) {
+        string actor = Frames[earlier].Choice;
+        return clocks[later].ContainsKey(actor) && clocks[later][actor] >= earlier + 1;
     }
 }
 '@
@@ -226,7 +259,7 @@ function global:Invoke-OrderState {
     & (Get-Command -Name Get-RooIndustriesProcessControlState -CommandType Function) @PSBoundParameters
 }
 function global:Invoke-OrderCheck { param([System.Diagnostics.Process]$Process, [string]$Control) Step 'check' 'control' 'r'; & (Get-Command -Name Get-RooIndustriesProcessControlReadback -CommandType Function) $Process $Control }
-function global:Invoke-OrderLock { param([string]$Path) Step 'lock' 'lock' 'w'; & (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) -Path $Path }
+function global:Invoke-OrderLock { param([string]$Path) Step 'lock' 'lock' 'w'; [RooIndustriesOrderLease]::new($global:OrderScheduler, $global:OrderActor, (& (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) -Path $Path)) }
 function global:Invoke-OrderRead { param([string]$Path) Step 'read' (Get-OrderResource $Path) 'r'; & (Get-Command -Name Read-RooIndustriesProcessGovernorJsonFile -CommandType Function) -Path $Path }
 function global:Invoke-OrderSave { param([object]$Value, [string]$Path) Step 'save' (Get-OrderResource $Path) 'w'; & (Get-Command -Name Write-RooIndustriesProcessGovernorJsonFile -CommandType Function) $Value $Path }
 function global:Invoke-OrderRestorePlan { param($Snapshot, $CurrentState) Step 'plan' '' ''; & (Get-Command -Name Get-RooIndustriesGovernorRestorePlan -CommandType Function) $Snapshot $CurrentState }
