@@ -62,6 +62,12 @@ try{
     function Stop-Governed([int]$Id,$Created,[string]$Image){
         $parameters=(Get-Command Stop-GovernorIdentity).Parameters
         $alive={try{-not [Diagnostics.Process]::GetProcessById($Id).HasExited}catch{$false}}
+        if($parameters.ContainsKey('Targets')){
+            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=$Id;created=$Created;precision=1;image=$Image}))[0]
+            if($attempt.result -eq 'Stopped' -or $attempt.result -eq 'Gone'){return $attempt.result}
+            if(& $alive){if($attempt.failure){throw $attempt.failure};throw 'still running'}
+            return 'Gone'
+        }
         if($parameters.ContainsKey('Alive')){return Stop-GovernorIdentity $Id $Created 1 $Image $alive 'still running'}
         if($parameters.ContainsKey('Image')){
             $attempt=Stop-GovernorIdentity $Id $Created 1 $Image
@@ -247,6 +253,24 @@ try{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
+    $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
+    $script:pairRows=@($pair|ForEach-Object {$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.Id);[pscustomobject]@{ProcessId=$_.Id;Name='Optimizer.Host.exe';ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$cim.CreationDate}})
+    $script:listings=0;$global:RooIndustriesKillTimes=@()
+    function Get-Process([string]$Name,$ErrorAction){$pair}
+    function Get-CimInstance{$script:listings++;if($script:listings -eq 1){return $script:pairRows};@($script:pairRows|Where-Object {-not [Diagnostics.Process]::GetProcessById($_.ProcessId).HasExited})}
+    $stopType='RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]
+    $timed=$stopType -and $stopType.GetField('SlowExitForTests')
+    if($timed){$stopType::SlowExitForTests=3000;$stopType::BeforeKillForTests=[Action[int]]{param($Id) $global:RooIndustriesKillTimes+=@([DateTime]::UtcNow)}}
+    $clock=[Diagnostics.Stopwatch]::StartNew();$thrown=$null
+    try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
+    finally{
+        $clock.Stop()
+        if($timed){$stopType::SlowExitForTests=0}
+        Remove-Item -LiteralPath Function:\Get-Process,Function:\Get-CimInstance
+        Set-StopHooks 0 0 0
+    }
+    $spread=if($global:RooIndustriesKillTimes.Count -eq 2){[int]($global:RooIndustriesKillTimes[1]-$global:RooIndustriesKillTimes[0]).TotalMilliseconds}else{0}
+    Expect ($null -eq $thrown -and $clock.ElapsedMilliseconds -lt 4500 -and $spread -lt 1000 -and @($pair|Where-Object {-not $_.WaitForExit(5000)}).Count -eq 0) ('Setup asks every leftover governor to stop before it waits (two workers, each taking 3 s to exit): second request after '+$spread+' ms, done in '+$clock.ElapsedMilliseconds+' ms '+$thrown.Message)
 }
 finally{
     if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug)}

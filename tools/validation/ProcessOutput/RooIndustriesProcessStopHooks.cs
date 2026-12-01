@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 
 namespace RooIndustries.Optimization.ProcessOutput
 {
@@ -8,6 +10,8 @@ namespace RooIndustries.Optimization.ProcessOutput
         public static Action<int> BeforeKillForTests;
         public static int TimeoutForTests;
         public static int IdentityFailureForTests;
+        public static int SlowExitForTests;
+        private static readonly Dictionary<int, DateTime> Requested = new Dictionary<int, DateTime>();
 
         static partial void OpenHook(int processId)
         {
@@ -17,6 +21,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         static partial void KillHook(int processId)
         {
             if (BeforeKillForTests != null) BeforeKillForTests(processId);
+            if (SlowExitForTests > 0) Requested[processId] = DateTime.UtcNow;
         }
 
         static partial void IdentityHook(ref int error)
@@ -26,6 +31,12 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         static partial void WaitHook(int processId, ref uint wait)
         {
+            DateTime requested;
+            if (SlowExitForTests > 0 && Requested.TryGetValue(processId, out requested))
+            {
+                TimeSpan left = requested.AddMilliseconds(SlowExitForTests) - DateTime.UtcNow;
+                if (left > TimeSpan.Zero) Thread.Sleep(left);
+            }
             if (processId == TimeoutForTests) wait = 0x102;
         }
     }
