@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
 if ($SystemObjects -and -not (Test-ThrowawayWindows)) { throw 'The attacks on real system objects (a machine registry start point, a service, a scheduled task) run only on a GitHub-hosted runner or inside the validation VM, so they are refused on this PC.' }
+if (-not (Test-ThrowawayWindows) -and -not (Test-Path -LiteralPath (Join-Path $Root 'canary-mark.json'))) { throw 'The battery attacks only a canary folder Test-VmIsolationBoundary.ps1 made.' }
 Add-OwnedTreeType
 $canary = Join-Path $Root 'canary'
 $file = Join-Path $canary 'canary.txt'
