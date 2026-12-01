@@ -75,7 +75,10 @@ try {
     $later = Join-Path $CacheRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
     $write = { param($Folder) New-OwnedFolder $Folder; $stream = [IO.File]::Create((Join-Path $Folder 'held.bin')); try { $buffer = New-Object byte[] 4MB; for ($index = 0; $index -lt 256; $index++) { $stream.Write($buffer, 0, $buffer.Length) } } finally { $stream.Dispose() } }
     foreach ($folder in $leftover, $unmarked) { & $write $folder }
-    $heldCopy = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $drive + '\'; Context = 'ClientAccessible' }).ShadowID
+    Set-CacheSnapshotExclusion $CacheRoot -Remove
+    try { $heldCopy = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $drive + '\'; Context = 'ClientAccessible' }).ShadowID } finally { Set-CacheSnapshotExclusion $CacheRoot }
+    $device = (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $heldCopy }).DeviceObject
+    Expect ([IO.File]::Exists($device + $leftover.Substring(2) + '\held.bin') -and [IO.File]::Exists($device + $unmarked.Substring(2) + '\held.bin')) 'a shadow copy made before the cache had its entry holds the cache files'
     & vssadmin.exe resize shadowstorage /For=$drive /On=$drive /MaxSize=400MB | Out-Host
     & $write $later
     Expect (-not (Refuses { Assert-ShadowRoom $CacheRoot @($later) 'A check' })) 'files written after the shadow copy do not count as held'
@@ -84,7 +87,7 @@ try {
     $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot }
     Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Theimagebuilderwoulddeleteorrewrite') -and (& $names $output) -and (Test-Path -LiteralPath (Join-Path $leftover 'held.bin'))) 'the image builder refuses, naming the shadow copy at risk, and leaves the files'
     Remove-OwnedTree $leftover
-    $refusal = try { & $launcher -CacheRoot $CacheRoot -Command 'cmd.exe' | Out-Host; '' } catch { $_.Exception.Message }
+    $refusal = try { & $launcher -CacheRoot $CacheRoot -Minutes 5 -Command 'cmd.exe', '/c', 'exit' | Out-Host; '' } catch { $_.Exception.Message }
     Expect ($refusal.StartsWith('This validation run would delete or rewrite') -and (& $names $refusal) -and -not @(Get-VM -Name 'RooIndustriesValidation-*').Count -and (Test-Path -LiteralPath (Join-Path $unmarked 'held.bin'))) "the launcher refuses before it starts a VM: $refusal"
     $copies = @(Get-CimInstance Win32_ShadowCopy)
     Expect (-not (Refuses { Assert-ShadowCopiesKept $copies 'the check ran' })) 'the after-build check passes while every shadow copy is still there'
