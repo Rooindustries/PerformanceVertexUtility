@@ -110,29 +110,6 @@ function Test-RooIndustriesCleanupPathWithin {
     return ($full.Equals($parent, [System.StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($parent + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase))
 }
 
-function Test-RooIndustriesCleanupReparsePath {
-    param([string]$Path, [switch]$Recurse)
-    $current = [System.IO.Path]::GetFullPath($Path)
-    while (-not [string]::IsNullOrWhiteSpace($current)) {
-        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
-        $parent = Split-Path $current -Parent
-        if ($parent -eq $current) { break }
-        $current = $parent
-    }
-    if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
-        $pending = New-Object System.Collections.Generic.Stack[string]
-        $pending.Push($Path)
-        while ($pending.Count -gt 0) {
-            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
-                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
-                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
-            }
-        }
-    }
-    return $false
-}
-
 function Test-RooIndustriesCleanupSameFile {
     param([string]$Left, [string]$Right)
     if (-not (Test-Path -LiteralPath $Left -PathType Leaf) -or -not (Test-Path -LiteralPath $Right -PathType Leaf)) { return $false }
@@ -403,12 +380,14 @@ function Test-RooIndustriesAppMatch {
 }
 
 function Get-RooIndustriesInstalledAppInventory {
-    param([string]$InventoryPath,[switch]$IncludeAllAppxUsers)
+    param([string]$InventoryPath,[switch]$IncludeAllAppxUsers,[string]$FixtureUninstallKey='',[switch]$AllowFixtureExecution)
+    if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+    if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
     if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) {
         $resolved = Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath
         return Read-RooIndustriesUninstallJsonFile $resolved
     }
-    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers
+    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers -FixtureUninstallKey $FixtureUninstallKey -AllowFixtureExecution:$AllowFixtureExecution
     return $output | ConvertFrom-Json
 }
 
@@ -715,6 +694,15 @@ function New-RooIndustriesLeftoverItem {
         metadata = $Metadata
     }
 }
+function Assert-RooIndustriesBulkFixtureRoot {
+    param([string]$Root)
+    $full=[IO.Path]::GetFullPath($Root)
+    if (-not (Test-RooIndustriesFixturePath $full -Recurse)) {
+        throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'
+    }
+    return $full
+}
+
 function Assert-RooIndustriesCleanupExclusions {
     param([string[]]$Targets,[string]$DataRoot='')
     if(@($Targets).Count -eq 0){return}

@@ -1,10 +1,11 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('CpuSets','BulkUninstall')][string]$Feature,
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
-    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply
+    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
@@ -39,18 +40,22 @@ try {
     } else {
         if($Action -eq 'Restore'){throw 'Vendor removal is not reversible. Use a separately reviewed cleanup restore journal when applicable.'}
         if($Action -eq 'Preview') {
-            $scriptName='New-BulkUninstallPlan.ps1';$allowed=@('schemaVersion','appIds','inventoryPath','quiet','includeAllAppxUsers','fixtureRoot','outputPath')
+            $scriptName='New-BulkUninstallPlan.ps1';$allowed=@('schemaVersion','appIds','inventoryPath','quiet','includeAllAppxUsers','fixtureRoot','outputPath')+@(if($AllowFixtureExecution){'allowFixtureExecution'})
             $args.AppId=[string[]]@($request.appIds);$args.InventoryPath=[string]$request.inventoryPath;$args.Quiet=[bool]$request.quiet;$args.FixtureRoot=[string]$request.fixtureRoot
             $args.IncludeAllAppxUsers=[bool]$request.includeAllAppxUsers
+            $args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
         } else {
             $scriptName='Invoke-BulkUninstall.ps1';$allowed=@('schemaVersion','inputPath','reviewSha256','journalPath','manualReviewApproved','allowFixtureExecution','timeoutSeconds','outputPath')
             $args.Action='Apply';$args.InputPath=[string]$request.inputPath;$args.ReviewSha256=[string]$request.reviewSha256;$args.JournalPath=[string]$request.journalPath
-            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved;$args.AllowFixtureExecution=[bool]$request.allowFixtureExecution
+            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved;$args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
             if($request.timeoutSeconds){$args.TimeoutSeconds=[int]$request.timeoutSeconds}
         }
     }
     foreach($property in $request.PSObject.Properties){if($allowed -notcontains $property.Name){throw "Unknown optimizer request field: $($property.Name)"}}
     Assert-RooIndustriesDistinctOperationPaths @($RequestPath,[string]$request.outputPath)
+    Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
+    $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
+    if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
     & (Join-Path $PSScriptRoot $scriptName) @args
 } catch {

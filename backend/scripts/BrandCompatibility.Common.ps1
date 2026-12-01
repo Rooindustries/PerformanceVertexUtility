@@ -1,3 +1,4 @@
+$script:RooIndustriesFixtureMarker = 'roo-industries-fixture.marker'
 $script:RooIndustriesLegacyIdentity = @{
     policyTask = 'RooOptimizationSuite.ProcessRules.'
     policyDescription = 'Roo process rules | '
@@ -34,8 +35,62 @@ function Get-RooIndustriesDataRootMarkerName([string]$Path) {
     return [IO.Path]::GetFullPath($(if($rest.Length -eq 0){$long}else{[IO.Path]::Combine($long,$rest)})).TrimEnd('\').ToUpperInvariant()
 }
 
-function Test-RooIndustriesDataRootMarked([string]$Root) {
-    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+function Assert-RooIndustriesFixtureKey([string]$Key) {
+    $owned=$Key -cmatch '^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$'
+    if(-not $owned){throw 'A fixture key must be the run''s own fixture key.'}
+    return $Key
+}
+
+function Test-RooIndustriesCleanupReparsePath {
+    param([string]$Path, [switch]$Recurse)
+    $current = [System.IO.Path]::GetFullPath($Path)
+    while (-not [string]::IsNullOrWhiteSpace($current)) {
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
+        $parent = Split-Path $current -Parent
+        if ($parent -eq $current) { break }
+        $current = $parent
+    }
+    if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
+        $pending = New-Object System.Collections.Generic.Stack[string]
+        $pending.Push($Path)
+        while ($pending.Count -gt 0) {
+            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+            }
+        }
+    }
+    return $false
+}
+
+function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
+    if([string]::IsNullOrWhiteSpace($Path)){return $false}
+    $full=[IO.Path]::GetFullPath($Path)
+    $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'))
+    $marked=@(foreach($root in $roots){
+        $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\','/')+'\'
+        if(-not $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
+        $folder=$prefix+$full.Substring($prefix.Length).Split('\')[0]
+        $named=(Split-Path $folder -Leaf) -like 'roo-industries-*'
+        if($named -and [IO.File]::Exists((Join-Path $folder $script:RooIndustriesFixtureMarker))){$folder}
+    })
+    return $marked.Count -gt 0 -and -not (Test-RooIndustriesCleanupReparsePath $full -Recurse:$Recurse)
+}
+
+function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
+    if(-not @($Fields|Where-Object {$_}).Count){return}
+    if(Test-RooIndustriesFixturePath $Path){return}
+    throw 'A saved file that names test fixture storage must stay in a test fixture folder.'
+}
+
+function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
+    if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
+    return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)
+}
+
+function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKey='') {
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
@@ -57,8 +112,8 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-function Test-RooIndustriesWrittenAfterProtection([string]$Path) {
-    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
+    $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
     $full=[IO.Path]::GetFullPath($Path)
     $latest=$null
@@ -142,10 +197,10 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
 }
 
 function Get-RooIndustriesLocalDataRoot {
-    param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected)
+    param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected,[string]$FixtureMarkerKey='')
     if(-not $PSBoundParameters.ContainsKey('LocalData')){
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})
         foreach($leaf in @('RooOptimizationSuite','RooIndustriesOptimizationSuite')){
             $owner=if($key){$key.GetValue((Get-RooIndustriesDataRootMarkerName (Join-Path $LocalData $leaf)),$null,'DoNotExpandEnvironmentNames')}else{$null}
@@ -163,7 +218,7 @@ function Get-RooIndustriesLocalDataRoot {
     $legacy=Join-Path $LocalData $script:RooIndustriesLegacyIdentity.dataFolder
     if(Test-RooIndustriesDataRootMigrationInFlight $LocalData $script:RooIndustriesLegacyIdentity.dataFolder){throw 'The app is preparing your saved settings. Try again in a moment.'}
     $current=Join-Path $LocalData 'RooIndustriesOptimizationSuite'
-    $root=if((Test-Path -LiteralPath $legacy -PathType Container) -and -not ((Test-RooIndustriesDataRootMarked $current) -and -not (Test-RooIndustriesDataRootMarked $legacy))){$legacy}else{$current}
+    $root=if((Test-Path -LiteralPath $legacy -PathType Container) -and -not ((Test-RooIndustriesDataRootMarked $current $FixtureMarkerKey) -and -not (Test-RooIndustriesDataRootMarked $legacy $FixtureMarkerKey))){$legacy}else{$current}
     if($Protected){Assert-RooIndustriesProtectedFolder $root}
     return $root
 }

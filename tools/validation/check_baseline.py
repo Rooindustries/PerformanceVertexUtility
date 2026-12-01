@@ -357,6 +357,11 @@ def validate(root: Path, contracts_only: bool = False):
             if not passed:
                 failures.append(f'Negative control failed: {label} did not match the fixture cleanup check result')
         failures.extend(runpy.run_path(str(Path(__file__).with_name('check_workflow_runners.py')))['check'](root))
+        fixture_switches = runpy.run_path(str(Path(__file__).with_name('check_fixture_switches.py')))
+        failures.extend(fixture_switches['check'](root))
+        for label, passed in fixture_switches['negative_controls']().items():
+            if not passed:
+                failures.append(f'Negative control failed: {label} did not match the fixture switch check result')
     documents = {}
     for folder in ('backend/contracts', 'backend/samples', 'backend/profiles', 'backend/uninstall', 'backend/catalogs', 'backend/capabilities', 'modules'):
         for path in sorted((root / folder).rglob('*.json')):

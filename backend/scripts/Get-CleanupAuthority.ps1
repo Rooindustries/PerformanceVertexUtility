@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId)
+param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[switch]$AllowFixtureExecution)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -13,7 +13,12 @@ try {
     if($entries.Count -ne 1 -or $states.Count -ne 1){throw 'App identity is not unique in the queue.'}
     $entry=$entries[0];$state=$states[0]
     if($entry.entryId -cne $state.entryId -or $entry.protected -isnot [bool] -or $entry.protected){throw 'Entry binding or protection state does not authorize cleanup.'}
-    Assert-RooIndustriesBulkIdentity $entry.identity ([string]$queue.plan.fixtureRoot)
+    $fixtureRoot=[string]$queue.plan.fixtureRoot
+    $uninstallKey=[string]$queue.plan.fixtureUninstallKey
+    Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
+    if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
+    Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
     if($entry.identity.kind -eq 'appx' -and $entry.identity.userSid -cne $queue.plan.owner.userSid){throw 'Other-account package removal does not authorize deletion of this user''s leftovers. Review any remaining data in its own account context.'}
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$result.providerIdentityHash=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($entry.identity|ConvertTo-Json -Depth 12 -Compress))))).Replace('-','')}
@@ -22,7 +27,7 @@ try {
         try {[IO.File]::GetAttributes([string]$entry.identity.presencePath)|Out-Null;$result.registrationPresent=$true}
         catch [IO.FileNotFoundException] {$result.registrationPresent=$false}
         catch [IO.DirectoryNotFoundException] {$result.registrationPresent=$false}
-    } else {$result.registrationPresent=[bool](Test-RooIndustriesBulkAppPresent $entry.identity ([string]$queue.plan.fixtureRoot))}
+    } else {$result.registrationPresent=[bool](Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)}
     $result.providerQueryComplete=$true
     if($state.registrationAbsent -isnot [bool] -or -not $state.registrationAbsent -or $state.state -notin @('removed','already-absent')){throw 'The selected removal is not reconciled as absent.'}
     if($state.attemptCount -isnot [int] -or $state.attemptCount -lt 0){throw 'The dispatch count is unknown.'}

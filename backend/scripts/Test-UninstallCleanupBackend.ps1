@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -95,6 +96,12 @@ foreach ($relative in @(
 }
 
 $stateBefore = Get-StateEntryCount
+$testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
+$fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData
+$commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
+$ownershipRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-ownership-' + [guid]::NewGuid().ToString('N'))
+$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-cleanup-fixture-$([guid]::NewGuid().ToString('N'))"
+Start-RooIndustriesFixtureGuard -Folders @($fixtureData, $commandLineRoot, $ownershipRoot, $fixtureRoot)
 
 $sampleInventory = Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json'
 $sampleScan = Join-Path $repoRoot 'backend\samples\leftover-scan-preview.sample.json'
@@ -149,7 +156,6 @@ try {
     Add-Failure "Official uninstall preview failed: $($_.Exception.Message)"
 }
 
-$commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
 try {
     $spacedRemover = Join-Path $commandLineRoot 'Roo Industries Fixture\Uninstall Me.exe'
     [IO.Directory]::CreateDirectory((Split-Path $spacedRemover -Parent)) | Out-Null
@@ -228,7 +234,6 @@ try {
     Add-Failure "The Windows-owned path check failed without a local app data folder: $($_.Exception.Message)"
 }
 
-$ownershipRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-ownership-' + [guid]::NewGuid().ToString('N'))
 try {
     [IO.Directory]::CreateDirectory($ownershipRoot) | Out-Null
     $guid = '{12345678-1234-1234-1234-1234567890AB}'
@@ -303,7 +308,8 @@ try {
 }
 
 try {
-    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan
+    New-RooIndustriesFixtureFolder $fixtureData
+    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
         Add-Pass 'Cleanup deletion manifest is dry-run and reports no apply path'
@@ -318,6 +324,8 @@ try {
     }
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $fixtureData) { Remove-Item -LiteralPath $fixtureData -Recurse -Force }
 }
 
 try {
@@ -345,9 +353,9 @@ try {
     Add-Failure "Uninstall cleanup execution plan failed: $($_.Exception.Message)"
 }
 
-$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-cleanup-fixture-$([guid]::NewGuid().ToString('N'))"
 $fixtureCleanupDone = $false
 try {
+    New-RooIndustriesFixtureFolder $fixtureRoot
     $appFolder = Join-Path $fixtureRoot 'FakeApp'
     $cacheFolder = Join-Path $fixtureRoot 'FakeAppCache'
     $looseFile = Join-Path $fixtureRoot 'loose-cache.bin'

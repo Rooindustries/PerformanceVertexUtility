@@ -1,8 +1,10 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $previousFixtureRoot = $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT
 $script:FixtureBase = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-capability-router-cleanup-' + [guid]::NewGuid().ToString('N'))
 $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT = $script:FixtureBase
+$script:FixtureData = Join-Path $script:FixtureBase 'data'
 
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
@@ -435,6 +437,7 @@ try {
     Add-Check ((Get-PropertyValue $cleanupApplySection 'fixtureRootParam' '') -eq '-FixtureRoot') 'Cleanup apply declares fixtureRootParam -FixtureRoot' 'Cleanup apply fixtureRootParam mismatch'
 
     Remove-TempTree $tempBase
+    New-RooIndustriesFixtureFolder $tempBase
     New-Item -ItemType Directory -Path $runnerRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $cleanupRoot -Force | Out-Null
 
@@ -492,7 +495,9 @@ exit 0
     }
 
     foreach ($capabilityId in $previewScripts.Keys) {
-        $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
+        $routeArgs = @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
+        if ($capabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan') { $routeArgs += @('-FixtureRoot', $script:FixtureData) }
+        $result = Invoke-Router $routeArgs
         $label = "$capabilityId preview"
         Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
         Test-CompleteEnvelope $result.json $label
