@@ -103,61 +103,81 @@ static class NoWayBackChecks
         RegistryValueData? Now(Fixture fixture, RegistryAddress target) => fixture.Windows.Read(target).Value;
         string Refusal(Action review) { try { review(); return ""; } catch (InvalidDataException error) { return error.Message; } }
 
-        var active = Seed("held-edit", 0);
-        Apply(active, active.Engine.Preview("my-settings", [new("edit", "two")]));
-        active.WriteRefused = (target, value) => target == address && value.Bytes.SequenceEqual(BitConverter.GetBytes(0u));
-        var refused = Refusal(() => active.Engine.Preview("my-settings", [new("edit", "one")]));
-        check(refused == "edit is not supported on this Windows build or edition." && TweakRead.SameValue(Now(active, address), Dword(2)),
-            "Editing an active profile is refused when its Undo would have to write a saved value Windows refuses: " + refused);
-
-        var missing = Seed("held-missing", 0);
-        Apply(missing, missing.Engine.Preview("my-settings", [new("edit", "two")]));
-        var data = OperationFiles.Read<TweakFixture>(Path.Combine(root, "no-way-back-held-missing", "windows.json"));
-        data.Keys.Remove((@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()); OperationFiles.Write(Path.Combine(root, "no-way-back-held-missing", "windows.json"), data);
-        missing.WriteRefused = (target, value) => target == address && value.Bytes.SequenceEqual(BitConverter.GetBytes(0u));
-        refused = Refusal(() => missing.Engine.Preview("my-settings", [new("edit", "one")]));
-        check(refused.Length > 0 && !missing.Windows.Read(address).KeyExists, "An edit into a key that went missing is refused when its Undo would have to write a saved value back: " + refused);
-
-        var safe = Seed("held-safe", null);
-        Apply(safe, safe.Engine.Preview("my-settings", [new(news.Id, off)]));
-        safe.WriteRefused = (target, _) => target == address;
-        var plan = safe.Engine.Preview("my-settings", [new(news.Id, remove)]);
-        Apply(safe, plan);
-        Apply(safe, safe.Engine.Preview("my-settings", []));
-        check(Now(safe, address) is null && safe.Windows.ReadState()!.Profiles.Length == 0,
-            "With every write refused, switching the profile to Remove this override is allowed because its Undo only deletes, and that Undo works");
-
-        var held = Seed("held-preset", 0);
-        Apply(held, held.Engine.Preview("my-settings", [new(news.Id, remove)]));
-        held.WriteRefused = (target, _) => target == address;
-        plan = held.Engine.PreviewPreset("my-settings", "held-off");
-        check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address == other) && plan.Selections.Contains(new(news.Id, remove)),
-            "A preset skips the refused pick, leaves its target and the profile's earlier claim alone, and changes only the other pick");
-        Apply(held, plan);
-        check(Now(held, address) is null && TweakRead.SameValue(Now(held, other), Dword(1) with { Name = "Other" }), "That preset applies its writable pick and nothing for the skipped one");
-        plan = held.Engine.Preview("my-settings", [new("extra", "on")]);
-        check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address != address) && plan.Selections.Contains(new(news.Id, remove)),
-            "Dropping a pick whose release would write a value Windows refuses keeps that claim and its target as they are");
-
-        foreach (var route in new[] { "preset", "rows" })
-        {
-            var desk = Seed("desk-" + route, 0);
-            desk.WriteRefused = (target, _) => target == address;
-            App.Operations = desk; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
-            if (route == "preset") model.SelectedPreset = model.Presets.Single(choice => choice.Id == "held-remove");
-            else
+        TweakPlan plan;
+        (string Name, Func<Task> Run)[] scenarios =
+        [
+            ("edit", () =>
             {
-                var row = model.Rows.Single(item => item.Id == news.Id); row.Selected = row.Choices.Single(choice => choice.Id == remove);
-                var second = model.Rows.Single(item => item.Id == "extra"); second.Selected = second.Choices.Single(choice => choice.Id == "on");
-            }
-            await model.ReviewCommand.ExecuteAsync(null);
-            check(model.Changes.Count == 1 && model.Detail.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
-                "The desktop " + route + " review lists the refused pick as not supported and keeps the writable one: " + model.Status + " " + model.Detail);
-            model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-            check(desk.Applies == 1 && TweakRead.SameValue(Now(desk, address), Dword(0)) && TweakRead.SameValue(Now(desk, other), Dword(1) with { Name = "Other" }),
-                "Applying the desktop " + route + " writes the writable pick and leaves the refused one's value as it was: " + model.Status);
-            await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-            check(Now(desk, other) is null && TweakRead.SameValue(Now(desk, address), Dword(0)), "Undo of the desktop " + route + " removes the writable pick: " + model.Status);
-        }
+                var active = Seed("held-edit", 0);
+                Apply(active, active.Engine.Preview("my-settings", [new("edit", "two")]));
+                active.WriteRefused = (target, value) => target == address && value.Bytes.SequenceEqual(BitConverter.GetBytes(0u));
+                var refused = Refusal(() => active.Engine.Preview("my-settings", [new("edit", "one")]));
+                check(refused == "edit is not supported on this Windows build or edition." && TweakRead.SameValue(Now(active, address), Dword(2)),
+                    "Editing an active profile is refused when its Undo would have to write a saved value Windows refuses: " + refused);
+                return Task.CompletedTask;
+            }),
+            ("missing", () =>
+            {
+                var missing = Seed("held-missing", 0);
+                Apply(missing, missing.Engine.Preview("my-settings", [new("edit", "two")]));
+                var data = OperationFiles.Read<TweakFixture>(Path.Combine(root, "no-way-back-held-missing", "windows.json"));
+                data.Keys.Remove((@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()); OperationFiles.Write(Path.Combine(root, "no-way-back-held-missing", "windows.json"), data);
+                missing.WriteRefused = (target, value) => target == address && value.Bytes.SequenceEqual(BitConverter.GetBytes(0u));
+                var refused = Refusal(() => missing.Engine.Preview("my-settings", [new("edit", "one")]));
+                check(refused.Length > 0 && !missing.Windows.Read(address).KeyExists, "An edit into a key that went missing is refused when its Undo would have to write a saved value back: " + refused);
+                return Task.CompletedTask;
+            }),
+            ("safe", () =>
+            {
+                var safe = Seed("held-safe", null);
+                Apply(safe, safe.Engine.Preview("my-settings", [new(news.Id, off)]));
+                safe.WriteRefused = (target, _) => target == address;
+                plan = safe.Engine.Preview("my-settings", [new(news.Id, remove)]);
+                Apply(safe, plan);
+                Apply(safe, safe.Engine.Preview("my-settings", []));
+                check(Now(safe, address) is null && safe.Windows.ReadState()!.Profiles.Length == 0,
+                    "With every write refused, switching the profile to Remove this override is allowed because its Undo only deletes, and that Undo works");
+                return Task.CompletedTask;
+            }),
+            ("preset", () =>
+            {
+                var held = Seed("held-preset", 0);
+                Apply(held, held.Engine.Preview("my-settings", [new(news.Id, remove)]));
+                held.WriteRefused = (target, _) => target == address;
+                plan = held.Engine.PreviewPreset("my-settings", "held-off");
+                check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address == other) && plan.Selections.Contains(new(news.Id, remove)),
+                    "A preset skips the refused pick, leaves its target and the profile's earlier claim alone, and changes only the other pick");
+                Apply(held, plan);
+                check(Now(held, address) is null && TweakRead.SameValue(Now(held, other), Dword(1) with { Name = "Other" }), "That preset applies its writable pick and nothing for the skipped one");
+                plan = held.Engine.Preview("my-settings", [new("extra", "on")]);
+                check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address != address) && plan.Selections.Contains(new(news.Id, remove)),
+                    "Dropping a pick whose release would write a value Windows refuses keeps that claim and its target as they are");
+                return Task.CompletedTask;
+            }),
+            ("desktop", async () =>
+            {
+                foreach (var route in new[] { "preset", "rows" })
+                {
+                    var desk = Seed("desk-" + route, 0);
+                    desk.WriteRefused = (target, _) => target == address;
+                    App.Operations = desk; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                    if (route == "preset") model.SelectedPreset = model.Presets.Single(choice => choice.Id == "held-remove");
+                    else
+                    {
+                        var row = model.Rows.Single(item => item.Id == news.Id); row.Selected = row.Choices.Single(choice => choice.Id == remove);
+                        var second = model.Rows.Single(item => item.Id == "extra"); second.Selected = second.Choices.Single(choice => choice.Id == "on");
+                    }
+                    await model.ReviewCommand.ExecuteAsync(null);
+                    check(model.Changes.Count == 1 && model.Detail.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
+                        "The desktop " + route + " review lists the refused pick as not supported and keeps the writable one: " + model.Status + " " + model.Detail);
+                    model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                    check(desk.Applies == 1 && TweakRead.SameValue(Now(desk, address), Dword(0)) && TweakRead.SameValue(Now(desk, other), Dword(1) with { Name = "Other" }),
+                        "Applying the desktop " + route + " writes the writable pick and leaves the refused one's value as it was: " + model.Status);
+                    await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                    check(Now(desk, other) is null && TweakRead.SameValue(Now(desk, address), Dword(0)), "Undo of the desktop " + route + " removes the writable pick: " + model.Status);
+                }
+            }),
+        ];
+        foreach (var (_, run) in scenarios) await run();
     }
 }
