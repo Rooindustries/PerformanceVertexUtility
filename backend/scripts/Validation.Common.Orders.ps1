@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
-$root = Join-Path ([IO.Path]::GetTempPath()) "roo-industries-governor-orders-$([guid]::NewGuid().ToString('N'))"
+$root = Join-Path $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }) "roo-industries-governor-orders-$([guid]::NewGuid().ToString('N'))"
 $failures = New-Object System.Collections.Generic.List[string]
 
 Add-Type -TypeDefinition @'
@@ -90,6 +90,12 @@ public sealed class RooIndustriesOrderExplorer {
     public List<RooIndustriesOrderFrame> Frames = new List<RooIndustriesOrderFrame>();
     public List<RooIndustriesOrderFrame> Run = new List<RooIndustriesOrderFrame>();
     public bool Redundant;
+    public bool Skipped;
+    public bool Beyond;
+    public int SplitDepth;
+    public int First = 1;
+    public int Last;
+    public List<string> Leaves = new List<string>();
     private List<string> prefix = new List<string>();
     private Dictionary<string, string> sleepAtPrefix = new Dictionary<string, string>();
     private Dictionary<string, string> asleep = new Dictionary<string, string>();
@@ -103,9 +109,17 @@ public sealed class RooIndustriesOrderExplorer {
         }
         return true;
     }
-    public void StartRun() { Run = new List<RooIndustriesOrderFrame>(); asleep = new Dictionary<string, string>(); Redundant = false; }
+    public void StartRun() { Run = new List<RooIndustriesOrderFrame>(); asleep = new Dictionary<string, string>(); Redundant = false; Skipped = false; }
+    public bool Leaf() {
+        Leaves.Add(string.Join(" ", Names()));
+        Beyond = Last > 0 && Leaves.Count > Last;
+        Skipped = Beyond || Leaves.Count < First;
+        return !Skipped;
+    }
+    public void Finished() { if (Run.Count < SplitDepth) { Leaf(); } }
     public string Choose(string[] enabled, Dictionary<string, string> pending) {
         int depth = Run.Count;
+        if (depth == SplitDepth && depth >= prefix.Count && depth > 0 && !Leaf()) { return null; }
         string choice;
         if (depth < prefix.Count) {
             choice = prefix[depth];
@@ -123,6 +137,7 @@ public sealed class RooIndustriesOrderExplorer {
         frame.Asleep = new Dictionary<string, string>(asleep);
         frame.Done.Add(choice);
         frame.Backtrack.Add(choice);
+        if (depth < SplitDepth) { foreach (string actor in enabled) { frame.Backtrack.Add(actor); } }
         Run.Add(frame);
         string step = pending[choice];
         Dictionary<string, string> next = new Dictionary<string, string>();
@@ -241,8 +256,10 @@ $ErrorActionPreference = 'Stop'
 $global:OrderScheduler = $Scheduler
 $global:OrderStore = $Store
 $global:OrderActor = $Actor
+$global:OrderOriginal = @{}
+foreach ($name in 'Get-RooIndustriesProcessControlState', 'Get-RooIndustriesProcessControlReadback', 'Lock-RooIndustriesOperation', 'Read-RooIndustriesProcessGovernorJsonFile', 'Write-RooIndustriesProcessGovernorJsonFile', 'Get-RooIndustriesGovernorRestorePlan', 'Get-RooIndustriesApplicableProcessControlChanges', 'Complete-RooIndustriesGovernorRestoreControl') { $global:OrderOriginal[$name] = (Get-Command -Name $name -CommandType Function).ScriptBlock }
 function global:Step([string]$Name, [string]$Resource, [string]$Access) { [void]$global:OrderScheduler.Step($global:OrderActor, "$Name|$Resource|$Access") }
-function global:Get-OrderFolder([string]$Path) { if ((Split-Path (Split-Path $Path -Parent) -Leaf) -eq 'process-governor-orders-older') { 'older' } else { 'session' } }
+function global:Get-OrderFolder([string]$Path) { if ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($Path)) -eq 'process-governor-orders-older') { 'older' } else { 'session' } }
 function global:Get-OrderResource([string]$Path) { return (Get-OrderFolder $Path) + '/' + [IO.Path]::GetFileName($Path).ToLowerInvariant() }
 function global:Get-RooIndustriesProcessMemoryPriority {
     param([System.Diagnostics.Process]$Process)
@@ -260,10 +277,9 @@ function global:Enter-RooIndustriesGovernorGate { param([double]$Seconds = 30) r
 function global:Get-RooIndustriesGovernorCpuSample {
     param([int]$SampleIntervalMilliseconds = 500, [switch]$IncludeCommandLine)
     $global:OrderStore.samples = [int]$global:OrderStore.samples + 1
-    $self = Get-Process -Id $PID
     return [pscustomobject]@{
         capturedAtUtc = Get-RooIndustriesUtcStamp; sampleIntervalSeconds = 1; processorCount = 1; totalCpuPercent = 90
-        processes = @([pscustomobject]@{ pid = $PID; name = $global:OrderStore.name; displayName = $null; executablePath = $self.Path; publisher = $null; commandLine = $null
+        processes = @([pscustomobject]@{ pid = $PID; name = $global:OrderStore.name; displayName = $null; executablePath = $global:OrderStore.path; publisher = $null; commandLine = $null
             category = 'backgroundApp'; sessionId = $null; priorityClass = $null; cpuSeconds = 1; cpuPercent = 90; workingSetBytes = 0; privateBytes = 0; canChangePriority = $true; risk = 'low' })
     }
 }
@@ -271,20 +287,20 @@ function global:Get-RooIndustriesForegroundProcessId { param([int]$Override = 0)
 function global:Invoke-OrderState {
     param([int]$ProcessId, [string]$FallbackPriorityClass = $null, [System.Diagnostics.Process]$Process = $null, [switch]$ReadGpu)
     Step 'live' 'control' 'r'
-    & (Get-Command -Name Get-RooIndustriesProcessControlState -CommandType Function) @PSBoundParameters
+    & $global:OrderOriginal['Get-RooIndustriesProcessControlState'] @PSBoundParameters
 }
-function global:Invoke-OrderCheck { param([System.Diagnostics.Process]$Process, [string]$Control) Step 'check' 'control' 'r'; & (Get-Command -Name Get-RooIndustriesProcessControlReadback -CommandType Function) $Process $Control }
+function global:Invoke-OrderCheck { param([System.Diagnostics.Process]$Process, [string]$Control) Step 'check' 'control' 'r'; & $global:OrderOriginal['Get-RooIndustriesProcessControlReadback'] $Process $Control }
 function global:Invoke-OrderLock {
     param([string]$Path)
     $resource = 'lock:' + (Get-OrderFolder $Path)
     if (-not $global:OrderScheduler.Step($global:OrderActor, "lock|$resource|w")) { [void][IO.FileStream]::new($Path + '.lock', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose) }
-    [RooIndustriesOrderLease]::new($global:OrderScheduler, $global:OrderActor, $resource, (& (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) -Path $Path))
+    [RooIndustriesOrderLease]::new($global:OrderScheduler, $global:OrderActor, $resource, (& $global:OrderOriginal['Lock-RooIndustriesOperation'] -Path $Path))
 }
-function global:Invoke-OrderRead { param([string]$Path) Step 'read' (Get-OrderResource $Path) 'r'; & (Get-Command -Name Read-RooIndustriesProcessGovernorJsonFile -CommandType Function) -Path $Path }
-function global:Invoke-OrderSave { param([object]$Value, [string]$Path, [IDisposable]$Lease) Step 'save' ((Get-OrderResource $Path) + $(if ($global:OrderActor -eq 'start' -and -not [IO.File]::Exists($Path) -and $Path.EndsWith('session.json')) { '+session-created' })) 'w'; & (Get-Command -Name Write-RooIndustriesProcessGovernorJsonFile -CommandType Function) $Value $Path $Lease }
-function global:Invoke-OrderRestorePlan { param($Snapshot, $CurrentState) Step 'plan' '' ''; & (Get-Command -Name Get-RooIndustriesGovernorRestorePlan -CommandType Function) $Snapshot $CurrentState }
-function global:Invoke-OrderApplyPlan { param([object[]]$ControlChanges, [object]$CurrentState) Step 'plan' '' ''; & (Get-Command -Name Get-RooIndustriesApplicableProcessControlChanges -CommandType Function) $ControlChanges $CurrentState }
-function global:Invoke-OrderDrop { param($Snapshot, $Control) Step 'drop' '' ''; & (Get-Command -Name Complete-RooIndustriesGovernorRestoreControl -CommandType Function) $Snapshot $Control }
+function global:Invoke-OrderRead { param([string]$Path) Step 'read' (Get-OrderResource $Path) 'r'; & $global:OrderOriginal['Read-RooIndustriesProcessGovernorJsonFile'] -Path $Path }
+function global:Invoke-OrderSave { param([object]$Value, [string]$Path, [IDisposable]$Lease) Step 'save' ((Get-OrderResource $Path) + $(if ($global:OrderActor -eq 'start' -and -not [IO.File]::Exists($Path) -and $Path.EndsWith('session.json')) { '+session-created' })) 'w'; & $global:OrderOriginal['Write-RooIndustriesProcessGovernorJsonFile'] $Value $Path $Lease }
+function global:Invoke-OrderRestorePlan { param($Snapshot, $CurrentState) Step 'plan' '' ''; & $global:OrderOriginal['Get-RooIndustriesGovernorRestorePlan'] $Snapshot $CurrentState }
+function global:Invoke-OrderApplyPlan { param([object[]]$ControlChanges, [object]$CurrentState) Step 'plan' '' ''; & $global:OrderOriginal['Get-RooIndustriesApplicableProcessControlChanges'] $ControlChanges $CurrentState }
+function global:Invoke-OrderDrop { param($Snapshot, $Control) Step 'drop' '' ''; & $global:OrderOriginal['Complete-RooIndustriesGovernorRestoreControl'] $Snapshot $Control }
 Set-Alias -Name Get-RooIndustriesProcessControlState -Value Invoke-OrderState -Scope Global
 Set-Alias -Name Get-RooIndustriesProcessControlReadback -Value Invoke-OrderCheck -Scope Global
 Set-Alias -Name Lock-RooIndustriesOperation -Value Invoke-OrderLock -Scope Global
@@ -387,9 +403,14 @@ function Invoke-OrderRun {
         if (-not $externalDone) { $pending['external'] = 'external|control|w' }
         if ($pending.Count -eq 0) {
             if (-not ($scheduler.IsDone('start') -and $scheduler.IsDone('stop'))) { $stuck = 'no actor could take a step' }
+            $explorer.Finished()
             break
         }
         $choice = $explorer.Choose([string[]]@($pending.Keys), $pending)
+        if ($explorer.Skipped) {
+            $scheduler.Abort()
+            break
+        }
         if ($null -eq $choice) { $stuck = 'a replayed order took a different path'; break }
         if ($explorer.Redundant) {
             $scheduler.Abort()
@@ -406,7 +427,8 @@ function Invoke-OrderRun {
         }
     }
     $problems = New-Object System.Collections.Generic.List[string]
-    if ($explorer.Redundant) {
+    $skipped = $explorer.Skipped -or ($explorer.Redundant -and $explorer.Run.Count -le $explorer.SplitDepth)
+    if ($explorer.Redundant -or $explorer.Skipped) {
         foreach ($actor in 'start', 'stop') { try { [void]$invocations[$actor].shell.EndInvoke($invocations[$actor].handle) } catch { } }
     } elseif ($stuck) {
         $problems.Add($stuck) | Out-Null
@@ -429,7 +451,7 @@ function Invoke-OrderRun {
             if ($before -ge 0 -and $names[$before] -eq "${actor}:check" -and $external -gt $before -and $external -lt $i) { $window = $true }
         }
     }
-    if (-not $explorer.Redundant -and -not $stuck) {
+    if (-not $explorer.Redundant -and -not $skipped -and -not $stuck) {
         $steps = @($explorer.Run | ForEach-Object { "$($_.Choice):$($_.Pending[$_.Choice])" })
         $created = @(for ($i = 0; $i -lt $steps.Count; $i++) { if ($steps[$i] -like 'start:save|*+session-created|w') { $i } }) | Select-Object -First 1
         $begin = [array]::IndexOf($steps, 'stop:begin|session-created|r')
@@ -453,15 +475,19 @@ function Invoke-OrderRun {
         if (-not $startFailed -and [bool]$session.restorable -ne ($left.Count -gt 0)) { $problems.Add("session offers Restore $($session.restorable) with $($left.Count) record(s) left") | Out-Null }
     }
     if ($timedOut.Count -gt 0) { $names = @($names) + @('timed out: ' + ($timedOut -join ', ')) }
-    return [pscustomobject]@{ names = $names; problems = @($problems.ToArray()); redundant = $explorer.Redundant; window = $window; form = $explorer.Form($false); full = $explorer.Form($true) }
+    return [pscustomobject]@{ names = $names; problems = @($problems.ToArray()); redundant = $explorer.Redundant; skipped = $skipped; window = $window; form = $explorer.Form($false); full = $explorer.Form($true) }
 }
 
 $scheduler = [RooIndustriesOrderScheduler]::new()
 $explorer = [RooIndustriesOrderExplorer]::new()
+$explorer.SplitDepth = $SplitDepth
+$explorer.First = $Leaves[0]
+$explorer.Last = $Leaves[1]
 $self = Get-Process -Id $PID
-$store = [hashtable]::Synchronized(@{ value = 5; samples = 0; name = ($self.ProcessName + '.exe') })
+$store = [hashtable]::Synchronized(@{ value = 5; samples = 0; name = ($self.ProcessName + '.exe'); path = $self.Path })
 $runspaces = @{}
 $schedules = 0
+$skippedRuns = 0
 $redundantRuns = 0
 $windows = 0
 $forms = @{}
@@ -497,9 +523,10 @@ try {
     }
     while ($true) {
         $result = Invoke-OrderRun
-        $schedules++
-        if ($result.redundant) { $redundantRuns++ }
+        if ($result.skipped) { $skippedRuns++ }
+        elseif ($result.redundant) { $schedules++; $redundantRuns++ }
         else {
+            $schedules++
             $forms[$result.form] = $true
             $traces[$result.full] = $true
             if ($result.window) { $windows++ }
@@ -508,9 +535,9 @@ try {
                 $failures.Add($name) | Out-Null
                 Write-Host "FAIL [$name]: $($result.problems -join '; ')"
             }
-            else { Write-Host "ORDER $schedules [$name]" }
+            else { Write-Host "ORDER $schedules leaf $($explorer.Leaves.Count) [$name]" }
         }
-        if ($Limit -gt 0 -and $schedules -ge $Limit) { break }
+        if ($explorer.Beyond -or ($Limit -gt 0 -and $schedules + $skippedRuns -ge $Limit)) { break }
         if (-not $explorer.NextBranch()) { break }
     }
 } catch {
@@ -521,6 +548,12 @@ try {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
+function Get-OrderLeafHash([int]$Count) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes((@($explorer.Leaves | Select-Object -First $Count) -join "`n")))).Replace('-', '').Substring(0, 16) } finally { $sha.Dispose() }
+}
+$owned = if ($explorer.Beyond) { $explorer.Leaves.Count - 1 } else { $explorer.Leaves.Count }
+Write-Host "ORDER PARTS setup=$Setup depth=$SplitDepth first=$($Leaves[0]) last=$($Leaves[1]) walked=$owned before=$(Get-OrderLeafHash ($Leaves[0] - 1)) through=$(Get-OrderLeafHash $owned) skipped=$skippedRuns"
 $summary = "$schedules schedule(s), $redundantRuns stopped once they repeated a covered order, $($traces.Count) distinct trace(s) run, $($forms.Count) distinct two-writer trace(s), $windows with the other program's write between a check and its write"
 if ($failures.Count -gt 0) {
     Write-Host "FAIL Governor restore orders ($Setup): $($failures.Count) order(s) broke a rule; $summary."
