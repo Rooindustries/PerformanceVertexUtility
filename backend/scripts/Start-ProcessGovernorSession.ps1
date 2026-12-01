@@ -235,7 +235,7 @@ function Invoke-GovernorActiveRestore {
         $lease.Dispose()
     }
     $ActiveRestraints.Remove($Key)
-    $LastRestoreAt[$Key] = $Now
+    $LastRestoreAt[$Key] = Get-Date
     return $true
 }
 
