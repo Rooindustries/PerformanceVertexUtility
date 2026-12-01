@@ -90,6 +90,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not ($passed -match 'Validation VM exit code: 0')) { throw "Test-Baseline did not route a passing suite into the VM (exit $LASTEXITCODE)" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-Baseline.ps1 -TestName Test-NoSuchSuite.ps1 -VmCacheRoot D:\vm | Tee-Object -Variable failed
           if ($LASTEXITCODE -eq 0 -or -not ($failed -match "Validation VM exit code: $LASTEXITCODE")) { throw "Test-Baseline did not return the VM's failing exit code (exit $LASTEXITCODE)" }
+          exit 0
       - name: A release build on a PC builds as on main
         shell: powershell
         run: |
