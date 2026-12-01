@@ -363,9 +363,9 @@ def assignment(effect):
         base['selector'] = {'depth': selector['depth'], 'suffix': selector.get('suffix', ''), 'filter': rule, 'existingValuesOnly': effect.get('existingValuesOnly', False)}
         if selector.get('targetRoot'):
             base['selector']['targetRoot'] = selector['targetRoot']
-        flow = selector['root'].rpartition('\\')
-        if flow[0] == r'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio' and effect['name'] == '{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5':
-            return dict(native('audio-endpoint', flow[2].lower(), 'disable-sysfx', None if effect['operation'] == 'delete' else effect['data']), formerly=base)
+        parent, _, flow = selector['root'].rpartition('\\')
+        if parent == r'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio' and effect['name'] == '{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5':
+            return dict(native('audio-endpoint', flow.lower(), 'disable-sysfx', None if effect['operation'] == 'delete' else effect['data']), formerly=base)
         return base
     if method == 'dns-over-https':
         return native('dns-over-https', effect['address'], 'configuration', {'template': effect['template'], 'allowFallback': False, 'autoUpgrade': True})
