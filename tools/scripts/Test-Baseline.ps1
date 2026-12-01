@@ -171,6 +171,9 @@ foreach ($test in $testScripts) {
     $fired = $signal.WaitOne(0)
     $signal.Dispose()
     $deadlines = if (Test-Path -LiteralPath $deadlineLog) { [IO.File]::ReadAllText($deadlineLog) } else { '' }
+    $rawLog = $deadlineLog + '.raw'
+    $raw = if (Test-Path -LiteralPath $rawLog) { [IO.File]::ReadAllText($rawLog) } else { '' }
+    if ($raw.Length -ne 0 -and $deadlines.Length -eq 0) { $deadlines = "Only the raw record could be written:$([Environment]::NewLine)$raw" }
     if ($fired -and $deadlines.Length -eq 0) { $deadlines = 'A deadline fired, but its record could not be written.' }
     $missedDeadline = $deadlines.Length -ne 0
     $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
