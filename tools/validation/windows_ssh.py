@@ -548,6 +548,9 @@ def main():
     task.add_argument('--arguments', default='{}')
     task.add_argument('--minutes', type=float, default=45)
     task.add_argument('--task')
+    fetch = commands.add_parser('fetch')
+    fetch.add_argument('remote', help='A folder on the PC that holds no link')
+    fetch.add_argument('local', type=Path, help='The local folder that receives it')
     args = parser.parse_args()
     if args.host.startswith('-') or any(char.isspace() for char in args.host):
         parser.error('Use an SSH hostname or alias; configure usernames with spaces in SSH config.')
@@ -556,6 +559,9 @@ def main():
             print(json.dumps(inspect(args.host, args.expected_machine), indent=2))
         elif args.action in ('upload', 'upload-frame'):
             print(json.dumps((upload_frame if args.action == 'upload-frame' else upload)(args.host, args.expected_machine, args.directory, args.include_frontend, args.parent), indent=2))
+        elif args.action == 'fetch':
+            args.local.mkdir(parents=True, exist_ok=True)
+            fetch_folder(args.host, args.expected_machine, args.remote, args.local)
         elif args.action in ('interactive', 'interactive-frame'):
             result = (interactive_frame if args.action == 'interactive-frame' else interactive)(args.host, args.expected_machine, json.loads(args.receipt.read_text()), args.script, json.loads(args.arguments), args.minutes, args.task)
             print(result.stdout, end='')

@@ -6,7 +6,7 @@ if((Get-FileHash -LiteralPath $Installer).Hash -cne $ExpectedSha256.ToUpperInvar
 if(Test-Path -LiteralPath $Evidence){throw 'Evidence exists; choose a new path'}
 [IO.Directory]::CreateDirectory($Evidence)|Out-Null
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-. (Join-Path $root 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $root 'tools\validation\Update\Harness.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,Accessibility,System.Drawing,System.Windows.Forms,System.Web.Extensions
 function Assert-PlainAncestry([string]$Path) {
     $p=[IO.Path]::GetFullPath($Path)
@@ -388,7 +388,7 @@ finally {
     foreach($lease in $readLeases){$lease.Dispose()}
     foreach($identity in $copies){try{$copy=Open-OwnedProbe $identity;try{Remove-OwnedProbe $copy}finally{$copy.Dispose()}}catch{$clean=$false;$result.error+='; exact file cleanup: '+$_.Exception.Message}}
     $filesDeadline=[DateTime]::UtcNow.AddSeconds(5);while([DateTime]::UtcNow -lt $filesDeadline -and @($copies|Where-Object {Test-Path -LiteralPath $_.path}).Count){Start-Sleep -Milliseconds 100}
-    try{if(@(Get-ChildItem -LiteralPath $fixture -Recurse -Force|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){throw 'Reparse fixture retained'};$unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.Name -notin 'compiled-launcher.exe','probe-report.json','probe-report.json.tmp','setup-started.json','setup-started.json.tmp','setup-error.json','probe-error.txt'});if($unknown.Count){throw 'Unknown fixture entries retained'};Remove-Item -LiteralPath $fixture -Recurse -Force}catch{$clean=$false;$result.error+='; fixture cleanup: '+$_.Exception.Message}
+    try{$null=@(Get-HarnessTree $fixture);$unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.Name -notin 'compiled-launcher.exe','probe-report.json','probe-report.json.tmp','setup-started.json','setup-started.json.tmp','setup-error.json','probe-error.txt'});if($unknown.Count){throw 'Unknown fixture entries retained'};Remove-Item -LiteralPath $fixture -Recurse -Force}catch{$clean=$false;$result.error+='; fixture cleanup: '+$_.Exception.Message}
     $result.cleanupPassed=$clean;$result.passed=$result.passed -and $clean;Save-Result
 }
 if($failure){Write-Output ('FAIL interactive README check: '+$result.error);throw $failure}

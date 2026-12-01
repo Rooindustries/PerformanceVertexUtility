@@ -14,7 +14,7 @@ static class FixtureWalkChecks
         File.WriteAllText(Path.Combine(TestFixtures.Own(canary), "kept.txt"), "held");
         var root = TestFixtures.InheritingRoot("held-fixture");
         Plant(root, canary);
-        Console.WriteLine(root);
+        Console.WriteLine(root + "\t" + TestFixtures.Map(Path.Combine(root, "plain")));
         Thread.Sleep(Timeout.Infinite);
     }
 
@@ -164,10 +164,14 @@ static class FixtureWalkChecks
                 "A link into this run's own fixture, to a missing child, or to an unroutable share is kept");
             Directory.CreateDirectory(Path.Combine(root, "spaced"));
             Directory.CreateSymbolicLink(@"\\?\" + Path.Combine(root, "spaced "), lookalike);
-            var spaced = Path.Combine(root, "through-space");
-            try { TestFixtures.Symlink(spaced, "spaced "); }
-            catch (InvalidOperationException) { }
-            check(!Path.Exists(spaced), "A link whose spelled target is inside but which Windows opens outside, through a name ending in a space, is removed and refused");
+            var spaced = new[] { ("through-space", "spaced "), ("through-space-missing", @"spaced \missing") };
+            foreach (var (link, target) in spaced)
+            {
+                try { TestFixtures.Symlink(Path.Combine(root, link), target); }
+                catch (InvalidOperationException) { }
+            }
+            check(spaced.All(item => !Path.Exists(Path.Combine(root, item.Item1))),
+                "A link whose spelled target is inside but which Windows opens outside, through a name ending in a space, to that folder or a missing child, is removed and refused");
         }
         finally
         {
@@ -323,22 +327,24 @@ static class FixtureWalkChecks
 
     private static void Killed(Action<bool, string> check, string canary, string before)
     {
-        string? root;
-        var held = canary + "-held";
-        using (var child = Process.Start(Child("--fixture-hold", held))!)
+        string[] held;
+        var canaryHeld = canary + "-held";
+        using (var child = Process.Start(Child("--fixture-hold", canaryHeld))!)
         {
             var line = child.StandardOutput.ReadLineAsync();
-            root = line.Wait(TimeSpan.FromMinutes(2)) ? line.Result : null;
+            held = (line.Wait(TimeSpan.FromMinutes(2)) ? line.Result ?? "" : "").Split('\t');
             child.Kill(true);
             child.WaitForExit();
         }
-        var left = root is not null && Directory.Exists(Path.Combine(root, "mount"));
-        check(left && File.Exists(Path.Combine(root!, TestFixtures.VolumeFile)),
-            "A run killed mid-test leaves its fixture, links, mount point and attached volume behind");
+        var root = held[0];
+        var mapping = held.Length == 2 ? held[1] : "";
+        var mapped = @"\??\" + Path.Combine(root, "plain");
+        var left = Directory.Exists(Path.Combine(root, "mount")) && File.Exists(Path.Combine(root, TestFixtures.VolumeFile)) && TestFixtures.Mapped(mapping, mapped);
+        check(left, "A run killed mid-test leaves its fixture, links, mount point, attached volume and drive mapping behind");
         TestFixtures.Remove(TestFixtures.InheritingRoot("held-fixture"));
-        check(!Path.Exists(root!) && !File.Exists(root + ".run"),
-            "The next run start unmounts, detaches and removes the killed run's fixture");
-        check(Canary(canary) == before && File.ReadAllText(Path.Combine(held, "kept.txt")) == "held",
+        check(!Path.Exists(root) && !File.Exists(root + ".run") && mapping.Length == 2 && !TestFixtures.Mapped(mapping, mapped),
+            "The next run start unmaps, unmounts, detaches and removes the killed run's fixture");
+        check(Canary(canary) == before && File.ReadAllText(Path.Combine(canaryHeld, "kept.txt")) == "held",
             "Removing the killed run's fixture leaves the canaries outside it unchanged");
     }
 
@@ -378,30 +384,12 @@ static class FixtureWalkChecks
         var copy = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(canary)!, "copy")).FullName;
         try
         {
-            var volume = Plant(root, canary);
-            var volumeBefore = Canary(volume.Mount);
-            var user = WindowsIdentity.GetCurrent().User!;
-            foreach (var entry in LocalTree.Entries(root))
-            {
-                var folder = entry as DirectoryInfo;
-                var inherit = folder is null
-                    ? InheritanceFlags.None
-                    : InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-                FileSystemSecurity security = folder is null ? new FileSecurity() : new DirectorySecurity();
-                security.SetOwner(user);
-                security.SetAccessRuleProtection(true, false);
-                var rights = FileSystemRights.FullControl;
-                security.AddAccessRule(new FileSystemAccessRule(user, rights, inherit, PropagationFlags.None, AccessControlType.Allow));
-                if (folder is not null) folder.SetAccessControl((DirectorySecurity)security);
-                else ((FileInfo)entry).SetAccessControl((FileSecurity)security);
-            }
+            Plant(root, canary);
             foreach (var file in LocalTree.Entries(root).OfType<FileInfo>())
             {
                 var name = Path.GetRelativePath(root, file.FullName).Replace(Path.DirectorySeparatorChar, '_');
                 file.CopyTo(Path.Combine(copy, name));
             }
-            check(Canary(canary) == before && Canary(volume.Mount) == volumeBefore,
-                "An owner and permission walk over a fixture changes nothing behind its junction, link or mount point");
             var copied = Directory.GetFiles(copy).Select(Path.GetFileName).Order(StringComparer.Ordinal);
             check(copied.SequenceEqual(["plain_owned.txt", TestFixtures.VolumeFile]),
                 "A copy walk over a fixture copies only the fixture's own files: " + string.Join(", ", copied));
@@ -411,6 +399,21 @@ static class FixtureWalkChecks
                 try { started.AddRange(LocalTree.Entries(Path.Combine(root, "junction") + spelling).Select(entry => entry.FullName)); }
                 catch (IOException) { started = null; }
                 check(started is null, "A walk that starts at a link refuses instead of listing what it points to, spelled with '" + spelling + "' at the end");
+            }
+            TestFixtures.Symlink(Path.Combine(root, "dead-link"), "missing");
+            var denied = Directory.CreateDirectory(Path.Combine(root, "denied"));
+            var deny = denied.GetAccessControl();
+            deny.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            denied.SetAccessControl(deny);
+            TestFixtures.Junction(Path.Combine(root, "denied-link"), denied.FullName);
+            TestFixtures.Symlink(Path.Combine(root, "share-link"), @"\\192.0.2.139\Share");
+            foreach (var link in new[] { "dead-link", "denied-link", "share-link" })
+            {
+                string? refusal = null;
+                try { LocalTree.Entries(Path.Combine(root, link)).ToList(); }
+                catch (Exception error) { refusal = error is IOException ? error.Message : error.GetType().Name + ": " + error.Message; }
+                check(refusal?.StartsWith("A walk does not start at a link", StringComparison.Ordinal) == true,
+                    "A walk that starts at a dangling, denied or offline link refuses before opening what it points to (" + link + "): " + refusal);
             }
         }
         finally

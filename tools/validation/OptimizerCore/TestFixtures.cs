@@ -12,6 +12,7 @@ static class TestFixtures
 {
     public const string VolumeFile = "roo-industries-fixture.vhdx";
     private const string Mark = ":roo-industries-fixture";
+    private const string Mappings = ":roo-industries-mappings";
     private static readonly Dictionary<string, SafeFileHandle> Runs = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Owned = new(StringComparer.OrdinalIgnoreCase);
 
@@ -100,11 +101,21 @@ static class TestFixtures
 
     public static string Map(string target)
     {
-        var network = Land(Path.GetFullPath(target));
+        var network = Land(target);
+        string root;
+        lock (Runs) root = Runs.Keys.FirstOrDefault(run => target.StartsWith(run + "\\", StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("A fixture drive mapping must point into a fixture this run made: " + target);
         for (var letter = 'Z'; letter >= 'I'; letter--)
         {
             var name = letter + ":";
             if (QueryDosDevice(name, new StringBuilder(32768), 32768) != 0 || Marshal.GetLastWin32Error() != 2) continue;
+            using (var record = CreateFile(root + Mappings, 0x40000000, 0, IntPtr.Zero, 4, 0x00200000, IntPtr.Zero))
+            {
+                if (record.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), root);
+                using var stream = new FileStream(record, FileAccess.Write);
+                stream.Seek(0, SeekOrigin.End);
+                stream.Write(Encoding.UTF8.GetBytes(name + "\t" + @"\??\" + target + "\n"));
+            }
             if (!DefineDosDevice(9, name, @"\??\" + target)) throw new IOException("Could not create disposable DOS mapping.");
             try
             {
@@ -130,8 +141,8 @@ static class TestFixtures
         try
         {
             string parent;
-            using (var handle = Open(Path.GetDirectoryName(Path.GetFullPath(link))!, 0, false)) parent = Name(handle, 0)[4..];
-            Land(Path.IsPathFullyQualified(target) ? Native(target) : Path.GetFullPath(Path.Combine(parent, target)));
+            using (var handle = Open(Path.GetDirectoryName(Path.GetFullPath(link))!, 0, false)) parent = Name(handle, 0);
+            Land(Path.IsPathFullyQualified(target) ? Native(target) : Path.Join(parent, target));
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or Win32Exception or ArgumentException)
         {
@@ -155,8 +166,8 @@ static class TestFixtures
                 self = Name(handle, 1);
             }
             if (Unroutable(target)) return;
-            var full = relative ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(location[4..])!, target)) : Native(target);
-            if (!Land(full, self)) Through(link, Exact(target, relative, location), self);
+            var exact = Exact(target, relative, location);
+            if (!Land(exact, self)) Through(link, exact, self);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or Win32Exception or ArgumentException)
         {
@@ -178,10 +189,11 @@ static class TestFixtures
     private static (bool Accepted, bool Complete, string Probe) Walk(string path, string? self, int depth)
     {
         if (Unroutable(path)) return (true, true, path);
+        if (Regex.IsMatch(path, @"^[A-Za-z]:\\")) path = @"\\?\" + path;
         var root = Regex.Match(path, @"^(?:\\\\\?\\(?:GLOBALROOT\\Device\\[^\\]+|Volume\{[0-9A-Fa-f-]+\}|[A-Za-z]:)|[A-Za-z]:)\\").Value;
         if (root.Length == 0) throw new InvalidOperationException("A fixture link target must be a local path: " + path);
         var probe = root;
-        foreach (var part in path[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in path[root.Length..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
         {
             if (part is "." or "..") throw new InvalidOperationException("A fixture link target must not step out of a folder: " + path);
             var next = probe.EndsWith('\\') ? probe + part : probe + "\\" + part;
@@ -353,6 +365,7 @@ static class TestFixtures
             }
             else if (attributes != uint.MaxValue)
             {
+                RemoveMappings(root);
                 var held = new List<SafeFileHandle>();
                 try
                 {
@@ -371,6 +384,32 @@ static class TestFixtures
             if (Path.Exists(root)) throw new IOException("The fixture is still on disk after cleanup: " + root);
         }
         finally { run?.Dispose(); }
+    }
+
+    private static void RemoveMappings(string root)
+    {
+        using var record = CreateFile(root + Mappings, 0x80000000, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        if (record.IsInvalid)
+        {
+            var code = Marshal.GetLastWin32Error();
+            if (code == 2) return;
+            throw new Win32Exception(code, "The fixture's drive mapping record could not be read, so cleanup stopped: " + root);
+        }
+        using var reader = new StreamReader(new FileStream(record, FileAccess.Read), Encoding.UTF8);
+        foreach (var line in reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var (name, target) = (line[..2], line[3..]);
+            if (!Mapped(name, target)) continue;
+            if (!DefineDosDevice(15, name, target) || Mapped(name, target))
+                throw new IOException("A drive mapping a fixture made could not be removed, so cleanup stopped: " + name + " " + target);
+            Console.WriteLine("Removed a drive mapping a fixture made, and Windows no longer lists it: " + name + " " + target);
+        }
+    }
+
+    public static bool Mapped(string name, string target)
+    {
+        var current = new StringBuilder(32768);
+        return QueryDosDevice(name, current, (uint)current.Capacity) != 0 && current.ToString() == target;
     }
 
     private static (List<string> Links, List<string> Volumes) Scan(string root, List<SafeFileHandle> held)
