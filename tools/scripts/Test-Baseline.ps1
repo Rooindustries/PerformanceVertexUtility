@@ -14,8 +14,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')
+. (Join-Path $repoRoot 'backend\scripts\Validation.Common.Process.ps1')
 if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repoRoot ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
 New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
+$ResultsRoot = (Resolve-Path -LiteralPath $ResultsRoot).ProviderPath
+$invocation = [Guid]::NewGuid().ToString('N')
 function Get-ValidationTempPaths {
     $paths = @()
     foreach ($pattern in @('roo-industries-*','RooIndustriesBackend*','RooIndustriesNvidia*','RooIndustriesStutter*')) {
@@ -76,8 +79,7 @@ if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' 
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
-    $deadlineLog = Join-Path $ResultsRoot ($test.BaseName + '.deadlines.log')
-    if (Test-Path -LiteralPath $deadlineLog) { Remove-Item -LiteralPath $deadlineLog -Force }
+    $deadlineLog = Join-Path $ResultsRoot ($test.BaseName + '.' + $invocation + '.deadlines.log')
     Write-Host "RUN $($test.Name)"
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -93,13 +95,10 @@ foreach ($test in $testScripts) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_LOG'] = $deadlineLog
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
-    [void]$process.Start()
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
+    $job = [RooIndustriesJobChild]::Start($start, $true)
+    $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
-    $timedOut = -not $process.WaitForExit($timeoutSeconds * 1000)
+    $timedOut = -not $job.TryFinish($timeoutSeconds * 1000)
     $exitCode = $null
     $leftoverProcesses = @()
     $testNotes = New-Object System.Collections.Generic.List[string]
@@ -153,24 +152,16 @@ foreach ($test in $testScripts) {
                 }
             })
         } catch { $testNotes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
-    } else { $exitCode = $process.ExitCode }
-    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 60000) }
-    catch { $testNotes.Add('Output reader wait failed: ' + $_.Exception.Message) }
-    $readers = @($stdout, $stderr)
-    $output = @('', '')
-    for ($index = 0; $index -lt $readers.Count; $index++) {
-        if ($readers[$index].Status -eq [Threading.Tasks.TaskStatus]::RanToCompletion) { $output[$index] = $readers[$index].GetAwaiter().GetResult() }
-        else {
-            $outputReaderFailure = $true
-            if ($readers[$index].IsFaulted -or $readers[$index].IsCanceled) { $output[$index] = '[output unavailable: reader failed]' }
-            else { $output[$index] = '[output unavailable: reader did not finish]' }
-        }
+    } else { $exitCode = $job.ExitCode }
+    try { $job.Dispose() }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
-    [IO.File]::WriteAllText($log, [string]$output[0])
-    $errorOutput = [string]$output[1]
+    [IO.File]::WriteAllText($log, $job.Output)
+    $errorOutput = $job.Error
     if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
     [IO.File]::WriteAllText($errorLog, $errorOutput)
-    $process.Dispose()
     $watch.Stop()
     $deadlines = if (Test-Path -LiteralPath $deadlineLog) { [IO.File]::ReadAllText($deadlineLog) } else { '' }
     $missedDeadline = $deadlines.Length -ne 0
