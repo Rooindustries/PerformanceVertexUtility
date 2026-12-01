@@ -35,6 +35,12 @@ static class PrunedOperationChecks
             var stuck = Settling(root, clear: false);
             Console.WriteLine("Entry still marked for deletion after " + stuck.Seconds + " s: " + stuck.Result);
             check(stuck.Result == nameof(UnauthorizedAccessException) && stuck.Seconds >= 2, "An entry still marked for deletion when the check ends is reported, not passed");
+            var vanished = Vanished(root);
+            Console.WriteLine("Entry removed between the recheck and its read: " + vanished);
+            check(vanished == "passed", "An entry removed between the recheck and its read is skipped as gone, not reported as a link");
+            var junction = Junction(parent, root);
+            Console.WriteLine("Junction inside the saved rules folder: " + junction);
+            check(junction == "linked is a link", "A junction inside the saved rules folder is still refused as a link");
         }
         finally
         {
@@ -140,6 +146,32 @@ static class PrunedOperationChecks
         var seconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
         if (Directory.Exists(operation)) Directory.Delete(operation, true);
         return (result, seconds);
+    }
+
+    private static string Vanished(string root)
+    {
+        var path = Path.Combine(root, "operations", Guid.NewGuid().ToString("N") + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{}");
+        var entry = new FileInfo(path);
+        File.Delete(path);
+        var deferred = new List<(string Path, Exception Error)>();
+        return (PolicyRootSecurity.EntryProblem(entry, deferred) ?? "passed") + (deferred.Count > 0 ? " and deferred" : "");
+    }
+
+    private static string Junction(string parent, string root)
+    {
+        var target = Directory.CreateDirectory(Path.Combine(parent, "junction-target")).FullName;
+        var link = Path.Combine(root, "linked");
+        var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        using (var mklink = Process.Start(start)!)
+        {
+            mklink.StandardOutput.ReadToEnd();
+            mklink.WaitForExit();
+        }
+        try { return PolicyRootSecurity.Problem(root) ?? "passed"; }
+        catch (Exception error) { return error.GetType().Name; }
+        finally { if (Directory.Exists(link)) Directory.Delete(link); }
     }
 
     private static SafeFileHandle Pending(string path)

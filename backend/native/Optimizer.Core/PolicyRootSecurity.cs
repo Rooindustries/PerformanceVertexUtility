@@ -764,7 +764,6 @@ public static class PolicyRootSecurity
     {
         try
         {
-            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return entry.Name + " is a link";
             using var handle = NativeFiles.OpenEntry(entry.FullName, forDelete: false);
             if (NativeFiles.Info(handle).IsLink) return entry.Name + " is a link";
             FileSystemSecurity child = entry is DirectoryInfo ? new DirectorySecurity() : new FileSecurity();
