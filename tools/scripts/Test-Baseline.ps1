@@ -95,6 +95,8 @@ foreach ($test in $testScripts) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_LOG'] = $deadlineLog
+    $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
+    $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
