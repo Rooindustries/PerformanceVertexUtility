@@ -159,14 +159,6 @@ Remove-Tree $maps
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_ROOT = Split-Path $dotnet -Parent
-$allowedHook = if ($TestHooks) { 'ROO_INDUSTRIES_TEST_HOOKS' } else { '' }
-$inherited = @(foreach ($product in 'backend\native\Optimizer.Core\Optimizer.Core.csproj', 'backend\native\Optimizer.Host\Optimizer.Host.csproj', 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj', 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj') {
-    $symbols = (& $dotnet msbuild (Join-Path $repoRoot $product) -nologo '-getProperty:DefineConstants' '-p:Configuration=Release' '-p:RooIndustriesRelease=true') -join ';'
-    if ($LASTEXITCODE -ne 0) { throw ('Reading the compiler symbols of ' + $product + ' failed.') }
-    $hooks = @($symbols -split ';' | Where-Object { $_ -like '*_TEST_HOOKS' -and $_ -ne $allowedHook } | Select-Object -Unique)
-    if ($hooks.Count) { (Split-Path $product -Leaf) + ' (' + ($hooks -join ', ') + ')' }
-})
-if ($inherited.Count) { throw ('Test hook symbols reach the release build from outside its projects: ' + ($inherited -join '; ') + '. Remove them before building a release.') }
 
 $tools = Join-Path $work 'tools'
 Invoke-Checked $dotnet @('tool', 'install', 'Obfuscar.GlobalTool', '--version', $obfuscarVersion, '--tool-path', $tools) 'Obfuscar install'
@@ -176,10 +168,33 @@ $hostOut = Join-Path $stage 'backend\bin\optimizer'
 $sessionOut = Join-Path $hostOut 'session'
 $appOut = Join-Path $stage 'app'
 $common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:UseSharedCompilation=false', '-p:DebugType=none', '-p:ContinuousIntegrationBuild=true', '-p:GenerateDocumentationFile=false', '-p:RooIndustriesRelease=true')
-Invoke-Checked $dotnet (@('publish', (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'), '-o', $hostOut) + $common) 'Helper publish'
-Invoke-Checked $dotnet (@('publish', (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj'), '-o', $sessionOut) + $common) 'Session helper publish'
-Invoke-Checked $dotnet (@('publish', $appProject, '-o', $appOut, '-p:Platform=x64', '-p:WindowsAppSDKSelfContained=true', '-p:WindowsPackageType=None', ('-p:SelfContainedIntermediateOutputPath=' + (Join-Path $work 'wasdk') + '/'),
-    ('-p:ApplicationManifest=' + (Join-Path $releaseTools 'app.release.manifest')), ('-p:ROO_INDUSTRIES_UPDATE_FEED=' + $UpdateFeedUrl)) + $common) 'App publish'
+$appPublish = @('-p:Platform=x64', '-p:WindowsAppSDKSelfContained=true', '-p:WindowsPackageType=None', ('-p:SelfContainedIntermediateOutputPath=' + (Join-Path $work 'wasdk') + '/'),
+    ('-p:ApplicationManifest=' + (Join-Path $releaseTools 'app.release.manifest')), ('-p:ROO_INDUSTRIES_UPDATE_FEED=' + $UpdateFeedUrl))
+$evaluation = @(for ($i = 0; $i -lt $common.Count; $i++) {
+    switch ($common[$i]) {
+        '-c' { '-p:Configuration=' + $common[++$i] }
+        '-r' { '-p:RuntimeIdentifier=' + $common[++$i] }
+        '--self-contained' { '-p:SelfContained=' + $common[++$i] }
+        default { $common[$i] }
+    }
+}) + '-p:_IsPublishing=true'
+$coreProject = Join-Path $repoRoot 'backend\native\Optimizer.Core\Optimizer.Core.csproj'
+$hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+$sessionProject = Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj'
+$allowedHook = if ($TestHooks) { 'ROO_INDUSTRIES_TEST_HOOKS' } else { '' }
+$inherited = @(foreach ($product in @(@($coreProject, @()), @($hostProject, @()), @($sessionProject, @()), @($appProject, $appPublish), @($coreProject, $appPublish))) {
+    $reply = (& $dotnet msbuild $product[0] -nologo '-getProperty:DefineConstants' '-getProperty:CompilerResponseFile' '-getProperty:CscToolExe' '-getProperty:CscToolPath' @evaluation @($product[1])) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw ('Reading the compiler inputs of ' + $product[0] + ' failed.') }
+    $properties = ($reply | ConvertFrom-Json).Properties
+    $hooks = @($properties.DefineConstants -split '[;,\s]+' | Where-Object { $_ -like '*_TEST_HOOKS' -and $_ -ne $allowedHook })
+    $extra = @('CompilerResponseFile', 'CscToolExe', 'CscToolPath' | Where-Object { $properties.$_ })
+    $found = @($hooks + $extra | Select-Object -Unique)
+    if ($found.Count) { (Split-Path $product[0] -Leaf) + ' (' + ($found -join ', ') + ')' }
+})
+if ($inherited.Count) { throw ('Test hook symbols or extra compiler inputs reach the release build from outside its projects: ' + ($inherited -join '; ') + '. Remove them before building a release.') }
+Invoke-Checked $dotnet (@('publish', $hostProject, '-o', $hostOut) + $common) 'Helper publish'
+Invoke-Checked $dotnet (@('publish', $sessionProject, '-o', $sessionOut) + $common) 'Session helper publish'
+Invoke-Checked $dotnet (@('publish', $appProject, '-o', $appOut) + $appPublish + $common) 'App publish'
 
 $boundedOutputs = @($stage, (Join-Path $work 'wasdk'))
 Assert-ReleasePathBound -OutputRoots $boundedOutputs
