@@ -7,8 +7,53 @@ import tempfile
 SWITCH = re.compile(r'AllowFixtureExecution|AllowDisposableFixtureApply|FixtureMarkerKey', re.IGNORECASE)
 DIRECTIVE = re.compile(r'\s*#\s*(if|elif|else|endif)\b\s*(.*?)\s*$')
 HOOKS = {'ROO_INDUSTRIES_TEST_HOOKS', 'GOVERNOR_TEST_HOOKS'}
+STRING_START = re.compile(r'(\$*@\$*|\$*)("+)')
 PRODUCT = ('backend/native/Optimizer.Core', 'backend/native/Optimizer.Host', 'backend/native/Optimizer.SessionHost', 'docs/internal/frontend')
 SKIP = {'bin', 'obj'}
+
+
+def advance(line: str, state: str | int | None) -> str | int | None:
+    i = 0
+    while i < len(line):
+        if state == 'block':
+            end = line.find('*/', i)
+            if end < 0:
+                return state
+            state, i = None, end + 2
+        elif state == 'verbatim':
+            end = line.find('"', i)
+            if end < 0:
+                return state
+            i = end + (2 if line.startswith('""', end) else 1)
+            state = state if line.startswith('""', end) else None
+        elif isinstance(state, int):
+            end = line.find('"' * state, i)
+            if end < 0:
+                return state
+            state, i = None, end + state
+        elif line.startswith('//', i):
+            return None
+        elif line.startswith('/*', i):
+            state, i = 'block', i + 2
+        elif line[i] == "'":
+            i = skip_quoted(line, i + 1, "'")
+        else:
+            start = STRING_START.match(line, i)
+            if not start:
+                i += 1
+            elif '@' in start.group(1):
+                state, i = 'verbatim', start.start(2) + 1
+            elif len(start.group(2)) >= 3:
+                state, i = len(start.group(2)), start.end()
+            else:
+                i = start.end() if len(start.group(2)) == 2 else skip_quoted(line, start.end(), '"')
+    return state
+
+
+def skip_quoted(line: str, i: int, quote: str) -> int:
+    while i < len(line) and line[i] != quote:
+        i += 2 if line[i] == '\\' else 1
+    return i + 1
 
 
 def check(root: Path | str) -> list[str]:
@@ -20,10 +65,15 @@ def check(root: Path | str) -> list[str]:
             if path.suffix.lower() not in ('.cs', '.xaml') or SKIP.intersection(relative.parts) or not path.is_file():
                 continue
             branches = []
+            state = None
             for number, line in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
-                directive = DIRECTIVE.match(line)
+                preprocessor = state is None and line.lstrip().startswith('#')
+                directive = DIRECTIVE.match(line) if preprocessor else None
+                if not preprocessor:
+                    state = advance(line, state)
                 if directive:
                     kind, condition = directive.groups()
+                    condition = condition.split('//')[0].strip()
                     if kind == 'if':
                         branches.append(condition in HOOKS)
                     elif kind == 'endif' and branches:
@@ -48,6 +98,12 @@ def negative_controls() -> dict[str, bool]:
         'the helper switch inside its test-hook branch': ({helper: '#if GOVERNOR_TEST_HOOKS\nstring[] fixture = ["-AllowFixtureExecution"];\n#else\nstring[] fixture = [];\n#endif'}, False),
         'a validation tool that sends the switch': ({'tools/validation/X/Program.cs': 'args += " -AllowFixtureExecution";'}, False),
         'build output': ({'docs/internal/frontend/App/obj/Live.g.cs': 'args += " -AllowFixtureExecution";'}, False),
+        'a test-hook directive inside a block comment': ({app: '/*\n#if ROO_INDUSTRIES_TEST_HOOKS\n*/\nargs += " -AllowFixtureExecution";'}, True),
+        'a test-hook directive inside a verbatim string': ({app: 'const string Text = @"\n#if ROO_INDUSTRIES_TEST_HOOKS\n";\nargs += " -AllowFixtureExecution";'}, True),
+        'a test-hook directive inside a raw string': ({helper: 'const string Text = """\n#if GOVERNOR_TEST_HOOKS\n""";\nstring[] fixture = ["-AllowFixtureExecution"];'}, True),
+        'a test-hook directive with a trailing comment': ({helper: '#if GOVERNOR_TEST_HOOKS // test builds only\nstring[] fixture = ["-AllowFixtureExecution"];\n#endif'}, False),
+        'a test-hook directive after a closed block comment': ({app: '/* note\n*/\n#if ROO_INDUSTRIES_TEST_HOOKS\nconst string S = " -AllowDisposableFixtureApply";\n#endif'}, False),
+        'a test-hook directive after a string holding a comment opener': ({app: 'const string Glob = "/*";\n#if ROO_INDUSTRIES_TEST_HOOKS\nconst string S = " -AllowDisposableFixtureApply";\n#endif'}, False),
     }
     results = {}
     for label, (sources, should_fail) in cases.items():
