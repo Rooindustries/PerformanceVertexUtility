@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
 
 function Convert-ToStableId {
     param([string]$Value)
@@ -193,7 +194,7 @@ foreach ($hive in @('LocalMachine','CurrentUser')) {
     $hiveViews=if($hive -eq 'CurrentUser'){@('Registry32')}else{$views}
     $places=@($hiveViews|ForEach-Object {,@($_,$registryPath)})
     if ($hive -eq 'CurrentUser' -and $FixtureUninstallKey) {
-        $places+=,@('Registry32',(Assert-RooIndustriesFixtureKey $FixtureUninstallKey))
+        $places+=,@('Registry32',$FixtureUninstallKey)
     }
     foreach ($place in $places) {
         $view,$path=$place

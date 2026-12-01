@@ -118,13 +118,15 @@ try {
             Add-Pass 'Without the disposable fixture switch, shader cache preview keeps its earlier temp-root gate'
         } else { Add-Failure 'Without the disposable fixture switch, shader cache preview must keep its earlier temp-root gate' }
         $plainManifest = Join-Path $plainRoot 'rollback.json'
-        ([pscustomobject]@{ optimizationId = 'shader-cache-cleanup'; fixtureRoot = ''; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
-        $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
-        $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
-        $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.'
-        if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
-            Add-Pass 'Without the disposable fixture switch, shader cache restore keeps its earlier root gate'
-        } else { Add-Failure 'Without the disposable fixture switch, shader cache restore must keep its earlier root gate' }
+        foreach ($case in @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))) {
+            ([pscustomobject]@{ optimizationId = 'shader-cache-cleanup'; fixtureRoot = $case[1]; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
+            $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
+            $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+            $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.' -and $restoreGate[0].satisfied -eq $case[2]
+            if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
+                Add-Pass ('Without the disposable fixture switch, shader cache restore keeps its earlier root gate for ' + $case[0] + ' root')
+            } else { Add-Failure ('Without the disposable fixture switch, shader cache restore must keep its earlier root gate for ' + $case[0] + ' root') }
+        }
     } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
 
     $applyBlocked = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderRoot -ConfirmApply)

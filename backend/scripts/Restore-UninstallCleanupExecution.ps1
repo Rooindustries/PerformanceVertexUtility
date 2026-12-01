@@ -23,6 +23,13 @@ function Test-CleanupRestorePathInsideRoot {
     return ($fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $fullPath.StartsWith($rootWithSlash, [System.StringComparison]::OrdinalIgnoreCase))
 }
 
+function Test-CleanupRestorePathInsideTemp {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    return [System.IO.Path]::GetFullPath($Path).StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function New-CleanupRestoreGate {
     param(
         [string]$GateId,
@@ -50,15 +57,20 @@ try {
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }
+    if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
-    Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
-    if ($fixtureRoot -and -not $AllowDisposableFixtureApply) { throw 'A fixture rollback manifest requires AllowDisposableFixtureApply.' }
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
-    $fixtureRootInTemp = $AllowDisposableFixtureApply -and (Test-RooIndustriesFixturePath $fixtureRoot -Recurse)
-    $rootName, $rootReason = if ($AllowDisposableFixtureApply) { 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.' } else { 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.' }
+    if ($AllowDisposableFixtureApply) {
+        Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+        $fixtureRootInTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
+        $rootName, $rootReason = 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.'
+    } else {
+        $fixtureRootInTemp = Test-CleanupRestorePathInsideTemp $fixtureRoot
+        $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
+    }
     $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })

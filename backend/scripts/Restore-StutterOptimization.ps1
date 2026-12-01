@@ -13,10 +13,14 @@ try {
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
-    Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
-    if ($fixtureRoot -and -not $AllowDisposableFixtureApply) { throw 'A fixture rollback manifest requires AllowDisposableFixtureApply.' }
-    $rootIsTemp = $AllowDisposableFixtureApply -and (Test-RooIndustriesFixturePath $fixtureRoot -Recurse)
-    $rootName, $rootReason = if ($AllowDisposableFixtureApply) { 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.' } else { 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.' }
+    if ($AllowDisposableFixtureApply) {
+        Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+        $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
+        $rootName, $rootReason = 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.'
+    } else {
+        $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($fixtureRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $fixtureRoot))
+        $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
+    }
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture restore allowed' $true ([bool]$AllowDisposableFixtureApply) 'Restore is allowed only for disposable temp fixtures.' $null),

@@ -521,11 +521,14 @@ function global:Get-FileHash {
     Write-RooIndustriesOperationJson $request $fixtureRequest
     $optInRequest=Join-Path $msiDirectory 'opt-in-request.json'
     Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $optInRequest
-    $rollbackSwitch='A fixture rollback manifest requires AllowDisposableFixtureApply.'
+    $restoreTarget=Join-Path $msiDirectory 'restored.txt'
+    $restoreBackup=Join-Path $msiDirectory 'backup.txt'
+    [IO.File]::WriteAllText($restoreBackup,'fixture backup')
+    $fileBackups=@(@{itemId='fixture';type='file';source=$restoreTarget;backupPath=$restoreBackup;copied=$true})
     $fixtureRollback=Join-Path $msiDirectory 'fixture-rollback.json'
-    Write-RooIndustriesOperationJson @{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=@()} $fixtureRollback
+    Write-RooIndustriesOperationJson @{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=$fileBackups} $fixtureRollback
     $fixtureStutter=Join-Path $msiDirectory 'fixture-stutter-rollback.json'
-    Write-RooIndustriesOperationJson @{optimizationId='shader-cache-cleanup';fixtureRoot=$root;fileBackups=@()} $fixtureStutter
+    Write-RooIndustriesOperationJson @{optimizationId='shader-cache-cleanup';fixtureRoot=$root;fileBackups=$fileBackups} $fixtureStutter
     $refusals=@(
         @('Invoke-RemovalLeftovers.ps1 -FixtureDataRoot',$storage,
             {& $leftoverScript @leftoverScan -FixtureDataRoot $dataRoot}),
@@ -560,17 +563,22 @@ function global:Get-FileHash {
         @('Invoke-OptimizerRequest.ps1 Preview carrying its own fixture opt-in','Unknown optimizer request field: allowFixtureExecution',
             {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $optInRequest}),
         @('Invoke-RemovalLeftovers.ps1 reading a fixture journal',$disposable,
-            {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId}),
-        @('Restore-UninstallCleanupExecution.ps1 reading a fixture manifest',$rollbackSwitch,
-            {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply}),
-        @('Restore-StutterOptimization.ps1 reading a fixture manifest',$rollbackSwitch,
-            {& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $fixtureStutter -ConfirmApply})
+            {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId})
     )
     foreach($refusal in $refusals){
         $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))
         $refused=(Get-Refusal $refusal[2]) -ceq $refusal[1] -and $unchanged
         Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
     }
+    foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
+        $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
+        $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
+        $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
+        Assert $kept ('Without its fixture switch, '+$held[0]+' answers a fixture manifest as before: blocked, nothing restored')
+    }
+    $productionKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $keyRefusal=Get-Refusal {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply -AllowDisposableFixtureApply -FixtureMarkerKey $productionKey}
+    Assert ($keyRefusal -ceq "A fixture key must be the run's own fixture key." -and -not(Test-Path -LiteralPath $restoreTarget)) 'Restore-UninstallCleanupExecution.ps1 refuses a fixture marker key that is not the run''s own, before either arm'
     [IO.Directory]::CreateDirectory($outside)|Out-Null
     $keyJournal=Join-Path $outside 'key-journal.json'
     $rootJournal=Join-Path $outside 'root-journal.json'
