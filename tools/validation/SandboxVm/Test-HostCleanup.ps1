@@ -52,17 +52,17 @@ try {
     $list = 'HKLM:\SYSTEM\CurrentControlSet\Control\BackupRestore\FilesNotToSnapshot'
     $cache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheRoot).TrimEnd('\')
     $gone = Join-Path $scratch 'removed-cache'
-    New-ItemProperty -LiteralPath $list -Name ('RooIndustriesValidationVm ' + $gone) -PropertyType MultiString -Value ($gone + '\*.* /s') -Force | Out-Null
+    New-ItemProperty -LiteralPath $list -Name ('RooIndustriesValidationVm ' + $gone) -PropertyType MultiString -Value ($gone + '\* /s') -Force | Out-Null
     $entries = { $key = Get-Item -LiteralPath $list; @($key.GetValueNames() | Sort-Object | ForEach-Object { $_ + '=' + (@($key.GetValue($_)) -join '|') }) }
     $othersBefore = @(& $entries | Where-Object { $_ -notlike 'RooIndustriesValidationVm *' })
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | Out-Null
     $after = @(& $entries)
-    Expect ($after -contains "RooIndustriesValidationVm $cache=$cache\*.* /s") "the cache's entry is there once the builder has run: RooIndustriesValidationVm $cache"
-    Expect ($after -notcontains "RooIndustriesValidationVm $gone=$gone\*.* /s") 'an entry left for a folder that is gone is removed on the next run'
+    Expect ($after -contains "RooIndustriesValidationVm $cache=$cache\* /s") "the cache's entry is there once the builder has run: RooIndustriesValidationVm $cache"
+    Expect ($after -notcontains "RooIndustriesValidationVm $gone=$gone\* /s") 'an entry left for a folder that is gone is removed on the next run'
     Expect ((@($after | Where-Object { $_ -notlike 'RooIndustriesValidationVm *' }) -join "`n") -ceq ($othersBefore -join "`n")) "every other entry in the list is untouched ($($othersBefore.Count) entries)"
     $spare = Join-Path $scratch 'spare-cache'
     New-ValidationCache $spare
-    $made = @(& $entries) -contains "RooIndustriesValidationVm $spare=$spare\*.* /s"
+    $made = @(& $entries) -contains "RooIndustriesValidationVm $spare=$spare\* /s"
     & $launcher -CacheRoot $spare -RemoveCache | Out-Host
     Expect ($made -and -not (Test-Path -LiteralPath $spare) -and -not (@(& $entries) -like "RooIndustriesValidationVm $spare=*").Count) 'removing a cache removes its folder and its entry'
     $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $fresh -RemoveCache }
