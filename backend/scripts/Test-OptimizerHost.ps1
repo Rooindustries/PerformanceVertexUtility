@@ -230,6 +230,17 @@ public class RooIndustriesHostRemover {
     $claims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$dataFolder}
     $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
+    if(-not $SharedQueuePaths -and -not $Scenario){
+        $folderApp=Join-Path $root 'fixture-folder-app';[IO.Directory]::CreateDirectory($folderApp)|Out-Null;[IO.File]::WriteAllText((Join-Path $folderApp 'left.txt'),'left behind')
+        $folderEntry=@{entryId='folder-app';appId='fixture:folder-app';displayName='Roo Industries fixture folder app';protected=$false
+            appSnapshot=@{appId='fixture:folder-app';displayName='Roo Industries fixture folder app';installLocation=$folderApp};identity=@{kind='fixture';presencePath=(Join-Path $root 'folder-app.present')}}
+        $folderQueue=Join-Path $root 'fixture-folder-journal.json'
+        Write-RooIndustriesOperationJson @{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=Get-RooIndustriesOperationOwner;fixtureRoot=$root;entries=@($folderEntry)}
+            entries=@(@{entryId='folder-app';appId='fixture:folder-app';state='already-absent';registrationAbsent=$true;attemptCount=0;invocation=$null})} $folderQueue
+        $folderScan=Core 'cleanup-scan' @{queueJournalPath=$folderQueue;appId='fixture:folder-app'}
+        $folderItem=@($folderScan.candidates|Where-Object {$_.target -eq $folderApp})
+        Assert ($folderItem.Count -eq 1 -and @($folderItem[0].sharedOwners).Count -eq 0) 'The helper scan of a fixture folder removal names no installed app as a sharer'
+    }
     if($SharedQueuePaths){
         $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
         Assert ($fresh.complete -eq $true -and @($fresh.apps|Where-Object {$_.appId -in @($apps.appId)}).Count -eq 0) 'Both shared-resource owners are absent from fresh installed inventory'

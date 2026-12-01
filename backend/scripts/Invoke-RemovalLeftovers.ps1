@@ -39,7 +39,8 @@ try {
         [IO.Directory]::CreateDirectory($scratch)|Out-Null
         $inventoryPath=Join-Path $scratch 'inventory.json';$scanPath=Join-Path $scratch 'scan.json'
         $inventoryKey=if($uninstallKey){$uninstallKey}else{[string]$removedFrom[1]}
-        $live=Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $inventoryKey -AllowFixtureExecution:$AllowFixtureExecution
+        $live=if($removedFrom[0] -and -not $inventoryKey){[pscustomobject]@{complete=$true;errors=@();apps=@()}}
+            else{Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $inventoryKey -AllowFixtureExecution:$AllowFixtureExecution}
         $current=@(Get-RooIndustriesUninstallPropertyArray $live 'apps' | Where-Object {[string](Get-RooIndustriesUninstallPropertyValue $_ 'appId' '') -cne $AppId})
         Write-RooIndustriesOperationJson @{schemaVersion=1;complete=($live.complete -eq $true);errors=@($live.errors);apps=@(@($entry.appSnapshot)+$current)} $inventoryPath
         $scan=(& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -AppId $AppId -InventoryPath $inventoryPath -OutputPath $scanPath)|ConvertFrom-Json
