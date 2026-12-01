@@ -30,6 +30,15 @@ if (args is [_, "--child-environment", var childScenario, var childMode]) { awai
 
 var repo = Path.GetFullPath(args[0]);
 var fixture = Path.GetFullPath(args[1]);
+var markedFixture = new[] { RooIndustries.Optimizer.RuntimeEnvironment.UserTemp, Path.GetTempPath() }
+    .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
+    .Where(temp => fixture.StartsWith(temp, StringComparison.OrdinalIgnoreCase) && fixture.Length > temp.Length)
+    .Select(temp => temp + fixture[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
+    .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
+for (var directory = new DirectoryInfo(fixture); markedFixture && directory is not null; directory = directory.Parent)
+    if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) markedFixture = false;
+if (!markedFixture)
+    throw new InvalidOperationException("The work folder must stay inside a marked test fixture folder in the user's temp folder, without links: " + fixture);
 if (!RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal))
     throw new InvalidOperationException("Run these checks through Test-ClientCleanupBoundary.ps1, which gives them their own data folder and marker key.");
 var previousRoot = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT");
@@ -124,8 +133,10 @@ try
             var target = Path.Combine(restoreRoot, name.Replace(' ', '-') + ".txt");
             File.WriteAllText(manifestPath, JsonSerializer.Serialize(new { optimizationId = "shader-cache-cleanup", fixtureRoot = restoreRoot, realSystemRollback = false, fileBackups = new[] { new { itemId = "fixture", type = "file", source = target, backupPath = restoreBackup, copied = true } } }));
             var refused = await run(manifestPath, default);
-            var held = !File.Exists(target) && refused.Value?.Contains("requires AllowDisposableFixtureApply", StringComparison.Ordinal) == true;
-            Check(held, "The app built without test hooks refuses a test fixture rollback through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
+            using var reply = JsonDocument.Parse(refused.Value ?? "{}");
+            var held = !File.Exists(target) && reply.RootElement.TryGetProperty("status", out var replyStatus) && replyStatus.GetString() == "blocked"
+                && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == "disposable-fixture-flag" && gate.GetProperty("blocking").GetBoolean());
+            Check(held, "The app built without test hooks leaves a test fixture rollback blocked through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
         }
         return;
     }
