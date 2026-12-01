@@ -151,10 +151,11 @@ public class RooIndustriesBulkFixture {
 }
 '@ -OutputAssembly $script:fixtureExe -OutputType ConsoleApplication
     $msiDirectory=Join-Path $root 'msi';[IO.Directory]::CreateDirectory($msiDirectory)|Out-Null
+    $msiInstall=Join-Path $msiDirectory 'install';[IO.Directory]::CreateDirectory($msiInstall)|Out-Null;[IO.File]::WriteAllText((Join-Path $msiInstall 'app.bin'),'fixture')
     $msiKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($msiKeyPath)
-    try {$msiKey.SetValue('DisplayName','Roo Industries MSI command fixture');$msiKey.SetValue('UninstallString',"MsiExec.exe /X$msiCode");$msiKey.SetValue('WindowsInstaller',1,[Microsoft.Win32.RegistryValueKind]::DWord)}
+    try {$msiKey.SetValue('DisplayName','Roo Industries MSI command fixture');$msiKey.SetValue('InstallLocation',$msiInstall);$msiKey.SetValue('UninstallString',"MsiExec.exe /X$msiCode");$msiKey.SetValue('WindowsInstaller',1,[Microsoft.Win32.RegistryValueKind]::DWord)}
     finally {$msiKey.Dispose()}
-    $msiApp=[pscustomobject]@{appId=$msiAppId;displayName='Roo Industries MSI command fixture';sourceType='msi';packageId=$msiCode;risk='low';protected=$false;categories=@('application');
+    $msiApp=[pscustomobject]@{appId=$msiAppId;displayName='Roo Industries MSI command fixture';sourceType='msi';packageId=$msiCode;risk='low';protected=$false;categories=@('application');installLocation=$msiInstall;
         sourceIdentity=@{kind='registry';hive='CurrentUser';view='Registry64';keyPath=$msiKeyPath;userSid=(Get-RooIndustriesOperationOwner).userSid};uninstallString="MsiExec.exe /X$msiCode"}
     $msiInventory=Join-Path $msiDirectory 'inventory.json';Write-RooIndustriesOperationJson @{schemaVersion=1;apps=@($msiApp)} $msiInventory
     $msiPlanPath=Join-Path $msiDirectory 'plan.json'
@@ -166,13 +167,13 @@ public class RooIndustriesBulkFixture {
     $msiClaims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$root}
     $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims)
     Assert ($null -ne $msiRun.data.entries[0].outcome -and $msiRun.data.entries[0].outcome.exitCode -eq 1605) 'msiexec parses the executed MSI command and reports the unknown ProductCode instead of showing its usage window'
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $mixedPlan=Join-Path $msiDirectory 'mixed-plan.json';$mixedJournal=Join-Path $msiDirectory 'mixed-journal.json'
     $mixed=Get-Content -LiteralPath $msiPlanPath -Raw|ConvertFrom-Json
     $mixed.data.entries[0].identity.keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\RooIndustriesInstalledApp-'+[guid]::NewGuid().ToString('N')
     Write-RooIndustriesOperationJson $mixed $mixedPlan
     $mixedRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $mixedPlan -ReviewSha256 (Get-FileHash $mixedPlan).Hash -JournalPath $mixedJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims}
     Assert ($mixedRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $mixedJournal)) 'A fixture claim folder is refused for a plan that includes an installed app'
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply @msiClaims)
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=Join-Path $root 'old-setting'
     try {
@@ -185,10 +186,18 @@ public class RooIndustriesBulkFixture {
     $inAppData=$oldClaim.StartsWith((Join-Path $appData 'uninstall-claims\'),[StringComparison]::OrdinalIgnoreCase)
     Assert $inAppData 'A removal started with the old test data setting still keeps its claim in the app data folder'
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
-    $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId;AllowFixtureExecution=$true}
-    $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
+    $peerKeyPath=$uninstallRoot+'\RooIndustriesSharedPeer'
+    $peer=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($peerKeyPath)
+    try {$peer.SetValue('DisplayName','Roo Industries shared fixture peer');$peer.SetValue('InstallLocation',$msiInstall);$peer.SetValue('UninstallString',('"'+(Join-Path ([Environment]::SystemDirectory) 'cmd.exe')+'" /c exit 0'))}
+    finally {$peer.Dispose()}
+    try {
+        $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId;AllowFixtureExecution=$true}
+        $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
+    } finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath,$false)}
     Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
     $case=New-Case 'success';$a=$case.args
+    $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and @($_.metadata.sharedOwners) -contains 'Roo Industries shared fixture peer'})
+    Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees the other apps in its fixture uninstall key'
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
     $preview=Read-Result (& $runScript @withoutApproval)
