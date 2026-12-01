@@ -26,14 +26,17 @@ foreach ($old in Get-ChildItem -LiteralPath $runs -Directory -Force) {
     try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
     try {
         $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
-        foreach ($vm in @(Get-VM | Where-Object { $token -and $_.Notes -ceq $token -and $_.Path.StartsWith($old.FullName, [StringComparison]::OrdinalIgnoreCase) })) {
+        $left = { @(Get-VM | Where-Object { $token -and $_.Notes -ceq $token -and $_.Path.StartsWith($old.FullName, [StringComparison]::OrdinalIgnoreCase) }) }
+        foreach ($vm in & $left) {
             Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
             Stop-VM -VM $vm -TurnOff -Force
             Remove-VM -VM $vm -Force
         }
+        if ((& $left).Count) { throw "A VM an earlier run left behind could not be removed, so its folder is kept: $($old.FullName)" }
     } finally { $held.Dispose() }
     Remove-OwnedTree $old.FullName
 }
+Remove-IdleValidationSessions $CacheRoot
 
 $id = [Guid]::NewGuid().ToString('N')
 if ($StartSession) {
@@ -108,6 +111,7 @@ try {
     }
 
     $disk = Join-Path $run 'run.vhdx'
+    Assert-RoomForVm $run $base
     New-VHD -Path $disk -ParentPath (Join-Path $base 'base.vhdx') -Differencing | Out-Null
     $memory = [long][math]::Min(16GB, [math]::Max(4GB, [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 2GB) * 1GB))
     $vm = New-VM -Name ('RooIndustriesValidation-' + $(if ($StartSession) { $StartSession } else { $id })) -Generation 2 -MemoryStartupBytes $memory -VHDPath $disk -Path $run
@@ -201,7 +205,7 @@ try {
         exit 0
     }
     if (Invoke-Command -Session $session -ScriptBlock { Test-Path -LiteralPath 'C:\results.zip' }) {
-        Copy-Item -FromSession $session -LiteralPath 'C:\results.zip' -Destination (Join-Path $run 'results.zip')
+        Copy-BoundedFromSession $session 'C:\results.zip' (Join-Path $run 'results.zip')
         Expand-PlainArchive (Join-Path $run 'results.zip') $OutRoot
         Write-Host "Results: $OutRoot"
     }
