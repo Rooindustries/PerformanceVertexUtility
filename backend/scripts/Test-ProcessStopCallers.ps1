@@ -49,6 +49,7 @@ function Read-Function([string]$Script,[string[]]$Names){
 }
 function Win32([object]$Thrown,[int]$Code){$Thrown -is [ComponentModel.Win32Exception] -and $Thrown.NativeErrorCode -eq $Code}
 $debug=$null
+try{
     [IO.Directory]::CreateDirectory($base)|Out-Null
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { public static void Main() { System.Threading.Thread.Sleep(600000); } }'
