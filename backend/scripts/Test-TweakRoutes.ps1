@@ -1,5 +1,7 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
+if($LASTEXITCODE -ne 0){throw 'Native host build failed'}
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($work)|Out-Null
