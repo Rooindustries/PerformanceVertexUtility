@@ -261,6 +261,18 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
+function Stop-RooIndustriesProcess([int]$ProcessId,[long]$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+        $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+        if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+        Add-Type -Path $source
+    }
+    $code=0
+    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$Image,$TimeoutMilliseconds,[ref]$code)
+    if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
+    $result
+}
+
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }

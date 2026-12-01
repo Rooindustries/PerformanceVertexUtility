@@ -503,46 +503,29 @@ function Get-Workers {
     })
 }
 
-function Stop-GovernorIdentity([int]$ProcessId,[string]$Created){
-    $process=$null
-    try {
-        $process=[Diagnostics.Process]::GetProcessById($ProcessId)
-        [void]$process.Handle
-        if($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -cne $Created){return $false}
-        $process.Kill()
-        return $true
-    } catch {return $false}
-    finally {if($process){$process.Dispose()}}
+function Stop-GovernorIdentity([int]$ProcessId,[long]$Created,[long]$Precision=1){
+    $result=Stop-RooIndustriesProcess $ProcessId $Created $Precision $hostExe 10000
+    if($result -eq 'Unverified'){throw 'A Governor process is still running from the app folder.'}
+    $result
 }
 
 function Stop-Leftovers($Tasks){
-    $opened=@{}
-    try {
-        foreach($process in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){
-            try {[void]$process.Handle;if($process.Path -ieq $hostExe){$opened[$process.Id]=$process;continue}} catch {}
-            $process.Dispose()
-        }
-        $workers=@(Get-Workers)
-        if(-not $script:WorkersKnown){
-            foreach($task in @($Tasks)){Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null;Write-Log ('Ended governor task '+$task.taskName+' through Task Scheduler')}
-            Write-Log ($opened.Count.ToString()+' helper processes from the app folder may still be running; setup closes them before replacing files')
-            return
-        }
-        foreach($worker in $workers){
-            $process=$opened[[int]$worker.ProcessId]
-            if(-not $process -or -not $worker.CreationDate){continue}
-            $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
-            if(($created-($created%10)) -ne $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){continue}
-            if(Stop-GovernorIdentity ([int]$worker.ProcessId) $created.ToString()){
-                Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
-            }
-        }
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while(@(Get-Workers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200}
-        if(@(Get-Workers).Count -gt 0 -and $script:WorkersKnown){throw 'A Governor process is still running from the app folder.'}
-    } finally {
-        foreach($process in $opened.Values){$process.Dispose()}
+    $workers=@(Get-Workers)
+    if(-not $script:WorkersKnown){
+        foreach($task in @($Tasks)){Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null;Write-Log ('Ended governor task '+$task.taskName+' through Task Scheduler')}
+        $helpers=@(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $hostExe}).Count
+        Write-Log ($helpers.ToString()+' helper processes from the app folder may still be running; setup closes them before replacing files')
+        return
     }
+    foreach($worker in $workers){
+        $created=if($worker.CreationDate){$worker.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{-1}
+        if((Stop-GovernorIdentity ([int]$worker.ProcessId) $created 10) -eq 'Stopped'){
+            Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
+        }
+    }
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(@(Get-Workers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200}
+    if(@(Get-Workers).Count -gt 0 -and $script:WorkersKnown){throw 'A Governor process is still running from the app folder.'}
 }
 
 function Test-Alive($Identity,[string]$OwnerSid){
@@ -567,8 +550,8 @@ function Stop-Governor($Task){
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
         if(Test-Alive $state.host $Task.userSid){
-            if(Stop-GovernorIdentity ([int]$state.host.processId) ([string]$state.host.creationTimeFileTimeUtc)){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
-            elseif(Test-Alive $state.host $Task.userSid){throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
+            $created=[long]$state.host.creationTimeFileTimeUtc
+            if((Stop-GovernorIdentity ([int]$state.host.processId) $created) -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
         }
         else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
         return [pscustomobject]@{wasRunning=$true;state=$state}
