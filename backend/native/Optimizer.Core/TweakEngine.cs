@@ -113,7 +113,7 @@ public sealed class TweakEngine
     }
 
     public TweakPlan Preview(string profileId, TweakSelection[] selections)
-        => Skipping(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
+        => Skipping(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"), null, []);
     public TweakPlan PreviewPreset(string profileId, string presetId)
         => PlanPreset(profileId, presetId, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
     private TweakPlan PlanPreset(string profileId, string presetId, string operationId, DateTime created, string revision)
@@ -129,18 +129,16 @@ public sealed class TweakEngine
         else if (preset.OptionalSelections is { } optional)
             choices = choices.Where(choice => { if (!optional.Contains(choice)) return true; var resolved = _catalog.Resolve(choice); return Supported(resolved.Definition) && Supported(resolved.Option); }).ToArray();
         if (choices.Length == 0) throw new InvalidDataException("None of this preset's settings are available on this PC.");
-        TweakPlan plan;
-        try { plan = Skipping(profileId, choices, operationId, created, revision); }
+        try { return Skipping(profileId, choices, operationId, created, revision, presetId, preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).ToArray()); }
         catch (InvalidDataException error) when (error.Data[NoWayBack] is not null) { throw new InvalidDataException("None of this preset's settings are available on this PC.", error); }
-        return plan with { PresetId = presetId, Skipped = preset.Selections.Except(choices).Select(choice => _catalog.Resolve(choice).Definition.Name).Concat(plan.Skipped).Distinct().ToArray() };
     }
-    private TweakPlan Skipping(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision)
+    private TweakPlan Skipping(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision, string? presetId, string[] unavailable)
     {
         var prior = State()?.Profiles.SingleOrDefault(profile => profile.Id == profileId);
         var requested = selections; var keep = new List<string>();
         while (true)
         {
-            try { return Plan(profileId, requested, operationId, created, revision, keep.ToArray()) with { Skipped = keep.Select(id => Name(id, prior)).Distinct().ToArray() }; }
+            try { return Plan(profileId, requested, operationId, created, revision, keep.ToArray(), presetId, unavailable.Concat(keep.Select(id => Name(id, prior))).Distinct().ToArray()); }
             catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && refused.Except(keep).Any() && selections.Length > 0)
             {
                 keep.AddRange(refused.Except(keep));
@@ -164,7 +162,7 @@ public sealed class TweakEngine
         if (state?.Revision != plan.BeforeRevision) throw new InvalidDataException("Settings changed since review. Create a new preview.");
         if (plan.DataLoss.Length > 0 && !acceptDataLoss) throw new InvalidDataException("This review includes irreversible data effects. Explicitly acknowledge the listed data loss before applying.");
         if (plan.Selections.Length > 0 && _catalog.Digest != plan.CatalogHash) throw new InvalidDataException("The setting definitions changed since review.");
-        var current = (plan.PresetId is null ? Plan(plan.ProfileId, plan.Selections, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision, plan.Kept) with { Skipped = plan.Skipped }
+        var current = (plan.PresetId is null ? Plan(plan.ProfileId, plan.Selections, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision, plan.Kept, null, plan.Skipped)
             : PlanPreset(plan.ProfileId, plan.PresetId, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision)) with { CatalogHash = plan.CatalogHash };
         if (JsonSerializer.Serialize(current, OperationFiles.Json) != JsonSerializer.Serialize(plan, OperationFiles.Json))
             throw new InvalidDataException("The reviewed settings or their current values changed. Review again.");
@@ -189,7 +187,7 @@ public sealed class TweakEngine
                 + " to a different choice. Pick the same choice, or restore " + (others.Length == 1 ? "that profile" : "those profiles") + " first.", error);
         }
     }
-    private TweakPlan Plan(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision, string[]? keep = null)
+    private TweakPlan Plan(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision, string[]? keep = null, string? presetId = null, string[]? skipped = null)
     {
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Length > 100 || selections is null || selections.Length > 4096)
             throw new InvalidDataException("A profile ID and explicit selections are required.");
@@ -301,7 +299,7 @@ public sealed class TweakEngine
             Expected = reads.Values.OrderBy(read => read.Id, StringComparer.Ordinal).ToArray(), Changes = changes.ToArray(),
             Profiles = profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray(), Held = next.ToArray(), Controls = controls,
             LeftAsChanged = left.Concat(controls.LeftAsChanged ?? []).Distinct().Order(StringComparer.Ordinal).ToArray(),
-            Kept = keep, DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
+            Kept = keep, PresetId = presetId, Skipped = skipped ?? [], DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
                 : state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss is { Length: > 0 } ? ["Restore returns the saved settings. Data deleted by the earlier changes cannot be restored."] : [],
         };
         if (!editing) return plan;

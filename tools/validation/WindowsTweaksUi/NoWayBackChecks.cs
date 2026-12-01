@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using RooIndustries.OptimizationSuite;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
@@ -91,6 +92,9 @@ static class NoWayBackChecks
         var vrr = catalog.Settings.Single(setting => setting.Id == "windows.670228df8894e32e");
         var bits = catalog.Settings.Single(setting => setting.Id == "windows.bdee78b3d81a9425");
         var manual = bits.Options.Single(option => option.Name == "Manual");
+        var longName = new string('L', 12000);
+        var longTarget = address with { ValueName = "LongName" };
+        var longRow = new TweakDefinition("custom.long", longName, "System", "Fixture", 10240, 26200, ["*"], "none", [new("on", "On", [new(longTarget, 1)])], [new("Fixture", "fixture", "isolated UI validation")]);
         var companion = catalog.Settings.Single(setting => setting.Id == "windows.8e26b01782e8e151");
         var sleOn = companion.Options.Single(option => option.Name == "On (1)").Id;
         var policy = soft.Options.Single(option => option.Id == softOff).Changes.Single(change => change.Address.ValueName == "DisableSoftLanding").Address;
@@ -98,7 +102,7 @@ static class NoWayBackChecks
         var extra = Row("extra", other, ("on", 1), ("off", 0));
         var off = news.Options.Single(option => option.Changes.Single().Dword == 0).Id;
         var remove = news.Options.Single(option => option.Changes.Single().Dword is null).Id;
-        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion, vrr, bits], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
+        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion, vrr, bits, longRow], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
             new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")]), new("soft-on", "Soft on", [new(soft.Id, softOn), new("extra", "on")])], Incompatible = null };
         RegistryValueData Dword(uint value) => new(address.ValueName!, 4, BitConverter.GetBytes(value));
         Fixture Seed(string name, uint? value)
@@ -232,7 +236,7 @@ static class NoWayBackChecks
                 Put(import, customOld, 0);
                 Apply(import, import.Engine.Preview("my-settings", [new("custom.old", "on")]));
                 import.WriteRefused = (target, _) => target == customOld;
-                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, vrr, bits, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
+                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, vrr, bits, longRow, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
                 plan = replaced.Preview("my-settings", [new("extra", "on")]);
                 check(plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Skipped.Contains("CustomOld"),
                     "A re-imported custom setting whose release is refused keeps its saved claim while the other pick proceeds");
@@ -366,6 +370,30 @@ static class NoWayBackChecks
                     "A control-only choice that would push a " + bytes + "-byte saved state past the cap is refused by name at review: " + refused);
                 Apply(store, store.Engine.Preview("p1", []));
                 check(store.Windows.ReadState()!.Profiles.All(profile => profile.Id != "p1"), "Undo of a profile is never refused for its receipt size, even from a state inside the review headroom");
+                return Task.CompletedTask;
+            }),
+            ("long-name", () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var on = new TweakSelection(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id);
+                var service = manual.Controls!.Single().Address;
+                Fixture Make(string name, int length)
+                {
+                    var made = Seed(name, null);
+                    PutRaw(made, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=0;Outside=" + new string('x', length) + ";\0")));
+                    var path = made.Windows.Context.StoreId["fixture:".Length..]; var data = OperationFiles.Read<TweakFixture>(path);
+                    data.Controls[service.Key] = new(service, "service:fixture:bits", "fixture-binding", ControlValues.From(2), "Fixture BITS");
+                    OperationFiles.Write(path, data);
+                    return made;
+                }
+                long Journal(TweakPlan reviewed) => JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(reviewed, new string('0', 64), reviewed.Controls!.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
+                var first = Journal(Make("long-a", 400000).Engine.Preview("my-settings", [on, new(bits.Id, manual.Id)]));
+                var second = Journal(Make("long-b", 401000).Engine.Preview("my-settings", [on, new(bits.Id, manual.Id)]));
+                var full = Make("long-full", 400000 + (int)((Cap - 6000 - first) * 1000 / (second - first)));
+                full.WriteRefused = (target, _) => target == longTarget;
+                plan = full.Engine.Preview("my-settings", [new("custom.long", "on"), on, new(bits.Id, manual.Id)]);
+                check(plan.Skipped.Contains(longName) && plan.Skipped.Contains(windowed.Name) && plan.Changes.Length == 0 && plan.Controls?.Changes.Length == 1 && Journal(plan) <= Cap - 4096,
+                    "The size check runs on the final plan with its skipped names, so a long skipped name can't push the recovery journal past the cap at Apply (journal " + Journal(plan) + " bytes)");
                 return Task.CompletedTask;
             }),
             ("shared", () =>
