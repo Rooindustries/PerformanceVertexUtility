@@ -176,25 +176,21 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public void Dispose()
     {
-        try { End(); }
-        finally
-        {
-            if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; }
-            try { if (output != null) output.Close(); }
-            finally
-            {
-                try { if (error != null) error.Close(); }
-                finally
-                {
-                    if (Input != null) Input.Dispose();
-                    if (Process != null && !disposed)
-                    {
-                        try { if (Process.HasExited) exitCode = Process.ExitCode; }
-                        finally { Process.Dispose(); disposed = true; }
-                    }
-                }
-            }
-        }
+        Exception first = null;
+        Attempt(End, ref first);
+        Attempt(() => { if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; } }, ref first);
+        Attempt(() => { if (output != null) output.Close(); }, ref first);
+        Attempt(() => { if (error != null) error.Close(); }, ref first);
+        Attempt(() => { if (Input != null) Input.Dispose(); }, ref first);
+        Attempt(() => { if (Process != null && !disposed && Process.HasExited) exitCode = Process.ExitCode; }, ref first);
+        Attempt(() => { if (Process != null && !disposed) { Process.Dispose(); disposed = true; } }, ref first);
+        if (first != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+    }
+
+    private static void Attempt(Action step, ref Exception first)
+    {
+        try { step(); }
+        catch (Exception error) { if (first == null) first = error; }
     }
 
     private void End()
