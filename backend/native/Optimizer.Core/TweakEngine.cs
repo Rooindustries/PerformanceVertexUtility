@@ -311,7 +311,7 @@ public sealed class TweakEngine
         receipt.Notices = keys.Except(receipt.CreatedKeys).Select(key => RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath)
             .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
         var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
-        var stored = RecoveryBytes;
+        var stored = int.MaxValue;
         try { stored = SerializeState(receipt).Length; } catch (InvalidDataException) { }
         if (stored <= RecoveryBytes - ReviewHeadroom && journal <= RecoveryBytes - ReviewHeadroom) return plan;
         var largest = sizes.Count > 0 ? sizes.MaxBy(item => item.Bytes).Settings
