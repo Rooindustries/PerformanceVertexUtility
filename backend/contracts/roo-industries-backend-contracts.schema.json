@@ -7422,6 +7422,7 @@
                 "mitigations",
                 "defender",
                 "device-power",
+                "audio-endpoint",
                 "dns-over-https",
                 "teredo",
                 "memory",

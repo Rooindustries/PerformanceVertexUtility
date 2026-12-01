@@ -16,7 +16,7 @@ public sealed record ControlAddress([property: JsonRequired] string Kind, [prope
             throw new InvalidDataException("An explicit Windows control identity is required.");
     }
     [JsonIgnore] public string Key => Kind.ToUpperInvariant() + "|" + Target.ToUpperInvariant() + "|" + Property.ToUpperInvariant();
-    [JsonIgnore] public bool PerDevice => Kind is "network-adapter" or "device-power";
+    [JsonIgnore] public bool PerDevice => Kind is "network-adapter" or "device-power" or "audio-endpoint";
 }
 public sealed record ControlAssignment([property: JsonRequired] ControlAddress Address, [property: JsonRequired] JsonElement Value, bool Patch = false);
 public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null)

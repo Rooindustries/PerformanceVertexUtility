@@ -4486,6 +4486,60 @@
     },
     {
       "address": {
+        "kind": "audio-endpoint",
+        "target": "render",
+        "property": "disable-sysfx"
+      },
+      "state": "windows-default",
+      "source": "Windows Server 2025 (build 26100) with a virtual audio device: a new endpoint has no value in its property store, read 2026-12-01",
+      "read": {
+        "address": {
+          "kind": "audio-endpoint",
+          "target": "render",
+          "property": "disable-sysfx"
+        },
+        "identity": "audio-endpoint:render:disable-sysfx",
+        "binding": "audio-endpoint:render:disable-sysfx:{0.0.0.00000000}.{11111111-2222-3333-4444-555555555550}",
+        "value": {
+          "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555550}": null
+        },
+        "displayName": null,
+        "allowedValues": null,
+        "parents": null,
+        "restartPending": false,
+        "lostLease": false,
+        "evidenceHash": null
+      }
+    },
+    {
+      "address": {
+        "kind": "audio-endpoint",
+        "target": "capture",
+        "property": "disable-sysfx"
+      },
+      "state": "windows-default",
+      "source": "Windows Server 2025 (build 26100) with a virtual audio device: a new endpoint has no value in its property store, read 2026-12-01",
+      "read": {
+        "address": {
+          "kind": "audio-endpoint",
+          "target": "capture",
+          "property": "disable-sysfx"
+        },
+        "identity": "audio-endpoint:capture:disable-sysfx",
+        "binding": "audio-endpoint:capture:disable-sysfx:{0.0.1.00000000}.{11111111-2222-3333-4444-555555555551}",
+        "value": {
+          "{0.0.1.00000000}.{11111111-2222-3333-4444-555555555551}": null
+        },
+        "displayName": null,
+        "allowedValues": null,
+        "parents": null,
+        "restartPending": false,
+        "lostLease": false,
+        "evidenceHash": null
+      }
+    },
+    {
+      "address": {
         "kind": "teredo",
         "target": "system",
         "property": "type"

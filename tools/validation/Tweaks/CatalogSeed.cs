@@ -78,6 +78,7 @@ static class CatalogSeed
                 break;
             case "network-adapter": case "device-power":
                 value = new Dictionary<string, object> { [Interface] = address.Property switch { "lso" => new { ipv4v1 = true, ipv4 = true, ipv6 = true }, "rsc" => new { ipv4 = true, ipv6 = true }, _ => true } }; break;
+            case "audio-endpoint": value = new Dictionary<string, uint?> { [Interface] = null }; break;
             case "service": value = address.Property == "startup" ? (object)3 : false; break;
             case "dns-over-https": case "firewall-blocklist": case "boot-configuration": value = null; break;
             case "teredo": value = "Default"; break;
