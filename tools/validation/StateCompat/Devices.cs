@@ -1,0 +1,47 @@
+using System.Text.Json;
+using RooIndustries.Optimizer;
+
+sealed class Devices(Dictionary<string, bool> live) : IControlStore
+{
+    private string? _refuse;
+    private Action<Devices>? _during;
+    public Dictionary<string, bool> Live { get; } = live;
+    public bool Blocked { get; set; }
+    public void Refuse(string device, Action<Devices> during) { _refuse = device; _during = during; }
+    public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
+    public TweakControlRead Read(ControlAddress address) => new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal)),
+        ControlValues.From(Live.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value)));
+    public void Write(TweakControlRead before, JsonElement after)
+    {
+        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Windows control changed before execution: " + before.Address.Target);
+        if (Blocked) throw new IOException("Controlled write block");
+        foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
+        {
+            if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled refusal at " + device.Name); }
+            if (Live.ContainsKey(device.Name)) Live[device.Name] = device.Value.GetBoolean();
+        }
+    }
+}
+
+sealed class MemoryStore(Devices controls, Func<TweakPlan, string, MemoryStore, TweakState>? commit = null) : ITweakStore
+{
+    public byte[]? State { get; set; }
+    public TweakContext Context { get; } = new(new("FIXTURE-PC", "S-1-5-21-111111111-222222222-333333333-1001"), "fixture:memory", 26100, "Professional");
+    public Devices Controls => controls;
+    public TweakState? ReadState() => State is null ? null : OperationFiles.Deserialize<TweakState>(State);
+    public TweakRead Read(RegistryAddress address) => throw new InvalidOperationException("The device row reads no registry values.");
+    public TweakAssignment[] Resolve(TweakAssignment assignment) => [assignment];
+    public void CheckRequirement(string requirement) { }
+    public TweakControlRead ReadControl(ControlAddress address) => controls.Read(address);
+    public TweakState Commit(TweakPlan plan, string reviewHash) => (commit ?? throw new InvalidOperationException("Read only."))(plan, reviewHash, this);
+}
+
+static class Row
+{
+    public static (TweakCatalog Catalog, TweakSelection Off) Load(string repo)
+    {
+        var full = OperationFiles.Read<TweakCatalog>(Path.Combine(repo, "backend/catalogs/windows-tweaks.json"));
+        var row = full.Settings.Single(item => item.Id == "windows.16775bf1b44a5304");
+        return (full with { Settings = [row], Presets = [], Incompatible = null }, new(row.Id, row.Options.Single(option => option.Name == "Disabled").Id));
+    }
+}

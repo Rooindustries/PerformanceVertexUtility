@@ -285,7 +285,8 @@ function Write-Control($address,$value){
         'device-power' {
             foreach($device in @(Get-PowerDevices)){
                 $id=$device.InstanceName
-                $desired=if($null -ne $value -and $value.PSObject.Properties.Name -contains $id){$value.$id}else{$value}
+                if($value.PSObject.Properties.Name -notcontains $id){continue}
+                $desired=$value.$id
                 if($desired -isnot [bool]){throw 'A Boolean power-management value is required.'}
                 Set-CimInstance -InputObject $device -Property @{Enable=[bool]$desired}|Out-Null
             }
@@ -325,7 +326,8 @@ function Write-Control($address,$value){
         'network-adapter' {
             foreach($adapter in @(Get-Adapters $address.target)){
                 $id=([string]$adapter.InterfaceGuid).ToUpperInvariant()
-                $desired=if($null -ne $value -and $value.PSObject.Properties.Name -contains $id){$value.$id}else{$value}
+                if($value.PSObject.Properties.Name -notcontains $id){continue}
+                $desired=$value.$id
                 switch($address.property){
                     'ipv6-binding' {if($desired){Enable-NetAdapterBinding -Name ([WildcardPattern]::Escape([string]$adapter.Name)) -ComponentID 'ms_tcpip6'}else{Disable-NetAdapterBinding -Name ([WildcardPattern]::Escape([string]$adapter.Name)) -ComponentID 'ms_tcpip6'}}
                     'lso' {Set-NetAdapterLso -Name ([WildcardPattern]::Escape([string]$adapter.Name)) -V1IPv4Enabled ([bool]$desired.ipv4v1) -IPv4Enabled ([bool]$desired.ipv4) -IPv6Enabled ([bool]$desired.ipv6) -NoRestart}

@@ -783,7 +783,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!CanReviewRecovery || _recovery?.Pending is not { } pending) return;
         Invalidate(); _reviewingRecovery = true;
         if (!CheckingRestart) foreach (var change in pending.Plan.Controls!.Changes.Take(pending.Attempted))
-            AddNativeChange(new(change.Before with { Value = change.After }, change.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
+        {
+            var written = change.Before.Address.PerDevice && change.Before.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? change.Fields : null;
+            if (written is { Length: 0 }) continue;
+            var shown = written is null ? change : new ControlMutation(change.Before with { Value = ControlValues.Pick(change.Before.Value, written.Contains) }, ControlValues.Pick(change.After, written.Contains));
+            AddNativeChange(new(shown.Before with { Value = shown.After }, shown.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
+        }
         Status = CheckingRestart ? "Check Windows feature changes after restarting" : "Review recovery of the interrupted operation";
         Detail = CheckingRestart ? "Restart Windows first. This checks the final feature states before closing the pending record." : "Only values still matching the interrupted operation will be restored. Newer edits are preserved.";
         Notify();

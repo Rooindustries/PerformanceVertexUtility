@@ -292,6 +292,14 @@ public sealed class TweakEngine
         if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
+        var kept = controls.Held.Where(item => profiles.All(profile => (profile.Controls ?? []).All(claim => claim.Target.Id != item.Original.Id))).SelectMany(item =>
+            state!.Profiles.Single(profile => profile.Id == profileId).Controls!.Where(claim => claim.Target.Id == item.Original.Id).Select(claim => claim with { Desired = item.Applied })).ToArray();
+        if (kept.Length > 0)
+        {
+            var owner = profiles.SingleOrDefault(profile => profile.Id == profileId) ?? state!.Profiles.Single(profile => profile.Id == profileId) with { Selections = [], Claims = [], Controls = [], DataLoss = null };
+            profiles.Remove(owner);
+            profiles.Add(owner with { Selections = [.. owner.Selections, .. kept.Select(claim => new TweakSelection(claim.SettingId, claim.OptionId)).Distinct()], Controls = [.. owner.Controls ?? [], .. kept] });
+        }
         var plan = new TweakPlan
         {
             SchemaVersion = 1, OperationId = operationId, CreatedAtUtc = created, Context = _store.Context, CatalogHash = _catalog.Digest,

@@ -49,7 +49,7 @@ public static class ControlComposition
         if (held is not null && held.Original.Binding != current.Binding && after.Any(claim => !before.Any(old => ReferenceEquals(old, claim))))
             throw new InvalidDataException("A Windows control was replaced outside this profile. Undo the profile that owns it, then choose it again: " + current.Address.Target);
         var baseline = held?.RestoreValue ?? held?.Original.Value ?? current.Value;
-        var mapKind = current.Address.Kind is "device-power" or "network-adapter";
+        var mapKind = current.Address.PerDevice;
         bool P(ControlClaim claim) => claim.Patch || mapKind && claim.Desired.ValueKind == JsonValueKind.Object;
         string[] F(IEnumerable<ControlClaim> claims) => claims.Where(P).SelectMany(claim => claim.Desired.EnumerateObject()).Select(property => property.Name).Distinct().ToArray();
         var snapshot = current.Value.ValueKind == JsonValueKind.Object && current.Value.TryGetProperty(MitigationControl.SnapshotField, out _);
