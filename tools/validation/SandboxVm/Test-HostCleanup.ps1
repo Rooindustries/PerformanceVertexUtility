@@ -1,0 +1,113 @@
+param([Parameter(Mandatory)][string]$CacheRoot, [ValidateSet('Plant', 'Verify')][string]$Phase = 'Plant')
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+if (-not (Test-ThrowawayWindows)) { throw 'These checks make shadow copies, VMs, registry hives and mounts on purpose, so they run only on a GitHub-hosted runner.' }
+Add-OwnedTreeType
+$failures = New-Object System.Collections.Generic.List[string]
+function Expect([bool]$Pass, [string]$Text) { if ($Pass) { Write-Host "PASS $Text" } else { Write-Host "FAIL $Text"; $failures.Add($Text) } }
+function Refuses([scriptblock]$Action) { try { & $Action; return $false } catch { return $true } }
+function New-ScratchVolume([string]$File, [string]$Mount) {
+    New-VHD -Path $File -SizeBytes 64MB -Dynamic | Out-Null
+    $disk = Mount-VHD -Path $File -NoDriveLetter -Passthru | Get-Disk
+    Initialize-Disk -Number $disk.Number -PartitionStyle GPT
+    $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize
+    Format-Volume -Partition $partition -FileSystem NTFS -Confirm:$false | Out-Null
+    [void][IO.Directory]::CreateDirectory($Mount)
+    Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -AccessPath ($Mount.TrimEnd('\') + '\')
+}
+$planted = Join-Path $CacheRoot 'planted-canary.txt'
+$builder = Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1'
+$launcher = Join-Path $PSScriptRoot 'Invoke-IsolatedValidation.ps1'
+
+if ($Phase -eq 'Verify') {
+    $root = Get-Content -LiteralPath $planted
+    Expect (-not (Test-Path -LiteralPath $root) -and -not @(Get-DiskImage -ImagePath (Join-Path $root 'volume.vhdx') -ErrorAction SilentlyContinue | Where-Object Attached).Count) "the canary's start unmounted, detached and removed what a killed canary run left: $root"
+    Remove-OwnedTree $planted
+    if ($failures.Count) { exit 1 }
+    return
+}
+
+$scratch = Join-Path $env:SystemDrive ('RooIndustriesHostCheck-' + [Guid]::NewGuid().ToString('N'))
+New-OwnedFolder $scratch
+$work = $null; $vm = $null; $shadowId = $null; $sessions = @()
+try {
+    Write-Host 'Owned folders'
+    $open = Join-Path $scratch 'open'
+    [void][IO.Directory]::CreateDirectory($open)
+    & icacls.exe $open /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    Expect (Refuses { New-OwnedFolder $open }) 'a folder another account can write to is refused, not trusted'
+    [void][IO.Directory]::CreateDirectory((Join-Path $scratch 'target\inner'))
+    & cmd.exe /c mklink /J (Join-Path $scratch 'linked') (Join-Path $scratch 'target') | Out-Null
+    Expect (Refuses { New-OwnedFolder (Join-Path $scratch 'linked\inner\child') }) 'a folder with a link anywhere above it is refused'
+    $fresh = Join-Path $scratch 'fresh'
+    New-OwnedFolder $fresh
+    Expect ((Get-Acl -LiteralPath $fresh).GetSecurityDescriptorSddlForm('Owner, Access') -ceq 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') 'a new folder is made for SYSTEM and administrators only, from the start'
+
+    Write-Host 'The image builder takes its lock before it touches the cache'
+    $decoy = Join-Path $CacheRoot 'base\0.0-decoy0000'
+    New-OwnedFolder $decoy
+    Set-Content -LiteralPath (Join-Path $decoy 'builder-mark') -Value '0.0-decoy0000'
+    Set-Content -LiteralPath (Join-Path $decoy 'guest.key') -Value 'decoy'
+    $workBefore = @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count
+    $held = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try { $output = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot 2>&1 | Out-String); $code = $LASTEXITCODE } finally { $held.Dispose() }
+    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Anothervalidationimagebuildisrunning') -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key')) -and @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count -eq $workBefore) 'a second build refuses while the first holds the lock, and leaves the cache as it was'
+    Remove-OwnedTree $decoy
+
+    Write-Host 'The next build removes what a killed build left: its VM, loaded hive, shadow copy and work folder'
+    $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
+    New-OwnedFolder $work
+    $token = [Guid]::NewGuid().ToString('N')
+    $shadow = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }
+    $shadowId = $shadow.ShadowID
+    @{ token = $token; shadows = @($shadowId) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work 'build-mark.json')
+    & cmd.exe /c mklink /D (Join-Path $work 'snap') ((Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId }).DeviceObject + '\') | Out-Null
+    $vm = New-VM -Name ('RooIndustriesValidationBuild-' + $token) -Generation 2 -NoVHD -MemoryStartupBytes 512MB -Path $work
+    Set-VM -VM $vm -Notes $token
+    [void][IO.Directory]::CreateDirectory((Join-Path $work 'hives'))
+    & reg.exe save 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' (Join-Path $work 'hives\SOFTWARE') /y | Out-Null
+    & reg.exe load 'HKLM\RooIndustriesVmSOFTWARE' (Join-Path $work 'hives\SOFTWARE') | Out-Null
+    $leftBefore = (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') -and [bool](Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | ForEach-Object { Write-Host "  $_" }
+    Expect ($leftBefore -and $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $work) -and -not (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })) 'the next build start removed the killed build''s VM, hive, shadow copy and work folder'
+
+    Write-Host 'A session no command has used for an hour is removed by the next run start'
+    $base = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | Select-Object -Last 1
+    $sessions = 'check-idle', 'check-copy'
+    & $launcher -CacheRoot $CacheRoot -StartSession 'check-idle' | Out-Host
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $CacheRoot 'sessions\check-idle\mark.json'), [DateTime]::UtcNow.AddHours(-2))
+    & $launcher -CacheRoot $CacheRoot -StartSession 'check-copy' | Out-Host
+    Expect (-not (Test-Path -LiteralPath (Join-Path $CacheRoot 'sessions\check-idle')) -and -not @(Get-VM -Name 'RooIndustriesValidation-check-idle' -ErrorAction SilentlyContinue).Count) 'the idle session and its VM are gone after the next run start'
+
+    Write-Host 'Files come out of the VM only up to their limit, and a VM starts only with room for its disk'
+    $found = Get-ValidationSessionVm $CacheRoot 'check-copy'
+    $session = New-PSSession -VMId $found.Vm[0].Id -Credential (Get-GuestCredential $found.Base)
+    try {
+        Invoke-Command -Session $session -ScriptBlock { [IO.File]::WriteAllBytes('C:\big.bin', (New-Object byte[] 3MB)); [IO.File]::WriteAllBytes('C:\fits.bin', (New-Object byte[] 9MB)) }
+        Expect ((Refuses { Copy-BoundedFromSession $session 'C:\big.bin' (Join-Path $scratch 'big.bin') 1MB }) -and -not (Test-Path -LiteralPath (Join-Path $scratch 'big.bin'))) 'a file over the limit is refused before anything is written on this PC'
+        Copy-BoundedFromSession $session 'C:\fits.bin' (Join-Path $scratch 'fits.bin') 10MB
+        Expect ((Get-Item -LiteralPath (Join-Path $scratch 'fits.bin')).Length -eq 9MB) 'a file within the limit comes out whole, in pieces'
+    } finally { Remove-PSSession -Session $session }
+    New-ScratchVolume (Join-Path $scratch 'small.vhdx') (Join-Path $scratch 'small')
+    Expect (Refuses { Assert-RoomForVm (Join-Path $scratch 'small') $base }) 'a VM does not start where its disk cannot grow to full size'
+    Expect (-not (Refuses { Assert-RoomForVm $CacheRoot $base })) 'a VM starts where its disk has room'
+
+    Write-Host 'A killed canary run leaves a mounted volume in its folder for the next canary start to remove'
+    $root = Join-Path $env:SystemDrive ('RooIndustriesCanary-' + [Guid]::NewGuid().ToString('N'))
+    New-OwnedFolder $root
+    [IO.File]::Create((Join-Path $root 'lock')).Dispose()
+    @{ fixture = 'RooIndustriesFixture-' + [Guid]::NewGuid().ToString('N') } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'canary-mark.json')
+    New-ScratchVolume (Join-Path $root 'volume.vhdx') (Join-Path $root 'work\mount')
+    [IO.File]::WriteAllText((Join-Path $root 'work\mount\kept.txt'), 'volume')
+    Set-Content -LiteralPath $planted -Value $root
+} finally {
+    foreach ($name in $sessions) { Stop-ValidationSession $CacheRoot $name }
+    if ($vm -and (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue)) { Remove-VM -VM $vm -Force }
+    if (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') { [GC]::Collect(); & reg.exe unload 'HKLM\RooIndustriesVmSOFTWARE' | Out-Null }
+    if ($shadowId) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance }
+    if ($work) { Remove-OwnedTree $work }
+    Remove-OwnedTree $scratch
+}
+if ($failures.Count) { Write-Host "FAIL $($failures.Count) check(s)"; exit 1 }
+Write-Host 'PASS host tools remove only what they marked, verify every unmount first, and refuse what they cannot trust'

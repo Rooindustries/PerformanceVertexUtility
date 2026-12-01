@@ -1,3 +1,11 @@
+function Test-ThrowawayWindows {
+    if ($env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST -eq '1') { return $false }
+    $bios = Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction SilentlyContinue
+    if (-not $bios -or $bios.SystemManufacturer -ne 'Microsoft Corporation' -or $bios.SystemProductName -ne 'Virtual Machine') { return $false }
+    $guest = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustriesValidationGuest' -ErrorAction SilentlyContinue
+    return ($guest -and $guest.Guest -eq 1) -or ([Environment]::GetEnvironmentVariable('ImageOS', 'Machine') -like 'win*')
+}
+
 function Assert-ValidationVmHost {
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this from an administrator PowerShell.' }
@@ -11,34 +19,121 @@ function Assert-ValidationVmHost {
 }
 
 function New-OwnedFolder([string]$Path) {
-    $parent = Split-Path -Parent $Path
-    if ((Test-Path -LiteralPath $parent) -and ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing a folder under a link: $parent" }
-    if (-not (Test-Path -LiteralPath $Path)) {
-        New-Item -ItemType Directory -Path $Path | Out-Null
-        & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not limit access to $Path" }
+    $full = [IO.Path]::GetFullPath($Path)
+    for ($up = Split-Path -Parent $full; $up; $up = Split-Path -Parent $up) {
+        if ((Test-Path -LiteralPath $up) -and ([IO.File]::GetAttributes($up) -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing a folder under a link: $up" }
     }
-    if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing a link: $Path" }
+    if (-not (Test-Path -LiteralPath $full)) {
+        $security = New-Object Security.AccessControl.DirectorySecurity
+        $security.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+        [void][IO.Directory]::CreateDirectory($full, $security)
+    }
+    if ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing a link: $full" }
+    $acl = Get-Acl -LiteralPath $full
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $writers = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' -and ([long]$_.FileSystemRights -band 0x500D0156) })
+    if ($owner -notin 'S-1-5-18', 'S-1-5-32-544' -or $writers.Count) { throw "Refusing a folder that another account owns or can write to: $full" }
+}
+
+function Add-OwnedTreeType {
+    if ('RooIndustriesOwnedTree' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesOwnedTree {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputLength, byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool DeleteVolumeMountPointW(string mount);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetVolumePathNamesForVolumeNameW(string volume, char[] names, uint length, out uint returned);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetDiskFreeSpaceExW(string path, out ulong available, out ulong total, out ulong free);
+    public static long FreeBytes(string folder) {
+        ulong available, total, free;
+        if (!GetDiskFreeSpaceExW(folder.TrimEnd('\\') + @"\", out available, out total, out free)) throw new Win32Exception(Marshal.GetLastWin32Error(), folder);
+        return (long)available;
+    }
+    public static string MountedVolume(string link) {
+        using (SafeFileHandle handle = CreateFileW(link, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), link);
+            byte[] data = new byte[16384];
+            uint length;
+            if (!DeviceIoControl(handle, 0x900A8, IntPtr.Zero, 0, data, (uint)data.Length, out length, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), link);
+            if (BitConverter.ToUInt32(data, 0) != 0xA0000003) return null;
+            string target = Encoding.Unicode.GetString(data, 16 + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
+            return target.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase) ? @"\\?\" + target.Substring(4).TrimEnd('\\') + @"\" : null;
+        }
+    }
+    public static bool Lists(string volume, string path) {
+        char[] names = new char[32768];
+        uint returned;
+        if (!GetVolumePathNamesForVolumeNameW(volume, names, (uint)names.Length, out returned)) {
+            int code = Marshal.GetLastWin32Error();
+            if (code == 2 || code == 3 || code == 87 || code == 1168) return false;
+            throw new Win32Exception(code, volume);
+        }
+        foreach (string name in new string(names).Split('\0')) if (name.Length > 0 && string.Equals(name, path.TrimEnd('\\') + @"\", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+}
+'@
+}
+
+function Remove-OwnedLink([string]$Link) {
+    $plain = $Link.Substring(4)
+    $volume = [RooIndustriesOwnedTree]::MountedVolume($Link)
+    if ($volume -and (-not [RooIndustriesOwnedTree]::DeleteVolumeMountPointW($plain + '\') -or [RooIndustriesOwnedTree]::Lists($volume, $plain))) {
+        throw "A volume mounted at $plain could not be unmounted, or the volume still lists it, so cleanup stopped before deleting anything."
+    }
+    if ([IO.File]::GetAttributes($Link) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($Link, $false) } else { [IO.File]::Delete($Link) }
+}
+
+function Dismount-OwnedDisk([string]$Disk) {
+    $plain = if ($Disk.StartsWith('\\?\')) { $Disk.Substring(4) } else { $Disk }
+    $image = Get-DiskImage -ImagePath $plain -ErrorAction SilentlyContinue
+    if (-not $image -or -not $image.Attached) { return }
+    Dismount-DiskImage -ImagePath $plain | Out-Null
+    if ((Get-DiskImage -ImagePath $plain).Attached) { throw "A virtual disk could not be detached, so cleanup stopped before deleting anything: $plain" }
+}
+
+function Get-OwnedTree([string]$Path) {
+    $root = if ($Path.StartsWith('\\?\')) { $Path } else { '\\?\' + [IO.Path]::GetFullPath($Path) }
+    $tree = [pscustomobject]@{ Root = $root; Links = New-Object System.Collections.Generic.List[string]; Files = New-Object System.Collections.Generic.List[string]; Folders = New-Object System.Collections.Generic.List[string] }
+    try { $attributes = [IO.File]::GetAttributes($root) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $tree }
+    $pending = New-Object System.Collections.Generic.Stack[object]
+    $pending.Push(@($root, $attributes))
+    while ($pending.Count) {
+        $entry, $attributes = $pending.Pop()
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { $tree.Links.Add($entry); continue }
+        if (-not ($attributes -band [IO.FileAttributes]::Directory)) { $tree.Files.Add($entry); continue }
+        $tree.Folders.Add($entry)
+        foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($entry)) { $pending.Push(@($child, [IO.File]::GetAttributes($child))) }
+    }
+    return $tree
 }
 
 function Remove-OwnedTree([string]$Path) {
-    try { $attributes = [IO.File]::GetAttributes($Path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
-    $folder = $attributes -band [IO.FileAttributes]::Directory
-    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { if ($folder) { [IO.Directory]::Delete($Path, $false) } else { [IO.File]::Delete($Path) }; return }
-    if (-not $folder) { [IO.File]::SetAttributes($Path, [IO.FileAttributes]::Normal); [IO.File]::Delete($Path); return }
-    foreach ($child in [IO.Directory]::GetFileSystemEntries($Path)) { Remove-OwnedTree $child }
-    [IO.File]::SetAttributes($Path, [IO.FileAttributes]::Directory)
-    [IO.Directory]::Delete($Path, $false)
+    Add-OwnedTreeType
+    $tree = Get-OwnedTree $Path
+    foreach ($link in $tree.Links) { Remove-OwnedLink $link }
+    foreach ($file in $tree.Files) { if ($file -match '\.vhdx?$') { Dismount-OwnedDisk $file } }
+    foreach ($file in $tree.Files) { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal); [IO.File]::Delete($file) }
+    for ($index = $tree.Folders.Count - 1; $index -ge 0; $index--) { [IO.File]::SetAttributes($tree.Folders[$index], [IO.FileAttributes]::Directory); [IO.Directory]::Delete($tree.Folders[$index], $false) }
+    if ([IO.Directory]::Exists($tree.Root) -or [IO.File]::Exists($tree.Root)) { throw "Cleanup left $Path on disk." }
 }
 
 function Expand-PlainArchive([string]$Archive, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $Destination = [IO.Path]::GetFullPath($Destination)
     if (Test-Path -LiteralPath $Destination) { throw "The results folder already exists: $Destination" }
-    $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$'
+    $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)$'
     $budget = 2GB
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
+        if ($zip.Entries.Count -gt 65536) { throw 'Refusing results with more than 65,536 entries.' }
         $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $parents = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         $plan = foreach ($entry in $zip.Entries) {
             $parts = $entry.FullName -split '[\\/]'
             $folder = $entry.FullName -match '[\\/]$'
@@ -46,32 +141,55 @@ function Expand-PlainArchive([string]$Archive, [string]$Destination) {
             $kind = ($entry.ExternalAttributes -shr 16) -band 0xF000
             if (($entry.ExternalAttributes -band 0x400) -or $kind -notin 0, 0x4000, 0x8000) { throw "Refusing a link in the results: $($entry.FullName)" }
             foreach ($part in $parts) {
-                if ($part -in '', '.', '..' -or $part -match '[\x00-\x1f<>:"|?*]' -or $part -match '[. ]$' -or ($part -split '\.')[0] -match $device) { throw "Refusing an unsafe name in the results: $($entry.FullName)" }
+                if ($part -in '', '.', '..' -or $part -match '[\x00-\x1f<>:"|?*]' -or $part -match '[. ]$' -or ($part -split '\.')[0].TrimEnd(' ') -match $device) { throw "Refusing an unsafe name in the results: $($entry.FullName)" }
             }
             $relative = $parts -join '\'
             if (-not $seen.Add($relative)) { throw "Refusing a repeated name in the results: $($entry.FullName)" }
+            for ($index = 1; $index -lt $parts.Count; $index++) { [void]$parents.Add($parts[0..($index - 1)] -join '\') }
             $budget -= $entry.Length
             if ($budget -lt 0) { throw 'Refusing results larger than the size limit.' }
             [pscustomobject]@{ Entry = $entry; Relative = $relative; Folder = $folder }
         }
-        [void][IO.Directory]::CreateDirectory($Destination)
-        foreach ($item in $plan) {
-            $target = Join-Path $Destination $item.Relative
-            if ($item.Folder) { [void][IO.Directory]::CreateDirectory($target); continue }
-            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
-            $output = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            $source = $item.Entry.Open()
-            try {
-                $buffer = New-Object byte[] 81920
-                $left = $item.Entry.Length
-                while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                    $left -= $read
-                    if ($left -lt 0) { throw "Refusing an entry longer than it declares: $($item.Relative)" }
-                    $output.Write($buffer, 0, $read)
-                }
-            } finally { $source.Dispose(); $output.Dispose() }
-        }
+        foreach ($item in @($plan)) { if (-not $item.Folder -and $parents.Contains($item.Relative)) { throw "Refusing a name that is both a file and a folder in the results: $($item.Relative)" } }
+        [void][IO.Directory]::CreateDirectory('\\?\' + $Destination)
+        try {
+            foreach ($item in @($plan)) {
+                $target = '\\?\' + (Join-Path $Destination $item.Relative)
+                if ($item.Folder) { [void][IO.Directory]::CreateDirectory($target); continue }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                $output = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                $source = $item.Entry.Open()
+                try {
+                    $buffer = New-Object byte[] 81920
+                    $left = $item.Entry.Length
+                    while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                        $left -= $read
+                        if ($left -lt 0) { throw "Refusing an entry longer than it declares: $($item.Relative)" }
+                        $output.Write($buffer, 0, $read)
+                    }
+                } finally { $source.Dispose(); $output.Dispose() }
+            }
+        } catch { Remove-OwnedTree $Destination; throw }
     } finally { $zip.Dispose() }
+}
+
+function Copy-BoundedFromSession($Session, [string]$Remote, [string]$Local, [long]$Limit = 2GB) {
+    $length = [long](Invoke-Command -Session $Session -ArgumentList $Remote -ScriptBlock { param($Remote) ([IO.FileInfo]$Remote).Length })
+    if ($length -gt $Limit) { throw "Refusing $length bytes from the VM; the limit is $Limit." }
+    $output = [IO.File]::Open($Local, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        $offset = 0L
+        while ($offset -lt $length) {
+            $chunk = [byte[]](Invoke-Command -Session $Session -ArgumentList $Remote, $offset, ([math]::Min(4MB, $length - $offset)) -ScriptBlock {
+                param($Remote, [long]$Offset, [int]$Count)
+                $file = [IO.File]::OpenRead($Remote)
+                try { [void]$file.Seek($Offset, 'Begin'); $bytes = New-Object byte[] $Count; $read = $file.Read($bytes, 0, $Count); [Array]::Resize([ref]$bytes, $read); , $bytes } finally { $file.Dispose() }
+            })
+            if (-not $chunk.Length -or $offset + $chunk.Length -gt $length) { throw "The VM's file changed size while it was copied: $Remote" }
+            $output.Write($chunk, 0, $chunk.Length)
+            $offset += $chunk.Length
+        }
+    } finally { $output.Dispose() }
 }
 
 function Get-GuestCredential([string]$Base) {
@@ -82,23 +200,46 @@ function Get-GuestCredential([string]$Base) {
 }
 
 function Get-ValidationSessionVm([string]$CacheRoot, [string]$Name) {
+    if ($Name -notmatch '^[A-Za-z0-9-]{1,40}$') { throw "Not a validation VM session name: $Name" }
     $folder = Join-Path $CacheRoot "sessions\$Name"
     $mark = Get-Content -LiteralPath (Join-Path $folder 'mark.json') -Raw | ConvertFrom-Json
     [pscustomobject]@{ Folder = $folder; Base = $mark.base; Vm = @(Get-VM | Where-Object { $mark.token -and $_.Notes -ceq $mark.token -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }) }
 }
 
 function Stop-ValidationSession([string]$CacheRoot, [string]$Name) {
+    if ($Name -notmatch '^[A-Za-z0-9-]{1,40}$') { throw "Not a validation VM session name: $Name" }
     $folder = Join-Path $CacheRoot "sessions\$Name"
     if (-not (Test-Path -LiteralPath (Join-Path $folder 'mark.json'))) { return }
     foreach ($vm in (Get-ValidationSessionVm $CacheRoot $Name).Vm) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
+    if ((Get-ValidationSessionVm $CacheRoot $Name).Vm.Count) { throw "The validation VM of session $Name is still there, so its folder is kept." }
     Remove-OwnedTree $folder
     Write-Host "Validation VM session removed: $Name"
+}
+
+function Remove-IdleValidationSessions([string]$CacheRoot, [int]$IdleMinutes = 60) {
+    $sessions = Join-Path $CacheRoot 'sessions'
+    if (-not (Test-Path -LiteralPath $sessions)) { return }
+    foreach ($old in Get-ChildItem -LiteralPath $sessions -Directory -Force) {
+        $mark = Join-Path $old.FullName 'mark.json'
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Get-Item -LiteralPath $mark).LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-$IdleMinutes)) { continue }
+        try { $held = [IO.File]::Open((Join-Path $old.FullName 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { continue }
+        $held.Dispose()
+        Write-Host "Removing validation VM session $($old.Name): unused for more than $IdleMinutes minutes and no command is using it"
+        Stop-ValidationSession $CacheRoot $old.Name
+    }
 }
 
 function Enter-ValidationSession([string]$Name) {
     $found = Get-ValidationSessionVm (Join-Path $env:ProgramData 'RooIndustriesValidationVm') $Name
     if ($found.Vm.Count -ne 1 -or $found.Vm[0].State -ne 'Running') { throw "No running validation VM session named $Name; start one with windows_ssh.py vm-start." }
+    $script:SessionUse = [IO.File]::Open((Join-Path $found.Folder 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $found.Folder 'mark.json'), [DateTime]::UtcNow)
     New-PSSession -VMId $found.Vm[0].Id -Credential (Get-GuestCredential $found.Base)
+}
+
+function Exit-ValidationSession($Session) {
+    Remove-PSSession -Session $Session
+    if ($script:SessionUse) { [IO.File]::SetLastWriteTimeUtc((Join-Path (Split-Path -Parent $script:SessionUse.Name) 'mark.json'), [DateTime]::UtcNow); $script:SessionUse.Dispose(); $script:SessionUse = $null }
 }
 
 function Invoke-InValidationSession([string]$Name, [string]$Packed) {
@@ -114,16 +255,17 @@ function Invoke-InValidationSession([string]$Name, [string]$Packed) {
             try { & powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -File $file 2>&1 | ForEach-Object { [string]$_ }; 'RooIndustriesRelayExit=' + $LASTEXITCODE } finally { [IO.File]::Delete($file) }
         } | ForEach-Object { if ($_ -match '^RooIndustriesRelayExit=(-?\d+)$') { $code = [int]$Matches[1] } else { $_ } }
         exit $code
-    } finally { Remove-PSSession -Session $session }
+    } finally { Exit-ValidationSession $session }
 }
 
 function Copy-IntoValidationSession([string]$Name, [string]$Transfer, [string]$Remote) {
     $session = Enter-ValidationSession $Name
     try {
+        if ((Get-OwnedTree $Transfer).Links.Count) { throw "Refusing to copy a folder that holds a link into the validation VM: $Transfer" }
         $item = @(Get-ChildItem -LiteralPath $Transfer -Force)[0]
         Invoke-Command -Session $session -ArgumentList $Remote -ScriptBlock { param($Remote) [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Remote.Replace('/', '\'))) }
         Copy-Item -ToSession $session -LiteralPath $item.FullName -Destination $Remote.Replace('/', '\') -Recurse
-    } finally { Remove-PSSession -Session $session }
+    } finally { Exit-ValidationSession $session }
 }
 
 function Copy-FromValidationSession([string]$Name, [string]$Remote, [string]$Transfer) {
@@ -139,8 +281,15 @@ function Copy-FromValidationSession([string]$Name, [string]$Remote, [string]$Tra
             $zip
         }
         [void][IO.Directory]::CreateDirectory($Transfer)
-        Copy-Item -FromSession $session -LiteralPath $packed -Destination (Join-Path $Transfer 'relay.zip')
-        Invoke-Command -Session $session -ArgumentList $packed -ScriptBlock { param($Packed) [IO.File]::Delete($Packed) }
+        try { Copy-BoundedFromSession $session $packed (Join-Path $Transfer 'relay.zip') }
+        finally { Invoke-Command -Session $session -ArgumentList $packed -ScriptBlock { param($Packed) [IO.File]::Delete($Packed) } }
         Expand-PlainArchive (Join-Path $Transfer 'relay.zip') (Join-Path $Transfer 'out')
-    } finally { Remove-PSSession -Session $session }
+    } finally { Exit-ValidationSession $session }
+}
+
+function Assert-RoomForVm([string]$Folder, [string]$Base) {
+    Add-OwnedTreeType
+    $need = (Get-VHD -Path (Join-Path $Base 'base.vhdx')).Size
+    $free = [RooIndustriesOwnedTree]::FreeBytes($Folder)
+    if ($free -lt $need) { throw ('A validation VM''s disk can grow to {0:N0} GB and the drive of {1} has {2:N0} GB free, so the VM does not start. Free up space there, or pass -CacheRoot on a drive with room.' -f ($need / 1GB), $Folder, ($free / 1GB)) }
 }

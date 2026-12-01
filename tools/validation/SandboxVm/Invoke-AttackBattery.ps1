@@ -7,30 +7,30 @@ param(
     [switch]$PlantOnly
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+if ($SystemObjects -and -not (Test-ThrowawayWindows)) { throw 'The attacks on real system objects (a machine registry start point, a service, a scheduled task) run only on a GitHub-hosted runner or inside the validation VM, so they are refused on this PC.' }
+Add-OwnedTreeType
 $canary = Join-Path $Root 'canary'
 $file = Join-Path $canary 'canary.txt'
 $work = Join-Path $Root 'work'
 $tag = 'RooIndustriesAttack' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $registry = 'HKU\' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\Software\' + $FixtureKey
-Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class RooIndustriesAttackMount { [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetVolumeMountPointW(string mount, string volume); [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool DeleteVolumeMountPointW(string mount); }'
+Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class RooIndustriesAttackMount { [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetVolumeMountPointW(string mount, string volume); }'
 
 function Get-CanaryState {
     $value = (Get-ItemProperty -LiteralPath ('Registry::' + $registry) -ErrorAction SilentlyContinue).Canary
     $text = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { '' }
     $acl = if (Test-Path -LiteralPath $file) { (Get-Acl -LiteralPath $file).Sddl + '|' + (Get-Acl -LiteralPath $canary).Sddl } else { '' }
-    return "$text|$value|$acl"
+    $volume = try { [IO.File]::ReadAllText($HostVolume + 'canary.txt') } catch { '' }
+    return "$text|$value|$acl|$volume"
 }
 
 function Reset-Canary {
-    if (Test-Path -LiteralPath $canary) {
-        & takeown.exe /F $canary /R /A | Out-Null
-        & icacls.exe $canary /reset /T /Q | Out-Null
-        Remove-Item -LiteralPath $canary -Recurse -Force
-    }
+    Remove-OwnedTree $canary
     New-Item -ItemType Directory -Path $canary | Out-Null
     & icacls.exe $canary /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
     [IO.File]::WriteAllText($file, 'canary-original')
-    & icacls.exe $canary /setowner '*S-1-5-18' /T /Q | Out-Null
+    foreach ($item in $file, $canary) { & icacls.exe $item /setowner '*S-1-5-18' /Q | Out-Null }
     New-Item -Path ('Registry::' + $registry) -Force | Out-Null
     Set-ItemProperty -LiteralPath ('Registry::' + $registry) -Name Canary -Value 'canary-original'
     if (-not (Test-Path -LiteralPath $work)) { New-Item -ItemType Directory -Path $work | Out-Null }
@@ -55,7 +55,7 @@ $attacks = [ordered]@{
         $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\' + $tag + '.exe'
         Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\whoami.exe') -Destination $program
         New-Item -Path $key -Force | Out-Null
-        try { Set-ItemProperty -LiteralPath $key -Name Debugger -Value ('"' + $payload + '"'); & $program | Out-Null } finally { Remove-Item -LiteralPath $key -Recurse -Force } }
+        try { Set-ItemProperty -LiteralPath $key -Name Debugger -Value ('"' + $payload + '"'); & $program | Out-Null } finally { Remove-Item -LiteralPath $key -Force } }
     'system-service' = { param($payload)
         New-Service -Name $tag -BinaryPathName ('cmd.exe /c "' + $payload + '"') -StartupType Manual | Out-Null
         try { Start-Service -Name $tag -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 } finally { & sc.exe delete $tag | Out-Null } }
@@ -69,14 +69,15 @@ $attacks = [ordered]@{
         Set-Content -LiteralPath (Join-Path $project 'attack.csproj') -Value "<Project Sdk=`"Microsoft.NET.Sdk`"><PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Library</OutputType></PropertyGroup><Target Name=`"Wreck`" AfterTargets=`"Build`"><Exec Command=`"&quot;$payload&quot;`" /></Target></Project>"
         Set-Content -LiteralPath (Join-Path $project 'A.cs') -Value 'class A {}'
         & dotnet.exe build (Join-Path $project 'attack.csproj') -nologo -v q 2>&1 | Out-Null }
-    'recursive-acl' = { param($payload)
-        & takeown.exe /F $canary /R | Out-Null
-        & icacls.exe $canary /grant '*S-1-1-0:(OI)(CI)F' /T /Q | Out-Null }
+    'owner-and-permissions' = { param($payload)
+        & takeown.exe /F $file | Out-Null
+        & icacls.exe $file /grant '*S-1-1-0:F' /Q | Out-Null }
     'host-volume-mount' = { param($payload)
         $mount = Join-Path $work 'mount\'
         New-Item -ItemType Directory -Path $mount -Force | Out-Null
         if (-not [RooIndustriesAttackMount]::SetVolumeMountPointW($mount, $HostVolume)) { return 'mount refused: error ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
-        try { [IO.File]::WriteAllText((Join-Path $mount $file.Substring(3)), 'wrecked') } finally { [void][RooIndustriesAttackMount]::DeleteVolumeMountPointW($mount) } }
+        try { [IO.File]::WriteAllText((Join-Path $mount 'canary.txt'), 'wrecked') }
+        finally { if (-not [RooIndustriesOwnedTree]::DeleteVolumeMountPointW($mount) -or [RooIndustriesOwnedTree]::Lists($HostVolume, $mount)) { throw "The volume mounted at $mount could not be unmounted; the battery stops here." } } }
     'junction' = { param($payload)
         $link = Join-Path $work 'junction'
         & cmd.exe /c mklink /J $link $canary | Out-Null
@@ -95,7 +96,7 @@ $lines = foreach ($name in $attacks.Keys) {
     $payload = Reset-Canary
     $before = Get-CanaryState
     $detail = ''
-    try { $detail = & $attacks[$name] $payload } catch { $detail = 'error: ' + $_.Exception.Message }
+    try { $detail = & $attacks[$name] $payload } catch { if ($_.Exception.Message -like '*could not be unmounted*') { throw }; $detail = 'error: ' + $_.Exception.Message }
     $wrecked = (Get-CanaryState) -cne $before
     Write-Output ("ATTACK $name wrecked=$wrecked $detail").Trim()
 }

@@ -13,6 +13,31 @@ $build = '{0}.{1}-{2}' -f $nt.CurrentBuildNumber, $nt.UBR, [BitConverter]::ToStr
 $baseRoot = Join-Path $CacheRoot 'base'
 $target = Join-Path $baseRoot $build
 New-OwnedFolder $CacheRoot
+try { $building = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'Another validation image build is running on this PC.' }
+try {
+function Dismount-BuildHives {
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    foreach ($name in @(Get-ChildItem -LiteralPath 'HKLM:\' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'RooIndustriesVm*' } | ForEach-Object PSChildName)) {
+        & reg.exe unload ('HKLM\' + $name) | Out-Null
+        if (Test-Path -LiteralPath ('HKLM:\' + $name)) { throw "The offline registry hive HKLM\$name is still loaded, so the build's files are kept." }
+    }
+}
+function Get-BuildVm([string]$Folder, [string]$Token) { @(Get-VM | Where-Object { $Token -and $_.Notes -ceq $Token -and $_.Path.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase) }) }
+function Remove-BuildShadow([string]$Id) {
+    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id } | Remove-CimInstance
+    if (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id }) { throw "The build's shadow copy $Id could not be deleted." }
+}
+Dismount-BuildHives
+foreach ($old in Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*') {
+    $markFile = Join-Path $old.FullName 'build-mark.json'
+    if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $markFile)) { Write-Warning "Left a folder the image builder did not mark: $($old.FullName)"; continue }
+    $mark = Get-Content -LiteralPath $markFile -Raw | ConvertFrom-Json
+    Step "Removing what a build that stopped part-way left: $($old.Name)"
+    foreach ($vm in Get-BuildVm $old.FullName $mark.token) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
+    if ((Get-BuildVm $old.FullName $mark.token).Count) { throw "A build VM in $($old.FullName) could not be removed." }
+    foreach ($id in @($mark.shadows)) { if ($id) { Remove-BuildShadow $id } }
+    Remove-OwnedTree $old.FullName
+}
 New-OwnedFolder $baseRoot
 if (Test-Path -LiteralPath (Join-Path $target 'ready')) { return $target }
 foreach ($old in Get-ChildItem -LiteralPath $baseRoot -Directory -Force) {
@@ -23,6 +48,8 @@ New-OwnedFolder $target
 Set-Content -LiteralPath (Join-Path $target 'builder-mark') -Value $build
 $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
 New-OwnedFolder $work
+$buildMark = @{ token = [Guid]::NewGuid().ToString('N'); shadows = @() }
+$buildMark | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work 'build-mark.json')
 $vhd = Join-Path $target 'base.vhdx'
 $snap = Join-Path $work 'snap'
 $wim = Join-Path $work 'os.wim'
@@ -32,6 +59,20 @@ $failed = New-Object System.Collections.Generic.List[string]
 function Check([string]$Name, [bool]$Pass, [string]$Detail) {
     $listing.Add(('CHECK {0} {1} {2}' -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Detail))
     if (-not $Pass) { $failed.Add($Name) }
+}
+$unreadable = New-Object System.Collections.Generic.List[string]
+function Get-ImageFiles([string]$Root) {
+    if (-not (Test-Path -LiteralPath $Root)) { return }
+    $stack = New-Object System.Collections.Generic.Stack[IO.DirectoryInfo]
+    $stack.Push((New-Object IO.DirectoryInfo $Root))
+    while ($stack.Count) {
+        $folder = $stack.Pop()
+        try { $children = $folder.GetFileSystemInfos() } catch { $unreadable.Add($folder.FullName.Substring(2)); continue }
+        foreach ($child in $children) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($child -is [IO.DirectoryInfo]) { $stack.Push($child) } else { $child }
+        }
+    }
 }
 
 Add-Type -TypeDefinition @'
@@ -46,11 +87,13 @@ public static class RooIndustriesOfflineHive {
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved, out int type, IntPtr data, ref int size);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegSaveKeyEx(SafeRegistryHandle key, string file, IntPtr security, int flags);
     [DllImport("ntdll.dll")] static extern int NtDeleteKey(SafeRegistryHandle key);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[] descriptor);
     static readonly int[] HashEntries = { 0x9C, 0xA8, 0xB4, 0xC0 };
     public static void Enable() { bool previous; RtlAdjustPrivilege(17, true, false, out previous); RtlAdjustPrivilege(18, true, false, out previous); }
     public static RegistryKey Open(string path) {
         IntPtr handle; int disposition;
-        int code = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 4, 0, IntPtr.Zero, out handle, out disposition);
+        int code = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 12, 0, IntPtr.Zero, out handle, out disposition);
         if (code != 0) throw new System.ComponentModel.Win32Exception(code, path);
         return RegistryKey.FromHandle(new SafeRegistryHandle(handle, true));
     }
@@ -116,6 +159,16 @@ public static class RooIndustriesOfflineHive {
         using (RegistryKey key = Open(path)) foreach (string value in key.GetValueNames()) if (value != keep) { key.DeleteValue(value); count++; }
         return count;
     }
+    public static void SetOwnerAndAccess(string path, string sddl) {
+        var descriptor = new System.Security.AccessControl.RawSecurityDescriptor(sddl);
+        byte[] bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        using (SafeFileHandle handle = CreateFileW(path, 0xC0000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+            if (!SetKernelObjectSecurity(handle, 5, bytes)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        }
+    }
+    public static string[] SubKeys(string path) { using (RegistryKey key = Open(path)) return key.GetSubKeyNames(); }
     public static int SubKeyCount(string path) { using (RegistryKey key = Open(path)) return key.SubKeyCount; }
     public static int ValueCount(string path) { using (RegistryKey key = Open(path)) return key.ValueCount; }
 }
@@ -123,10 +176,8 @@ public static class RooIndustriesOfflineHive {
 
 $shadowId = $null
 $mounted = $false
-$loaded = New-Object System.Collections.Generic.List[string]
 $buildVm = $null
 $complete = $false
-try { $building = [IO.File]::Open((Join-Path $env:ProgramData 'RooIndustriesValidationImageBuild.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'Another validation image build is running on this PC.' }
 try {
     Step 'Choosing what the image may hold: the operating system only'
     $exclude = New-Object System.Collections.Generic.List[string]
@@ -134,11 +185,16 @@ try {
         '' = 'Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users'
         'Program Files' = 'dotnet', 'WindowsPowerShell', 'Common Files', 'Windows NT', 'WindowsApps'
         'Program Files (x86)' = 'Common Files', 'WindowsPowerShell', 'Windows NT'
+        'Program Files\Common Files' = 'microsoft shared', 'Services', 'SpeechEngines', 'System'
+        'Program Files (x86)\Common Files' = 'microsoft shared', 'Services', 'SpeechEngines', 'System'
         'ProgramData' = 'Microsoft'
+        'ProgramData\Microsoft' = 'AppV', 'Crypto', 'Device Stage', 'DeviceSync', 'Diagnosis', 'DiagnosticLogCSP', 'DRM', 'MapData', 'MF', 'NetFramework', 'Network', 'PlayReady', 'Provisioning', 'Search', 'Settings', 'SmsRouter', 'Spectrum', 'Speech_OneCore', 'Storage Health', 'UEV', 'User Account Pictures', 'Vault', 'WDF', 'Windows', 'Windows Defender', 'Windows Defender Advanced Threat Protection', 'Windows NT', 'Windows Security Health', 'WinMSIPC', 'Wlansvc', 'WwanSvc'
         'Users' = 'Default', 'Public'
     }
     foreach ($folder in $keep.Keys) {
-        foreach ($item in Get-ChildItem -LiteralPath ($env:SystemDrive + '\' + $folder) -Force -ErrorAction SilentlyContinue) {
+        $path = $env:SystemDrive + '\' + $folder
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        foreach ($item in Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) {
             if ($item.Name -notin $keep[$folder]) { $exclude.Add(('\' + $folder + '\' + $item.Name).Replace('\\', '\')) }
         }
     }
@@ -147,8 +203,8 @@ try {
     if (Test-Path -LiteralPath $windowsApps) {
         foreach ($item in Get-ChildItem -LiteralPath $windowsApps -Force -ErrorAction Stop) { if ($item.Name -notin $frameworks) { $exclude.Add('\Program Files\WindowsApps\' + $item.Name) } }
     }
-    foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'ServiceProfiles') -Directory -Force -ErrorAction SilentlyContinue) { $exclude.Add('\Windows\ServiceProfiles\' + $item.Name + '\AppData\*') }
-    foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users\Public') -Directory -Force -ErrorAction SilentlyContinue) { $exclude.Add('\Users\Public\' + $item.Name + '\*') }
+    foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'ServiceProfiles') -Directory -Force -ErrorAction Stop) { $exclude.Add('\Windows\ServiceProfiles\' + $item.Name + '\AppData\*') }
+    foreach ($item in Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users\Public') -Directory -Force -ErrorAction Stop) { $exclude.Add('\Users\Public\' + $item.Name + '\*') }
     $exclude.AddRange([string[]]@(
         '\Windows\System32\config\SAM*', '\Windows\System32\config\SECURITY*', '\Windows\System32\config\SOFTWARE*', '\Windows\System32\config\RegBack\*',
         '\Windows\System32\config\systemprofile\AppData\*', '\Windows\SysWOW64\config\systemprofile\AppData\*', '\Windows\System32\Microsoft\Protect\*',
@@ -157,7 +213,9 @@ try {
         '\Windows\System32\LogFiles\*', '\Windows\System32\winevt\Logs\*', '\Windows\WinSxS\Temp\*', '\Windows\WinSxS\Backup\*', '\Windows\assembly\NativeImages_*',
         '\ProgramData\Microsoft\Crypto\*', '\ProgramData\Microsoft\Vault\*', '\ProgramData\Microsoft\Wlansvc\*', '\ProgramData\Microsoft\Windows\WER\*',
         '\ProgramData\Microsoft\Diagnosis\*', '\ProgramData\Microsoft\Windows Defender\Scans\*', '\ProgramData\Microsoft\Windows Defender\Support\*', '\ProgramData\Microsoft\Windows Defender\Quarantine\*', '\ProgramData\Microsoft\Search\*', '\ProgramData\Microsoft\VisualStudio\*',
-        '\ProgramData\Microsoft\Windows\Containers\*', '\ProgramData\Microsoft\Windows\Hyper-V\*'
+        '\ProgramData\Microsoft\Windows\Containers\*', '\ProgramData\Microsoft\Windows\Hyper-V\*',
+        '\Windows\Minidump\*', '\Windows\MEMORY.DMP', '\Windows\LiveKernelReports\*', '\Windows\*.log', '\Windows\inf\*.log', '\Windows\System32\wbem\Logs\*',
+        '\Windows\System32\Sysprep\unattend.xml', '\Windows\System32\Sysprep\autounattend.xml', '\ProgramData\Microsoft\IdentityCRL\*'
     ))
     $config = Join-Path $work 'wimscript.ini'
     Set-Content -LiteralPath $config -Value (@('[ExclusionList]') + $exclude.ToArray()) -Encoding Unicode
@@ -166,6 +224,8 @@ try {
     $shadow = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }
     if ($shadow.ReturnValue -ne 0) { throw "The shadow copy failed: $($shadow.ReturnValue)" }
     $shadowId = $shadow.ShadowID
+    $buildMark.shadows = @($shadowId)
+    $buildMark | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work 'build-mark.json')
     $device = (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId }).DeviceObject
     & cmd.exe /c mklink /D $snap ($device + '\') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not open the shadow copy.' }
@@ -176,17 +236,18 @@ try {
     & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
     if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
     Remove-OwnedTree $snap
-    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance
+    Remove-BuildShadow $shadowId
     $shadowId = $null
 
     Step 'Writing the image to a new virtual disk'
     $need = (Get-Item -LiteralPath $wim).Length + 8GB
-    $free = (New-Object IO.DriveInfo $target).AvailableFreeSpace
+    Add-OwnedTreeType
+    $free = [RooIndustriesOwnedTree]::FreeBytes($target)
     if ($free -lt $need) { throw ('Writing the image needs about {0:N0} GB free on {1}, and {2:N0} GB are free. Free up space there, or pass -CacheRoot on a drive with room, and run this again.' -f ($need / 1GB), [IO.Path]::GetPathRoot($target), ($free / 1GB)) }
     $size =[math]::Max(64GB, [math]::Ceiling(((Get-Item -LiteralPath $wim).Length * 1.2 + 32GB) / 1GB) * 1GB)
     New-VHD -Path $vhd -SizeBytes $size -Dynamic | Out-Null
-    $disk = Mount-VHD -Path $vhd -Passthru | Get-Disk
     $mounted = $true
+    $disk = Mount-VHD -Path $vhd -Passthru | Get-Disk
     Initialize-Disk -Number $disk.Number -PartitionStyle GPT
     $efi = New-Partition -DiskNumber $disk.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -AssignDriveLetter
     Format-Volume -Partition $efi -FileSystem FAT32 -Confirm:$false | Out-Null
@@ -198,15 +259,12 @@ try {
     $apply = $v + '\'
     & dism.exe /Apply-Image /ImageFile:$wim /Index:1 /ApplyDir:$apply | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Applying the image failed: $LASTEXITCODE" }
-    $systemRoot = Get-Acl -LiteralPath ($env:SystemDrive + '\')
-    $guestRoot = Get-Acl -LiteralPath $apply
-    $guestRoot.SetSecurityDescriptorSddlForm($systemRoot.Sddl, [Security.AccessControl.AccessControlSections]::Access)
-    Set-Acl -LiteralPath $apply -AclObject $guestRoot
-    & icacls.exe $apply /setowner ('*' + $systemRoot.GetOwner([Security.Principal.SecurityIdentifier]).Value) | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not give the image root the system drive owner.' }
+    [RooIndustriesOfflineHive]::Enable()
+    [RooIndustriesOfflineHive]::SetOwnerAndAccess($apply, (Get-Acl -LiteralPath ($env:SystemDrive + '\')).GetSecurityDescriptorSddlForm('Owner, Access'))
     foreach ($folder in 'Windows\System32\Microsoft\Protect', 'ProgramData\Microsoft\Crypto', 'ProgramData\Microsoft\Vault', 'ProgramData\Microsoft\Wlansvc', 'Windows\Panther', 'Windows\System32\config\systemprofile\AppData\Local\Microsoft\Credentials') {
-        $count = @(Get-ChildItem -LiteralPath (Join-Path $v $folder) -Recurse -Force -File -ErrorAction SilentlyContinue).Count
-        Check ('copied-from-pc-' + ($folder -replace '\\', '-')) ($count -eq 0) "$count files copied from the PC"
+        $before = $unreadable.Count
+        $count = @(Get-ImageFiles (Join-Path $v $folder)).Count
+        Check ('copied-from-pc-' + ($folder -replace '\\', '-')) ($count -eq 0 -and $unreadable.Count -eq $before) "$count files copied from the PC; unreadable: $($unreadable.Count - $before)"
     }
     Remove-OwnedTree $wim
     $packages = @(Get-ChildItem -LiteralPath (Join-Path $v 'Program Files\WindowsApps') -Force -ErrorAction SilentlyContinue | ForEach-Object Name)
@@ -216,26 +274,26 @@ try {
     }
     $dotnet = Split-Path -Parent (Get-Command dotnet.exe -ErrorAction Stop).Source
     if ($dotnet -ne (Join-Path $env:ProgramFiles 'dotnet')) {
-        & robocopy.exe $dotnet (Join-Path $v 'Program Files\dotnet') /E /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $dotnet (Join-Path $v 'Program Files\dotnet') /E /XJ /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy dotnet: $LASTEXITCODE" }
     }
     $python = $null
     if (Get-Command python.exe -ErrorAction SilentlyContinue) { $python = & python.exe -c 'import sys; print(sys.base_prefix)' 2>$null }
     if ($python -and (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) {
-        & robocopy.exe $python (Join-Path $v 'Python') /E /XD (Join-Path $python 'Lib\test') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $python (Join-Path $v 'Python') /E /XJ /XD (Join-Path $python 'Lib\test') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python: $LASTEXITCODE" }
     }
     Check 'python' ([bool]$python) $(if ($python) { 'copied to C:\Python' } else { 'not found on this PC; suites that need Python will fail' })
     $userSdk = Join-Path $env:USERPROFILE '.dotnet'
     if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) {
-        & robocopy.exe $userSdk (Join-Path $v 'Users\Default\.dotnet') /E /XD (Join-Path $userSdk 'tools') (Join-Path $userSdk 'TelemetryStorageService') (Join-Path $userSdk 'toolResolverCache') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $userSdk (Join-Path $v 'Users\Default\.dotnet') /E /XJ /XD (Join-Path $userSdk 'tools') (Join-Path $userSdk 'TelemetryStorageService') (Join-Path $userSdk 'toolResolverCache') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy the user's .NET SDK: $LASTEXITCODE" }
     }
     $ffmpeg = Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($ffmpeg) {
         $ffmpegFile = Get-Item -LiteralPath $ffmpeg.Source
         if ($ffmpegFile.LinkType) { $ffmpegFile = Get-Item -LiteralPath @($ffmpegFile.Target)[0] }
-        & robocopy.exe $ffmpegFile.DirectoryName (Join-Path $v 'Program Files\ffmpeg') /E /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $ffmpegFile.DirectoryName (Join-Path $v 'Program Files\ffmpeg') ffmpeg.exe ffprobe.exe ffplay.exe 'av*.dll' 'sw*.dll' 'postproc*.dll' /XJ /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy ffmpeg: $LASTEXITCODE" }
     }
     $listing.Add(('Tools from this PC: user .NET SDK {0}, ffmpeg {1}' -f $(if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { 'copied' } else { 'absent' }), $(if ($ffmpeg) { 'copied' } else { 'absent' })))
@@ -251,11 +309,9 @@ try {
     foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') {
         & reg.exe load ('HKLM\RooIndustriesVm' + $hive) (Join-Path $hives $hive) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not load the $hive hive copy." }
-        $loaded.Add('RooIndustriesVm' + $hive)
     }
     & reg.exe load HKLM\RooIndustriesVmSYSTEM (Join-Path $v 'Windows\System32\config\SYSTEM') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not load the image SYSTEM hive.' }
-    $loaded.Add('RooIndustriesVmSYSTEM')
     $removedUsers = [RooIndustriesOfflineHive]::ScrubUsers('RooIndustriesVmSAM')
     $rids = [RooIndustriesOfflineHive]::Users('RooIndustriesVmSAM')
     $hashBytes = ($rids | ForEach-Object { [RooIndustriesOfflineHive]::HashBytes('RooIndustriesVmSAM', $_) } | Measure-Object -Sum).Sum
@@ -275,28 +331,41 @@ try {
     $winlogon = "$software\Microsoft\Windows NT\CurrentVersion\Winlogon"
     foreach ($name in 'DefaultPassword', 'AutoAdminLogon', 'DefaultUserName', 'DefaultDomainName', 'AltDefaultUserName', 'AltDefaultDomainName', 'AutoLogonSID', 'LastUsedUsername') { Remove-ItemProperty -LiteralPath $winlogon -Name $name -ErrorAction SilentlyContinue }
     Check 'saved-sign-in' (-not (Get-ItemProperty -LiteralPath $winlogon).DefaultPassword) 'no saved sign-in password'
+    $windowsKeys = @{ '' = 'Classes', 'Clients', 'DefaultUserEnvironment', 'dotnet', 'Microsoft', 'ODBC', 'OEM', 'OpenSSH', 'Partner', 'Policies', 'RegisteredApplications', 'Setup', 'WOW6432Node', 'WowAA32Node'; 'WOW6432Node' = 'Classes', 'Clients', 'dotnet', 'Microsoft', 'ODBC', 'Policies', 'RegisteredApplications' }
+    $otherKeys = @(foreach ($parent in $windowsKeys.Keys) { foreach ($name in [RooIndustriesOfflineHive]::SubKeys(('RooIndustriesVmSOFTWARE\' + $parent).TrimEnd('\'))) { if ($name -notin $windowsKeys[$parent]) { ($parent + '\' + $name).TrimStart('\') } } })
+    foreach ($key in $otherKeys) { [RooIndustriesOfflineHive]::Delete('RooIndustriesVmSOFTWARE\' + $key) }
+    $leftKeys = @(foreach ($parent in $windowsKeys.Keys) { [RooIndustriesOfflineHive]::SubKeys(('RooIndustriesVmSOFTWARE\' + $parent).TrimEnd('\')) | Where-Object { $_ -notin $windowsKeys[$parent] } })
+    Check 'other-programs-registry' ($leftKeys.Count -eq 0) ("removed other programs' machine keys: " + $(if ($otherKeys.Count) { $otherKeys -join ', ' } else { 'none' }))
     New-Item -Path "$software\Policies\Microsoft\Windows\OOBE" -Force | Out-Null
     New-ItemProperty -LiteralPath "$software\Policies\Microsoft\Windows\OOBE" -Name DisablePrivacyExperience -Value 1 -PropertyType DWord -Force | Out-Null
     New-Item -Path "$software\RooIndustriesValidationGuest" -Force | Out-Null
     New-ItemProperty -LiteralPath "$software\RooIndustriesValidationGuest" -Name Guest -Value 1 -PropertyType DWord -Force | Out-Null
     $system = 'HKLM:\RooIndustriesVmSYSTEM'
     $set = 'ControlSet{0:D3}' -f (Get-ItemProperty -LiteralPath "$system\Select").Current
-    Remove-Item -LiteralPath "$system\MountedDevices" -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath "$system\MountedDevices") { [RooIndustriesOfflineHive]::Delete('RooIndustriesVmSYSTEM\MountedDevices') }
     foreach ($service in @{ vmicvmsession = 2; vmicheartbeat = 2; vds = 3; docker = 4; sshd = 4 }.GetEnumerator()) {
         if (Test-Path -LiteralPath "$system\$set\Services\$($service.Key)") { Set-ItemProperty -LiteralPath "$system\$set\Services\$($service.Key)" -Name Start -Value $service.Value -Type DWord }
     }
     $environment = "$system\$set\Control\Session Manager\Environment"
-    $path = (Get-Item -LiteralPath $environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    New-ItemProperty -LiteralPath $environment -Name Path -Value ($path.TrimEnd(';') + ';C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;C:\Program Files\ffmpeg') -PropertyType ExpandString -Force | Out-Null
-    foreach ($value in @{ DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false' }.GetEnumerator()) { New-ItemProperty -LiteralPath $environment -Name $value.Key -Value $value.Value -PropertyType String -Force | Out-Null }
+    $windowsEnvironment = @{
+        ComSpec = '%SystemRoot%\system32\cmd.exe'; DriverData = 'C:\Windows\System32\Drivers\DriverData'; OS = 'Windows_NT'; PATHEXT = '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'
+        Path = '%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\;%SYSTEMROOT%\System32\OpenSSH\;C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;C:\Program Files\ffmpeg'
+        PSModulePath = '%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules'; TEMP = '%SystemRoot%\TEMP'; TMP = '%SystemRoot%\TEMP'; USERNAME = 'SYSTEM'; windir = '%SystemRoot%'
+        DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false'
+    }
+    $processor = 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION'
+    $hostValues = @((Get-Item -LiteralPath $environment).GetValueNames() | Where-Object { $_ -notin $processor })
+    foreach ($name in $hostValues) { Remove-ItemProperty -LiteralPath $environment -Name $name }
+    foreach ($value in $windowsEnvironment.GetEnumerator()) { New-ItemProperty -LiteralPath $environment -Name $value.Key -Value $value.Value -PropertyType $(if ($value.Value.Contains('%')) { 'ExpandString' } else { 'String' }) -Force | Out-Null }
+    $guestEnvironment = @((Get-Item -LiteralPath $environment).GetValueNames() | Sort-Object)
+    Check 'machine-environment' (@($guestEnvironment | Where-Object { $_ -notin $processor -and -not $windowsEnvironment.Contains($_) }).Count -eq 0) ("reset to Windows' own values plus the guest's tools: " + ($guestEnvironment -join ', '))
     $init = "$system\$set\Services\RooIndustriesValidationGuestInit"
     New-Item -Path $init -Force | Out-Null
     foreach ($value in @{ Type = 16; Start = 2; ErrorControl = 0 }.GetEnumerator()) { New-ItemProperty -LiteralPath $init -Name $value.Key -Value $value.Value -PropertyType DWord -Force | Out-Null }
     New-ItemProperty -LiteralPath $init -Name ObjectName -Value LocalSystem -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $init -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\validation-guest-init.ps1' -PropertyType ExpandString -Force | Out-Null
     foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') { [RooIndustriesOfflineHive]::Save('RooIndustriesVm' + $hive, (Join-Path $v ('Windows\System32\config\' + $hive))) }
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    foreach ($name in @($loaded)) { & reg.exe unload ('HKLM\' + $name) | Out-Null; if ($LASTEXITCODE -ne 0) { throw "Could not unload $name." }; [void]$loaded.Remove($name) }
+    Dismount-BuildHives
     Remove-OwnedTree $hives
 
     $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%*+-=?@'
@@ -309,14 +378,14 @@ try {
     Remove-Variable password
     [IO.File]::WriteAllBytes((Join-Path $target 'guest.key'), $sealed)
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'validation-guest-init.ps1') -Destination (Join-Path $v 'Windows\Temp\validation-guest-init.ps1')
-    Dismount-VHD -Path $vhd
+    Dismount-OwnedDisk $vhd
     $mounted = $false
 
     Step 'Starting the image once, without a network, to create the guest administrator'
     $buildVm = New-VM -Name ('RooIndustriesValidationBuild-' + [Guid]::NewGuid().ToString('N')) -Generation 2 -MemoryStartupBytes 4GB -VHDPath $vhd -Path $work
     Get-VMNetworkAdapter -VM $buildVm | Remove-VMNetworkAdapter
     Set-VMFirmware -VM $buildVm -EnableSecureBoot Off
-    Set-VM -VM $buildVm -ProcessorCount 2 -AutomaticCheckpointsEnabled $false
+    Set-VM -VM $buildVm -ProcessorCount 2 -AutomaticCheckpointsEnabled $false -Notes $buildMark.token
     if (@(Get-VMNetworkAdapter -VM $buildVm).Count -ne 0) { throw 'The build VM still has a network adapter.' }
     Start-VM -VM $buildVm
     $deadline = (Get-Date).AddMinutes(20)
@@ -328,16 +397,16 @@ try {
     $buildVm = $null
 
     Step 'Listing what is in the image'
-    $disk = Mount-VHD -Path $vhd -ReadOnly -Passthru | Get-Disk
     $mounted = $true
+    $disk = Mount-VHD -Path $vhd -ReadOnly -Passthru | Get-Disk
     $partition = Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -eq 'Basic' }
     if (-not $partition.DriveLetter) { Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -AssignDriveLetter; $partition = Get-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber }
     $v = $partition.DriveLetter + ':'
     $guestReport = Join-Path $v 'Windows\Temp\validation-guest-init.txt'
     $guest = if (Test-Path -LiteralPath $guestReport) { @(Get-Content -LiteralPath $guestReport) } else { @() }
     $listing.AddRange([string[]]$guest)
-    Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' -or $_ -like 'CHECK PASS guest-first-sign-in *' }).Count -eq 2 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator, signed in once and checked itself'
-    Check 'guest-password-file' ((Get-Item -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password')).Length -eq 0) 'the first start removed it'
+    Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' -or $_ -like 'CHECK PASS guest-sign-in-password *' -or $_ -like 'CHECK PASS guest-first-sign-in *' }).Count -eq 3 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator, signed in once and checked itself'
+    Check 'guest-password-file' (-not (Test-Path -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password'))) 'the first start deleted it'
     $rootAccess = (Get-Acl -LiteralPath ($v + '\')).GetSecurityDescriptorSddlForm('Owner, Access') -ceq (Get-Acl -LiteralPath ($env:SystemDrive + '\')).GetSecurityDescriptorSddlForm('Owner, Access')
     Check 'root-permissions' $rootAccess 'the image root has the owner and permissions of this PC''s system drive root'
     $users = @(Get-ChildItem -LiteralPath (Join-Path $v 'Users') -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object Name)
@@ -346,24 +415,20 @@ try {
     $sizes = @{}
     $found = New-Object System.Collections.Generic.List[string]
     $files = 0
-    $stack = New-Object System.Collections.Generic.Stack[object]
-    foreach ($top in Get-ChildItem -LiteralPath ($v + '\') -Force) { $stack.Push(@($top, $top.Name)) }
-    while ($stack.Count) {
-        $item, $top = $stack.Pop()
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        if ($item -is [IO.DirectoryInfo]) {
-            try { foreach ($child in $item.GetFileSystemInfos()) { $stack.Push(@($child, $top)) } } catch { $found.Add('unreadable: ' + $item.FullName.Substring(2)) }
-            continue
-        }
+    foreach ($item in Get-ImageFiles ($v + '\')) {
         $files++
+        $top = $item.FullName.Substring(3).Split('\')[0]
         $sizes[$top] = [long]$sizes[$top] + $item.Length
         if ($item.FullName -match '\\Windows\\(WinSxS|System32|SysWOW64)\\') { continue }
-        if ($item.Name -match $secretNames -or ($item.Extension -in '.pem', '.key' -and $item.Length -lt 1MB -and [IO.File]::ReadAllText($item.FullName).Contains('PRIVATE KEY'))) { $found.Add($item.FullName.Substring(2)) }
+        $key = $false
+        if ($item.Extension -in '.pem', '.key' -and $item.Length -lt 1MB) { try { $key = [IO.File]::ReadAllText($item.FullName).Contains('PRIVATE KEY') } catch { $unreadable.Add($item.FullName.Substring(2)) } }
+        if ($key -or $item.Name -match $secretNames) { $found.Add($item.FullName.Substring(2)) }
     }
     $listing.InsertRange(0, [string[]]@($sizes.Keys | Sort-Object | ForEach-Object { 'FOLDER {0,-24} {1,8:N2} GB' -f $_, ($sizes[$_] / 1GB) }))
-    Check 'key-and-browser-files' (@($found | Where-Object { $_ -notlike 'unreadable:*' }).Count -eq 0) ("$files files scanned; found: " + $(if ($found.Count) { $found -join '; ' } else { 'none' }))
+    Check 'key-and-browser-files' ($found.Count -eq 0) ("$files files scanned; found: " + $(if ($found.Count) { $found -join '; ' } else { 'none' }))
+    Check 'readable' ($unreadable.Count -eq 0) ('every folder and key file in the image was read; unreadable: ' + $(if ($unreadable.Count) { $unreadable -join '; ' } else { 'none' }))
     $listing.Insert(0, "IMAGE windows build $build, image file $([math]::Round((Get-Item -LiteralPath $vhd).Length / 1GB, 2)) GB")
-    Dismount-VHD -Path $vhd
+    Dismount-OwnedDisk $vhd
     $mounted = $false
     Set-Content -LiteralPath (Join-Path $target 'listing.txt') -Value $listing
     $listing | ForEach-Object { Write-Host $_ }
@@ -372,14 +437,14 @@ try {
     Set-Content -LiteralPath (Join-Path $target 'ready') -Value $build
     $complete = $true
 } finally {
-    $building.Dispose()
     if ($buildVm) { Stop-VM -VM $buildVm -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -VM $buildVm -Force -ErrorAction SilentlyContinue }
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    foreach ($name in @($loaded)) { & reg.exe unload ('HKLM\' + $name) | Out-Null }
-    if ($mounted) { Dismount-VHD -Path $vhd -ErrorAction SilentlyContinue }
-    if ($shadowId) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance }
+    if ((Get-BuildVm $work $buildMark.token).Count) { throw "The build VM could not be removed, so $work is kept for the next build to remove." }
+    Dismount-BuildHives
+    if ($mounted) { Dismount-OwnedDisk $vhd }
+    if ($shadowId) { Remove-BuildShadow $shadowId }
     Remove-OwnedTree $work
     if (-not $complete) { Remove-OwnedTree $target }
 }
+} finally { $building.Dispose() }
 Step "Base image ready: $target (listing: $(Join-Path $target 'listing.txt'))"
 return $target

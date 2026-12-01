@@ -71,9 +71,15 @@ jobs:
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
+      - name: Host tools remove only what they marked, after verified unmounts
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm
       - name: Attacks wreck a canary outside the VM and never from inside it
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-VmIsolationBoundary.ps1 -CacheRoot D:\vm
+      - name: The canary start removed what a killed canary run left
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Verify
       - name: A real suite inside the VM
         shell: powershell
         run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot artifacts\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1

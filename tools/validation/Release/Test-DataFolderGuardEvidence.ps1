@@ -1,6 +1,7 @@
 using module ..\SandboxVm\IsolationGuard.psm1
 param([Parameter(Mandatory)][string]$Runner,[Parameter(Mandatory)][string]$Evidence,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\Update\Harness.Common.ps1')
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture computer'}
 if(Test-Path -LiteralPath $Evidence){throw 'Retain prior evidence and use a new path'}
 [IO.Directory]::CreateDirectory($Evidence)|Out-Null
@@ -62,7 +63,7 @@ try {
 finally {
     $held.Dispose()
     $unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.FullName -cne $path})
-    if($unknown.Count -or @(Get-ChildItem -LiteralPath $fixture -Recurse -Force|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){$failure='Unknown fixture resources retained'}else{Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)}
+    $linked=$false;try{$null=@(Get-HarnessTree $fixture)}catch{$linked=$true};if($unknown.Count -or $linked){$failure='Unknown fixture resources retained'}else{Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)}
     @{machine=$env:COMPUTERNAME;runner=$Runner;runnerSha256=(Get-FileHash -LiteralPath $Runner).Hash;realRootsRead=$false;registryWritten=$false;privateFixture=$fixture;fixtureRemoved=$removed;expectedGuardFailures=2;actualGuardFailures=$script:Failures;checks=@($results);passed=(-not$failure -and $removed);error=[string]$failure}|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding UTF8
 }
 if($failure){throw $failure}
