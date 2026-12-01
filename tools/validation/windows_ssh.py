@@ -145,7 +145,7 @@ def vm_session(host: str, machine: str):
 
 def start_session(host: str, machine: str, name: str):
     root = Path(__file__).resolve().parents[2]
-    folders = _invoke_host(host, machine, COMMON + f"\n$t={HOST_TOOLS};$c=Split-Path $t;foreach($p in $c,$t,(Join-Path $c 'transfer')){{New-OwnedFolder $p}};$t").stdout.strip()
+    folders = _invoke_host(host, machine, COMMON + f"\n$t={HOST_TOOLS};$c=Split-Path $t;New-ValidationCache $c;foreach($p in $t,(Join-Path $c 'transfer')){{New-OwnedFolder $p}};$t").stdout.strip()
     for tool in SESSION_TOOLS:
         run_transport(host, 'scp', [root / 'tools/validation/SandboxVm' / tool, host + ':' + folders.replace('\\', '/') + '/' + tool], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
     with tempfile.TemporaryDirectory(prefix='roo-industries-session-') as staging:
