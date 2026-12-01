@@ -503,10 +503,10 @@ function Get-Workers {
     })
 }
 
-function Stop-GovernorIdentity([int]$ProcessId,$Created,[long]$Precision,[string]$Image){
-    $result=$null;$failure=$null
-    try {$result=Stop-RooIndustriesProcess $ProcessId $Created $Precision $Image 10000} catch {$failure=$_}
-    [pscustomobject]@{result=$result;failure=$failure}
+function Stop-GovernorIdentity($Targets){
+    foreach($outcome in @(Stop-RooIndustriesProcesses $Targets 10000)){
+        [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
+    }
 }
 
 function Stop-Leftovers($Tasks){
@@ -517,9 +517,10 @@ function Stop-Leftovers($Tasks){
         Write-Log ($helpers.ToString()+' helper processes from the app folder may still be running; setup closes them before replacing files')
         return
     }
+    $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}))
     $failed=@()
-    foreach($worker in $workers){
-        $attempt=Stop-GovernorIdentity ([int]$worker.ProcessId) $worker.CreationDate 10 $worker.ExecutablePath
+    for($index=0;$index -lt $workers.Count;$index++){
+        $worker=$workers[$index];$attempt=$attempts[$index]
         if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)}
         elseif($attempt.result -ne 'Gone'){$failed+=$attempt}
     }
@@ -555,7 +556,7 @@ function Stop-Governor($Task){
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
         if(Test-Alive $state.host $Task.userSid){
-            $attempt=Stop-GovernorIdentity ([int]$state.host.processId) $state.host.creationTimeFileTimeUtc 1 ([string]$state.host.executablePath)
+            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}))[0]
             if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
             elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
         }

@@ -31,11 +31,23 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         public static ProcessStopResult Terminate(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
         {
+            ProcessStopResult result = Request(processId, process, out error);
+            return result == ProcessStopResult.Running ? Confirm(processId, process, timeoutMilliseconds, out error) : result;
+        }
+
+        public static ProcessStopResult Request(int processId, SafeProcessHandle process, out int error)
+        {
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
                 if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, out error);
             }
+            error = 0;
+            return ProcessStopResult.Running;
+        }
+
+        public static ProcessStopResult Confirm(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
+        {
             error = 0;
             uint wait = WaitForSingleObject(process, (uint)timeoutMilliseconds);
             WaitHook(processId, ref wait);
