@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -67,7 +68,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-executor-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
-    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    New-RooIndustriesFixtureFolder $tempRoot
     $mockLog = Join-Path $tempRoot 'stutter-mock.log'
     $mockShim = Join-Path $tempRoot 'stutter-mock.ps1'
     New-StutterRunnerShim $mockShim $mockLog

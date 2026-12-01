@@ -1,0 +1,31 @@
+#nullable enable
+#if GOVERNOR_TEST_HOOKS
+using System.Text.RegularExpressions;
+
+namespace RooIndustries.Optimizer;
+
+internal static class TestStorage
+{
+    public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
+
+    public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
+        ? Regex.IsMatch(key, @"^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$", RegexOptions.CultureInvariant)
+            ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
+        : null;
+
+    private static string Folder(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
+            .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
+            .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+            .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
+            .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
+        for (var directory = new DirectoryInfo(full); inside && directory is not null; directory = directory.Parent)
+            if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
+        const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
+        return inside ? full : throw new InvalidDataException(Refusal);
+    }
+}
+#endif

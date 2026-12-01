@@ -4,10 +4,27 @@ param(
     [Parameter(Mandatory=$true)][string]$JournalPath,
     [ValidateRange(1,86400)][int]$TimeoutSeconds=600,
     [string]$OutputPath='',
-    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution
+    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution, [string]$FixtureClaimRoot=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
+    $root=[string]$Plan.fixtureRoot
+    $key=[string]$Plan.fixtureUninstallKey
+    foreach($source in $Sources){Assert-RooIndustriesFixtureSource $source @($root,$key)}
+    if(($root -or $key) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    if($root){$root=Assert-RooIndustriesBulkFixtureRoot $root}
+    if($key){$key=Assert-RooIndustriesFixtureKey $key}
+    return @($root,$key)
+}
+function Assert-BulkClaimPlanFixtureOnly($Plan,[string]$FixtureRoot,[string]$UninstallKey) {
+    $installed=@($Plan.entries|Where-Object {
+        $id=$_.identity
+        $inKey=$UninstallKey -and $id.kind -eq 'registry' -and $id.hive -eq 'CurrentUser' -and ([string]$id.keyPath).StartsWith($UninstallKey+'\',[StringComparison]::OrdinalIgnoreCase)
+        -not (($FixtureRoot -and $id.kind -eq 'fixture') -or $inKey)
+    })
+    if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
+}
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@()}
 $lease=$null;$journal=$null
 $attemptsBefore=$null
@@ -29,8 +46,15 @@ try {
         $plan=$journal.plan
     }
     Assert-RooIndustriesOperationOwner $plan.owner
-    $fixtureRoot=[string]$plan.fixtureRoot
-    if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot;if($Action -in @('Apply','Reconcile') -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}}
+    $sources=@($JournalPath)+@(if($Action -eq 'Apply'){$InputPath})
+    $fixtureRoot,$uninstallKey=Get-BulkFixtureStorage $plan $sources
+    $claimRoot=$fixtureRoot
+    if($FixtureClaimRoot){
+        if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
+        $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
+    }
+    if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
+    elseif($uninstallKey){throw 'A fixture uninstall key needs a fixture claim folder.'}
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
@@ -41,6 +65,9 @@ try {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
             $journal=(Read-RooIndustriesOperationJson $JournalPath).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
+            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             foreach($state in @($journal.entries)) {
                 if(Test-RooIndustriesBulkInvocationLive $state.invocation){throw 'An app remover from this list is still running or can''t be checked. Let it finish, then start over.'}
                 if($state.state -notin @('reboot-required','restart-initiated')){continue}
@@ -51,7 +78,7 @@ try {
                 }
                 if(-not $restarted){throw 'Restart Windows to finish this removal, then start over.'}
             }
-            foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+            foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
             $journal.status='dismissed'
             $journal|Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue (Get-RooIndustriesUtcStamp) -Force
             Write-RooIndustriesOperationJson $journal $JournalPath
@@ -65,14 +92,18 @@ try {
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
+            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
+            if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
         } elseif($Action -eq 'Apply') {
             $states=@($plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})
             $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$input.sha256;plan=$plan;entries=$states;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}
         } else {throw 'Journal no longer exists.'}
         $attemptsBefore=($journal.entries|Measure-Object -Property attemptCount -Sum).Sum
         foreach($entry in $plan.entries) {
-            Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot
+            Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
             if($entry.protected -or ($entry.reviewRequired -and -not $ManualReviewApproved -and $Action -eq 'Apply')){throw 'This selection requires dependency review or contains a protected app.'}
         }
         $result.dryRun=$false
@@ -92,21 +123,21 @@ try {
                     if(-not(Test-RooIndustriesBulkRestartAfterInvocation $state.invocation)){continue}
                 }
                 if((Test-RooIndustriesBulkInvocationLive $state.invocation)){$state.state='needs-reconciliation';$state.error='The remover is still running or can''t be checked. Let it finish, then check again.';continue}
-                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
                 else {$state.state='needs-reconciliation'}
                 continue
             }
             if($state.attemptCount -gt 0){$journal.status='needs-reconciliation';break}
             if(Test-Path -LiteralPath $cancelPath){$journal.status='canceled';break}
-            if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)){
+            if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){
                 $state.state='already-absent';$state.registrationAbsent=$true;Write-RooIndustriesOperationJson $journal $JournalPath;continue
             }
             $journal.status='running';Write-RooIndustriesOperationJson $journal $JournalPath
-            Invoke-RooIndustriesBulkEntry $entry $state $journal $JournalPath $TimeoutSeconds $fixtureRoot
+            Invoke-RooIndustriesBulkEntry $entry $state $journal $JournalPath $TimeoutSeconds $fixtureRoot $claimRoot
             if($null -ne $state.outcome -and $state.outcome.success) {
-                $state.registrationAbsent=-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot)
+                $state.registrationAbsent=-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)
                 if(-not $state.registrationAbsent -and -not $state.outcome.rebootRequired){$state.state='needs-reconciliation';$state.error='The remover reported success but the exact registration is still present.'}
-                if($state.registrationAbsent){Remove-RooIndustriesBulkOwnedClaim $entry $plan $fixtureRoot}
+                if($state.registrationAbsent){Remove-RooIndustriesBulkOwnedClaim $entry $plan $claimRoot}
             }
             Write-RooIndustriesOperationJson $journal $JournalPath
             if($state.state -notin @('removed','already-absent') -or ($null -ne $state.outcome -and $state.outcome.stopQueue)) {

@@ -38,6 +38,7 @@ try {
         if ($ConfirmApply) { $realParams['ConfirmApply'] = $true }
         if ($AllowRealSystemExecution) { $realParams['AllowRealSystemExecution'] = $true }
         if ($UserApproved) { $realParams['UserApproved'] = $true }
+        if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
         & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams
         return
     }
@@ -51,12 +52,25 @@ try {
     } else {
         [System.IO.Path]::GetFullPath($BackupRoot)
     }
-    $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($resolvedRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $resolvedRoot))
+    $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
+    if ($AllowDisposableFixtureApply) {
+        $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse
+        $rootIsTemp = $rootIsFixture -and (Test-RooIndustriesFixturePath $resolvedBackupRoot -Recurse)
+        $rootReason = 'The shader cache root and its backups must stay in a marked test fixture folder, without links.'
+        $rootName = 'Shader cache root is a test fixture folder'
+        $rootGate = New-RooIndustriesStutterGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason $rootEvidence
+    } else {
+        $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($resolvedRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $resolvedRoot))
+        $rootReason = 'Fixture shader cache root must be under the OS temp path.'
+        $rootName = 'Shader cache root is inside temp'
+        $rootGate = New-RooIndustriesStutterGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason $rootEvidence
+    }
     $items = @(Get-RooIndustriesStutterShaderCacheItems $resolvedRoot)
+    if ($AllowDisposableFixtureApply) { $items = @($items | Where-Object { $_.relativePath -ine 'roo-industries-fixture.marker' }) }
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-apply' 'Confirmed apply requested' $true ([bool]$ConfirmApply) 'Shader cache fixture deletion remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture apply allowed' $true ([bool]$AllowDisposableFixtureApply) 'Shader cache deletion is allowed only for disposable temp fixtures.' $null),
-        (New-RooIndustriesStutterGate 'fixture-root-temp' 'Shader cache root is inside temp' $true $rootIsTemp 'Fixture shader cache root must be under the OS temp path.' ([pscustomobject]@{ shaderCacheRoot = $resolvedRoot })),
+        $rootGate,
         (New-RooIndustriesStutterGate 'fixture-items-present' 'Shader cache fixture items present' $true ($items.Count -gt 0) 'Fixture apply needs at least one file target.' ([pscustomobject]@{ itemCount = $items.Count })),
         (New-RooIndustriesStutterGate 'backup-root-outside-cache' 'Backup folder is outside the shader cache' $true (-not (Test-RooIndustriesStutterPathInsideRoot $resolvedBackupRoot $resolvedRoot)) 'Backups must be stored outside the shader cache folder so a later cleanup cannot pick them up.' ([pscustomobject]@{ backupRoot = $resolvedBackupRoot })),
         (New-RooIndustriesStutterGate 'backup-root-new' 'Backup folder is new or empty' $true ([string]::IsNullOrWhiteSpace($resolvedBackupRoot) -or -not (Test-Path -LiteralPath $resolvedBackupRoot) -or @(Get-ChildItem -LiteralPath $resolvedBackupRoot -Force).Count -eq 0) 'Choose a new or empty backup folder so earlier backups and their restore file stay intact.' ([pscustomobject]@{ backupRoot = $resolvedBackupRoot }))
@@ -71,6 +85,8 @@ try {
             if (-not (Test-RooIndustriesStutterPathInsideRoot $source $resolvedRoot)) { throw "Shader cache target escaped fixture root: $source" }
             $relative = [string](Get-RooIndustriesPropertyValue $item 'relativePath' '')
             $destination = Join-Path $resolvedBackupRoot $relative
+            $linked = (Test-RooIndustriesCleanupReparsePath $source) -or (Test-RooIndustriesCleanupReparsePath $destination)
+            if ($linked) { throw "Shader cache target is reached through a link: $source" }
             Ensure-RooIndustriesDirectory (Split-Path $destination -Parent)
             [System.IO.File]::Copy($source, $destination, $false)
             $backupRecords.Add([pscustomobject]@{
@@ -98,6 +114,8 @@ try {
         Write-RooIndustriesOperationJson $rollbackManifest $manifestPath
         $rollbackManifestPath = $manifestPath
         foreach ($record in @($backupRecords.ToArray())) {
+            $deleting = [string]$record.source
+            if (Test-RooIndustriesCleanupReparsePath $deleting) { throw "Shader cache target is reached through a link: $deleting" }
             Remove-Item -LiteralPath $record.source -Force
             $deletedRecords.Add([pscustomobject]@{
                 itemId = $record.itemId
@@ -107,6 +125,7 @@ try {
         }
         foreach ($dir in @(Get-ChildItem -LiteralPath $resolvedRoot -Directory -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)) {
             if ($dir.FullName -eq $resolvedBackupRoot -or $dir.FullName.StartsWith($resolvedBackupRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (Test-RooIndustriesCleanupReparsePath $dir.FullName) { throw "Shader cache folder is reached through a link: $dir" }
             if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
                 Remove-Item -LiteralPath $dir.FullName -Force
             }

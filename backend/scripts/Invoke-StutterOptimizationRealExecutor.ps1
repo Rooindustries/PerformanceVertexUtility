@@ -11,7 +11,8 @@ param(
     [string]$OutputPath = '',
     [switch]$ConfirmApply,
     [switch]$AllowRealSystemExecution,
-    [switch]$UserApproved
+    [switch]$UserApproved,
+    [switch]$AllowDisposableFixtureApply
 )
 
 $ErrorActionPreference = 'Stop'
@@ -202,12 +203,13 @@ try {
         }
         'shader-cache-cleanup' {
             $root = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { Join-Path $env:LOCALAPPDATA 'NVIDIA' } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
-            if ($canRunReal -and $ConfirmApply -and $AllowRealSystemExecution -and (Test-RooIndustriesStutterPathInsideTemp $root)) {
+            $fixtureRun = $AllowDisposableFixtureApply -and (Test-RooIndustriesStutterPathInsideTemp $root)
+            if ($canRunReal -and $ConfirmApply -and $AllowRealSystemExecution -and $fixtureRun) {
                 $applyParams = @{
                     OptimizationId = 'shader-cache-cleanup'
                     ShaderCacheRoot = $root
                     ConfirmApply = $true
-                    AllowDisposableFixtureApply = $true
+                    AllowDisposableFixtureApply = $AllowDisposableFixtureApply
                 }
                 if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) { $applyParams['BackupRoot'] = $BackupRoot }
                 $applyOutput = & (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') @applyParams

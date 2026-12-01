@@ -1,15 +1,28 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
 function Read-Result($Lines){return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
+function Get-Refusal([scriptblock]$Call){
+    try {$first=@((Read-Result (& $Call)).errors)[0]} catch {return $_.Exception.Message}
+    if($first -is [string]){return $first}
+    return [string]$first.message
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
+$artifacts=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'artifacts\validation'
+$outside=Join-Path $artifacts ('bulk-uninstall-outside-'+[guid]::NewGuid().ToString('N'))
+$ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+[guid]::NewGuid().ToString('N'))
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-'+[guid]::NewGuid().ToString('N'))
+$markerKey='Software\RooIndustriesBulkFixture-'+[guid]::NewGuid().ToString('N')
+$dataRoot=Join-Path $root 'data'
 $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
 $runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
 $liveFixtures=New-Object System.Collections.Generic.List[object]
 $msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
-$msiKeyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$msiCode
+$uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+[guid]::NewGuid().ToString('N')
+$msiKeyPath=$uninstallRoot+'\'+$msiCode
 $msiAppId='registry:roo-industries-msi-fixture-'+$msiCode
-$msiClaim=Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId})
+$msiClaim=Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId}) $root
 function Invoke-ChildQueue([hashtable]$Arguments,[string]$Prelude,[string]$Directory) {
     $argsPath=Join-Path $Directory ('child arguments '+[guid]::NewGuid().ToString('N')+'.json');$Arguments|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $argsPath -Encoding UTF8
     $script=Join-Path $Directory ('child run '+[guid]::NewGuid().ToString('N')+'.ps1');$log=$script+'.log'
@@ -39,7 +52,7 @@ function New-Case([string]$Name,[string]$FirstMode='remove',[int]$FirstExit=0,[s
     }
     $inventory=Join-Path $directory 'inventory.json';Write-RooIndustriesOperationJson @{schemaVersion=1;apps=$apps} $inventory
     $planPath=Join-Path $directory 'plan.json'
-    $preview=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath)
+    $preview=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath -AllowFixtureExecution)
     if($preview.status -ne 'preview'){throw ($preview|ConvertTo-Json -Depth 12)}
     return @{directory=$directory;markers=$markers;counter=$counter;plan=$preview.data;planPath=$planPath;exe=$exe;
         args=@{Action='Apply';InputPath=$planPath;ReviewSha256=(Get-FileHash $planPath).Hash;JournalPath=$journalPath;AllowFixtureExecution=$true;ConfirmApply=$true;ManualReviewApproved=$true}}
@@ -84,20 +97,17 @@ public static class RooIndustriesBulkAccessFixture {
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
 }
 '@
-$markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots';$fixtureMarker=$null
 function Set-FixtureProtection([string]$Root){
     if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.'}
     $script:fixtureMarker=Get-RooIndustriesDataRootMarkerName $Root
     $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($markerKey,$true)
     try{$key.SetValue($script:fixtureMarker+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord);$key.SetValue($script:fixtureMarker,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
 }
-function Remove-FixtureProtection{
-    if(-not $script:fixtureMarker){return}
-    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
-    if($key){try{$key.DeleteValue($script:fixtureMarker,$false);$key.DeleteValue($script:fixtureMarker+'|protected-at',$false)}finally{$key.Dispose()}}
-}
+function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
-    [IO.Directory]::CreateDirectory($root)|Out-Null
+    New-RooIndustriesFixtureFolder $root
+    $guarded=@($root,$outside,$ordinary,$unmarked)
+    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders $guarded
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'
@@ -141,22 +151,69 @@ public class RooIndustriesBulkFixture {
 }
 '@ -OutputAssembly $script:fixtureExe -OutputType ConsoleApplication
     $msiDirectory=Join-Path $root 'msi';[IO.Directory]::CreateDirectory($msiDirectory)|Out-Null
+    $msiInstall=Join-Path $msiDirectory 'install';[IO.Directory]::CreateDirectory($msiInstall)|Out-Null;[IO.File]::WriteAllText((Join-Path $msiInstall 'app.bin'),'fixture')
     $msiKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($msiKeyPath)
-    try {$msiKey.SetValue('DisplayName','Roo Industries MSI command fixture');$msiKey.SetValue('UninstallString',"MsiExec.exe /X$msiCode");$msiKey.SetValue('WindowsInstaller',1,[Microsoft.Win32.RegistryValueKind]::DWord)}
+    try {$msiKey.SetValue('DisplayName','Roo Industries MSI command fixture');$msiKey.SetValue('InstallLocation',$msiInstall);$msiKey.SetValue('UninstallString',"MsiExec.exe /X$msiCode");$msiKey.SetValue('WindowsInstaller',1,[Microsoft.Win32.RegistryValueKind]::DWord)}
     finally {$msiKey.Dispose()}
-    $msiApp=[pscustomobject]@{appId=$msiAppId;displayName='Roo Industries MSI command fixture';sourceType='msi';packageId=$msiCode;risk='low';protected=$false;categories=@('application');
+    $msiApp=[pscustomobject]@{appId=$msiAppId;displayName='Roo Industries MSI command fixture';sourceType='msi';packageId=$msiCode;risk='low';protected=$false;categories=@('application');installLocation=$msiInstall;
         sourceIdentity=@{kind='registry';hive='CurrentUser';view='Registry64';keyPath=$msiKeyPath;userSid=(Get-RooIndustriesOperationOwner).userSid};uninstallString="MsiExec.exe /X$msiCode"}
     $msiInventory=Join-Path $msiDirectory 'inventory.json';Write-RooIndustriesOperationJson @{schemaVersion=1;apps=@($msiApp)} $msiInventory
     $msiPlanPath=Join-Path $msiDirectory 'plan.json'
-    $msiPlan=Read-Result (& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory -Quiet -OutputPath $msiPlanPath)
+    $msiFixture=@{Quiet=$true;OutputPath=$msiPlanPath;FixtureUninstallKey=$uninstallRoot;AllowFixtureExecution=$true}
+    $msiPlan=Read-Result (& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory @msiFixture)
     $msiexec=Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
     Assert ($msiPlan.status -eq 'preview' -and $msiPlan.data.entries[0].commandLine -ceq ('"'+$msiexec+'" /x '+$msiCode+' /qn /norestart')) 'MSI removal is reviewed as one unquoted msiexec command line built from the ProductCode'
     $msiJournal=Join-Path $msiDirectory 'journal.json'
-    $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved)
+    $msiClaims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$root}
+    $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims)
     Assert ($null -ne $msiRun.data.entries[0].outcome -and $msiRun.data.entries[0].outcome.exitCode -eq 1605) 'msiexec parses the executed MSI command and reports the unknown ProductCode instead of showing its usage window'
+    $mixedPlan=Join-Path $msiDirectory 'mixed-plan.json';$mixedJournal=Join-Path $msiDirectory 'mixed-journal.json'
+    $mixed=Get-Content -LiteralPath $msiPlanPath -Raw|ConvertFrom-Json
+    $mixed.data.entries[0].identity.keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\RooIndustriesInstalledApp-'+[guid]::NewGuid().ToString('N')
+    Write-RooIndustriesOperationJson $mixed $mixedPlan
+    $mixedRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $mixedPlan -ReviewSha256 (Get-FileHash $mixedPlan).Hash -JournalPath $mixedJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims}
+    Assert ($mixedRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $mixedJournal)) 'A fixture claim folder is refused for a plan that includes an installed app'
+    $mixedQueue=Join-Path $msiDirectory 'mixed-queue.json'
+    $queue=Get-Content -LiteralPath $msiJournal -Raw|ConvertFrom-Json
+    $queue.plan.entries[0].identity.keyPath=$mixed.data.entries[0].identity.keyPath
+    Write-RooIndustriesOperationJson $queue $mixedQueue
+    $queueBefore=(Get-FileHash -LiteralPath $mixedQueue).Hash
+    $queueRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $mixedQueue -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims}
+    Assert ($queueRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and (Get-FileHash -LiteralPath $mixedQueue).Hash -eq $queueBefore) 'A fixture claim folder is refused when the saved journal it resumes includes an installed app'
+    $rootPlan=Join-Path $msiDirectory 'root-plan.json';$rootJournal=Join-Path $msiDirectory 'root-journal.json'
+    $mixed.data|Add-Member -NotePropertyName fixtureRoot -NotePropertyValue $root -Force
+    $mixed.data.PSObject.Properties.Remove('fixtureUninstallKey')
+    Write-RooIndustriesOperationJson $mixed $rootPlan
+    $rootRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $rootPlan -ReviewSha256 (Get-FileHash $rootPlan).Hash -JournalPath $rootJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved -AllowFixtureExecution}
+    Assert ($rootRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $rootJournal)) 'A fixture folder plan that includes an installed app is refused before it claims anything'
+    $keyOnlyJournal=Join-Path $msiDirectory 'key-only-journal.json'
+    $keyOnly=Get-Refusal {& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $keyOnlyJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved -AllowFixtureExecution}
+    Assert ($keyOnly -ceq 'A fixture uninstall key needs a fixture claim folder.' -and -not(Test-Path -LiteralPath $keyOnlyJournal)) 'A fixture uninstall key plan without a fixture claim folder is refused before it claims anything'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
-    $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply)
+    $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply @msiClaims)
+    $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT'
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=Join-Path $root 'old-setting'
+    try {
+        $appData=Join-Path $root 'app-data'
+        $oldClaim=& {
+            function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $appData}
+            Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId})
+        }
+    } finally {Restore-RooIndustriesEnvironment $savedEnvironment}
+    $inAppData=$oldClaim.StartsWith((Join-Path $appData 'uninstall-claims\'),[StringComparison]::OrdinalIgnoreCase)
+    Assert $inAppData 'A removal started with the old test data setting still keeps its claim in the app data folder'
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
+    $peerKeyPath=$uninstallRoot+'\RooIndustriesSharedPeer'
+    $peer=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($peerKeyPath)
+    try {$peer.SetValue('DisplayName','Roo Industries shared fixture peer');$peer.SetValue('InstallLocation',$msiInstall);$peer.SetValue('UninstallString',('"'+(Join-Path ([Environment]::SystemDirectory) 'cmd.exe')+'" /c exit 0'))}
+    finally {$peer.Dispose()}
+    try {
+        $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId;AllowFixtureExecution=$true}
+        $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
+    } finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath,$false)}
+    Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
+    $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and (@($_.metadata.sharedOwners) -join '|') -ceq 'Roo Industries shared fixture peer'})
+    Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees only the other apps in its fixture uninstall key'
     $case=New-Case 'success';$a=$case.args
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
@@ -190,7 +247,7 @@ public class RooIndustriesBulkFixture {
         sourceIdentity=@{kind='fixture';presencePath=$case.markers[0]};risk='low';protected=$false;categories=@('application');uninstallString=(Join-Path $case.directory 'Missing Folder\uninst.exe')+' /S'}
     [IO.File]::WriteAllText($case.markers[0],'installed')
     Write-RooIndustriesOperationJson @{schemaVersion=1;apps=@($missingApp)} $missingInventory
-    $missing=Read-Result (& $planScript -AppId @($missingApp.appId) -InventoryPath $missingInventory -FixtureRoot $case.directory)
+    $missing=Read-Result (& $planScript -AppId @($missingApp.appId) -InventoryPath $missingInventory -FixtureRoot $case.directory -AllowFixtureExecution)
     Assert ($missing.status -eq 'failed' -and $missing.errors[0].message -like '*does not start with an existing program*') 'An unquoted command whose program cannot be found is refused instead of guessed'
     $case=New-Case 'cancel' 'cancel';$a=$case.args
     $canceled=Read-Result (& $runScript @a)
@@ -221,7 +278,7 @@ public class RooIndustriesBulkFixture {
     Assert ($timed.status -eq 'needs-reconciliation' -and -not $process.HasExited -and $timed.data.entries[1].attemptCount -eq 0) 'Observation timeout leaves the remover intact and prevents the next entry from starting'
     $check=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($check.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A still-running exact process cannot be reconciled as completed'
-    $liveDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $liveDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($liveDismiss.status -eq 'failed' -and $liveDismiss.errors[0].message -like '*still running*' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation') 'Start over refuses a list whose remover process is still running'
     $process.Kill();Assert ($process.WaitForExit(10000)) 'Disposable timed-out remover is explicitly stopped and its exit verified'
     $case=New-Case 'shell-host' 'shell';$a=$case.args;$a.TimeoutSeconds=20
@@ -288,7 +345,7 @@ public class RooIndustriesBulkFixture {
         $shiftedOtherBoot=Test-RooIndustriesBulkRestartAfterInvocation ([pscustomobject]@{processId=$self.Id;creationTimeFileTimeUtc=$lastBoot.AddHours(1).ToFileTimeUtc().ToString();bootId='roo-industries-other-boot'})
         $restartedBoth=Test-RooIndustriesBulkRestartAfterInvocation ([pscustomobject]@{processId=$self.Id;creationTimeFileTimeUtc=$lastBoot.AddHours(-2).ToFileTimeUtc().ToString();bootId='roo-industries-other-boot'})
         $deniedReconcile=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
-        $deniedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+        $deniedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     } finally {[RooIndustriesBulkAccessFixture]::RestoreDebug($debug)}
     Assert ($openError -eq 5) "The unreadable remover fixture refuses inspection with access denied (error $openError)"
     Assert $unreadable 'A remover Windows refuses to open is treated as still running, never as stopped'
@@ -323,14 +380,14 @@ function global:Start-Sleep {
     $killedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
     $killedClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] $case.directory
     $killedLeft=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $case.exe}).Count
-    $killedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $killedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert (-not(Test-Path $case.counter) -and $killedLeft -eq 0 -and $killedJournal.entries[0].state -eq 'dispatching' -and $null -eq $killedJournal.entries[0].invocation -and $killedDismiss.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $killedClaim)) "A queue killed before it records its remover leaves a remover that never ran, and Start over clears it ($killedLeft left)"
     $case=New-Case 'queue-killed-after-record' 'wait';$a=$case.args
     [void](Invoke-ChildQueue $a $killAfterRecord $case.directory)
     $recordedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
     $recordedPid=[int](@($recordedJournal.entries)[0].invocation.processId)
     $recordedAlive=$recordedPid -gt 0 -and $null -ne (Get-Process -Id $recordedPid -ErrorAction SilentlyContinue)
-    $recordedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $recordedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($recordedAlive -and $recordedDismiss.status -eq 'failed' -and $recordedDismiss.errors[0].message -like "*still running or can't be checked*") "Start over refuses while a queue remover recorded before the host was killed is alive (pid $recordedPid)"
     if($recordedPid -gt 0){$recordedProcess=Get-Process -Id $recordedPid -ErrorAction SilentlyContinue;if($recordedProcess){$recordedProcess.Kill();[void]$recordedProcess.WaitForExit(10000)}}
     $case=New-Case 'queue-appx-style-claim' 'keep';$a=$case.args
@@ -343,7 +400,7 @@ function global:Start-Sleep {
     Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$case.plan.queueId;entryId=$case.plan.entries[0].entryId;journalPath=$a.JournalPath;executable=$powershellExe;claimedAtUtc=Get-RooIndustriesUtcStamp}) $appxClaim
     $unrelatedStart=[Diagnostics.ProcessStartInfo]::new($powershellExe,'-NoProfile -Command Start-Sleep -Seconds 60');$unrelatedStart.UseShellExecute=$false;$unrelatedStart.CreateNoWindow=$true
     $unrelated=[Diagnostics.Process]::Start($unrelatedStart)
-    try {$appxDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)}
+    try {$appxDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)}
     finally {if(-not $unrelated.HasExited){$unrelated.Kill()};[void]$unrelated.WaitForExit(10000)}
     Assert ($appxDismiss.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $appxClaim)) 'Start over clears an Appx-style claim with no recorded remover even while an unrelated powershell.exe runs'
     $case=New-Case 'queue-linked-remover' -ExeInBin;$a=$case.args
@@ -391,7 +448,7 @@ function global:Get-FileHash {
     $exitedRemover=($journal|ConvertTo-Json -Depth 32)|ConvertFrom-Json
     $exitedRemover.entries[0].invocation=[pscustomobject]@{processId=2147483646;creationTimeFileTimeUtc=[DateTime]::UtcNow.ToFileTimeUtc().ToString()}
     Write-RooIndustriesOperationJson $exitedRemover $a.JournalPath
-    $pendingDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $pendingDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($pendingDismiss.status -eq 'failed' -and $pendingDismiss.errors[0].message -like 'Restart Windows*' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq $exitedRemover.status) 'Start over waits for the restart a removal still needs'
     $journal.bootTimeUtc='2000-01-01T00:00:00Z';Write-RooIndustriesOperationJson $journal $a.JournalPath
     $resumedQueue=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -413,12 +470,12 @@ function global:Get-FileHash {
     $stuck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($stuck.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A failed removal whose app is still installed stays unresolved after checking its state'
     $claimPath=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
-    $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath)
+    $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution)
     Assert ($unconfirmed.status -eq 'preview' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over without confirmation changes nothing'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
-    try{$busyDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)}finally{$lease.Dispose()}
+    try{$busyDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)}finally{$lease.Dispose()}
     Assert ($busyDismiss.status -eq 'failed' -and $busyDismiss.errors[0].message -like '*still running*' -and (Test-Path -LiteralPath $claimPath)) 'Start over refuses a list another process is still running'
-    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($dismissed.status -eq 'dismissed' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $claimPath) -and @(Get-Content $case.counter).Count -eq 1) 'Start over clears a failed list and releases its app without running anything'
     $replayed=Read-Result (& $runScript @a)
     $rechecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -429,17 +486,17 @@ function global:Get-FileHash {
     Assert ($retry.data.entries[0].attemptCount -eq 1 -and @(Get-Content $case.counter).Count -eq 2) 'After starting over, a new list can retry the app that failed'
     $case=New-Case 'partial-dismiss' 'cancel';$a=$case.args
     $partial=Read-Result (& $runScript @a)
-    $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     $kept=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries
-    $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId)
+    $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)
     $case=New-Case 'restart-no-invocation';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='reboot-required';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
-    $sameBoot=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $sameBoot=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     $journal.entries[0].updatedAtUtc='2000-01-01T00:00:00.0000000Z';Write-RooIndustriesOperationJson $journal $a.JournalPath
-    $afterBoot=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply)
+    $afterBoot=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($sameBoot.status -eq 'failed' -and $sameBoot.errors[0].message -like 'Restart Windows*' -and $afterBoot.status -eq 'dismissed') 'A restart-pending entry without remover details can still be cleared once Windows has restarted'
     Assert ($partial.status -eq 'canceled' -and $partialDismiss.status -eq 'dismissed' -and $kept[0].state -eq 'removed' -and $kept[0].registrationAbsent -and $kept[1].attemptCount -eq 0 -and (Test-Path $case.markers[1]) -and $partialScan.status -eq 'preview') 'Starting over a partly finished list keeps finished removals available for leftover review'
     $case=New-Case 'bounded-output' 'verbose';$a=$case.args
@@ -451,31 +508,197 @@ function global:Get-FileHash {
     $routed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RooIndustriesCapability.ps1') -CapabilityId 'cleanup-uninstall.bulk-removal' -Action apply -RequestPath $requestPath -ConfirmApply)
     Assert ($routed.status -eq 'completed' -and $routed.changed -and $routed.evidence.status -eq 'cleanup-review-required' -and @(Get-Content $case.counter).Count -eq 2) 'Capability router executes the reviewed bulk request and reports actual dispatch evidence'
     $leftoverScript=Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1'
+    $fixtureStorage=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$markerKey;AllowFixtureExecution=$true}
     $appId=$case.plan.entries[0].appId
-    $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId)
+    $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -AllowFixtureExecution)
     $target=Join-Path $case.directory 'app-1'
     $item=@($scan.data.items|Where-Object {$_.target -ieq $target})
     Assert ($scan.status -eq 'preview' -and $item.Count -eq 1 -and (Test-Path $target)) 'Post-removal scan uses saved app metadata and observes current leftovers'
     $reviewPath=Join-Path $case.directory 'leftover-review.json'
-    $review=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath)
+    $review=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
     $hash=(Get-FileHash $reviewPath).Hash
-    $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash)
+    $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash @fixtureStorage)
     Assert ($previewOnly.status -eq 'preview' -and $previewOnly.dryRun -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath)) 'Unconfirmed leftover cleanup creates no deletion or recovery files'
-    $changedReview=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 ('0'*64) -ConfirmApply -ManualReviewApproved)
+    $changedReview=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 ('0'*64) -ConfirmApply -ManualReviewApproved @fixtureStorage)
     Assert ($changedReview.status -eq 'failed' -and (Test-Path $target)) 'An altered leftover review hash is rejected before deletion'
     [IO.File]::WriteAllText($case.markers[0],'reinstalled')
-    $reinstalled=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved)
+    $reinstalled=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved @fixtureStorage)
     Assert ($reinstalled.status -eq 'failed' -and (Test-Path $target)) 'An app registered again cannot reuse the old removal approval for cleanup'
     Remove-Item -LiteralPath $case.markers[0]
     $journalHash=(Get-FileHash $a.JournalPath).Hash
-    $collision=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -OutputPath $a.JournalPath)
+    $collision=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -OutputPath $a.JournalPath -AllowFixtureExecution)
     Assert ($collision.status -eq 'failed' -and (Get-FileHash $a.JournalPath).Hash -eq $journalHash) 'Scan output cannot overwrite its removal journal'
-    $clean=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved)
+    $clean=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved @fixtureStorage)
     Assert ($clean.status -eq 'success' -and -not(Test-Path $target) -and $clean.data.summary.deletedCount -eq 1) 'A separately reviewed post-removal cleanup deletes only the selected fixture folder'
-    $restored=Read-Result (& $leftoverScript -Action Restore -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply)
+    $restored=Read-Result (& $leftoverScript -Action Restore -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply @fixtureStorage)
     Assert ($restored.status -eq 'success' -and [IO.File]::ReadAllText((Join-Path $target 'settings.txt')) -ceq 'original settings' -and [IO.File]::ReadAllText((Join-Path $case.directory 'app-2\settings.txt')) -ceq 'original settings') 'Post-removal file cleanup restores its backed-up contents and leaves the other app unchanged'
-    $wrong=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[1].appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply)
+    $wrong=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[1].appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply @fixtureStorage)
     Assert ($wrong.status -eq 'failed' -and (Test-Path $target)) 'A cleanup review cannot be replayed against another app in the queue'
+    $unswitched=Join-Path $msiDirectory 'unswitched.json'
+    $storage='Fixture storage requires AllowFixtureExecution.'
+    $leftoverScan=@{Action='Scan';QueueJournalPath=$a.JournalPath;AppId=$appId}
+    $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
+    $inventoryScript=Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'
+    $restoreScript=Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+    $msiReview=(Get-FileHash $msiPlanPath).Hash
+    $msiApply=@{Action='Apply';InputPath=$msiPlanPath;ReviewSha256=$msiReview;JournalPath=$unswitched}
+    $approved=@{RollbackManifestPath=$unswitched;ConfirmApply=$true;AllowRealSystemExecution=$true;UserApproved=$true}
+    $disposable='Disposable plans require AllowFixtureExecution.'
+    $markerSwitch='A fixture marker key requires AllowDisposableFixtureApply.'
+    $requestScript=Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1'
+    $caseInventory=Join-Path $case.directory 'inventory.json'
+    $caseApp=$case.plan.entries[0].appId
+    $fixtureRequest=Join-Path $msiDirectory 'fixture-request.json'
+    $request=@{schemaVersion=1;appIds=@($caseApp);inventoryPath=$caseInventory;fixtureRoot=$case.directory}
+    Write-RooIndustriesOperationJson $request $fixtureRequest
+    $optInRequest=Join-Path $msiDirectory 'opt-in-request.json'
+    Write-RooIndustriesOperationJson ($request+@{allowFixtureExecution=$true}) $optInRequest
+    $restoreTarget=Join-Path $msiDirectory 'restored.txt'
+    $restoreBackup=Join-Path $msiDirectory 'backup.txt'
+    [IO.File]::WriteAllText($restoreBackup,'fixture backup')
+    $fileBackups=@(@{itemId='fixture';type='file';source=$restoreTarget;backupPath=$restoreBackup;copied=$true})
+    $fixtureRollback=Join-Path $msiDirectory 'fixture-rollback.json'
+    Write-RooIndustriesOperationJson @{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=$fileBackups} $fixtureRollback
+    $fixtureStutter=Join-Path $msiDirectory 'fixture-stutter-rollback.json'
+    Write-RooIndustriesOperationJson @{optimizationId='shader-cache-cleanup';fixtureRoot=$root;fileBackups=$fileBackups} $fixtureStutter
+    $refusals=@(
+        @('Invoke-RemovalLeftovers.ps1 -FixtureDataRoot',$storage,
+            {& $leftoverScript @leftoverScan -FixtureDataRoot $dataRoot}),
+        @('Invoke-RemovalLeftovers.ps1 -FixtureMarkerKey',$storage,
+            {& $leftoverScript @leftoverScan -FixtureMarkerKey $markerKey}),
+        @('Invoke-RemovalLeftovers.ps1 -FixtureUninstallKey',$storage,
+            {& $leftoverScript @leftoverScan -FixtureUninstallKey $uninstallRoot}),
+        @('New-CleanupDeletionManifest.ps1 -FixtureDataRoot',$storage,
+            {& $manifestScript -ScanPath $unswitched -FixtureDataRoot $dataRoot}),
+        @('Get-InstalledAppInventory.ps1 -FixtureUninstallKey',$storage,
+            {& $inventoryScript -FixtureUninstallKey $uninstallRoot}),
+        @('the installed-app inventory helper given a fixture uninstall key',$storage,
+            {Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $uninstallRoot}),
+        @('the installed-app inventory helper reading a saved inventory with a fixture uninstall key',$storage,
+            {Get-RooIndustriesInstalledAppInventory $msiInventory -FixtureUninstallKey $uninstallRoot}),
+        @('New-BulkUninstallPlan.ps1 -FixtureUninstallKey',$storage,
+            {& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory -FixtureUninstallKey $uninstallRoot}),
+        @('Invoke-BulkUninstall.ps1 with a fixture uninstall key plan',$disposable,
+            {& $runScript @msiApply -ConfirmApply -ManualReviewApproved}),
+        @('Restore-UninstallCleanupExecution.ps1 -FixtureMarkerKey',$markerSwitch,
+            {& $restoreScript @approved -FixtureMarkerKey $markerKey}),
+        @('New-BulkUninstallPlan.ps1 -FixtureRoot',$storage,
+            {& $planScript -AppId @($caseApp) -InventoryPath $caseInventory -FixtureRoot $case.directory}),
+        @('Invoke-BulkUninstall.ps1 Status of a fixture plan',$disposable,
+            {& $runScript -Action Status -JournalPath $a.JournalPath}),
+        @('Invoke-BulkUninstall.ps1 Cancel of a fixture plan',$disposable,
+            {& $runScript -Action Cancel -JournalPath $a.JournalPath -ConfirmApply}),
+        @('Invoke-BulkUninstall.ps1 Dismiss of a fixture plan',$disposable,
+            {& $runScript -Action Dismiss -JournalPath $a.JournalPath -ConfirmApply}),
+        @('Invoke-OptimizerRequest.ps1 reading a fixture request',$storage,
+            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $fixtureRequest}),
+        @('Invoke-OptimizerRequest.ps1 Preview carrying its own fixture opt-in','Unknown optimizer request field: allowFixtureExecution',
+            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $optInRequest}),
+        @('Invoke-RemovalLeftovers.ps1 reading a fixture journal',$disposable,
+            {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId})
+    )
+    foreach($refusal in $refusals){
+        $message=Get-Refusal $refusal[2]
+        $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))
+        $refused=$message -ceq $refusal[1] -and $unchanged
+        Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+    }
+    foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
+        $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
+        $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
+        $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
+        Assert $kept ('Without its fixture switch, '+$held[0]+' answers a fixture manifest as before: blocked, nothing restored')
+    }
+    $productionKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $keyRefusal=Get-Refusal {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply -AllowDisposableFixtureApply -FixtureMarkerKey $productionKey}
+    Assert ($keyRefusal -ceq "A fixture key must be the run's own fixture key." -and -not(Test-Path -LiteralPath $restoreTarget)) 'Restore-UninstallCleanupExecution.ps1 refuses a fixture marker key that is not the run''s own, before either arm'
+    [IO.Directory]::CreateDirectory($outside)|Out-Null
+    $keyJournal=Join-Path $outside 'key-journal.json'
+    $rootJournal=Join-Path $outside 'root-journal.json'
+    $outsidePlan=Join-Path $outside 'plan.json'
+    Copy-Item -LiteralPath $msiJournal -Destination $keyJournal
+    Copy-Item -LiteralPath $a.JournalPath -Destination $rootJournal
+    Copy-Item -LiteralPath $case.planPath -Destination $outsidePlan
+    $outsideRequest=Join-Path $outside 'request.json'
+    Write-RooIndustriesOperationJson $request $outsideRequest
+    $cleanupRollback=Join-Path $outside 'cleanup-rollback.json'
+    $rollback=@{manifestId='outside';fixtureRoot=$root;realSystemRollback=$false;fileBackups=@()}
+    Write-RooIndustriesOperationJson $rollback $cleanupRollback
+    $stutterRollback=Join-Path $outside 'stutter-rollback.json'
+    Write-RooIndustriesOperationJson @{optimizationId='shader-cache-cleanup';fixtureRoot=$root;fileBackups=@()} $stutterRollback
+    $outsideJournal=Join-Path $case.directory 'outside-plan-journal.json'
+    $outsideReview=(Get-FileHash $outsidePlan).Hash
+    $outsideApply=@{Action='Apply';InputPath=$outsidePlan;ReviewSha256=$outsideReview;JournalPath=$outsideJournal}
+    $authorityScript=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
+    $stutterScript=Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1'
+    foreach($folder in $ordinary,$unmarked){
+        [IO.Directory]::CreateDirectory($folder)|Out-Null
+        Copy-Item -LiteralPath $msiJournal -Destination (Join-Path $folder 'journal.json')
+    }
+    $linked=Join-Path $root 'linked-queue'
+    New-Item -ItemType Junction -Path $linked -Target $msiDirectory|Out-Null
+    $placed='A saved file that names test fixture storage must stay in a test fixture folder.'
+    $placements=@(
+        @('Get-CleanupAuthority.ps1 reading a fixture key journal outside the fixture folders',
+            {& $authorityScript -QueueJournalPath $keyJournal -AppId $msiAppId}),
+        @('Get-CleanupAuthority.ps1 reading a fixture root journal outside the fixture folders',
+            {& $authorityScript -QueueJournalPath $rootJournal -AppId $appId}),
+        @('Get-CleanupAuthority.ps1 reading a fixture journal through a link',
+            {& $authorityScript -QueueJournalPath (Join-Path $linked 'journal.json') -AppId $msiAppId}),
+        @('Invoke-RemovalLeftovers.ps1 reading a fixture key journal outside the fixture folders',
+            {& $leftoverScript -Action Scan -QueueJournalPath $keyJournal -AppId $msiAppId}),
+        @('Invoke-RemovalLeftovers.ps1 reading a fixture root journal outside the fixture folders',
+            {& $leftoverScript -Action Scan -QueueJournalPath $rootJournal -AppId $appId}),
+        @('Invoke-BulkUninstall.ps1 reading a fixture journal outside the fixture folders',
+            {& $runScript -Action Status -JournalPath $rootJournal -AllowFixtureExecution}),
+        @('Invoke-BulkUninstall.ps1 reading a fixture plan outside the fixture folders',
+            {& $runScript @outsideApply -AllowFixtureExecution -ConfirmApply -ManualReviewApproved}),
+        @('Invoke-OptimizerRequest.ps1 reading a fixture request outside the fixture folders',
+            {& $requestScript -Feature BulkUninstall -Action Preview -RequestPath $outsideRequest}),
+        @('Restore-UninstallCleanupExecution.ps1 reading a fixture manifest outside the fixture folders',
+            {& $restoreScript -RollbackManifestPath $cleanupRollback -ConfirmApply -AllowDisposableFixtureApply}),
+        @('Restore-StutterOptimization.ps1 reading a fixture manifest outside the fixture folders',
+            {& $stutterScript -RollbackManifestPath $stutterRollback -ConfirmApply -AllowDisposableFixtureApply}),
+        @('Get-CleanupAuthority.ps1 reading a fixture journal in an ordinary temp folder',
+            {& $authorityScript -QueueJournalPath (Join-Path $ordinary 'journal.json') -AppId $msiAppId}),
+        @('Get-CleanupAuthority.ps1 reading a fixture journal in an unmarked test-named temp folder',
+            {& $authorityScript -QueueJournalPath (Join-Path $unmarked 'journal.json') -AppId $msiAppId})
+    )
+    try {
+        foreach($placement in $placements){
+            $refused=(Get-Refusal $placement[1]) -ceq $placed -and -not(Test-Path -LiteralPath $outsideJournal)
+            Assert $refused ('A saved fixture file outside the fixture folders is refused: '+$placement[0])
+        }
+    } finally {[IO.Directory]::Delete($linked)}
+    $ordinaryPlan=@{schemaVersion=1;kind='bulk-uninstall-plan';queueId=[guid]::NewGuid().ToString('N')}
+    $ordinaryPlan+=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot='';entries=@()}
+    $planFile=Join-Path $outside 'ordinary-plan.json'
+    Write-RooIndustriesOperationJson @{status='preview';data=$ordinaryPlan} $planFile
+    $planHash=(Get-FileHash -LiteralPath $planFile).Hash
+    $taggedPlan=$ordinaryPlan.Clone()
+    $taggedPlan.fixtureRoot=$root
+    $taggedPlan.fixtureUninstallKey=$uninstallRoot
+    $resumed=Join-Path $outside 'resumed-journal.json'
+    $taggedJournal=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$planHash}
+    $taggedJournal+=@{plan=$taggedPlan;entries=@();bootTimeUtc=$null;updatedAtUtc=(Get-RooIndustriesUtcStamp)}
+    Write-RooIndustriesOperationJson $taggedJournal $resumed
+    $mismatched=Join-Path $case.directory 'mismatched-journal.json'
+    $caseJournal=Get-Content -LiteralPath $a.JournalPath -Raw|ConvertFrom-Json
+    $caseJournal.plan|Add-Member -NotePropertyName fixtureUninstallKey -NotePropertyValue $uninstallRoot -Force
+    Write-RooIndustriesOperationJson $caseJournal $mismatched
+    $mismatchApply=@{Action='Apply';InputPath=$case.planPath;ReviewSha256=$a.ReviewSha256;JournalPath=$mismatched}
+    $differentQueue='Journal belongs to a different reviewed queue.'
+    $resumes=@(
+        @('a journal outside the fixture folders',$placed,$resumed,
+            {& $runScript -Action Apply -InputPath $planFile -ReviewSha256 $planHash -JournalPath $resumed -ConfirmApply}),
+        @('a journal whose fixture storage differs from its review',$differentQueue,$mismatched,
+            {& $runScript @mismatchApply -AllowFixtureExecution -ConfirmApply -ManualReviewApproved})
+    )
+    foreach($resume in $resumes){
+        $before=(Get-FileHash -LiteralPath $resume[2]).Hash
+        $refused=(Get-Refusal $resume[3]) -ceq $resume[1] -and (Get-FileHash -LiteralPath $resume[2]).Hash -eq $before
+        Assert $refused ('Confirmed Apply refuses to resume '+$resume[0]+' and leaves it unchanged')
+    }
 
 } finally {
     try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
@@ -485,8 +708,7 @@ function global:Get-FileHash {
         if([int]$process.ProcessId -in $tracked){continue}
         try {$liveFixtures.Add([Diagnostics.Process]::GetProcessById([int]$process.ProcessId))|Out-Null} catch {}
     }
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath,$false)
-    if(Test-Path -LiteralPath $msiClaim){Remove-Item -LiteralPath $msiClaim -Force}
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($uninstallRoot,$false)
     $cleanupErrors=@()
     foreach($process in $liveFixtures){
         try {if(-not $process.HasExited){$process.Kill()};if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process '+$process.Id+' did not exit'}}
@@ -494,9 +716,10 @@ function global:Get-FileHash {
         finally {$process.Dispose()}
     }
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
+    if(Test-Path $outside){Remove-Item -LiteralPath $outside -Recurse -Force}
+    foreach($folder in $ordinary,$unmarked){if(Test-Path $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
 }
 if($cleanupErrors.Count){throw ($cleanupErrors -join '; ')}
-Assert (-not(Test-Path $root) -and -not(Test-Path -LiteralPath ('HKCU:\'+$msiKeyPath)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
-$markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
-Assert (-not $markers -or @($markers.GetValueNames()|Where-Object{$fixtureMarker -and ($_ -replace '\|protected-at$','') -eq $fixtureMarker}).Count -eq 0) 'Bulk tests remove the fixture folder protection marker'
-if($markers){$markers.Dispose()}
+$temporary=@($root,$outside,$ordinary,$unmarked|Where-Object {Test-Path -LiteralPath $_})
+Assert ($temporary.Count -eq 0 -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
+Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'

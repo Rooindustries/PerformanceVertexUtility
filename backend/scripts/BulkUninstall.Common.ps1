@@ -4,24 +4,18 @@
 . (Join-Path $PSScriptRoot 'UninstallOutcome.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 
-function Assert-RooIndustriesBulkFixtureRoot {
-    param([string]$Root)
-    $full=[IO.Path]::GetFullPath($Root)
-    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
-    if (-not $full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -or (Test-RooIndustriesCleanupReparsePath $full -Recurse)) {
-        throw 'Fixture execution requires an isolated directory beneath the current user temp folder, without reparse paths.'
-    }
-    return $full
-}
-
 function Assert-RooIndustriesBulkIdentity {
-    param($Identity,[string]$FixtureRoot='')
+    param($Identity,[string]$FixtureRoot='',[string]$FixtureUninstallKey='')
     if ($null -eq $Identity) {throw 'App identity is incomplete. Refresh inventory before preview.'}
     $owner=Get-RooIndustriesOperationOwner
     switch ([string]$Identity.kind) {
         'registry' {
+            $parent='Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+            if ($FixtureUninstallKey -and $Identity.hive -eq 'CurrentUser') {
+                $parent='(?:'+$parent+'|'+[regex]::Escape((Assert-RooIndustriesFixtureKey $FixtureUninstallKey))+')'
+            }
             if ($Identity.hive -notin @('LocalMachine','CurrentUser') -or $Identity.view -notin @('Registry32','Registry64') -or
-                [string]$Identity.keyPath -notmatch '^Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+$') {throw 'Invalid registry uninstall identity.'}
+                [string]$Identity.keyPath -notmatch ('^'+$parent+'\\[^\\]+$')) {throw 'Invalid registry uninstall identity.'}
             if ($Identity.hive -eq 'CurrentUser' -and $Identity.userSid -cne $owner.userSid) {throw 'Selected registry app belongs to another Windows user.'}
         }
         'appx' {
@@ -39,8 +33,8 @@ function Assert-RooIndustriesBulkIdentity {
 }
 
 function Test-RooIndustriesBulkAppPresent {
-    param($Identity,[string]$FixtureRoot='')
-    Assert-RooIndustriesBulkIdentity $Identity $FixtureRoot
+    param($Identity,[string]$FixtureRoot='',[string]$FixtureUninstallKey='')
+    Assert-RooIndustriesBulkIdentity $Identity $FixtureRoot $FixtureUninstallKey
     if ($Identity.kind -eq 'fixture') {return [IO.File]::Exists([string]$Identity.presencePath)}
     if ($Identity.kind -eq 'appx') {
         return $null -ne (Get-RooIndustriesExactAppxPackage $Identity)
@@ -60,8 +54,8 @@ function Get-RooIndustriesBulkExecutableHash {
 }
 
 function Get-RooIndustriesBulkRegistrationState {
-    param($Identity,[string]$FixtureRoot='')
-    Assert-RooIndustriesBulkIdentity $Identity $FixtureRoot
+    param($Identity,[string]$FixtureRoot='',[string]$FixtureUninstallKey='')
+    Assert-RooIndustriesBulkIdentity $Identity $FixtureRoot $FixtureUninstallKey
     if($Identity.kind -eq 'fixture'){return [pscustomobject]@{fingerprint=(Get-FileHash -LiteralPath $Identity.presencePath -Algorithm SHA256).Hash.ToLowerInvariant();displayValues=$null}}
     $values=[ordered]@{identity=$Identity}
     $displayValues=@{}
@@ -89,8 +83,8 @@ function Get-RooIndustriesBulkRegistrationState {
 }
 
 function Get-RooIndustriesBulkRegistrationFingerprint {
-    param($Identity,[string]$FixtureRoot='')
-    return (Get-RooIndustriesBulkRegistrationState $Identity $FixtureRoot).fingerprint
+    param($Identity,[string]$FixtureRoot='',[string]$FixtureUninstallKey='')
+    return (Get-RooIndustriesBulkRegistrationState $Identity $FixtureRoot $FixtureUninstallKey).fingerprint
 }
 
 function Assert-RooIndustriesBulkInventoryBinding {
@@ -291,11 +285,11 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
 }
 
 function Invoke-RooIndustriesBulkEntry {
-    param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='')
+    param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='',[string]$ClaimRoot=$FixtureRoot)
     $process=$null; $executableLease=$null; $claimLease=$null; $capture=$null; $tree=$null
     try {
         Import-RooIndustriesBulkProcessTypes
-        $claimPath=Get-RooIndustriesBulkClaimPath $Entry $FixtureRoot
+        $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
         try {$claimLease=Lock-RooIndustriesOperation $claimPath} catch [IO.IOException] {throw 'Another removal of this app is running right now. Let it finish, then try again.'}
         if(Test-Path -LiteralPath $claimPath) {
             $claim=(Read-RooIndustriesOperationJson $claimPath).data
@@ -304,7 +298,9 @@ function Invoke-RooIndustriesBulkEntry {
                 Remove-Item -LiteralPath $claimPath -Force
             } elseif($claim.queueId -cne $Journal.plan.queueId -or $claim.entryId -cne $Entry.entryId){throw 'Another queue has an unresolved removal claim for this app. Reconcile that queue before starting a new one.'}
         }
-        if((Get-RooIndustriesBulkRegistrationFingerprint $Entry.identity $FixtureRoot) -cne $Entry.registrationFingerprint){throw 'App registration changed after review. Create a fresh plan for the current installed version.'}
+        $uninstallKey=[string]$Journal.plan.fixtureUninstallKey
+        $registration=Get-RooIndustriesBulkRegistrationFingerprint $Entry.identity $FixtureRoot $uninstallKey
+        if($registration -cne $Entry.registrationFingerprint){throw 'App registration changed after review. Create a fresh plan for the current installed version.'}
         if((Get-RooIndustriesBulkCommandLine $Entry) -cne [string]$Entry.commandLine){throw 'The removal command differs from the reviewed command. Create a fresh plan.'}
         # Retain a read lease through CreateProcess so the reviewed executable
         # cannot be replaced between its hash check and launch.

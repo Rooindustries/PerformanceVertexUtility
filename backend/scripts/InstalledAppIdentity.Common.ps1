@@ -9,14 +9,15 @@ function Get-RooIndustriesAppIdentityId {
 
 function New-RooIndustriesRegistryAppIdentity {
     param([ValidateSet('LocalMachine','CurrentUser')][string]$Hive,
-        [ValidateSet('Registry32','Registry64')][string]$View,[string]$KeyName,[string]$UserSid)
+        [ValidateSet('Registry32','Registry64')][string]$View,[string]$KeyName,[string]$UserSid,
+        [string]$UninstallKey='Software\Microsoft\Windows\CurrentVersion\Uninstall')
     if ([string]::IsNullOrWhiteSpace($KeyName)) {throw 'Registry app identity requires an exact subkey name.'}
     if ($Hive -eq 'CurrentUser' -and [string]::IsNullOrWhiteSpace($UserSid)) {throw 'Per-user registry identity requires its Windows SID.'}
     # HKCU\Software\...\Uninstall is shared under WOW64. Use one canonical
     # view so querying it from a different process architecture cannot duplicate it.
     if ($Hive -eq 'CurrentUser') {$View='Registry32'}
     $owner=if ($Hive -eq 'CurrentUser') {$UserSid} else {''}
-    $keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$KeyName
+    $keyPath=$UninstallKey+'\'+$KeyName
     return [pscustomobject]@{ kind='registry'; hive=$Hive; view=$View; keyPath=$keyPath; userSid=$owner;
         stableId=Get-RooIndustriesAppIdentityId 'registry' @($Hive,$View,$keyPath,$owner) }
 }
