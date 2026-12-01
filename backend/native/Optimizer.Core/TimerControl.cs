@@ -221,7 +221,7 @@ public static class TimerControl
                     if (!WaitForWorker(worker, 10000)) throw new TimeoutException("The identified timer worker has not stopped; its recovery state was retained.");
                 }
                 var stopped = State(roots);
-                if (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.Released && stopped.ReleaseStatus is null or < 0) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
+                if (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.ReleaseStatus is < 0 || stopped.Released && stopped.ReleaseStatus is null) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             }
             Retire(roots, state.Launch.SessionId);
         }

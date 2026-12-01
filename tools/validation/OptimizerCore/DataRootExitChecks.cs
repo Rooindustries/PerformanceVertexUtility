@@ -266,6 +266,20 @@ static partial class DataFolderChecks
             check(failure is null && worker.HasExited && retired, "A timer worker that ends before it releases is retired like one already gone: " + failure?.Message);
         }
         finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
+        var refusedControl = Path.Combine(H.Local, H.Name("releasefail"));
+        Directory.CreateDirectory(refusedControl);
+        var refusedRoots = TimerControl.RootsOf(refusedControl);
+        var refusedState = Path.Combine(refusedRoots.State, "session.json");
+        using var refusing = H.Start(["--timer-worker-fake", "--timer-worker", "--exit-on-stop", refusedControl, refusedState]);
+        try
+        {
+            File.WriteAllText(refusedState, WorkerState(refusedRoots.Control, refusing.Id, refusing.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            Exception? failure = null;
+            try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [refusedRoots]); }
+            catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+            check(failure is IOException && !File.Exists(Path.Combine(refusedControl, "retired.json")), "A timer worker that records a failed release is not retired: " + failure?.Message);
+        }
+        finally { if (!refusing.HasExited) refusing.Kill(); H.Delete(refusedControl); }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
         foreach (var live in new[] { true, false })
         {
