@@ -141,23 +141,23 @@ function Invoke-Footprint {
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
     )
     $arguments = Join-RooIndustriesWindowsArguments $arguments
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden `
-        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -PassThru
-    $null = $proc.Handle
+    $sampler = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
+        RedirectStandardError = $true; Arguments = $arguments }
+    $proc = [RooIndustriesJobChild]::Start($sampler)
     $readySeen = $false
     if ($Ready) {
-        $readySeen = Wait-Ready $Ready $proc
+        $readySeen = Wait-Ready $Ready $proc.Process
         if ($readySeen -and $script:onReady) { & $script:onReady }
     }
-    $proc.WaitForExit()
-    $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
+    try { $proc.Finish(($Seconds + 120) * 1000, 'The footprint sampler') } finally { $proc.Dispose() }
+    $footprint = $proc.Output | ConvertFrom-Json
     $missing = @($footprintRequired | Where-Object { $footprint.PSObject.Properties.Name -notcontains $_ })
     if ($missing.Count -eq 0) {
         Add-Pass "A $($footprint.status) footprint result carries every field the contract requires"
     } else {
         Add-Failure "A $($footprint.status) footprint result is missing required fields: $($missing -join ', ')"
     }
-    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen }
+    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen; error = $proc.Error }
 }
 
 function Wait-Ready {
@@ -176,7 +176,7 @@ function Measure-Governor {
     $run = Invoke-Footprint $policyRoot $id $window ([string]$script:governor.CreationFileTime)
     $footprint = $run.result
     if ($run.exitCode -ne 0) {
-        $errorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
+        $errorText = $run.error
         Add-Failure "Footprint measurement host exited with code $($run.exitCode): $errorText"
     }
     $measured = $footprint.residentProcess
@@ -490,8 +490,6 @@ try {
     $window = [int](Read-RooIndustriesJsonFile $budgetProfilePath).measurement.idleSampleDurationSeconds
     $schemaPath = Join-Path $repoRoot 'backend\contracts\roo-industries-backend-contracts.schema.json'
     $footprintRequired = @((Read-RooIndustriesJsonFile $schemaPath).'$defs'.backendFootprintResult.required)
-    $footprintOut = Join-Path $tempRoot 'footprint-output.json'
-    $footprintErr = Join-Path $tempRoot 'footprint-error.txt'
 
     $decoyRoot = Join-Path $tempRoot 'other-rules'
     $null = New-Item -ItemType Directory -Path $decoyRoot -Force
@@ -651,7 +649,8 @@ try {
     $limitedLine = '/trustlevel:0x20000 "' + $console + ' --headless powershell.exe -NoProfile -NonInteractive'
     $limitedLine += ' -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
     $runas = Join-Path $env:SystemRoot 'System32\runas.exe'
-    $null = Start-Process -FilePath $runas -ArgumentList $limitedLine -WindowStyle Hidden -PassThru -Wait
+    $limitedRun = [RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($runas, $limitedLine))
+    try { $limitedRun.Finish(60000, 'runas and its limited check') } finally { $limitedRun.Dispose() }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) } else { 'no answer' }
@@ -1005,9 +1004,8 @@ try {
         '-PollIntervalMilliseconds',
         '1000'
     )
-    $residentStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments $residentArgs))
-    $residentStart.RedirectStandardOutput = $true
-    $residentStart.RedirectStandardError = $true
+    $residentStart = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
+        RedirectStandardError = $true; Arguments = (Join-RooIndustriesWindowsArguments $residentArgs) }
     $residentProc = [RooIndustriesJobChild]::Start($residentStart)
     try { $residentProc.Finish(120000, 'The bounded resident host') } finally { $residentProc.Dispose() }
     if ($residentProc.ExitCode -eq 0) {

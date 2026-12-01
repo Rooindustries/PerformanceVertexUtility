@@ -75,11 +75,12 @@ try {& {
 '@
     $Script=$announce.Replace('MARKER',$marker)+"`n"+$Script
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
-    $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
+    $runasStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'),('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"'))
+    $runas=[RooIndustriesJobChild]::Start($runasStart)
     $limitedLaunches.Add([pscustomobject]@{runas=$runas;command=$encoded;marker=$marker})
-    if(-not $runas.WaitForExit(60000)){throw 'runas /trustlevel did not finish.'}
-    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode)}
-    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw 'The non-elevated process did not start.'}
+    if(-not $runas.WaitForExit(60000)){$runas.Stop('runas /trustlevel did not finish')}
+    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode+': '+$runas.Output+$runas.Error)}
+    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw ('The non-elevated process did not start: '+$runas.Output+$runas.Error)}
 }
 function Read-LaunchMarker([string]$Path){
     if(-not (Test-Path -LiteralPath $Path)){return $null}
@@ -169,7 +170,7 @@ function Invoke-Limited([string]$Script){
     try {
         if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw 'The non-elevated probe did not report.'}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
-    } finally {$runas.Dispose();Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
+    } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
 
 try {
@@ -633,6 +634,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         $ended=Wait-Until {Test-LaunchEnded $launch} (150-$cleanupClock.Elapsed.TotalSeconds) 500
         if($null -eq $ended){$cleanupProblems.Add('a non-elevated test process could not be shown to have exited')}
     }
+    foreach($launch in $limitedLaunches){$launch.runas.Dispose()}
     $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker;$_.marker+'.tmp'})|Where-Object {$_})
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}

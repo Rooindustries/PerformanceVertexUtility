@@ -164,10 +164,10 @@ static class PrunedOperationChecks
         var target = Directory.CreateDirectory(Path.Combine(parent, "junction-target")).FullName;
         var link = Path.Combine(root, "linked");
         var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-        using (var mklink = Process.Start(start)!)
+        using (var mklink = RooIndustriesJobChild.Start(start))
         {
-            mklink.StandardOutput.ReadToEnd();
-            mklink.WaitForExit();
+            mklink.Finish(60000, "mklink");
+            if (mklink.ExitCode != 0) throw new InvalidOperationException("mklink /J failed: " + mklink.Output + mklink.Error);
         }
         try { return PolicyRootSecurity.Problem(root) ?? "passed"; }
         catch (Exception error) { return error.GetType().Name; }
