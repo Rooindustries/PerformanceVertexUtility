@@ -145,7 +145,7 @@ public partial class WindowsTweakRow : ObservableObject
             ? data is { Type: 4, Bytes.Length: 4 } && value.TryGetUInt32(out var number) && BitConverter.ToUInt32(data.Bytes) == number
             : value.ValueKind == System.Text.Json.JsonValueKind.String && data is { Type: 1 or 2 } && data.Bytes.Length % 2 == 0 && System.Text.Encoding.Unicode.GetString(data.Bytes).TrimEnd('\0') == value.GetString()))
         && (status.Controls ?? []).All(control => defaults.TryGetValue(control.Address.Property, out var value) && ControlValues.Equal(control.Value, value));
-    private bool PerDevice => Definition.Options.Any(option => option.Changes.Any(change => change.Selector is not null) || (option.Controls ?? []).Any(control => control.Address.Kind is "device-power" or "network-adapter"));
+    private bool PerDevice => Definition.Options.Any(option => option.Changes.Any(change => change.Selector is not null) || (option.Controls ?? []).Any(control => control.Address.Kind is "device-power" or "network-adapter" or "audio-endpoint"));
     private static bool DevicesDiffer(TweakSettingStatus status) => status.Observations is [var first, _, ..] observed && observed.Any(read => !TweakRead.SameValue(read.Value, first.Value))
         || status.Controls is [{ Value.ValueKind: System.Text.Json.JsonValueKind.Object } control] && control.Value.EnumerateObject().Select(device => device.Value.GetRawText()).Distinct(StringComparer.Ordinal).Count() > 1;
     private static string? AdapterFields(TweakControlRead control)
@@ -881,7 +881,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         }
         if (address.Kind == "power-plan") return "Active plan: " + value.GetProperty("active").GetString();
         if (value.ValueKind == System.Text.Json.JsonValueKind.Object && value.TryGetProperty("addresses", out var addresses)) return addresses.GetArrayLength() + " blocked addresses or ranges";
-        if (address.Kind is "network-adapter" or "device-power" && value.ValueKind == System.Text.Json.JsonValueKind.Object)
+        if (address.Kind is "network-adapter" or "device-power" or "audio-endpoint" && value.ValueKind == System.Text.Json.JsonValueKind.Object)
             return string.Join(", ", value.EnumerateObject().GroupBy(device => device.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False ? Switch(address.Property, device.Value.GetBoolean())
                 : device.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? string.Join(", ", device.Value.EnumerateObject().Select(item => item.Name + " " + Humanize(item.Value))) : Humanize(device.Value))
                 .Select(group => group.Key + " on " + group.Count() + (group.Count() == 1 ? " device" : " devices")));

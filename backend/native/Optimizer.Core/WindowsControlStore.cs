@@ -20,6 +20,7 @@ public sealed class WindowsControlStore : IControlStore
             "mitigations" => MitigationControl.Read(address),
             "windows-features" => WindowsFeatures.Read(address),
             "hibernation" => HibernationControl.Read(address),
+            "audio-endpoint" => AudioEndpointControl.Read(address),
             "file-acl" or "file-ownership" => FileAccessControl.Read(address),
             "download-blocker" => DownloadBlocker.Read(address),
             "hosts" => HostsControl.Read(address),
@@ -32,7 +33,7 @@ public sealed class WindowsControlStore : IControlStore
     }
     private static readonly HashSet<string> NativeKinds = new(StringComparer.Ordinal)
     {
-        "service", "mitigations", "windows-features", "hibernation", "file-acl", "file-ownership", "download-blocker", "hosts", "timer", "timer-startup", "power-plan", "scheduled-task",
+        "service", "mitigations", "windows-features", "hibernation", "file-acl", "file-ownership", "download-blocker", "hosts", "timer", "timer-startup", "power-plan", "scheduled-task", "audio-endpoint",
     };
     public Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)> ReadMany(IReadOnlyCollection<ControlAddress> addresses)
     {
@@ -62,6 +63,7 @@ public sealed class WindowsControlStore : IControlStore
             case "mitigations": MitigationControl.Write(before, after); break;
             case "windows-features": WindowsFeatures.Write(before, after); break;
             case "hibernation": HibernationControl.Write(before, after); break;
+            case "audio-endpoint": AudioEndpointControl.Write(before, after); break;
             case "file-acl": case "file-ownership": FileAccessControl.Write(before, after); break;
             case "download-blocker": DownloadBlocker.Write(before, after); break;
             case "hosts": HostsControl.Write(before, after); break;

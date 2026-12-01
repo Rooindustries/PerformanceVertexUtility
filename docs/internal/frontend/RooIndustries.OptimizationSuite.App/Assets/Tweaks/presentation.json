@@ -841,11 +841,11 @@
   },
   "windows.09f86440438b2b8e": {
     "section": "devices",
-    "name": "Audio Enhancements · Fx Properties · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture"
+    "name": "Audio Enhancements · capture"
   },
   "windows.aaa540980436f504": {
     "section": "devices",
-    "name": "Audio Enhancements · Fx Properties · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render"
+    "name": "Audio Enhancements · render"
   },
   "windows.7ef93bb6784cada0": {
     "section": "devices"

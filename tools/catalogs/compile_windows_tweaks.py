@@ -22,6 +22,8 @@ def digest(value):
 
 
 def identity(change):
+    if 'formerly' in change:
+        return identity(change['formerly'])
     address = change['address']
     if 'controlValue' in change:
         return ('control', address['kind'].casefold(), address['target'].casefold(), address['property'].casefold(), ('mode',) if address['kind'] == 'hibernation' and 'mode' in change['controlValue'] else tuple(sorted(change['controlValue'])) if change.get('patch') else ())
@@ -31,6 +33,8 @@ def identity(change):
 
 
 def desired(change):
+    if 'formerly' in change:
+        return desired(change['formerly'])
     return {key: change[key] for key in ('dword', 'value', 'token', 'bits', 'controlValue', 'patch', 'formula') if key in change}
 
 
@@ -359,6 +363,9 @@ def assignment(effect):
         base['selector'] = {'depth': selector['depth'], 'suffix': selector.get('suffix', ''), 'filter': rule, 'existingValuesOnly': effect.get('existingValuesOnly', False)}
         if selector.get('targetRoot'):
             base['selector']['targetRoot'] = selector['targetRoot']
+        flow = selector['root'].rpartition('\\')
+        if flow[0] == r'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio' and effect['name'] == '{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5':
+            return dict(native('audio-endpoint', flow[2].lower(), 'disable-sysfx', None if effect['operation'] == 'delete' else effect['data']), formerly=base)
         return base
     if method == 'dns-over-https':
         return native('dns-over-https', effect['address'], 'configuration', {'template': effect['template'], 'allowFallback': False, 'autoUpgrade': True})
@@ -470,7 +477,7 @@ def words(name):
 
 def category(record, change):
     if 'controlValue' in change:
-        return {'service': 'Services', 'scheduled-task': 'Scheduled tasks', 'network-adapter': 'Network', 'firewall-blocklist': 'Network', 'mitigations': 'Security'}.get(change['address']['kind'], 'System')
+        return {'service': 'Services', 'scheduled-task': 'Scheduled tasks', 'network-adapter': 'Network', 'firewall-blocklist': 'Network', 'mitigations': 'Security', 'audio-endpoint': 'Devices'}.get(change['address']['kind'], 'System')
     path = change['address']['keyPath'].casefold()
     source = record['category'].casefold()
     if any(part in path for part in ('microsoft\\edge', 'microsoftedge', 'bravesoftware', 'google\\chrome', 'microsoft\\office')):

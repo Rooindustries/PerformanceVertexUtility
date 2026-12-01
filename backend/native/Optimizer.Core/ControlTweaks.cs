@@ -27,7 +27,7 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         if (Address.Kind is "file-acl" or "file-ownership") return FileAccessControl.Expand(this, value);
         if (Address.Kind == "hosts") return HostsBlock.Expand(this, value);
         if (Address.Kind == "power-plan") return PowerPlanControl.Expand(this, value);
-        if (Address.Kind is not ("network-adapter" or "device-power")) return value;
+        if (Address.Kind is not ("network-adapter" or "device-power" or "audio-endpoint")) return value;
         if (Value.ValueKind != JsonValueKind.Object || !Value.EnumerateObject().Any()) throw new InvalidDataException("The selected device values are incomplete.");
         return ControlValues.From(Value.EnumerateObject().ToDictionary(property => property.Name, _ => value));
     }
@@ -146,7 +146,7 @@ public static class ControlPlanning
             if (!ControlValues.Equal(observed.Value, composed.Desired) || observed.Address.Kind is "timer" or "timer-startup" or "download-blocker" && observed.LostLease && claims is null) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
             if (claims is not null) next.Add(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
-                released.Add(new(original, before.Length > 0 && before.All(claim => claim.Patch) || observed.Address.Kind is "device-power" or "network-adapter" && observed.Value.ValueKind == JsonValueKind.Object));
+                released.Add(new(original, before.Length > 0 && before.All(claim => claim.Patch) || observed.Address.Kind is "device-power" or "network-adapter" or "audio-endpoint" && observed.Value.ValueKind == JsonValueKind.Object));
         }
         var turnsOn = changes.Any(change => change.Before.Address.Kind == "memory" && change.After.ValueKind == JsonValueKind.True);
         var relevant = turnsOn || affected.Any(id => wanted.GetValueOrDefault(id)?.Any(claim => Linked(claim.Target.Address)) == true || held.TryGetValue(id, out var owned) && Linked(owned.Original.Address));

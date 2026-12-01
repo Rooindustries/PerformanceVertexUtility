@@ -80,6 +80,7 @@ try
     if (args is [_, "--hosts-fixture"]) { HostsChecks.Native(Check, Reject); Console.WriteLine($"Completed {count} native hosts checks."); return; }
     if (args is [_, "--windows-types-fixture"]) { RegistryTypeChecks.Run(root, repo, catalog, Check, Reject); Console.WriteLine($"Completed {count} Windows type checks."); return; }
     if (args is [_, "--timer-fixture"]) { TimerChecks.Native(Check); TimerChecks.Job(Check); Console.WriteLine($"Completed {count} native timer checks."); return; }
+    if (args is [_, "--audio-endpoint-fixture"]) { AudioEndpointChecks.Run(root, catalog, Check); Console.WriteLine($"Completed {count} native audio endpoint checks."); return; }
     if (args is [_, "--power-plan-fixture"]) { PowerPlanChecks.Native(Check, Reject); Console.WriteLine($"Completed {count} native power-plan checks."); return; }
     if (args is [_, "--timer-startup-fixture"] or [_, "--timer-startup-fixture", _])
     {
