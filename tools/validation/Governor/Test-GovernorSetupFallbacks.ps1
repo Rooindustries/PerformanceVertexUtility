@@ -5,13 +5,8 @@ New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
-    $process=Get-Process -Id $Row.ProcessId -ErrorAction SilentlyContinue
-    if(-not $process){return}
-    try {
-        $null=$process.Handle
-        $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$Row.ProcessId) -ErrorAction Stop
-        if($current -and $current.CreationDate -eq $Row.CreationDate -and $current.ExecutablePath -ieq $Row.ExecutablePath -and $current.CommandLine -ceq $Row.CommandLine){$process.Kill()}
-    } finally {$process.Dispose()}
+    $created=if($Row.CreationDate){$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{-1}
+    if((Stop-RooIndustriesProcess $Row.ProcessId $created 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}
@@ -159,10 +154,16 @@ try {
         Copy-Item -LiteralPath $legacy -Destination (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1') -Force
         $setupHash=(Get-FileHash -LiteralPath $Script -Algorithm SHA256).Hash
         $commonHash=(Get-FileHash -LiteralPath (Join-Path $payload 'BrandCompatibility.Common.ps1') -Algorithm SHA256).Hash
+        $stopPayload=Join-Path $work 'payload\backend\native\ProcessOutput'
+        New-Item -ItemType Directory -Force -Path $stopPayload|Out-Null
+        $stopSource=Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs'
+        Copy-Item -LiteralPath $stopSource -Destination $stopPayload
+        $stopHash=(Get-FileHash -LiteralPath $stopSource -Algorithm SHA256).Hash
         $fixture=@"
 #define SourceDir "$($work)\payload"
 #define GovernorSetupHash "$setupHash"
 #define GovernorSetupCommonHash "$commonHash"
+#define ProcessStopHash "$stopHash"
 [Setup]
 AppId=RooIndustriesSetupPayloadCheck$id
 AppName=Roo Industries setup payload check
