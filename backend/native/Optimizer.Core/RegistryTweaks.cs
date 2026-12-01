@@ -128,7 +128,7 @@ public sealed class RegistryTweakStore : ITweakStore
         using var transaction = RegistryTransaction.Begin();
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
         var bytes = journal is null ? null : JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
-        if (bytes?.Length > 8 * 1024 * 1024) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
+        if (bytes?.Length > TweakEngine.RecoveryBytes) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
         RegistryNative.SetTweak(PendingAddress, before.NativeKey, bytes is null ? null : new("Pending", 3, bytes), transaction);
         transaction.Commit();
     }

@@ -279,8 +279,9 @@ public sealed class TweakEngine
                 catch (InvalidDataException) { restorable = false; }
                 var writes = new[] { after.Value, baseline }.Where((value, index) => index == 0 ? !TweakRead.SameValue(observed.Value, value) : !TweakRead.SameValue(after.Value, value)).ToArray();
                 sizes.Add((settings, (observed.Value?.Bytes.Length ?? 0L) + (after.Value?.Bytes.Length ?? 0) + (baseline?.Bytes.Length ?? 0)));
-                var native = observed.NativeKey.Split('\\'); var depth = observed.Address.KeyPath.Split('\\').Length;
-                if (after.Value is not null) creating.AddRange(observed.MissingKeys.Select(path => new TweakCreatedKey(observed.Address with { KeyPath = path, Kind = "key", ValueName = null },
+                var native = observed.NativeKey.Split('\\'); var depth = observed.MissingKeys.LastOrDefault()?.Split('\\').Length ?? 0;
+                var hive = observed.Address.Hive == "CurrentUser" && observed.NativeKey.StartsWith(@"\REGISTRY\USER\", StringComparison.OrdinalIgnoreCase) && TweakRead.IsInside(observed.Address.KeyPath, @"Software\Classes") ? "Users" : observed.Address.Hive;
+                if (after.Value is not null) creating.AddRange(observed.MissingKeys.Select(path => new TweakCreatedKey(observed.Address with { Hive = hive, KeyPath = path, Kind = "key", ValueName = null },
                     string.Join('\\', native[..^(depth - path.Split('\\').Length)]), new string('0', 64))));
                 if (!restorable || !observed.KeyExists && baseline is not null && writes.Length > 0) refusedTargets.AddRange(settings);
                 else if (observed.KeyExists && writes.Length > 0) probed.Add(((observed, writes), settings));
@@ -303,18 +304,20 @@ public sealed class TweakEngine
             Kept = keep, DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
                 : state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss is { Length: > 0 } ? ["Restore returns the saved settings. Data deleted by the earlier changes cannot be restored."] : [],
         };
+        if (!editing) return plan;
         var receipt = NextState(plan, new string('0', 64), state);
         var keys = receipt.CreatedKeys.Concat(creating).ToArray();
         receipt.CreatedKeys = keys.Where(key => receipt.Held.Any(item => TweakRead.IsInside(item.Original.NativeKey, key.NativeKey))).ToArray();
         receipt.Notices = keys.Except(receipt.CreatedKeys).Select(key => RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath)
             .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
-        try { SerializeState(receipt); }
-        catch (InvalidDataException) when (editing && sizes.Count > 0)
-        {
-            var largest = sizes.MaxBy(item => item.Bytes).Settings;
-            throw new InvalidDataException(Name(largest[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = largest } };
-        }
-        return plan;
+        var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
+        var stored = RecoveryBytes;
+        try { stored = SerializeState(receipt).Length; } catch (InvalidDataException) { }
+        if (stored <= RecoveryBytes - ReviewHeadroom && journal <= RecoveryBytes - ReviewHeadroom) return plan;
+        var largest = sizes.Count > 0 ? sizes.MaxBy(item => item.Bytes).Settings
+            : selections.Select(selection => selection.SettingId).Concat((prior?.Controls ?? []).Where(claim => !keep.Contains(claim.SettingId)).Select(claim => claim.SettingId)).Distinct(StringComparer.Ordinal).ToArray();
+        if (largest.Length == 0) throw new InvalidDataException("Active recovery data exceeds the state size limit. No changes were committed.");
+        throw new InvalidDataException(Name(largest[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = largest } };
     }
 
     private void CheckIncompatible(TweakState? state, List<TweakMutation> changes, List<TweakHeldValue> held, List<TweakProfile> profiles, ControlPlan controls, Func<RegistryAddress, TweakRead> capture)
@@ -426,11 +429,13 @@ public sealed class TweakEngine
         while (true)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state, OperationFiles.Json);
-            if (bytes.Length <= 8 * 1024 * 1024) return bytes;
+            if (bytes.Length <= RecoveryBytes) return bytes;
             if (state.History.Length <= 1) throw new InvalidDataException("Active recovery data exceeds the state size limit. No changes were committed.");
             state.History = state.History.Skip(Math.Max(1, state.History.Length / 2)).ToArray();
         }
     }
+    public const int RecoveryBytes = 8 * 1024 * 1024;
+    private const int ReviewHeadroom = 4096;
     private const string NoWayBack = "no-way-back";
     private string Name(string id, TweakProfile? prior) => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? prior?.Claims.FirstOrDefault(claim => claim.SettingId == id)?.Target.Address.ValueName ?? id;
     public static TweakState NextState(TweakPlan plan, string reviewHash, TweakState? previous) => new()

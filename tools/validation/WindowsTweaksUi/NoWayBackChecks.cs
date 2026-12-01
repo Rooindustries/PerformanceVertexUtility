@@ -89,6 +89,8 @@ static class NoWayBackChecks
         var customOld = address with { ValueName = "CustomOld" };
         var windowed = catalog.Settings.Single(setting => setting.Id == "windows.2d6f1c41f1387e03");
         var vrr = catalog.Settings.Single(setting => setting.Id == "windows.670228df8894e32e");
+        var bits = catalog.Settings.Single(setting => setting.Id == "windows.bdee78b3d81a9425");
+        var manual = bits.Options.Single(option => option.Name == "Manual");
         var companion = catalog.Settings.Single(setting => setting.Id == "windows.8e26b01782e8e151");
         var sleOn = companion.Options.Single(option => option.Name == "On (1)").Id;
         var policy = soft.Options.Single(option => option.Id == softOff).Changes.Single(change => change.Address.ValueName == "DisableSoftLanding").Address;
@@ -96,7 +98,7 @@ static class NoWayBackChecks
         var extra = Row("extra", other, ("on", 1), ("off", 0));
         var off = news.Options.Single(option => option.Changes.Single().Dword == 0).Id;
         var remove = news.Options.Single(option => option.Changes.Single().Dword is null).Id;
-        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion, vrr], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
+        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion, vrr, bits], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
             new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")]), new("soft-on", "Soft on", [new(soft.Id, softOn), new("extra", "on")])], Incompatible = null };
         RegistryValueData Dword(uint value) => new(address.ValueName!, 4, BitConverter.GetBytes(value));
         Fixture Seed(string name, uint? value)
@@ -129,6 +131,7 @@ static class NoWayBackChecks
         string Refusal(Action review) { try { review(); return ""; } catch (InvalidDataException error) { return error.Message; } }
 
         TweakPlan plan;
+        const long Cap = 8 * 1024 * 1024;
         (string Name, Func<Task> Run)[] scenarios =
         [
             ("edit", () =>
@@ -229,7 +232,7 @@ static class NoWayBackChecks
                 Put(import, customOld, 0);
                 Apply(import, import.Engine.Preview("my-settings", [new("custom.old", "on")]));
                 import.WriteRefused = (target, _) => target == customOld;
-                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, vrr, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
+                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, vrr, bits, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
                 plan = replaced.Preview("my-settings", [new("extra", "on")]);
                 check(plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Skipped.Contains("CustomOld"),
                     "A re-imported custom setting whose release is refused keeps its saved claim while the other pick proceeds");
@@ -302,6 +305,67 @@ static class NoWayBackChecks
                 Apply(near, near.Engine.Preview("my-settings", []));
                 check(receipt > 8000000 && receipt <= 8 * 1024 * 1024 && TweakRead.SameValue(Now(near, dx), original) && near.Windows.ReadState()!.Profiles.Length == 0,
                     "A choice whose receipt is just under the limit (" + receipt + " bytes) applies, and Undo restores the exact original");
+                return Task.CompletedTask;
+            }),
+            ("journal", () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var mixed = Seed("journal", null);
+                PutRaw(mixed, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', 774974) + ";\0")));
+                var path = mixed.Windows.Context.StoreId["fixture:".Length..]; var data = OperationFiles.Read<TweakFixture>(path);
+                var service = manual.Controls!.Single().Address;
+                data.Controls[service.Key] = new(service, "service:fixture:bits", "fixture-binding", ControlValues.From(2), "Fixture BITS");
+                OperationFiles.Write(path, data);
+                plan = mixed.Engine.Preview("my-settings", [new(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id), new(bits.Id, manual.Id)]);
+                check(plan.Skipped.Contains(windowed.Name) && plan.Changes.Length == 0 && plan.Controls?.Changes.Length == 1,
+                    "A mixed registry and control plan whose control recovery journal wouldn't fit refuses the large choice at review and keeps the control change");
+                return Task.CompletedTask;
+            }),
+            ("headroom", () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var on = windowed.Options.Single(option => option.Name == "On").Id;
+                long Receipt(int length)
+                {
+                    var probe = Seed("headroom-" + length, null);
+                    PutRaw(probe, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', length) + ";\0")));
+                    return TweakEngine.SerializeState(TweakEngine.NextState(probe.Engine.Preview("my-settings", [new(windowed.Id, on)]), new string('0', 64), null)).Length;
+                }
+                var (first, second) = (Receipt(500000), Receipt(510000));
+                var length = 500000 + (int)((Cap - 2048 - first) * 10000 / (second - first));
+                var expected = first + (second - first) * (length - 500000) / 10000;
+                var close = Seed("headroom-close", null);
+                PutRaw(close, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', length) + ";\0")));
+                var refused = Refusal(() => close.Engine.Preview("my-settings", [new(windowed.Id, on)]));
+                check(expected > Cap - 4096 && expected < Cap && refused == windowed.Name + " is not supported on this Windows build or edition.",
+                    "A receipt inside the review headroom (about " + expected + " bytes, under the cap) is refused at review, so Apply can't meet a larger one: " + refused);
+                return Task.CompletedTask;
+            }),
+            ("control-cap", () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var on = windowed.Options.Single(option => option.Name == "On").Id;
+                var service = manual.Controls!.Single().Address;
+                (Fixture Store, long Bytes) Full(int length)
+                {
+                    var full = Seed("control-cap-" + length, null);
+                    PutRaw(full, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', length) + ";\0")));
+                    Apply(full, full.Engine.Preview("p1", [new(windowed.Id, on)]));
+                    var path = full.Windows.Context.StoreId["fixture:".Length..]; var data = OperationFiles.Read<TweakFixture>(path);
+                    var held = data.State!.Profiles.Single();
+                    data.State = data.State with { Profiles = [held, held with { Id = "p2" }, held with { Id = "p3" }, held with { Id = "p4" }], History = [] };
+                    data.Controls[service.Key] = new(service, "service:fixture:bits", "fixture-binding", ControlValues.From(2), "Fixture BITS");
+                    OperationFiles.Write(path, data);
+                    return (full, TweakEngine.SerializeState(full.Windows.ReadState()!).Length);
+                }
+                var (_, first) = Full(500000);
+                var (_, second) = Full(501000);
+                var (store, bytes) = Full(500000 + (int)((Cap - 300 - first) * 1000 / (second - first)));
+                var refused = Refusal(() => store.Engine.Preview("p5", [new(bits.Id, manual.Id)]));
+                check(bytes < Cap && refused == bits.Name + " is not supported on this Windows build or edition.",
+                    "A control-only choice that would push a " + bytes + "-byte saved state past the cap is refused by name at review: " + refused);
+                Apply(store, store.Engine.Preview("p1", []));
+                check(store.Windows.ReadState()!.Profiles.All(profile => profile.Id != "p1"), "Undo of a profile is never refused for its receipt size, even from a state inside the review headroom");
                 return Task.CompletedTask;
             }),
             ("shared", () =>
