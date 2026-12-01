@@ -82,6 +82,12 @@ static class AudioEndpointChecks
                 Apply(null);
             }
             finally { Device(device, true); }
+            var back = DateTime.UtcNow.AddSeconds(30);
+            while (!Enumerable.Range(0, rows.Length).All(row => fixtures[row].All(id => native.Read(addresses[row]).Present?.Contains(id) == true)))
+            {
+                if (DateTime.UtcNow > back) throw new TimeoutException("The fixture audio device did not come back within 30 seconds.");
+                Thread.Sleep(100);
+            }
             check(fresh.Length > 0, "A new choice is refused while the speaker and microphone are disconnected: " + fresh);
             check(Settled() && OthersKept(), "Undo restores the speaker and microphone while their device is disconnected");
             flaky.Grown = "render";
