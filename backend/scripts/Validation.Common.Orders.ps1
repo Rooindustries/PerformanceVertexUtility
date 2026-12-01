@@ -298,7 +298,10 @@ function Invoke-OrderRun {
             }
             [IO.File]::SetLastWriteTimeUtc($saved, [DateTime]::UtcNow.AddHours(-1))
         }
-        if ($Setup -eq 'olderHalfWritten') { [IO.File]::WriteAllText((New-RooIndustriesTemporaryPath $olderSession), '{"sessionId":"orders-ol') }
+        if ($Setup -eq 'olderHalfWritten') {
+            [IO.File]::WriteAllText((New-RooIndustriesTemporaryPath $olderSession), '{"sessionId":"orders-ol')
+            [IO.Directory]::SetLastWriteTimeUtc($older, [DateTime]::UtcNow.AddDays(1))
+        }
     }
     $scheduler.Reset(@('start', 'stop'))
     $explorer.StartRun()
@@ -459,3 +462,4 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 Write-Host "PASS Governor restore orders ($Setup): every order kept every rule; $summary."
+exit 0
