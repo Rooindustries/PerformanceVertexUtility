@@ -79,9 +79,9 @@ try {
     [void][IO.Directory]::CreateDirectory((Join-Path $work 'hives'))
     & reg.exe save 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' (Join-Path $work 'hives\SOFTWARE') /y | Out-Null
     & reg.exe load 'HKLM\RooIndustriesVmSOFTWARE' (Join-Path $work 'hives\SOFTWARE') | Out-Null
-    $leftBefore = (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') -and [bool](Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })
+    $leftBefore = ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') -and [bool](Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | ForEach-Object { Write-Host "  $_" }
-    Expect ($leftBefore -and $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $work) -and -not (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })) 'the next build start removed the killed build''s VM, hive, shadow copy and work folder'
+    Expect ($leftBefore -and $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $work) -and -not (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and -not ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })) 'the next build start removed the killed build''s VM, hive, shadow copy and work folder'
 
     Write-Host 'A session no command has used for an hour is removed by the next run start'
     $base = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | Select-Object -Last 1
@@ -115,7 +115,7 @@ try {
 } finally {
     foreach ($name in $sessions) { Stop-ValidationSession $CacheRoot $name }
     if ($vm -and (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue)) { Remove-VM -VM $vm -Force }
-    if (Test-Path -LiteralPath 'HKLM:\RooIndustriesVmSOFTWARE') { [GC]::Collect(); & reg.exe unload 'HKLM\RooIndustriesVmSOFTWARE' | Out-Null }
+    if ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') { [GC]::Collect(); & reg.exe unload 'HKLM\RooIndustriesVmSOFTWARE' | Out-Null }
     if ($shadowId) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance }
     if ($work) { Remove-OwnedTree $work }
     Remove-OwnedTree $scratch

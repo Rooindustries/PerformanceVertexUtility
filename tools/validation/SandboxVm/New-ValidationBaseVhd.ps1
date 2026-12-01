@@ -18,9 +18,9 @@ try {
 function Dismount-BuildHives {
     $ErrorActionPreference = 'Continue'
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    foreach ($name in @(Get-ChildItem -LiteralPath 'HKLM:\' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'RooIndustriesVm*' } | ForEach-Object PSChildName)) {
+    foreach ($name in @([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -like 'RooIndustriesVm*')) {
         $result = & reg.exe unload ('HKLM\' + $name) 2>&1
-        if (Test-Path -LiteralPath ('HKLM:\' + $name)) { throw "The offline registry hive HKLM\$name is still loaded ($result), so the build's files are kept." }
+        if ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains $name) { throw "The offline registry hive HKLM\$name is still loaded ($result), so the build's files are kept." }
     }
 }
 function Get-BuildVm([string]$Folder, [string]$Token) { @(Get-VM | Where-Object { $Token -and $_.Notes -ceq $Token -and $_.Path.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase) }) }
