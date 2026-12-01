@@ -43,6 +43,12 @@ try {
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
+        $installed=@($plan.entries|Where-Object {
+            $id=$_.identity
+            $inKey=$uninstallKey -and $id.kind -eq 'registry' -and $id.hive -eq 'CurrentUser' -and ([string]$id.keyPath).StartsWith($uninstallKey+'\',[StringComparison]::OrdinalIgnoreCase)
+            -not (($fixtureRoot -and $id.kind -eq 'fixture') -or $inKey)
+        })
+        if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
         $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
     }
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}

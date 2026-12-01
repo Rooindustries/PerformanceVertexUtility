@@ -167,6 +167,12 @@ public class RooIndustriesBulkFixture {
     $msiRun=Read-Result (& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $msiJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims)
     Assert ($null -ne $msiRun.data.entries[0].outcome -and $msiRun.data.entries[0].outcome.exitCode -eq 1605) 'msiexec parses the executed MSI command and reports the unknown ProductCode instead of showing its usage window'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
+    $mixedPlan=Join-Path $msiDirectory 'mixed-plan.json';$mixedJournal=Join-Path $msiDirectory 'mixed-journal.json'
+    $mixed=Get-Content -LiteralPath $msiPlanPath -Raw|ConvertFrom-Json
+    $mixed.data.entries[0].identity.keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\RooIndustriesInstalledApp-'+[guid]::NewGuid().ToString('N')
+    Write-RooIndustriesOperationJson $mixed $mixedPlan
+    $mixedRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $mixedPlan -ReviewSha256 (Get-FileHash $mixedPlan).Hash -JournalPath $mixedJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims}
+    Assert ($mixedRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $mixedJournal)) 'A fixture claim folder is refused for a plan that includes an installed app'
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply @msiClaims)
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=Join-Path $root 'old-setting'
     try {
