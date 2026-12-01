@@ -46,7 +46,7 @@ if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, s
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
-if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); return; }
+if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); PrunedOperationChecks.Run(Check); return; }
 if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOwnershipChecks.Probe(aliasRoot, aliasPeer); return; }
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
 if (args is ["--fixture-hold", var heldCanary]) { FixtureWalkChecks.Hold(heldCanary); return; }
@@ -57,7 +57,7 @@ if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }
 if (args is ["--path-spelling"]) { PathSpellingChecks.Run(Check); return; }
 if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChecks.Run(Check, publishedScenarios); return; }
-if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); ExclusionChecks.Run(Check); return; }
+if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
 if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
@@ -252,10 +252,12 @@ FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);
 ProcessIdentityChecks.Run(Check);
 PolicyChecks.Run(Check);
+PrunedOperationChecks.Run(Check);
 GovernorRestoreChecks.Run(Check);
 TemporaryRecordChecks.Run(Check);
 DiscoveryChecks.Run(Check);
 ApplicationCleanupChecks.Run(Check);
+RelevantOwnerChecks.Run(Check);
 ExclusionChecks.Run(Check);
 CleanupBatchChecks.Run(Check);
 CleanupBatchStateChecks.Run(Check);

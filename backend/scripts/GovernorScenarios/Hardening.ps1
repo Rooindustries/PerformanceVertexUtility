@@ -34,7 +34,7 @@ function Test-ScenarioSaveWaitsForRulesLock {
     Assert ($secondResult.status -eq 'completed') 'A second save that arrives while the first holds the rules lock completes instead of failing'
     Assert ($secondSeconds -ge 3) 'The second save waited for the first one to release the lock'
     Assert ($firstResult.status -eq 'completed' -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$first.ruleId+'.json'))) -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$second.ruleId+'.json')))) 'Both rule files exist'
-    Assert ($names -contains 'First rule' -and $names -contains 'Second rule') 'Both rules are listed'
+    Assert ((Test-Listed $names 'First rule') -and (Test-Listed $names 'Second rule')) 'Both rules are listed'
 }
 
 function Test-ScenarioSaveLockWaitBounded {
@@ -208,7 +208,7 @@ function Test-ScenarioRuleFileDamagedLogged {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'damagedRuleLog' ([ordered]@{status=$applied.status;log=$text})
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
-    Assert ($text -like ('*Skipped a damaged saved rule*'+$id+'.json*')) 'The skipped file is named in the governor log when the ownership check reads the rules'
+    Assert (Test-InOneEntry $text 'Skipped a damaged saved rule' ($id+'.json')) 'The skipped file is named in the governor log when the ownership check reads the rules'
     Core 'process-restore' @{journalPath=$journal}|Out-Null
 }
 
@@ -261,21 +261,21 @@ function Test-ScenarioRecordPathMismatch {
     Start-ScheduledTask -TaskName $synced.taskName
     $seen=Wait-Until {
         $now=(Read-RooIndustriesOperationJson $statePath).data
-        $script:mismatch=@($now.instances|Where-Object {$_.journalPath -eq $journal -and $_.status -eq 'conflict'})[0]
+        $script:mismatch=@($now.instances|Where-Object {(Test-SamePath $_.journalPath $journal) -and $_.status -eq 'conflict'})[0]
         $null -ne $script:mismatch
     } 25 30
     Note 'mismatch' $script:mismatch
     Assert ($null -ne $seen -and $script:mismatch.error -eq 'The process no longer matches its saved record.') 'A record whose saved path differs from the running process is marked as a conflict and not enforced'
     $restored=Wait-Until {
         $now=(Read-RooIndustriesOperationJson $statePath).data
-        @($now.instances|Where-Object {$_.journalPath -eq $journal -and $_.status -eq 'restored'}).Count -eq 1
+        @($now.instances|Where-Object {(Test-SamePath $_.journalPath $journal) -and $_.status -eq 'restored'}).Count -eq 1
     } 25 200
     Assert ($null -ne $restored) 'The untrusted record is put back through its own journal and closed'
     $fresh=$null
     $null=Wait-Until {$script:open=@(Get-Open $probe.Id);$script:open.Count -eq 1 -and $script:open[0].status -eq 'active'} 25 500
     $fresh=@($script:open)[0]
     Note 'freshRecord' $fresh
-    Assert ($null -ne $fresh -and $fresh.process.executablePath -eq $path -and $fresh.journalPath -ne $journal) 'The rule then gets a new record that names the real path'
+    Assert ($null -ne $fresh -and (Test-SamePath $fresh.process.executablePath $path) -and -not (Test-SamePath $fresh.journalPath $journal)) 'The rule then gets a new record that names the real path'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The app ends up under the rule again'
 }
 
@@ -334,7 +334,7 @@ function Test-ScenarioRuleEdgeValues {
     Write-RooIndustriesOperationJson $planted (Join-Path $script:policyRoot ('rules\'+$planted.ruleId+'.json'))
     $summary=Core 'policy-summary'
     Note 'plantedRealtime' @($summary.unreadableRules)
-    Assert (@($summary.unreadableRules|Where-Object {$_ -like ('*'+$planted.ruleId+'.json*Realtime CPU priority*')}).Count -eq 1) 'A rule file edited by hand to Realtime is refused when it is read, so the governor never applies it'
+    Assert (@($summary.unreadableRules|Where-Object {Test-InOneEntry $_ ($planted.ruleId+'.json') 'Realtime CPU priority'}).Count -eq 1) 'A rule file edited by hand to Realtime is refused when it is read, so the governor never applies it'
 }
 
 function Test-ScenarioWorkerRootLease {
@@ -370,7 +370,7 @@ try {Remove-Item -LiteralPath '@@RULE@@' -Force -ErrorAction Stop;$r+='deleted'}
 
 function Test-ScenarioIdleWithDamagedRule {
     Core 'policy-secure'|Out-Null
-    if($script:roots -notcontains $script:policyRoot){$script:roots.Add($script:policyRoot)}
+    if(-not (Test-Listed $script:roots $script:policyRoot)){$script:roots.Add($script:policyRoot)}
     $rules=Join-Path $script:policyRoot 'rules'
     [IO.Directory]::CreateDirectory($rules)|Out-Null
     $name=[Guid]::NewGuid().ToString('N')+'.json'
@@ -383,11 +383,11 @@ function Test-ScenarioIdleWithDamagedRule {
     Note 'idleWithDamagedRule' ([ordered]@{startError=$startError;running=$status.hostRunning;errors=@($status.state.errors);unreadable=@($summary.unreadableRules);enabledRules=$summary.enabledRules})
     Assert ($null -eq $startError) 'Start governor works when the only saved rule file is damaged'
     Assert ($status.hostRunning -eq $true) 'The governor does not exit as idle while a rule file is damaged'
-    Assert (@($status.state.errors|Where-Object {$_ -like ('*'+$name+'*')}).Count -ge 1) 'The governor state names the damaged file'
-    Assert (@($summary.unreadableRules|Where-Object {$_ -like ('*'+$name+'*')}).Count -eq 1 -and $summary.enabledRules -eq 0) 'The summary names the damaged file and shows no enabled rule'
+    Assert (@($status.state.errors|Where-Object {Test-HasText $_ $name}).Count -ge 1) 'The governor state names the damaged file'
+    Assert (@($summary.unreadableRules|Where-Object {Test-HasText $_ $name}).Count -eq 1 -and $summary.enabledRules -eq 0) 'The summary names the damaged file and shows no enabled rule'
     Start-Sleep -Seconds 10
     $later=Core 'policy-status'
-    Assert ($later.hostRunning -eq $true -and @($later.state.errors|Where-Object {$_ -like ('*'+$name+'*')}).Count -ge 1) 'The governor is still running and still naming the file after the read grace period'
+    Assert ($later.hostRunning -eq $true -and @($later.state.errors|Where-Object {Test-HasText $_ $name}).Count -ge 1) 'The governor is still running and still naming the file after the read grace period'
     Remove-Item -LiteralPath (Join-Path $rules $name) -Force
     Assert ($null -ne (Wait-Until {(Core 'policy-status').hostRunning -ne $true} 20 500)) 'Once the damaged file is gone and no rule is on, the governor exits as idle'
 }
@@ -402,7 +402,7 @@ function Test-ScenarioPathRuleUnreadableImage {
     Start-Sleep -Seconds 4
     $issues=@((Get-GovernorState).issues|Where-Object {$_.processId -eq $system.Id})
     Note 'unreadablePath' ([ordered]@{process=$system.ProcessName;id=$system.Id;issues=$issues})
-    Assert ($issues.Count -eq 1 -and $issues[0].ruleId -eq $rule.ruleId -and $issues[0].kind -eq 'unavailable' -and $issues[0].message -eq 'Its program path could not be read, so this rule cannot be applied to it.') 'A path rule reports a same-named app whose program path cannot be read, once, instead of skipping it silently'
+    Assert ($issues.Count -eq 1 -and (Test-SameText $issues[0].ruleId $rule.ruleId) -and $issues[0].kind -eq 'unavailable' -and $issues[0].message -eq 'Its program path could not be read, so this rule cannot be applied to it.') 'A path rule reports a same-named app whose program path cannot be read, once, instead of skipping it silently'
     Assert (@(Get-Records $system.Id).Count -eq 0) 'No record is created for it'
 }
 
@@ -419,7 +419,7 @@ try {$name=$process.ProcessName} catch {}
 [IO.File]::WriteAllText($resultPath,(@{name=$name;controls=@(Get-RooIndustriesGovernorProcessControls $process)}|ConvertTo-Json -Compress))
 '@ @{processId=$probe.Id}
     Note 'nonExeOwnership' $result
-    Assert (@($result.controls) -contains 'cpuPriority') 'A file-name rule for a program that is not an .exe file is seen as owning its control by the PowerShell features'
+    Assert (Test-Listed $result.controls 'cpuPriority' -Exact) 'A file-name rule for a program that is not an .exe file is seen as owning its control by the PowerShell features'
 }
 
 function Test-ScenarioRestoreAfterExclusion {

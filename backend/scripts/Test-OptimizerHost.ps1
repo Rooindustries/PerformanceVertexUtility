@@ -10,11 +10,12 @@ $hostDirectory=Join-Path $root 'host'
 $operations=Join-Path $root 'operations'
 $registrationRoot='Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
-$apps=@();$reviews=@()
+$apps=@();$reviews=@();$reviewPaths=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {$null=Get-RooIndustriesLocalDataRoot -Protected}
 catch {throw ('This suite exercises the production removal queue, whose claims and cleanup exclusions live in the app''s protected data folder, and that folder is not protected on this PC: '+$_.Exception.Message+' Open the app once as an administrator (or run the verification runner''s validators phase, which protects it inside its backup frame) and run the suite again.')}
 $exclusionPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'cleanup-exclusions.json'
+$reviewMaps=Join-Path (Get-RooIndustriesLocalDataRoot) 'cleanup-reviews'
 $exclusionBefore=if(Test-Path $exclusionPath){[IO.File]::ReadAllBytes($exclusionPath)}else{$null}
 $ownedExclusionHash=$null
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
@@ -98,6 +99,7 @@ if($Scenario -eq 'RequestFiles'){
 function Core([string]$CoreAction,[object]$Fields){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
     foreach($key in $Fields.Keys){$request[$key]=$Fields[$key]}
+    if($CoreAction -eq 'cleanup-preview'){$script:reviewPaths+=$Fields.outputPath}
     $path=Join-Path $root ('request-'+[Guid]::NewGuid().ToString('N')+'.json')
     Write-RooIndustriesOperationJson $request $path
     $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') $CoreAction $path) -join "`n"
@@ -244,20 +246,24 @@ public class RooIndustriesHostRemover {
         }
     }
 } finally {
-    try {
-        if($ownedExclusionHash){
+    $maps=@();$removed=@()
+    $teardown=@(
+        {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
+        {if($ownedExclusionHash){
             if(-not(Test-Path $exclusionPath) -or (Get-FileHash $exclusionPath).Hash -ne $ownedExclusionHash){throw 'Cleanup settings changed outside the fixture; current exclusions were preserved'}
             if($null -eq $exclusionBefore){Remove-Item -LiteralPath $exclusionPath}else{[IO.File]::WriteAllBytes($exclusionPath,$exclusionBefore)}
-        }
-    } finally {
-        $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
-        if($markers){$markerName=Get-RooIndustriesDataRootMarkerName $operations;$markers.DeleteValue($markerName,$false);$markers.DeleteValue($markerName+'|protected-at',$false);$markers.Dispose()}
-        foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}
-        foreach($review in $reviews){if($review.preview.registry){$registry=(Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json);$hive.DeleteSubKeyTree($registry.receipt.keyPath,$false)}}
-        $hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()
-        if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
-    }
+        }},
+        {$markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+        if($markers){$markerName=Get-RooIndustriesDataRootMarkerName $operations;$markers.DeleteValue($markerName,$false);$markers.DeleteValue($markerName+'|protected-at',$false);$markers.Dispose()}},
+        {foreach($app in $apps){$hive.DeleteSubKeyTree($registrationRoot+'\'+$app.keyName,$false)}},
+        {foreach($review in $reviews){if($review.preview.registry){$registry=(Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json);$hive.DeleteSubKeyTree($registry.receipt.keyPath,$false)}}},
+        {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
+        {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}},
+        {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}}
+    )
+    $failures=@(foreach($step in $teardown){try{& $step}catch{$_}})
+    if($failures.Count){throw $failures[0]}
 }
-Assert (-not(Test-Path -LiteralPath $root)) 'Host validation removes its registrations, receipts, binaries, journals and leftovers'
+Assert (-not(Test-Path -LiteralPath $root) -and @($maps|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) ('Host validation removes its registrations, receipts, binaries, journals, '+$removed.Count+' review fingerprints and leftovers')
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -SharedQueuePaths}
 if(-not $SharedQueuePaths){& $PSCommandPath -DotNetPath $DotNetPath -Scenario RequestFiles}

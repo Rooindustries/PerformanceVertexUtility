@@ -120,7 +120,7 @@ function Start-Governor {
 function Remove-Governor {
     if(Get-GovernorTask){Disable-ScheduledTask -TaskName $taskName|Out-Null}
     Stop-Worker
-    if(Get-GovernorTask){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+    if(Get-GovernorTask){Stop-ScheduledTask -TaskName $taskName;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
 }
 
 function Sync-Governor {

@@ -54,6 +54,103 @@ function Get-StartupImpact {
     return 'unknown'
 }
 
+$script:VersionOnlyValues = @(
+    'DisplayVersion', 'Version', 'VersionMajor', 'VersionMinor',
+    'MajorVersion', 'MinorVersion', 'EstimatedSize', 'InstallDate'
+)
+
+function Get-RegistrationFingerprint {
+    param([string]$Evidence)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Evidence))).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
+function Get-UninstallKeyFingerprint {
+    param([Microsoft.Win32.RegistryKey]$Key)
+    $values = [string[]]@(foreach ($name in $Key.GetValueNames()) {
+        if ($script:VersionOnlyValues -contains $name) { continue }
+        $data = $Key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        ConvertTo-Json -InputObject @($name, [string]$Key.GetValueKind($name), $data) -Depth 4 -Compress
+    })
+    [Array]::Sort($values, [StringComparer]::Ordinal)
+    return Get-RegistrationFingerprint ($values -join "`n")
+}
+
+function Test-WindowsAppsLocation {
+    param([string]$Path)
+    $programs = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
+    foreach ($root in @($programs, ([IO.Path]::GetPathRoot($Path) + 'WindowsApps'))) {
+        if ($Path.TrimEnd('\') -ieq $root) { return $true }
+        if ($Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+$script:AppxExternalLocations = @{}
+
+function Get-AppxExternalPath {
+    param([object]$Found)
+    $path = $null
+    $type = $Found.GetType()
+    $direct = $type.GetProperty('EffectiveExternalPath')
+    $location = $type.GetProperty('EffectiveExternalLocation')
+    if ($direct) { $path = [string]$direct.GetValue($Found) }
+    elseif ($location) {
+        $folder = $location.GetValue($Found)
+        if ($null -ne $folder) { $path = [string]$folder.GetType().GetProperty('Path').GetValue($folder) }
+    }
+    if ($path) { return $path }
+    return $null
+}
+
+function Get-AppxExternalLocation {
+    param([object]$Package, [string]$Sid)
+    $user = if ($Sid -ceq $currentUserSid) { '' } else { $Sid }
+    if (-not $script:AppxExternalLocations.ContainsKey($Sid)) {
+        $null = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType = WindowsRuntime]
+        $script:AppxManager = [Windows.Management.Deployment.PackageManager]::new()
+        $types = [Windows.Management.Deployment.PackageTypes]'Main, Framework, Resource, Bundle, Optional'
+        $locations = @{}
+        foreach ($found in $script:AppxManager.FindPackagesForUserWithPackageTypes($user, $types)) {
+            $name = [string]$found.Id.FullName
+            try { $locations[$name] = @{ path = Get-AppxExternalPath $found } }
+            catch { $locations[$name] = @{ error = $_.Exception } }
+        }
+        $script:AppxExternalLocations[$Sid] = $locations
+    }
+    $name = [string]$Package.PackageFullName
+    $entry = $script:AppxExternalLocations[$Sid][$name]
+    if ($null -eq $entry) {
+        $entry = @{ path = Get-AppxExternalPath $script:AppxManager.FindPackageForUser($user, $name) }
+    }
+    if ($entry.error) { throw $entry.error }
+    return $entry.path
+}
+
+function Get-AppxFingerprint {
+    param([object]$Package, [object]$Facts, [string]$Sid, [string]$External)
+    $location = [string]$Package.InstallLocation
+    $families = foreach ($dependency in @($Facts.dependencies)) {
+        $parts = ([string]$dependency) -split '_'
+        $parts[0] + '_' + $parts[-1]
+    }
+    $evidence = [pscustomobject]@{
+        name = [string]$Package.Name
+        publisher = [string]$Package.Publisher
+        family = [string]$Package.PackageFamilyName
+        type = $Facts.packageType
+        nonRemovable = $Facts.nonRemovable
+        isFramework = $Facts.isFramework
+        isResource = $Facts.isResource
+        location = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
+        external = if ($External) { $External } else { $null }
+        dependencies = @($families | Sort-Object -Unique)
+        user = $Sid
+    }
+    return Get-RegistrationFingerprint (ConvertTo-Json -InputObject $evidence -Depth 4 -Compress)
+}
+
 function New-AppRecord {
     param([object]$Item, [string]$SourceType, [object]$Identity)
     $name = [string]$Item.DisplayName
@@ -84,6 +181,8 @@ function New-AppRecord {
 $apps = New-Object System.Collections.Generic.List[object]
 $sources = New-Object System.Collections.Generic.List[string]
 $sourceErrors = New-Object System.Collections.Generic.List[string]
+$registrations = New-Object System.Collections.Generic.List[object]
+$locationErrors = New-Object System.Collections.Generic.List[string]
 
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $views = if ([Environment]::Is64BitOperatingSystem) { @('Registry64','Registry32') } else { @('Registry32') }
@@ -105,6 +204,7 @@ foreach ($hive in @('LocalMachine','CurrentUser')) {
                         if ($value -is [string] -and $key.GetValueKind($valueName) -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) { $value = Expand-RooIndustriesUserVariables $value }
                         $record[$valueName] = $value
                     }
+                    $registrations.Add([pscustomobject]@{ registration = 'registry:' + $hive + ':' + $view + ':' + $keyName; fingerprint = Get-UninstallKeyFingerprint $key }) | Out-Null
                     if ([string]::IsNullOrWhiteSpace([string]$record.DisplayName)) { continue }
                     $identity = New-RooIndustriesRegistryAppIdentity $hive $view $keyName $currentUserSid
                     $apps.Add((New-AppRecord ([pscustomobject]$record) 'registry' $identity)) | Out-Null
@@ -129,6 +229,9 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
         try {$parent=Get-RooIndustriesAppxParentBundle $pkg $appxItems $sid -AllUsers:$IncludeAllAppxUsers}
         catch {$sourceErrors.Add($_.Exception.Message);continue}
         if($null -ne $parent){continue}
+        $external=$null
+        try {$external=Get-AppxExternalLocation $pkg $sid}
+        catch {$locationErrors.Add([string]$pkg.PackageFullName+': '+$_.Exception.Message)}
         $scope=if($sid -ceq $currentUserSid){'current-user'}else{'registered-user'}
         $identity = New-RooIndustriesAppxIdentity $pkg.PackageFullName $pkg.PackageFamilyName $sid $scope
         $risk = Get-AppRisk $pkg.Name $pkg.Publisher
@@ -140,6 +243,7 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             publisher = [string]$pkg.Publisher
             version = [string]$pkg.Version
             installLocation = if ($pkg.InstallLocation) { [string]$pkg.InstallLocation } else { $null }
+            externalLocation = $external
             uninstallString = $null
             quietUninstallString = $null
             sourceType = 'appx'
@@ -154,6 +258,7 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             protectionReasons = @(if($facts.nonRemovable){'Windows marks this package as non-removable'}elseif($facts.isFramework -or $facts.isResource){'Shared package dependency'}elseif ($reviewRequired) { 'Appx package requires dependency review before removal' })
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
         }) | Out-Null
+        $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = Get-AppxFingerprint $pkg $facts $sid $external }) | Out-Null
         }
     }
 } else {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
@@ -226,5 +331,7 @@ $summary = [pscustomobject]@{
     sources = @($sources)
     complete = ($sourceErrors.Count -eq 0)
     errors = @($sourceErrors.ToArray())
+    locationErrors = @($locationErrors.ToArray())
     apps = $appArray
+    registrations = @($registrations.ToArray())
 } | ConvertTo-Json -Depth 8

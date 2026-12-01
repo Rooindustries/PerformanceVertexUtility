@@ -37,7 +37,31 @@ $allTestScripts = @(Get-ChildItem (Join-Path $repoRoot 'backend\scripts') -Filte
 $unknown = @(@($TestName) + @($ExcludeTestName) | Where-Object { $_ -notin $allTestScripts.Name })
 if ($unknown.Count -gt 0) { throw ('Unknown tests: ' + ($unknown -join ', ')) }
 $testScripts = @($allTestScripts | Where-Object { ($TestName.Count -eq 0 -or $_.Name -in $TestName) -and $_.Name -notin $ExcludeTestName })
-$testScripts = @(for ($index = 0; $index -lt $testScripts.Count; $index++) { if ($index % $ShardCount -eq $ShardIndex) { $testScripts[$index] } })
+$shardPlan = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'baseline-shards.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$plannedSeconds = @{}
+foreach ($test in $testScripts) {
+    $listed = $shardPlan.testSeconds.PSObject.Properties[$test.Name]
+    $plannedSeconds[$test.Name] = [int]$(if ($listed) { $listed.Value } else { $shardPlan.unlistedTestSeconds })
+}
+$plannedNames = [string[]]@($testScripts | ForEach-Object { $_.Name })
+$longestFirst = [Comparison[string]]{
+    param($left, $right)
+    $order = $plannedSeconds[$right].CompareTo($plannedSeconds[$left])
+    if ($order -ne 0) { $order } else { [string]::CompareOrdinal($left, $right) }
+}
+[Array]::Sort($plannedNames, $longestFirst)
+$shardLoads = New-Object 'int[]' $ShardCount
+$shardLoads[0] = [int]$shardPlan.buildFrontendSeconds
+$plannedShard = @{}
+foreach ($name in $plannedNames) {
+    $target = 0
+    for ($index = 1; $index -lt $ShardCount; $index++) {
+        if ($shardLoads[$index] -lt $shardLoads[$target]) { $target = $index }
+    }
+    $shardLoads[$target] += $plannedSeconds[$name]
+    $plannedShard[$name] = $target
+}
+$testScripts = @($testScripts | Where-Object { $plannedShard[$_.Name] -eq $ShardIndex })
 if ($testScripts.Count -eq 0) { throw 'No backend suites match the selection.' }
 $parseErrors = @()
 $parsedFiles = 0

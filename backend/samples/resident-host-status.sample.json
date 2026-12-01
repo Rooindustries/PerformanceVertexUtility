@@ -24,20 +24,7 @@
     "peakWorkingSetBytes": 69468160,
     "peakPrivateBytes": 50593792,
     "handleCount": 618,
-    "handleCountAvailable": true,
-    "budgetProfilePath": "backend\\profiles\\lightweight-governor-budget.profile.json",
-    "budgetEvaluation": {
-      "profileId": "lightweight-governor-budget",
-      "idleBackendCpuAveragePercentMax": 0.5,
-      "backendPowerShellPrivateBytesMax": 78643200,
-      "backendStateEntryCountMaxAfterValidation": 0,
-      "persistentUiProcessRequired": false,
-      "withinBudget": true,
-      "idleCpuWithinBudget": true,
-      "privateBytesWithinBudget": true,
-      "stateEntryCountWithinBudget": true,
-      "persistentUiRequirementWithinBudget": true
-    }
+    "handleCountAvailable": true
   },
   "currentMeasurement": {
     "processId": 12040,
