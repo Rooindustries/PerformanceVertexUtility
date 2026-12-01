@@ -72,30 +72,21 @@ function Get-RooIndustriesOperationSourceFile([string]$Path) {
     return Get-RooIndustriesOperationRecoverable $full
 }
 
-function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
-    $candidate = Get-RooIndustriesOperationRecoverable $Full $ExpectedSha256
-    if ($null -eq $candidate) { return $false }
-    try {
-        [IO.File]::Move($candidate.FullName, $Full)
-        return $true
-    } catch {
-        return [IO.File]::Exists($Full)
-    }
-}
-
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
     $full = [IO.Path]::GetFullPath($Path)
+    $source = $full
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
         try {
-            $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream = [IO.FileStream]::new($source, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             try { $buffer = [IO.MemoryStream]::new(); $stream.CopyTo($buffer); $bytes = $buffer.ToArray() } finally { $stream.Dispose() }
         }
         catch {
             $failure = $_.Exception
             if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
             if ($failure -is [IO.FileNotFoundException]) {
+                if ($source -ne $full) { $source = $full; continue }
                 $recent = [DateTime]::UtcNow.AddSeconds(-5)
                 $started = Get-RooIndustriesOperationTemporaries $full
                 $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
@@ -104,12 +95,9 @@ function Read-RooIndustriesOperationJson {
                     throw [IO.FileNotFoundException]::new($finishing, $full)
                 }
                 $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
-                $recovered = $settled -and $attempt -lt 40
-                if ($recovered) {
-                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
-                    $recovered = $recovered -or [IO.File]::Exists($full)
-                }
-                if ($settled -and -not $recovered) { throw }
+                $candidate = if ($settled -and $attempt -lt 40) { Get-RooIndustriesOperationRecoverable $full $ExpectedSha256 } else { $null }
+                if ($null -ne $candidate) { $source = $candidate.FullName; continue }
+                if ($settled -and -not [IO.File]::Exists($full)) { throw }
                 Start-Sleep -Milliseconds 5
             } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
                 Start-Sleep -Milliseconds 25

@@ -107,26 +107,20 @@ public static class OperationFiles
             .Where(file => shape.IsMatch(Path.GetFileName(file)));
     }
 
-    public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
+    private static string? Recoverable(string path, TimeSpan age, Func<byte[], bool> accept)
     {
-        var full = Path.GetFullPath(path);
-        if (File.Exists(full)) return false;
-        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        foreach (var candidate in Temporaries(path).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
         {
-            using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-            if (file.IsInvalid) continue;
-            using var stream = new FileStream(file, FileAccess.Read, 1);
-            bool complete;
             try
             {
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 var bytes = new byte[checked((int)stream.Length)];
                 stream.ReadExactly(bytes);
-                complete = accept(bytes);
+                if (accept(bytes)) return candidate;
             }
-            catch { complete = false; }
-            if (complete && Rename(file, full, RenameInfo, 0)) return true;
+            catch { }
         }
-        return false;
+        return null;
     }
 
     public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
@@ -151,7 +145,6 @@ public static class OperationFiles
     }
 
     private const uint WriteAndDelete = 0x40010000;
-    private const uint ReadAndDelete = 0x80010000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
@@ -291,11 +284,13 @@ public static class OperationFiles
 
     private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
     {
+        string? candidate = null;
         for (var attempt = 0; ; attempt++)
         {
-            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            try { return new FileStream(candidate ?? path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            catch (FileNotFoundException) when (candidate is not null) { candidate = null; }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && !WriteInProgress(path) && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
+            catch (FileNotFoundException) when (attempt < 41 && (File.Exists(path) || accept is not null && !WriteInProgress(path) && (candidate = Recoverable(path, TimeSpan.FromSeconds(5), accept)) is not null)) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);

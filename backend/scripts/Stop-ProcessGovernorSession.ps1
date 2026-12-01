@@ -260,7 +260,7 @@ try {
                 $skipped.Add([pscustomobject]@{ processId = $processId; processName = $entry.processName; control = $control.control; reason = $control.blockedReason; skippedAtUtc = Get-RooIndustriesUtcStamp }) | Out-Null
             }
             $plan = [pscustomobject]@{ changes = @(Get-RooIndustriesPreviewControlChanges $entry); leftAsSet = @(Get-RooIndustriesPropertyArray $entry 'leftAsSet'); alreadyOriginal = @(Get-RooIndustriesPropertyArray $entry 'alreadyOriginal') }
-            $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $live $entry { Write-RooIndustriesProcessGovernorJsonFile $backup $resolvedBackupPath }
+            $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $live $entry { Write-RooIndustriesProcessGovernorJsonFile $backup $resolvedBackupPath $lease }
             foreach ($item in $outcome.kept) { $leftAsSetItems.Add($item) | Out-Null }
             $appliedControls = $outcome.restored
             $failedControls = @($outcome.failed | ForEach-Object { "$($_.control): $($_.message)" })
@@ -379,7 +379,7 @@ try {
         $session = Read-RooIndustriesProcessGovernorJsonFile $resolvedSessionPath
         $fields = [ordered]@{ sessionStatus = $sessionStatus; status = $sessionStatus; restorable = ($status -in @('partial', 'failed')); activeRestraints = @(); restoredItems = @($restored.ToArray()); skippedItems = $skippedOut; completedAtUtc = Get-RooIndustriesUtcStamp }
         foreach ($field in $fields.Keys) { $session | Add-Member -NotePropertyName $field -NotePropertyValue $fields[$field] -Force }
-        Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
+        Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath $lease
         Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
     }
     if ($null -ne $lease) { $lease.Dispose() }

@@ -16,10 +16,11 @@ $ErrorActionPreference = 'Stop'
 function Write-GovernorSessionState {
     param(
         [object]$State,
-        [string]$SessionDirectory
+        [string]$SessionDirectory,
+        [IDisposable]$Lease
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Write-RooIndustriesProcessGovernorJsonFile $State (Join-Path $SessionDirectory 'session.json')
+    Write-RooIndustriesProcessGovernorJsonFile $State (Join-Path $SessionDirectory 'session.json') $Lease
 }
 
 function Save-GovernorSessionState {
@@ -36,7 +37,7 @@ function Save-GovernorSessionState {
         }
         $State.activeRestraints = @($ActiveRestraints.Values)
         $State.restorable = ($ActiveRestraints.Count -gt 0)
-        Write-GovernorSessionState $State $SessionDirectory
+        Write-GovernorSessionState $State $SessionDirectory $lease
     } finally {
         $lease.Dispose()
     }
@@ -215,7 +216,7 @@ function Invoke-GovernorActiveRestore {
             $currentState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
             $plan = Get-RooIndustriesGovernorRestorePlan $snapshot $currentState
             $outcome = Invoke-RooIndustriesGovernorRestorePlan $snapshot $plan $candidate.process $snapshot {
-                Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath
+                Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath $lease
             }
             foreach ($item in $outcome.kept) { $LeftAsSetItems.Add($item) | Out-Null }
             foreach ($failure in $outcome.failed) {
@@ -229,7 +230,7 @@ function Invoke-GovernorActiveRestore {
             }
             if ($outcome.failed.Count -gt 0 -or $outcome.unresolved) { return $false }
             $backup.snapshots = @(Get-RooIndustriesPropertyArray $backup 'snapshots' | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -ne $processId })
-            Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath
+            Write-RooIndustriesProcessGovernorJsonFile $backup $BackupPath $lease
         }
     } finally {
         $lease.Dispose()
@@ -386,7 +387,8 @@ try {
         errors = @()
         logs = @()
     }
-    Write-GovernorSessionState $state $sessionDirectory
+    $lease = Lock-RooIndustriesOperation $backupPath
+    try { Write-GovernorSessionState $state $sessionDirectory $lease } finally { $lease.Dispose() }
     Add-RooIndustriesProcessGovernorLogFileEntry $sessionDirectory (New-RooIndustriesLog 'Confirmed process governor session state initialized.')
     $restoreArguments = @{
         Config = $config
@@ -554,22 +556,22 @@ try {
                         # older cycle must not overwrite values changed between cycles.
                         $backup = Read-RooIndustriesProcessGovernorBackup $backupPath $backupManifest
                         $backup.snapshots = @(Get-RooIndustriesPropertyArray $backup 'snapshots' | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -ne $processId }) + @($snapshot)
-                        Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                        Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath $lease
                         $state.backupManifestPath = $backupPath
                         $state.restorable = $true
                         $state.activeRestraints = @($activeRestraints.Values)
-                        Write-GovernorSessionState $state $sessionDirectory
+                        Write-GovernorSessionState $state $sessionDirectory $lease
 
                         foreach ($change in $entryChanges) {
                             try {
                                 $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
-                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath $lease
                                 Invoke-RooIndustriesProcessControlChange $identity.process $change
                                 $appliedControls.Add($change) | Out-Null
                             } catch {
                                 $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                             } finally {
-                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
+                                Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath $lease
                             }
                         }
                     } finally {

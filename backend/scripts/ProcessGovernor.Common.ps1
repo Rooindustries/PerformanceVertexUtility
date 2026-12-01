@@ -26,7 +26,8 @@ function Get-RooIndustriesProcessGovernorSessionDirectory {
 function Write-RooIndustriesProcessGovernorJsonFile {
     param(
         [object]$Value,
-        [string]$Path
+        [string]$Path,
+        [Parameter(Mandatory=$true)][IDisposable]$Lease
     )
     Ensure-RooIndustriesDirectory (Split-Path $Path -Parent)
     Write-RooIndustriesOperationJson $Value $Path
@@ -75,8 +76,9 @@ function Test-RooIndustriesProcessGovernorRestorable {
         $session = Read-RooIndustriesProcessGovernorJsonFile $SessionPath
         $backupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         $sessionDryRun = Get-RooIndustriesPropertyValue $session 'dryRun' $null
+        $sessionRestorable = Get-RooIndustriesPropertyValue $session 'restorable' $null
         if ([string]::IsNullOrWhiteSpace($backupPath) -or $sessionDryRun -isnot [bool] -or $sessionDryRun -or
-            -not [bool](Get-RooIndustriesPropertyValue $session 'restorable' $false)) { return $false }
+            $sessionRestorable -isnot [bool] -or -not $sessionRestorable) { return $false }
         $backup = Read-RooIndustriesProcessGovernorJsonFile $backupPath
         $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
         return [string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -ceq 'performance.governor.startSession' -and

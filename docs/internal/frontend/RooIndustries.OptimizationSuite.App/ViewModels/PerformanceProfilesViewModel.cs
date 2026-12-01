@@ -406,7 +406,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game priorities not confirmed";
                 MatchTuneDetail = response.Error ?? "The game priority session returned invalid operation evidence.";
-                SetMatchTuneRestore(observedRecovery ?? (_matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null));
+                SetMatchTuneRestore(observedRecovery ?? _matchTuneRestore);
                 return;
             }
             MatchTuneStatus = SessionStatusTitle(response.Value, "Game priorities finished");
@@ -414,7 +414,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             if (ExtractString(response.Value, "status") == "refused")
             {
                 _matchTuneRefusal = (MatchTuneStatus, MatchTuneDetail);
-                SetMatchTuneRestore(_matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null);
+                SetMatchTuneRestore(_matchTuneRestore);
                 return;
             }
             SetMatchTuneRestore(observedRecovery);
@@ -438,7 +438,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         }
 
         var evidence = _matchTuneRestore;
-        if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
+        if (evidence is null)
         {
             MatchTuneStatus = "Game restore unavailable";
             MatchTuneDetail = "The saved game-session backup could not be verified.";
@@ -456,7 +456,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game restore not confirmed";
                 MatchTuneDetail = PageWords(response.Error ?? "The game restore returned no result.", profile: false);
-                SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+                SetMatchTuneRestore(evidence);
                 return;
             }
             MatchTuneDetail = SummarizeSessionAction(response.Value, "The game restore result needs review.");
@@ -469,7 +469,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game restore needs attention";
                 if (DescribeGameTuneSkips(response.Value) is { } skips) MatchTuneDetail = skips;
-                SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+                SetMatchTuneRestore(evidence);
             }
         }
         finally
@@ -520,7 +520,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 GovernorStatus = "Background limits not confirmed";
                 GovernorDetail = response.Error ?? "The background limit session returned invalid operation evidence.";
-                SetGovernorRestore(observedRecovery ?? (_governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
+                SetGovernorRestore(observedRecovery ?? _governorRestore);
                 return;
             }
             GovernorStatus = SessionStatusTitle(response.Value, "Background limits finished");
@@ -545,7 +545,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         }
 
         var evidence = _governorRestore;
-        if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
+        if (evidence is null)
         {
             GovernorStatus = "Background restore unavailable";
             GovernorDetail = "The saved background-session backup could not be verified.";
@@ -563,7 +563,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 GovernorStatus = "Background restore not confirmed";
                 GovernorDetail = PageWords(response.Error ?? "The background restore returned no result.", profile: false);
-                SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+                SetGovernorRestore(evidence);
                 return;
             }
             GovernorDetail = SummarizeSessionAction(response.Value, "The background restore result needs review.");
@@ -575,7 +575,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             else
             {
                 GovernorStatus = "Background restore needs attention";
-                SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+                SetGovernorRestore(evidence);
             }
         }
         finally
@@ -652,7 +652,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             _matchTuneRefusal = null;
         }
         var gameRecovery = ReadSessionRestoreEvidence(game.Value, "gameTune");
-        SetMatchTuneRestore(gameRecovery ?? (!gameValid && _matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null));
+        SetMatchTuneRestore(gameRecovery ?? (gameValid ? null : _matchTuneRestore));
 
         var governor = await App.Live.GetProcessGovernorSessionStatusResultAsync();
         var governorValid = governor.Value is not null && governor.Error is null
@@ -662,7 +662,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             ? SummarizeSessionAction(governor.Value, "No background limits session has changed this PC yet.")
             : governor.Error ?? "The background-session status returned invalid evidence.";
         var governorRecovery = ReadSessionRestoreEvidence(governor.Value, "governor");
-        SetGovernorRestore(governorRecovery ?? (!governorValid && _governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
+        SetGovernorRestore(governorRecovery ?? (governorValid ? null : _governorRestore));
     }
 
     private static bool TryProcessAction(string json, string expectedAction, out JsonElement result, out string error)
@@ -1062,40 +1062,11 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 || string.IsNullOrWhiteSpace(backupPath)) return null;
 
             var evidence = new SessionRestoreEvidence(kind, sessionId, profileId, sessionPath, backupPath);
-            return ValidateSessionRestoreEvidence(evidence) ? evidence : null;
+            return evidence;
         }
         catch
         {
             return null;
-        }
-    }
-
-    private static bool ValidateSessionRestoreEvidence(SessionRestoreEvidence evidence)
-    {
-        try
-        {
-            var session = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.SessionPath);
-            if (ExtractString(session, "sessionId") != evidence.SessionId
-                || ExtractString(session, "profileId") != evidence.ProfileId
-                || !TryExtractBool(session, out var sessionDryRun, "dryRun") || sessionDryRun
-                || !TryExtractBool(session, out var restorable, "restorable") || !restorable
-                || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
-
-            var backup = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.BackupManifestPath);
-            var expectedAction = evidence.Kind == "gameTune"
-                ? "performance.gameTune.startSession"
-                : "performance.governor.startSession";
-            return ExtractString(backup, "actionId") == expectedAction
-                && ExtractString(backup, "sessionId") == evidence.SessionId
-                && ExtractString(backup, "profileId") == evidence.ProfileId
-                && !string.IsNullOrWhiteSpace(ExtractString(backup, "backupId"))
-                && TryExtractBool(backup, out var backupDryRun, "dryRun")
-                && !backupDryRun
-                && CountArray(backup, "snapshots") is > 0;
-        }
-        catch
-        {
-            return false;
         }
     }
 
