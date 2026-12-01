@@ -190,12 +190,9 @@ $locationErrors = New-Object System.Collections.Generic.List[string]
 
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $views = if ([Environment]::Is64BitOperatingSystem) { @('Registry64','Registry32') } else { @('Registry32') }
-foreach ($hive in @('LocalMachine','CurrentUser')) {
+foreach ($hive in @(if ($FixtureUninstallKey) {'CurrentUser'} else {'LocalMachine','CurrentUser'})) {
     $hiveViews=if($hive -eq 'CurrentUser'){@('Registry32')}else{$views}
-    $places=@($hiveViews|ForEach-Object {,@($_,$registryPath)})
-    if ($hive -eq 'CurrentUser' -and $FixtureUninstallKey) {
-        $places+=,@('Registry32',$FixtureUninstallKey)
-    }
+    $places=@(if ($FixtureUninstallKey) {,@('Registry32',$FixtureUninstallKey)} else {$hiveViews|ForEach-Object {,@($_,$registryPath)}})
     foreach ($place in $places) {
         $view,$path=$place
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::$hive, [Microsoft.Win32.RegistryView]::$view)
@@ -224,7 +221,7 @@ foreach ($hive in @('LocalMachine','CurrentUser')) {
     }
 }
 
-if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+if (-not $FixtureUninstallKey -and (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
     $appxErrors = @()
     $query=@{ErrorAction='SilentlyContinue';ErrorVariable='appxErrors';PackageTypeFilter=@('Main','Bundle','Framework')}
     if($IncludeAllAppxUsers){$query.AllUsers=$true}
@@ -270,10 +267,10 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
         $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = Get-AppxFingerprint $pkg $facts $sid $external }) | Out-Null
         }
     }
-} else {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
+} elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
 
 
-if ($IncludeWinget) {
+if ($IncludeWinget -and -not $FixtureUninstallKey) {
     $winget = $null
     $installer = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1)
     if ($installer.Count -eq 1 -and $installer[0].InstallLocation) {

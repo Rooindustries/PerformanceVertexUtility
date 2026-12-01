@@ -337,9 +337,9 @@ try {
         $evidence.removalScriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Algorithm SHA256).Hash
         if ($removalScan.status -eq 'preview' -and @($removalScan.errors).Count -eq 0 -and $removalItem.Count -eq 1 -and
             $removalItem[0].protected -and -not $removalItem[0].defaultSelected -and
-            @($removalItem[0].metadata.sharedOwners) -contains $peerName -and (Get-FileHash -LiteralPath $peerFile -Algorithm SHA256).Hash -eq $peerHash) {
-            Add-Pass 'Post-removal scan protects the removed app folder shared with a currently installed HKCU peer'
-        } else { Add-Failure 'Post-removal scan must protect the removed app folder shared with a currently installed HKCU peer' }
+            (@($removalItem[0].metadata.sharedOwners) -join '|') -ceq $peerName -and (Get-FileHash -LiteralPath $peerFile -Algorithm SHA256).Hash -eq $peerHash) {
+            Add-Pass 'Post-removal scan protects the removed app folder shared with a fixture peer and names no other app'
+        } else { Add-Failure 'Post-removal scan must protect the removed app folder shared with a fixture peer and name no other app' }
     } finally { if ($peerRegistered) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerRoot, $false) } }
 } catch {
     Add-Failure "Leftover shared ownership validation failed: $($_.Exception.Message)"

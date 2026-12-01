@@ -382,7 +382,15 @@ static CleanupContext CleanupContextFor(HostRequest request)
         if (application.AppId != entry.GetProperty("appId").GetString()) throw new InvalidDataException("Saved ownership metadata belongs to another queue entry.");
         return application;
     }).ToArray();
-    var inventory = RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", []);
+    string[] inventoryArguments = [], inventorySwitches = [];
+#if GOVERNOR_TEST_HOOKS
+    if (queue.GetProperty("plan").TryGetProperty("fixtureUninstallKey", out var fixtureKey) && fixtureKey.GetString() is { Length: > 0 } key)
+    {
+        inventoryArguments = ["-FixtureUninstallKey", key];
+        inventorySwitches = ["-AllowFixtureExecution"];
+    }
+#endif
+    var inventory = RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", inventoryArguments, inventorySwitches);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
     var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
     return new(source, authority, Application(app), peers, complete)

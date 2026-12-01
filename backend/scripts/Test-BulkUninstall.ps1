@@ -196,8 +196,8 @@ public class RooIndustriesBulkFixture {
         $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
     } finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath,$false)}
     Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
-    $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and @($_.metadata.sharedOwners) -contains 'Roo Industries shared fixture peer'})
-    Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees the other apps in its fixture uninstall key'
+    $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and (@($_.metadata.sharedOwners) -join '|') -ceq 'Roo Industries shared fixture peer'})
+    Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees only the other apps in its fixture uninstall key'
     $case=New-Case 'success';$a=$case.args
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
