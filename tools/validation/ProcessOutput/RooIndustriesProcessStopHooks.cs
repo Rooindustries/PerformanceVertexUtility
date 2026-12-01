@@ -7,6 +7,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         public static Action<int> AfterOpenForTests;
         public static Action<int> BeforeKillForTests;
         public static int TimeoutForTests;
+        public static int IdentityFailureForTests;
 
         static partial void OpenHook(int processId)
         {
@@ -16,6 +17,11 @@ namespace RooIndustries.Optimization.ProcessOutput
         static partial void KillHook(int processId)
         {
             if (BeforeKillForTests != null) BeforeKillForTests(processId);
+        }
+
+        static partial void IdentityHook(ref int error)
+        {
+            if (IdentityFailureForTests != 0) error = IdentityFailureForTests;
         }
 
         static partial void WaitHook(int processId, ref uint wait)

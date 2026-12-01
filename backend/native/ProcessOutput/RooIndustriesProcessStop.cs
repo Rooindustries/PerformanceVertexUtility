@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimization.ProcessOutput
 {
-    public enum ProcessStopResult { Running, Stopped, Gone, Error }
+    public enum ProcessStopResult { Running, Stopped, Gone, Error, Different, Unverified }
 
     public static partial class ProcessStop
     {
@@ -63,8 +63,10 @@ namespace RooIndustries.Optimization.ProcessOutput
             int size = path.Capacity;
             if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
             int same = SameFile(path.ToString(), image);
-            if (same == 0) return ProcessStopResult.Running;
+            if (same == 0 && created >= 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
+            if (same == 0) return ProcessStopResult.Unverified;
+            if (same < 0) return ProcessStopResult.Different;
             error = same;
             return ProcessStopResult.Error;
         }
@@ -84,7 +86,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             int error = Identity(live, out first);
             if (error == 0) error = Identity(expected, out second);
             if (error != 0) return error;
-            return first.Volume == second.Volume && first.Low == second.Low && first.High == second.High ? 0 : 13;
+            return first.Volume == second.Volume && first.Low == second.Low && first.High == second.High ? 0 : -1;
         }
 
         private static int Identity(string path, out FileIdentity identity)
@@ -94,7 +96,9 @@ namespace RooIndustries.Optimization.ProcessOutput
             {
                 if (file.IsInvalid) return Marshal.GetLastWin32Error();
                 FileIdInfo id;
-                if (!GetFileInformationByHandleEx(file, 18, out id, (uint)Marshal.SizeOf(typeof(FileIdInfo)))) return Marshal.GetLastWin32Error();
+                int failure = GetFileInformationByHandleEx(file, 18, out id, (uint)Marshal.SizeOf(typeof(FileIdInfo))) ? 0 : Marshal.GetLastWin32Error();
+                IdentityHook(ref failure);
+                if (failure != 0) return failure;
                 if (id.Low == 0 && id.High == 0) return 50;
                 StringBuilder name = new StringBuilder(32768);
                 uint length = GetFinalPathNameByHandleW(file, name, (uint)name.Capacity, 1);
@@ -117,6 +121,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         static partial void OpenHook(int processId);
         static partial void KillHook(int processId);
         static partial void WaitHook(int processId, ref uint wait);
+        static partial void IdentityHook(ref int error);
 
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
