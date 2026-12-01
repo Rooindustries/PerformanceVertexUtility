@@ -406,7 +406,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game priorities not confirmed";
                 MatchTuneDetail = response.Error ?? "The game priority session returned invalid operation evidence.";
-                SetMatchTuneRestore(observedRecovery ?? _matchTuneRestore);
+                SetMatchTuneRestore(observedRecovery ?? (_matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null));
                 return;
             }
             MatchTuneStatus = SessionStatusTitle(response.Value, "Game priorities finished");
@@ -414,7 +414,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             if (ExtractString(response.Value, "status") == "refused")
             {
                 _matchTuneRefusal = (MatchTuneStatus, MatchTuneDetail);
-                SetMatchTuneRestore(_matchTuneRestore);
+                SetMatchTuneRestore(_matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null);
                 return;
             }
             SetMatchTuneRestore(observedRecovery);
@@ -438,7 +438,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         }
 
         var evidence = _matchTuneRestore;
-        if (evidence is null)
+        if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
         {
             MatchTuneStatus = "Game restore unavailable";
             MatchTuneDetail = "The saved game-session backup could not be verified.";
@@ -456,7 +456,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game restore not confirmed";
                 MatchTuneDetail = PageWords(response.Error ?? "The game restore returned no result.", profile: false);
-                SetMatchTuneRestore(evidence);
+                SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
                 return;
             }
             MatchTuneDetail = SummarizeSessionAction(response.Value, "The game restore result needs review.");
@@ -469,7 +469,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 MatchTuneStatus = "Game restore needs attention";
                 if (DescribeGameTuneSkips(response.Value) is { } skips) MatchTuneDetail = skips;
-                SetMatchTuneRestore(evidence);
+                SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
             }
         }
         finally
@@ -652,7 +652,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             _matchTuneRefusal = null;
         }
         var gameRecovery = ReadSessionRestoreEvidence(game.Value, "gameTune");
-        SetMatchTuneRestore(gameRecovery ?? (gameValid ? null : _matchTuneRestore));
+        SetMatchTuneRestore(gameRecovery ?? (!gameValid && _matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null));
 
         var governor = await App.Live.GetProcessGovernorSessionStatusResultAsync();
         var governorValid = governor.Value is not null && governor.Error is null
@@ -1062,11 +1062,37 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 || string.IsNullOrWhiteSpace(backupPath)) return null;
 
             var evidence = new SessionRestoreEvidence(kind, sessionId, profileId, sessionPath, backupPath);
-            return evidence;
+            return kind == "governor" || ValidateSessionRestoreEvidence(evidence) ? evidence : null;
         }
         catch
         {
             return null;
+        }
+    }
+
+    private static bool ValidateSessionRestoreEvidence(SessionRestoreEvidence evidence)
+    {
+        try
+        {
+            var session = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.SessionPath);
+            if (ExtractString(session, "sessionId") != evidence.SessionId
+                || ExtractString(session, "profileId") != evidence.ProfileId
+                || !TryExtractBool(session, out var sessionDryRun, "dryRun") || sessionDryRun
+                || !TryExtractBool(session, out var restorable, "restorable") || !restorable
+                || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
+
+            var backup = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.BackupManifestPath);
+            return ExtractString(backup, "actionId") == "performance.gameTune.startSession"
+                && ExtractString(backup, "sessionId") == evidence.SessionId
+                && ExtractString(backup, "profileId") == evidence.ProfileId
+                && !string.IsNullOrWhiteSpace(ExtractString(backup, "backupId"))
+                && TryExtractBool(backup, out var backupDryRun, "dryRun")
+                && !backupDryRun
+                && CountArray(backup, "snapshots") is > 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 
