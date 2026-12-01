@@ -59,6 +59,11 @@ try{
     function Write-Log([string]$Text){}
     function Invoke-Schtasks{}
     $governorExe=$hostExe
+    function Stop-Governed([int]$Id,$Created,[string]$Image){
+        if((Get-Command Stop-GovernorIdentity).Parameters.ContainsKey('Image')){return Stop-GovernorIdentity $Id $Created 1 $Image}
+        $script:hostExe=$Image
+        try{Stop-GovernorIdentity $Id $Created}finally{$script:hostExe=$governorExe}
+    }
     $long=Join-Path $base 'image spelling folder with a long name'
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $spelled=Join-Path $long 'spelling-probe.exe';Copy-Item -LiteralPath $standIn -Destination $spelled
@@ -73,7 +78,7 @@ try{
             $probe=Start-Held $case[1] @('wait')
             $created=$probe.get_StartTime().ToUniversalTime().ToFileTimeUtc()
             $thrown=$null;$result=$null
-            $hostExe=$case[2];try{$result=Stop-GovernorIdentity $probe.Id $created}catch{$thrown=$_.Exception}finally{$hostExe=$governorExe}
+            try{$result=Stop-Governed $probe.Id $created $case[2]}catch{$thrown=$_.Exception}
             Expect ($null -eq $thrown -and $probe.WaitForExit(5000)) ('A process started through a '+$case[0]+' path matches its expected image ('+$thrown.Message+')')
         }
     }
@@ -83,13 +88,13 @@ try{
     foreach($case in @(@('a different file',$spelled,0),@('a file that cannot be opened',(Join-Path $base 'missing-image.exe'),2),@('its own file whose identity read fails with Windows error 13',$probeLink,13))){
         $probe=Start-Held $identityProbe @('wait')
         $created=$probe.get_StartTime().ToUniversalTime().ToFileTimeUtc()
-        $thrown=$null;$result=$null;$hostExe=$case[1]
+        $thrown=$null;$result=$null
         try{
             if($case[2] -eq 13){Set-IdentityFailure 13}
-            $result=Stop-GovernorIdentity $probe.Id $created
+            $result=Stop-Governed $probe.Id $created $case[1]
         }
         catch{$thrown=$_.Exception}
-        finally{Set-IdentityFailure 0;$hostExe=$governorExe}
+        finally{Set-IdentityFailure 0}
         $reported=if($case[2]){Win32 $thrown $case[2]}else{$null -eq $thrown}
         Expect ($reported -and -not $probe.WaitForExit(1000)) ('A live process checked against '+$case[0]+' keeps running and is reported as '+$(if($case[2]){'Windows error '+$case[2]}else{'a different process'})+' ('+$result+$thrown.Message+')')
     }
@@ -127,7 +132,7 @@ try{
             }
             'refused' {Deny $script:worker 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
         }
-        function Get-Process([int]$Id,$ErrorAction){if($order -eq 'at open'){End-Target $Id};$found}
+        function Get-Process([int]$Id,$ErrorAction){if($order -eq 'gone'){return Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction SilentlyContinue};if($order -eq 'at open'){End-Target $Id};$found}
         $status=@{hostRunning=$true};$thrown=$null
         try{& $workerKill}catch{$thrown=$_.Exception}
         finally{
@@ -161,7 +166,7 @@ try{
         $thrown=$null
         try{
             if($order -eq 'identity fails'){Set-IdentityFailure 13}
-            [void](Stop-GovernorIdentity $governor.Id $created)
+            [void](Stop-Governed $governor.Id $created $hostExe)
         }
         catch{$thrown=$_.Exception}
         finally{
@@ -179,6 +184,22 @@ try{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
+    $forceStop=(Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-Governor').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-Alive $state.host $Task.userSid'},$true)
+    $forceStop=[scriptblock]::Create($forceStop.Extent.Text)
+    $olderHost=Join-Path $base 'older-host\dotnet.exe';[void][IO.Directory]::CreateDirectory((Split-Path $olderHost));Copy-Item -LiteralPath $standIn -Destination $olderHost
+    function Test-Alive($Identity,[string]$OwnerSid){-not $script:otherGovernor.HasExited}
+    foreach($order in 'older image','stale receipt'){
+        $script:otherGovernor=Start-Held $olderHost @('wait')
+        $receipt=Identity $script:otherGovernor
+        if($order -eq 'stale receipt'){$receipt.creationTimeFileTimeUtc=([long]$receipt.creationTimeFileTimeUtc+1).ToString()}
+        $state=[pscustomobject]@{host=$receipt};$Task=[pscustomobject]@{userSid='S-1-5-21-1-1-1-1001'}
+        $thrown=$null
+        try{& $forceStop}catch{$thrown=$_.Exception}
+        $label='Setup force-stops the governor of another Windows user by its recorded image ('+$order+'): '+$thrown.Message
+        if($order -eq 'older image'){Expect ($null -eq $thrown -and $script:otherGovernor.WaitForExit(5000)) $label}
+        else{Expect ($null -ne $thrown -and -not $script:otherGovernor.HasExited) $label}
+    }
+    Remove-Item -LiteralPath Function:\Test-Alive
     foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)

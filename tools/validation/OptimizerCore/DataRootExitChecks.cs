@@ -369,34 +369,43 @@ static partial class DataFolderChecks
     private static void TimerUnverified(Action<bool, string> check)
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-        var control = Path.Combine(H.Local, H.Name("unverified"));
-        Directory.CreateDirectory(control);
-        var roots = TimerControl.RootsOf(control);
-        var stateFile = Path.Combine(roots.State, "session.json");
-        using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
-        try
+        static string Receipt(string folder, int processId, string start)
         {
-            File.WriteAllText(stateFile, WorkerState(roots.Control, worker.Id, -1, Environment.ProcessPath!));
-            Exception? failure = null;
-            try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [roots]); }
-            catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
-            var retired = File.Exists(Path.Combine(control, "retired.json"));
-            check(failure is not null && !retired && File.Exists(stateFile) && !worker.HasExited, "A timer worker recorded without its start time is not treated as stopped: " + failure?.Message);
+            var node = System.Text.Json.Nodes.JsonNode.Parse(WorkerState(folder, processId, start == "zero" ? 0 : -1, Environment.ProcessPath!))!.AsObject();
+            if (start == "omitted") foreach (var name in node.Select(pair => pair.Key).Where(key => key.Equals("CreationTime", StringComparison.OrdinalIgnoreCase)).ToArray()) node.Remove(name);
+            return node.ToJsonString();
         }
-        finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
-        var operations = Path.Combine(H.Local, H.Name("unverifiedlegacy"));
-        var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
-        Directory.CreateDirectory(timer);
-        using var legacy = H.Start(["--timer-worker-fake", "--timer-worker"]);
-        try
+        foreach (var start in new[] { "negative", "zero", "omitted" })
         {
-            File.WriteAllText(Path.Combine(timer, "session.json"), WorkerState(PolicyRootSecurity.Normalize(timer), legacy.Id, -1, Environment.ProcessPath!));
-            Exception? failure = null;
-            var ended = false;
-            try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
-            check(failure is not null && !ended && !legacy.HasExited, "A legacy timer worker recorded without its start time stops the move and keeps running: " + failure?.Message);
+            var control = Path.Combine(H.Local, H.Name("unverified"));
+            Directory.CreateDirectory(control);
+            var roots = TimerControl.RootsOf(control);
+            var stateFile = Path.Combine(roots.State, "session.json");
+            using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(stateFile, Receipt(roots.Control, worker.Id, start));
+                Exception? failure = null;
+                try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [roots]); }
+                catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+                var retired = File.Exists(Path.Combine(control, "retired.json"));
+                check(failure is not null && !retired && File.Exists(stateFile) && !worker.HasExited, "A timer worker recorded with a " + start + " start time is not treated as stopped: " + failure?.Message);
+            }
+            finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
+            var operations = Path.Combine(H.Local, H.Name("unverifiedlegacy"));
+            var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+            Directory.CreateDirectory(timer);
+            using var legacy = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(Path.Combine(timer, "session.json"), Receipt(PolicyRootSecurity.Normalize(timer), legacy.Id, start));
+                Exception? failure = null;
+                var ended = false;
+                try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
+                check(failure is not null && !ended && !legacy.HasExited, "A legacy timer worker recorded with a " + start + " start time stops the move and keeps running: " + failure?.Message);
+            }
+            finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
         }
-        finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
     }
 
     private static void TimerUnwind(Action<bool, string> check)
