@@ -61,8 +61,15 @@ try{
     $governorExe=$hostExe
     function Stop-Governed([int]$Id,$Created,[string]$Image){
         $parameters=(Get-Command Stop-GovernorIdentity).Parameters
-        if($parameters.ContainsKey('Alive')){return Stop-GovernorIdentity $Id $Created 1 $Image {try{-not [Diagnostics.Process]::GetProcessById($Id).HasExited}catch{$false}} 'still running'}
-        if($parameters.ContainsKey('Image')){return Stop-GovernorIdentity $Id $Created 1 $Image}
+        $alive={try{-not [Diagnostics.Process]::GetProcessById($Id).HasExited}catch{$false}}
+        if($parameters.ContainsKey('Alive')){return Stop-GovernorIdentity $Id $Created 1 $Image $alive 'still running'}
+        if($parameters.ContainsKey('Image')){
+            $attempt=Stop-GovernorIdentity $Id $Created 1 $Image
+            if($attempt -is [string]){return $attempt}
+            if($attempt.result -eq 'Stopped' -or $attempt.result -eq 'Gone'){return $attempt.result}
+            if(& $alive){if($attempt.failure){throw $attempt.failure};throw 'still running'}
+            return 'Gone'
+        }
         $script:hostExe=$Image
         try{Stop-GovernorIdentity $Id $Created}finally{$script:hostExe=$governorExe}
     }
@@ -209,7 +216,7 @@ try{
         }
     }
     Remove-Item -LiteralPath Function:\Test-Alive
-    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone'){
+    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone','refused, one error then gone','no start time, one error then gone'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
         $start=if($order -like '*no start time*'){$null}else{$row.CreationDate}
@@ -221,9 +228,9 @@ try{
             {$_ -like 'refused*'} {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
             'gone, no start time' {End-Target $governor.Id}
         }
-        $script:listings=0;$script:emptyAfter=$order -like '*, then gone'
+        $script:listings=0;$script:emptyAfter=if($order -like '*one error then gone'){3}elseif($order -like '*, then gone'){2}else{0}
         function Get-Process([string]$Name,$ErrorAction){$found}
-        function Get-CimInstance{$script:listings++;if($script:listings -gt 1){if($script:emptyAfter){return};throw 'Windows could not list processes'};$script:workerRow}
+        function Get-CimInstance{$script:listings++;if($script:listings -gt 1){if($script:emptyAfter -and $script:listings -ge $script:emptyAfter){return};throw 'Windows could not list processes'};$script:workerRow}
         $thrown=$null
         try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
         finally{
@@ -236,7 +243,7 @@ try{
             'not confirmed' {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
             'no start time' {Expect ($null -ne $thrown -and -not $governor.HasExited) $label}
-            {$_ -like '*, then gone'} {Expect ($null -eq $thrown) $label}
+            {$_ -like '*then gone'} {Expect ($null -eq $thrown) $label}
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
