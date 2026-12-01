@@ -88,6 +88,16 @@ static class RegistryTweakChecks
             using (var key = hive.OpenSubKey(parentKey)) check(failure.Contains("status 5", StringComparison.Ordinal) && key!.SubKeyCount == 0,
                 "A write into a missing key that Windows refuses fails at apply with the existing error and leaves no key behind: " + failure);
             check(engine.Detect().State?.Profiles.Any(profile => profile.Id == "child") != true && engine.Preview("child", []).Changes.Length == 0, "That refused apply holds nothing, so Undo has nothing to do");
+
+            var gone = locked with { KeyPath = Root + @"\Gone", ValueName = "Gone" };
+            using (var key = hive.CreateSubKey(gone.KeyPath)) key.SetValue("Gone", 1, RegistryValueKind.DWord);
+            var stale = store.Read(gone);
+            hive.DeleteSubKeyTree(gone.KeyPath);
+            long RootTime() { using var key = hive.OpenSubKey(Root)!; return RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) == 0 ? written : -1; }
+            var rootBefore = RootTime();
+            var answers = store.Writable([(stale, [null, stale.Value])]);
+            using (var key = hive.OpenSubKey(gone.KeyPath)) check(answers is [false] && key is null && RootTime() == rootBefore,
+                "A key deleted after it was read makes the way-back check refuse, without creating the key or touching its parent");
         }
         finally { Remove(hive, parentExisted, check); }
     }
