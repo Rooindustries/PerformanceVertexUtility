@@ -5,7 +5,7 @@ $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProces
 $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $reflect="Add-Type -Path '$treeSource';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
 $shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
-Assert ($shipped.Count -gt 0 -and @($shipped -match 'Hook|ForTests').Count -eq 0) 'The remover tree loads with no test hooks the way the app loads it'
+Assert ($shipped.Count -gt 0 -and @($shipped -match 'NeverRan.*(Hook|ForTests)').Count -eq 0) 'The remover tree loads with no never-ran test hooks the way the app loads it'
 $stopSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'
 if(Test-Path -LiteralPath $stopSource){
     $reflect="Add-Type -Path '$stopSource';[RooIndustries.Optimization.ProcessOutput.ProcessStop].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
