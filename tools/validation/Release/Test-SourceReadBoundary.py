@@ -32,7 +32,7 @@ $task=Get-Content -Raw -LiteralPath (Join-Path $run 'task.json')|ConvertFrom-Jso
 Assert-OwnedTaskAbsent $task.name
 $directory=[SourceBoundary.DirectoryReceipt]::new($run);$held=[Collections.Generic.List[object]]::new();$identities=[Collections.Generic.List[object]]::new()
 try {
- foreach($name in 'ownership.ps1','RooIndustriesProcessStop.cs','native.ps1','entry.ps1','result.json','task.json'){
+ foreach($name in 'ownership.ps1','RooIndustriesProcessStop.cs','BrandCompatibility.Common.ps1','native.ps1','entry.ps1','result.json','task.json'){
   $path=Join-Path $run $name;Assert-PlainAncestry $path
   $h=[RooIndustriesValidationOwnership.Native]::CreateFile($path,2147483648,7,[IntPtr]::Zero,3,0x00200000,[IntPtr]::Zero)
   if($h.IsInvalid){throw 'Execution evidence identity missing; retained'}
@@ -195,6 +195,7 @@ try {
  $sourceReceipts=@(Get-ChildItem -LiteralPath $source -File -Recurse|ForEach-Object{Get-Receipt $_.FullName})
  $helperReceipt=New-OwnedTextFile (Join-Path $output 'ownership.ps1') ([IO.File]::ReadAllText(__PARENT_HELPER__));Seal-ReadFile $helperReceipt.Identity.path;$helperReceipt.Dispose()
  $stopReceipt=New-OwnedTextFile (Join-Path $output 'RooIndustriesProcessStop.cs') ([IO.File]::ReadAllText(__PARENT_STOP__));Seal-ReadFile $stopReceipt.Identity.path;$stopReceipt.Dispose()
+ $commonReceipt=New-OwnedTextFile (Join-Path $output 'BrandCompatibility.Common.ps1') ([IO.File]::ReadAllText(__PARENT_COMMON__));Seal-ReadFile $commonReceipt.Identity.path;$commonReceipt.Dispose()
  $results.manifestMismatchRefused=$false;try{$null=Assert-SourceSnapshot $source ('0'*64)}catch{$results.manifestMismatchRefused=$true}
  foreach($path in @($source)+@(Get-ChildItem -LiteralPath $source -Recurse|ForEach-Object{$_.FullName})){Assert-ProtectedFrame $path}
  $results.dllSddl=(Get-Acl $dll).Sddl
@@ -243,7 +244,7 @@ try {
 } catch {$results.error=$_.Exception.Message;$results.childDiagnostics=@(foreach($name in 'child-diagnostic.txt','child-error.txt'){if([IO.File]::Exists((Join-Path $output $name))){[IO.File]::ReadAllText((Join-Path $output $name))}})} finally {
  foreach($owned in $processes){if($owned){try{Stop-OwnedProcess $owned}catch{$results.error=($results.error+'; cleanup: '+$_.Exception.Message)}}}
  try {
-  if($childScriptReceipt){$r=Open-OwnedProbe $childScriptReceipt.Identity;$r.Remove()};if($helperReceipt){$r=Open-OwnedProbe $helperReceipt.Identity;$r.Remove()};if($stopReceipt){$r=Open-OwnedProbe $stopReceipt.Identity;$r.Remove()}
+  if($childScriptReceipt){$r=Open-OwnedProbe $childScriptReceipt.Identity;$r.Remove()};if($helperReceipt){$r=Open-OwnedProbe $helperReceipt.Identity;$r.Remove()};if($stopReceipt){$r=Open-OwnedProbe $stopReceipt.Identity;$r.Remove()};if($commonReceipt){$r=Open-OwnedProbe $commonReceipt.Identity;$r.Remove()}
   foreach($f in $sourceReceipts){$r=Open-OwnedProbe $f;$r.Remove()}
   foreach($f in $files){if([IO.File]::Exists($f.path)){$r=Open-OwnedProbe $f;$r.Remove()}}
   $knownOutput='child-diagnostic.txt','child-error.txt','build-stdout.txt','build-stderr.txt','runas-stdout.txt','runas-stderr.txt','process.json','dotnet-process.json','assembly.json','assembly-stdout.txt','assembly-stderr.txt','probe.json','release-assembly.txt','release-child.txt'
@@ -251,7 +252,7 @@ try {
   foreach($d in @($generatedDirs|Sort-Object {$_.Path.Length} -Descending)){$d.Remove()}
   for($i=$dirs.Count-1;$i -ge 0;$i--){$dirs[$i].Remove()}
   $results.cleanup=(-not[IO.Directory]::Exists($frame) -and -not[IO.Directory]::Exists($output))
- } catch {$results.cleanupError=$_.Exception.Message} finally {foreach($d in @($dirs)+@($generatedDirs)){$d.Dispose()};if($helperReceipt){$helperReceipt.Dispose()};if($stopReceipt){$stopReceipt.Dispose()};if($childScriptReceipt){$childScriptReceipt.Dispose()};foreach($owned in $processes){if($owned){$owned.process.Dispose()}}}
+ } catch {$results.cleanupError=$_.Exception.Message} finally {foreach($d in @($dirs)+@($generatedDirs)){$d.Dispose()};if($helperReceipt){$helperReceipt.Dispose()};if($stopReceipt){$stopReceipt.Dispose()};if($commonReceipt){$commonReceipt.Dispose()};if($childScriptReceipt){$childScriptReceipt.Dispose()};foreach($owned in $processes){if($owned){$owned.process.Dispose()}}}
  $results.durationMs=$clock.ElapsedMilliseconds
 }
 $results|ConvertTo-Json -Depth 12 -Compress
@@ -269,7 +270,9 @@ w.invoke(args.host, args.expected_machine, w.REMOTE_GUARDS + "\nif([Security.Pri
 subprocess.run(['scp', *w.SSH_OPTIONS, str(helper_file), args.host + ':' + helper_path.replace('\\', '/')], check=True, capture_output=True)
 stop_source = ROOT / 'backend/native/ProcessOutput/RooIndustriesProcessStop.cs'
 subprocess.run(['scp', *w.SSH_OPTIONS, str(stop_source), args.host + ':' + (execution + '\\RooIndustriesProcessStop.cs').replace('\\', '/')], check=True, capture_output=True)
-script = REMOTE.replace('__PARENT_STOP__', p(execution + '\\RooIndustriesProcessStop.cs')).replace('__EXPECTED_SID__', p(args.expected_sid)).replace('__EXPECTED_MACHINE__', p(args.expected_machine)).replace('__SECOND_SID__', p(args.second_sid)).replace('__GUARDS__', w.REMOTE_GUARDS).replace('__FRAME__', p(frame)).replace('__PARENT_HELPER__', p(helper_path))
+common_source = ROOT / 'backend/scripts/BrandCompatibility.Common.ps1'
+subprocess.run(['scp', *w.SSH_OPTIONS, str(common_source), args.host + ':' + (execution + '\\BrandCompatibility.Common.ps1').replace('\\', '/')], check=True, capture_output=True)
+script = REMOTE.replace('__PARENT_STOP__', p(execution + '\\RooIndustriesProcessStop.cs')).replace('__PARENT_COMMON__', p(execution + '\\BrandCompatibility.Common.ps1')).replace('__EXPECTED_SID__', p(args.expected_sid)).replace('__EXPECTED_MACHINE__', p(args.expected_machine)).replace('__SECOND_SID__', p(args.second_sid)).replace('__GUARDS__', w.REMOTE_GUARDS).replace('__FRAME__', p(frame)).replace('__PARENT_HELPER__', p(helper_path))
 script = script.replace('. ' + p(helper_path), "if((Get-FileHash -LiteralPath " + p(helper_path) + " -Algorithm SHA256).Hash -ine '" + hashlib.sha256(helper_file.read_bytes()).hexdigest() + "'){throw 'Fixture helper bytes differ'}; . " + p(helper_path), 1)
 for key, value in {'__ASSEMBLY__': ASSEMBLY, '__CHILD__': CHILD}.items():
     script = script.replace(key, p(value))

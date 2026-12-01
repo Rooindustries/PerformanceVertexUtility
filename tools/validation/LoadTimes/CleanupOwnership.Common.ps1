@@ -82,17 +82,14 @@ function Stop-OwnedProcess($Receipt) {
 }
 function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
     if(-not$Identity -or -not$Identity.imagePath){throw 'Incomplete process ownership receipt; retained'}
-    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-        $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
-        if(-not [IO.File]::Exists($source)){$source=Join-Path $PSScriptRoot '..\..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs'}
-        Add-Type -Path $source
+    if(-not (Get-Command Stop-RooIndustriesProcess -ErrorAction SilentlyContinue)){
+        $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
+        if(-not [IO.File]::Exists($common)){$common=Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1'}
+        . $common
     }
-    $code=0
     $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)
     $created=if($Identity.creationTimeFileTimeUtc){[long]$Identity.creationTimeFileTimeUtc}else{-1}
-    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop([int]$Identity.pid,$created,$Precision,$image,5000,[ref]$code)
-    if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
-    if($result -eq 'Unverified'){throw 'A live process without its creation time was left running'}
+    if((Stop-RooIndustriesProcess ([int]$Identity.pid) $created $Precision $image 5000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
 function Stop-OwnedRow($Row) {
     $created=if($Row.CreationDate){$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()}
