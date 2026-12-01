@@ -180,6 +180,26 @@ try {
         "Governor final sample after a finished Undo wrote again: paused $pausedFinal, held $heldFinal, undone $undoneFinal, priority now $($staleWindow.process.PriorityClass)"
     $staleWindow.process.PriorityClass = $staleOriginal
     [void](Set-RooIndustriesValidationForeground $holder)
+    $case = Start-Case 'latecooldown' 30 0.3 4
+    [void](Wait-Case { (Test-Priority $staleWindow.process 'BelowNormal') -and (Test-Held $case $staleId) })
+    $lateBackup = (Get-RooIndustriesValidationSession $case.state).backupManifestPath
+    $lease = Lock-RooIndustriesOperation $lateBackup
+    try {
+        [void](Set-RooIndustriesValidationForeground $staleWindow)
+        Start-Sleep -Seconds 2
+    } finally { $lease.Dispose() }
+    [void](Wait-Case { Test-Priority $staleWindow.process $staleOriginal })
+    [void](Set-RooIndustriesValidationForeground $holder)
+    [void](Wait-Case { Test-Priority $staleWindow.process 'BelowNormal' })
+    $session = Complete-Case $case
+    $lateRelease = @($session.restoredItems | Where-Object { $_.processId -eq $staleId }) | Select-Object -First 1
+    $lateAgain = @($session.changedItems | Where-Object { $_.processId -eq $staleId } | Sort-Object pollIndex) | Select-Object -Skip 1 -First 1
+    Test-Case ($lateRelease -and $lateAgain -and (Get-At $lateAgain.changedAtUtc) -ge (Get-At $lateRelease.restoredAtUtc).AddSeconds(4)) `
+        'Governor counted the cooldown from a release that waited for the backup' `
+        "Governor counted the cooldown from before a release that waited for the backup: released $($lateRelease.restoredAtUtc), restrained again $($lateAgain.changedAtUtc)"
+    [void](Invoke-Undo $case $session)
+    $staleWindow.process.PriorityClass = $staleOriginal
+    [void](Set-RooIndustriesValidationForeground $holder)
 
     $heldProbe = Start-BusyProbe 'RooIndustriesGovernorHeldProbe.exe' 300
     $heldOriginal = [string]$heldProbe.PriorityClass
