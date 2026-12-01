@@ -7,14 +7,16 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = 'tools/scripts/baseline-shards.json'
-LAYOUT = 'baseline.yml: the suites shards must differ only in -ShardIndex 0..N-1, each once, and -BuildFrontend'
+GOVERNOR = 'Test-GovernorScenarios.ps1'
+LAYOUT = (f'baseline.yml: each suites shard must run -ExcludeTestName {GOVERNOR} -ShardCount N -ShardIndex I,'
+          ' I = 0..N-1 once each, with -BuildFrontend on index 0 only')
 
 
 def plan(names, count, table):
     seconds = {name: table['testSeconds'].get(name, table['unlistedTestSeconds']) for name in names}
     loads = [table['buildFrontendSeconds']] + [0] * (count - 1)
     shards = [[] for _ in range(count)]
-    for name in sorted(sorted(names), key=lambda name: -seconds[name]):
+    for name in sorted(sorted(names, key=lambda name: name.encode('utf-16-be')), key=lambda name: -seconds[name]):
         target = loads.index(min(loads))
         loads[target] += seconds[name]
         shards[target].append(name)
@@ -23,18 +25,24 @@ def plan(names, count, table):
 
 def suites(root):
     workflow = yaml.safe_load((root / '.github/workflows/baseline.yml').read_text(encoding='utf-8'))
-    shards, shared = {}, set()
+    shards, shared, builds = [], set(), []
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
-        index = re.search(r'-ShardIndex (\d+)', entry['arguments'])
-        if index and '-ShardCount' in entry['arguments']:
-            shards.setdefault(int(index[1]), []).append(entry['shard'])
-            shared.add(re.sub(r' -ShardIndex \d+| -BuildFrontend', '', entry['arguments']))
-    count = re.search(r'-ShardCount (\d+)', min(shared)) if len(shared) == 1 else None
-    if not count or sorted(shards) != list(range(int(count[1]))) or any(len(names) != 1 for names in shards.values()):
+        tokens = entry['arguments'].split()
+        if '-ShardIndex' not in tokens:
+            continue
+        at = tokens.index('-ShardIndex')
+        index, rest = int(tokens[at + 1]), tokens[:at] + tokens[at + 2:]
+        shards.append((index, entry['shard']))
+        if '-BuildFrontend' in rest:
+            builds.append(index)
+            rest.remove('-BuildFrontend')
+        shared.add(' '.join(rest))
+    pattern = rf'-ExcludeTestName {re.escape(GOVERNOR)} -ShardCount (\d+)'
+    count = re.fullmatch(pattern, min(shared)) if len(shared) == 1 else None
+    if not count or builds != [0] or sorted(index for index, _ in shards) != list(range(int(count[1]))):
         return None
-    excluded = {name for value in re.findall(r'-ExcludeTestName (\S+)', min(shared)) for name in value.split(',')}
-    tests = sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name not in excluded)
-    return [shards[index][0] for index in sorted(shards)], tests
+    tests = sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name != GOVERNOR)
+    return [name for _, name in sorted(shards)], tests
 
 
 def check(root):

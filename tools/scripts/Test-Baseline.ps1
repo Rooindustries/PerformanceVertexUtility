@@ -37,7 +37,6 @@ $allTestScripts = @(Get-ChildItem (Join-Path $repoRoot 'backend\scripts') -Filte
 $unknown = @(@($TestName) + @($ExcludeTestName) | Where-Object { $_ -notin $allTestScripts.Name })
 if ($unknown.Count -gt 0) { throw ('Unknown tests: ' + ($unknown -join ', ')) }
 $testScripts = @($allTestScripts | Where-Object { ($TestName.Count -eq 0 -or $_.Name -in $TestName) -and $_.Name -notin $ExcludeTestName })
-if ($BuildFrontend -and $ShardIndex -ne 0) { throw 'BuildFrontend runs in shard 0, planned with the build time.' }
 $shardPlan = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'baseline-shards.json') -Raw | ConvertFrom-Json
 $plannedSeconds = @{}
 foreach ($test in $testScripts) {
