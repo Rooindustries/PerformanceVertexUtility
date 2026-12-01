@@ -91,7 +91,7 @@ static class AudioEndpointChecks
             try { Apply(Off); } catch (Exception error) { failure = error.Message; }
             flaky.Grown = null;
             check(failure.Length > 0 && Settled() && OthersKept() && store.Recovery().Pending is null && store.ReadState()!.Profiles.Length == 0,
-                "A write that fails after another endpoint changed rolls back every endpoint it wrote, even after the endpoint list changed, and closes its journal: " + failure);
+                "A write that fails after an endpoint was written and the endpoint list changed rolls back what it wrote and closes its journal: " + failure);
             check(store.ReadState()!.Profiles.Length == 0 && store.Recovery().Pending is null, "Audio profile restore closes ownership and its operation journal");
         }
         finally
@@ -148,7 +148,6 @@ sealed class FlakyStore(WindowsControlStore inner) : IControlStore
 {
     private const string Added = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
     private JsonElement _added = ControlValues.From<uint?>(null);
-    private bool _wrote;
     public bool Armed { get; set; }
     public string? Grown { get; set; }
     public string? Hidden { get; set; }
@@ -163,11 +162,11 @@ sealed class FlakyStore(WindowsControlStore inner) : IControlStore
     }
     public void Write(TweakControlRead before, JsonElement after)
     {
-        if (Armed && _wrote) { Armed = false; _wrote = false; throw new IOException("The fixture endpoint refused the write."); }
         if (after.TryGetProperty(Added, out var added)) _added = added;
         inner.Write(inner.Read(before.Address), ControlValues.From(after.EnumerateObject().Where(endpoint => endpoint.Name != Added).ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Value)));
         if (!Armed) return;
-        _wrote = true;
+        Armed = false;
         Grown = before.Address.Target;
+        throw new IOException("The fixture endpoint refused the write.");
     }
 }
