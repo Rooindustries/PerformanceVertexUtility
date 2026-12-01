@@ -41,19 +41,21 @@ def suites(root):
     count = re.fullmatch(pattern, min(shared)) if len(shared) == 1 else None
     if not count or builds != [0] or sorted(index for index, _ in shards) != list(range(int(count[1]))):
         return None
-    tests = sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name != GOVERNOR)
-    return [name for _, name in sorted(shards)], tests
+    return [name for _, name in sorted(shards)]
+
+
+def expected(root):
+    return sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name != GOVERNOR)
 
 
 def check(root):
     table = json.loads((root / TABLE).read_text(encoding='utf-8'))
     names = {path.name for path in (root / 'backend/scripts').glob('Test-*.ps1')}
     failures = [f'{TABLE}: {name} is not a backend/scripts suite' for name in table['testSeconds'] if name not in names]
-    layout = suites(root)
-    if layout is None:
+    shards = suites(root)
+    if shards is None:
         return failures + [LAYOUT]
-    shards, tests = layout
-    loads, _ = plan(tests, len(shards), table)
+    loads, _ = plan(expected(root), len(shards), table)
     budget = table['budgetSeconds']
     for name, load in zip(shards, loads):
         if load > budget:
@@ -64,24 +66,22 @@ def check(root):
 
 def coverage(root, folder):
     failures = check(root)
-    layout = suites(root)
-    if layout is None:
-        return failures
-    shards, tests = layout
-    loads, planned = plan(tests, len(shards), json.loads((root / TABLE).read_text(encoding='utf-8')))
+    shards, tests = suites(root), expected(root)
+    loads, planned = plan(tests, len(shards), json.loads((root / TABLE).read_text(encoding='utf-8'))) if shards else ([], [])
     ran = {}
     for path in sorted(Path(folder).glob('**/summary.json')):
         summary = json.loads(path.read_text(encoding='utf-8-sig'))
         index = summary['shardIndex']
         seconds = sum(test['seconds'] for test in summary['tests'])
-        print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
+        if shards:
+            print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
         for test in summary['tests']:
             ran.setdefault(test['test'], []).append(index)
     for name in sorted(set(tests) | set(ran)):
         where = ran.get(name, [])
         if len(where) != 1:
             failures.append(f'{name} ran in {len(where)} suites shards, not exactly one')
-        elif name not in planned[where[0]]:
+        elif shards and name not in planned[where[0]]:
             failures.append(f'{name} ran in {shards[where[0]]}, which was not planned for it')
     return failures
 
