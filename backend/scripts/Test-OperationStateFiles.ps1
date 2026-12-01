@@ -141,6 +141,10 @@ try {
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
     Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
+} catch {
+    $said=[RooIndustriesJobChild]::Report()
+    if($said){Write-Output ('Child output:'+$said)}
+    throw
 } finally {
     if($writer){$writer.Dispose()}
     foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}

@@ -11,7 +11,9 @@ using System.Threading;
 
 public sealed class RooIndustriesJobChild : IDisposable
 {
+    private static readonly List<RooIndustriesJobChild> unreported = new List<RooIndustriesJobChild>();
     private IntPtr job;
+    private string name;
     private Collector output;
     private Collector error;
     private int consumed;
@@ -40,6 +42,36 @@ public sealed class RooIndustriesJobChild : IDisposable
     }
 
     private RooIndustriesJobChild() { }
+
+    static RooIndustriesJobChild()
+    {
+#if NETCOREAPP
+        AppDomain.CurrentDomain.UnhandledException += (sender, failure) => Console.Error.WriteLine(Report());
+        AppDomain.CurrentDomain.ProcessExit += (sender, exit) =>
+        {
+            if (Environment.ExitCode != 0) Console.Error.WriteLine(Report());
+        };
+#endif
+    }
+
+    public static string Report()
+    {
+        RooIndustriesJobChild[] children;
+        lock (unreported) { children = unreported.ToArray(); unreported.Clear(); }
+        StringBuilder text = new StringBuilder();
+        foreach (RooIndustriesJobChild child in children)
+        {
+            text.Append(Environment.NewLine).Append("Output of ").Append(child.name).Append(' ').Append(child.id);
+            text.Append(" (").Append(child.State()).Append("): ").Append((child.Output + " " + child.Error).Trim());
+        }
+        return text.ToString();
+    }
+
+    private string State()
+    {
+        try { return HasExited ? "exit " + ExitCode : "running"; }
+        catch (Exception problem) { return problem.Message; }
+    }
 
     public static RooIndustriesJobChild Start(ProcessStartInfo start)
     {
@@ -94,6 +126,7 @@ public sealed class RooIndustriesJobChild : IDisposable
             {
                 child.Process = Process.GetProcessById(info.ProcessId);
                 child.id = info.ProcessId;
+                child.name = Path.GetFileName(start.FileName);
                 GC.KeepAlive(child.Process.Handle);
                 if (ResumeThread(info.Thread) == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), start.FileName + " could not be resumed.");
             }
@@ -115,6 +148,7 @@ public sealed class RooIndustriesJobChild : IDisposable
             child.error = new Collector(new FileStream(errorHandle, FileAccess.Read, 4096, true), start.StandardErrorEncoding ?? Console.OutputEncoding, start.RedirectStandardError ? null : Console.OpenStandardError());
             child.output.Next();
             child.error.Next();
+            lock (unreported) unreported.Add(child);
             return child;
         }
         catch
@@ -167,6 +201,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     public void Stop(string message)
     {
         End();
+        lock (unreported) unreported.Remove(this);
         throw new TimeoutException(message + ". Output: " + (Output + " " + Error).Trim());
     }
 

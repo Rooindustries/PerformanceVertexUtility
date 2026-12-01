@@ -630,6 +630,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     Worker 'Remove' $legacyRoot|Out-Null
     Assert (Same (Read-Controls $first) $original) 'Removing the migrated governor restores the process'
 
+} catch {
+    $said=[RooIndustriesJobChild]::Report()
+    if($said){Write-Output ('Child output:'+$said)}
+    throw
 } finally {
     $cleanupClock=[Diagnostics.Stopwatch]::StartNew()
     foreach($launch in $limitedLaunches){

@@ -70,7 +70,10 @@ try {
         finally {
             try {Exit-Scenario} catch {$script:current.passed=$false;Write-Output ('FAIL cleanup of '+$name+': '+$_.Exception.Message)}
         }
+        $said=[RooIndustriesJobChild]::Report()
         if(-not $script:current.passed){$failed++}
+        if(-not $script:current.passed -and $said){$script:current.error=[string]$script:current.error+$said}
+        if(-not $script:current.passed -and $said){Write-Output ('FAIL '+$name+' child output:'+$said)}
         Write-Output ('RESULT '+$name+' '+$(if($script:current.passed){'PASSED'}else{'FAILED'}))
     }
 } finally {

@@ -13,6 +13,11 @@ function Add-DnsClientDohServerAddress {
 }
 '@
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+trap {
+ $said=[RooIndustriesJobChild]::Report()
+ if($said){Write-Output ('Child output:'+$said)}
+ break
+}
 function Run-Helper([string]$body,[int]$timeout=15000){
  $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true

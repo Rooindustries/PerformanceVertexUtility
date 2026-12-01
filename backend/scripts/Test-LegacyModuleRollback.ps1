@@ -2946,6 +2946,6 @@ public static class RooIndustriesLegacyFixtureRaw {
         } finally { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($comparisonSubkey,$false) }
         Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($comparisonSubkey)) 'The apply-comparison fixture is removed'
     } }
-} finally {
+} catch {$said=[RooIndustriesJobChild]::Report();if($said){Write-Output ('Child output:'+$said)};throw} finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

@@ -13,7 +13,7 @@ function Add-Pass {
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
+    Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
 }
 
 function Add-Check {
