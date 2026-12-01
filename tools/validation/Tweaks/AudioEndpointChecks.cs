@@ -8,8 +8,10 @@ static class AudioEndpointChecks
     private const string FixtureHardware = @"ROOT\VirtualAudioDriver";
     private const string Off = "choice-6b253977ea5987f3";
     private const string Default = "choice-c4697634bc8964cb";
+    private const string MemoryRoot = @"Software\RooIndustriesTweakTests\7d1c0f2a9b3e4c5d8e6f7a8b9c0d1e2f";
     public static void Run(string files, TweakCatalog catalog, Action<bool, string> check)
     {
+        Memory(files, catalog, check);
         var rows = new[] { "windows.aaa540980436f504", "windows.09f86440438b2b8e" }.Select(id => catalog.Settings.Single(row => row.Id == id)).ToArray();
         var addresses = rows.Select(row => row.Options[0].Controls![0].Address).ToArray();
         var native = new WindowsControlStore();
@@ -72,8 +74,15 @@ static class AudioEndpointChecks
             Apply(Off);
             var device = Parent(fixtures[0][0]);
             Device(device, false);
-            try { Apply(null); }
+            var fresh = "";
+            try
+            {
+                try { engine.Preview("audio-other", rows.Select(row => new TweakSelection(row.Id, Off)).ToArray()); }
+                catch (InvalidDataException error) { fresh = error.Message; }
+                Apply(null);
+            }
             finally { Device(device, true); }
+            check(fresh.Length > 0, "A new choice is refused while the speaker and microphone are disconnected: " + fresh);
             check(Settled() && OthersKept(), "Undo restores the speaker and microphone while their device is disconnected");
             flaky.Grown = "render";
             Apply(Off);
@@ -110,6 +119,90 @@ static class AudioEndpointChecks
             }
         }
         check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Audio validation ends with every endpoint at its captured value");
+    }
+    private static void Memory(string files, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var speakers = catalog.Settings.Single(row => row.Id == "windows.aaa540980436f504");
+        var memoryCatalog = catalog with { Settings = [speakers], Presets = [], Incompatible = null };
+        var recovery = new RegistryAddress("CurrentUser", "Registry64", MemoryRoot + @"\Recovery", "value", "State");
+        using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
+        using var user = users.OpenSubKey(OperationOwner.Current().UserSid, true)!;
+        using (var existing = user.OpenSubKey(MemoryRoot)) if (existing is not null) throw new InvalidDataException("A fixture recovery record already exists.");
+        bool parentExisted;
+        using (var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        MemoryAudio audio = null!; RegistryTweakStore store = null!; TweakEngine engine = null!;
+        void Start(params (string Id, uint? Value, bool Present)[] devices)
+        {
+            user.DeleteSubKeyTree(MemoryRoot, false);
+            audio = new MemoryAudio(devices.ToDictionary(device => device.Id, device => (device.Value, device.Present)));
+            Reopen();
+        }
+        void Reopen() { store = new RegistryTweakStore(recovery, audio); engine = new TweakEngine(memoryCatalog, store); }
+        TweakPlan Preview(string profile, string? option) => engine.Preview(profile, option is null ? [] : [new TweakSelection(speakers.Id, option)]);
+        string Commit(TweakPlan plan)
+        {
+            var path = Path.Combine(files, plan.OperationId + ".json"); OperationFiles.Write(path, plan);
+            try { engine.Apply(path, OperationFiles.HashFile(path)); return ""; }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException) { return error.Message; }
+        }
+        bool Is(string id, uint? value) => audio.Devices.TryGetValue(id, out var device) && device.Value == value;
+        try
+        {
+            Start(("A", null, true), ("R", null, false));
+            Commit(Preview("audio", Off));
+            check(Is("A", 1) && Is("R", null), "Disabled writes the present speaker and never a speaker Windows lists as not present");
+            Commit(Preview("audio", null));
+            audio.Devices["A"] = (null, false);
+            var refused = ""; try { Preview("audio", Off); } catch (InvalidDataException error) { refused = error.Message; }
+            var status = engine.Detect().Settings.Single(item => item.Id == speakers.Id);
+            check(refused.Length > 0 && status.Error?.Contains("devices expose", StringComparison.Ordinal) == true && Is("A", null),
+                "With no present speaker the row is not available here and a new choice is refused: " + refused + " | " + status.Error);
+
+            Start(("A", null, true), ("B", null, true), ("C", null, true));
+            audio.Writing = device => { if (device != "B") return; audio.Devices["C"] = (1, true); throw new IOException("The fixture endpoint refused the write."); };
+            var failed = Commit(Preview("audio", Off));
+            audio.Writing = null;
+            check(failed.Length > 0 && Is("A", null) && Is("B", null) && Is("C", 1) && store.Recovery().Pending is null,
+                "A failed write rolls back only the speakers it reached and leaves another program's value on the rest: " + failed);
+
+            Start(("A", null, true), ("B", null, true), ("C", null, true));
+            var plan = Preview("audio", Off);
+            audio.When = () => store.Recovery().Pending?.Attempted > 0;
+            audio.Changed = () => audio.Devices["C"] = (1, true);
+            failed = Commit(plan);
+            check(failed.Length > 0 && Is("A", null) && Is("B", null) && Is("C", 1) && store.Recovery().Pending is null,
+                "An apply refused before its first write leaves every speaker as Windows has it: " + failed);
+
+            Start(("A", null, true), ("B", null, true));
+            audio.Writing = device => { if (device != "B") return; audio.Devices.Remove("A"); throw new IOException("The fixture endpoint refused the write."); };
+            failed = Commit(Preview("audio", Off));
+            audio.Writing = null;
+            var owed = store.ReadState()?.Owed ?? [];
+            check(failed.Length > 0 && store.Recovery().Pending is null && owed is [{ Device: "A" } item] && item.Original.ValueKind == JsonValueKind.Null && Is("B", null),
+                "A speaker that disappears after its write keeps its restore in the saved state instead of blocking recovery: " + failed);
+            check(Commit(Preview("audio-other", null)).Length == 0, "A recorded restore does not block other reviews");
+            Reopen();
+            audio.Devices["A"] = (1, true);
+            check(store.ReadState()?.Owed is [{ Device: "A" }], "The recorded restore survives an app restart");
+            var settle = Preview("audio-other", null);
+            var settled = Commit(settle);
+            check(settled.Length == 0 && Is("A", null) && store.ReadState()?.Owed is null, "The next review restores the speaker once it is back and clears the record: " + settled);
+
+            Start(("A", null, true), ("B", 1, true));
+            Commit(Preview("audio", Off));
+            audio.Devices.Remove("B");
+            var undo = Commit(Preview("audio", null));
+            check(undo.Length == 0 && Is("A", null) && store.ReadState()!.Profiles.Length == 0, "Undo is not held up by a missing speaker the apply never changed: " + undo);
+        }
+        finally
+        {
+            user.DeleteSubKeyTree(MemoryRoot, false);
+            if (!parentExisted)
+            {
+                using var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests");
+                if (parent is { SubKeyCount: 0, ValueCount: 0 }) user.DeleteSubKey(@"Software\RooIndustriesTweakTests", false);
+            }
+        }
     }
     private static string Parent(string endpoint)
     {
@@ -168,5 +261,34 @@ sealed class FlakyStore(WindowsControlStore inner) : IControlStore
         Armed = false;
         Grown = before.Address.Target;
         throw new IOException("The fixture endpoint refused the write.");
+    }
+}
+sealed class MemoryAudio(Dictionary<string, (uint? Value, bool Present)> devices) : IControlStore
+{
+    public Dictionary<string, (uint? Value, bool Present)> Devices { get; } = devices;
+    public Action<string>? Writing { get; set; }
+    public Func<bool>? When { get; set; }
+    public Action? Changed { get; set; }
+    public TweakControlRead Read(ControlAddress address)
+    {
+        if (When?.Invoke() == true)
+        {
+            When = null;
+            Changed?.Invoke();
+        }
+        if (Devices.Count == 0) throw new InvalidDataException("No devices expose this setting.");
+        var identity = address.Kind + ":" + address.Target + ":" + address.Property;
+        var ids = Devices.Keys.Order(StringComparer.Ordinal).ToArray();
+        return new(address, identity, identity + ":" + string.Join('|', ids), ControlValues.From(ids.ToDictionary(id => id, id => Devices[id].Value)),
+            Present: ids.Where(id => Devices[id].Present).ToArray());
+    }
+    public void Write(TweakControlRead before, JsonElement after)
+    {
+        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Windows control changed before execution: " + before.Address.Target);
+        foreach (var device in after.EnumerateObject().Where(device => !ControlValues.Equal(device.Value, before.Value.GetProperty(device.Name))))
+        {
+            Writing?.Invoke(device.Name);
+            Devices[device.Name] = (device.Value.ValueKind == JsonValueKind.Null ? null : device.Value.GetUInt32(), Devices[device.Name].Present);
+        }
     }
 }
