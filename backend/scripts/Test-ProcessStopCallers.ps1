@@ -187,17 +187,24 @@ try{
     $forceStop=(Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-Governor').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-Alive $state.host $Task.userSid'},$true)
     $forceStop=[scriptblock]::Create($forceStop.Extent.Text)
     $olderHost=Join-Path $base 'older-host\dotnet.exe';[void][IO.Directory]::CreateDirectory((Split-Path $olderHost));Copy-Item -LiteralPath $standIn -Destination $olderHost
-    function Test-Alive($Identity,[string]$OwnerSid){-not $script:otherGovernor.HasExited}
-    foreach($order in 'older image','stale receipt'){
+    function Test-Alive($Identity,[string]$OwnerSid){$script:aliveReads++;if($script:aliveAnswers){return $script:aliveAnswers[[Math]::Min($script:aliveReads,$script:aliveAnswers.Count)-1]};-not $script:otherGovernor.HasExited}
+    foreach($order in 'older image','stale receipt','refused, then gone','refused, still alive'){
         $script:otherGovernor=Start-Held $olderHost @('wait')
         $receipt=Identity $script:otherGovernor
         if($order -eq 'stale receipt'){$receipt.creationTimeFileTimeUtc=([long]$receipt.creationTimeFileTimeUtc+1).ToString()}
+        $script:aliveReads=0;$script:aliveAnswers=if($order -eq 'refused, then gone'){@($true,$false)}else{$null}
+        if($order -like 'refused*'){Deny $script:otherGovernor 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
         $state=[pscustomobject]@{host=$receipt};$Task=[pscustomobject]@{userSid='S-1-5-21-1-1-1-1001'}
         $thrown=$null
         try{& $forceStop}catch{$thrown=$_.Exception}
+        finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
         $label='Setup force-stops the governor of another Windows user by its recorded image ('+$order+'): '+$thrown.Message
-        if($order -eq 'older image'){Expect ($null -eq $thrown -and $script:otherGovernor.WaitForExit(5000)) $label}
-        else{Expect ($null -ne $thrown -and -not $script:otherGovernor.HasExited) $label}
+        switch($order){
+            'older image' {Expect ($null -eq $thrown -and $script:otherGovernor.WaitForExit(5000)) $label}
+            'stale receipt' {Expect ($null -ne $thrown -and -not $script:otherGovernor.HasExited) $label}
+            'refused, then gone' {Expect ($null -eq $thrown -and $script:aliveReads -eq 2) $label}
+            'refused, still alive' {Expect ((Win32 $thrown 5) -and -not $script:otherGovernor.HasExited) $label}
+        }
     }
     Remove-Item -LiteralPath Function:\Test-Alive
     foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time'){
