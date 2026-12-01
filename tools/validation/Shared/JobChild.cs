@@ -8,17 +8,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 
 public sealed class RooIndustriesJobChild : IDisposable
 {
     private IntPtr job;
-    private readonly StringBuilder output = new StringBuilder();
-    private readonly StringBuilder error = new StringBuilder();
-    private FileStream outputStream;
-    private FileStream errorStream;
-    private volatile bool outputEnded;
-    private volatile bool errorEnded;
+    private Collector output;
+    private Collector error;
     private int consumed;
     private int id;
     private int exitCode;
@@ -29,8 +24,8 @@ public sealed class RooIndustriesJobChild : IDisposable
     public int Id { get { return id; } }
     public bool HasExited { get { return disposed || Process.HasExited; } }
     public int ExitCode { get { return disposed ? exitCode : Process.ExitCode; } }
-    public string Output { get { lock (output) return output.ToString(); } }
-    public string Error { get { lock (error) return error.ToString(); } }
+    public string Output { get { return output == null ? "" : output.Text(); } }
+    public string Error { get { return error == null ? "" : error.Text(); } }
 
     public bool Running
     {
@@ -52,6 +47,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         IntPtr[] pipes = new IntPtr[6];
         IntPtr attributes = IntPtr.Zero, jobList = IntPtr.Zero, handleList = IntPtr.Zero, environment = IntPtr.Zero;
         bool attributesReady = false;
+        Microsoft.Win32.SafeHandles.SafeFileHandle inputHandle = null, outputHandle = null, errorHandle = null;
         try
         {
             child.job = CreateJobObjectW(IntPtr.Zero, null);
@@ -107,20 +103,24 @@ public sealed class RooIndustriesJobChild : IDisposable
                 CloseHandle(info.Process);
             }
             foreach (int theirs in new[] { 0, 3, 5 }) { CloseHandle(pipes[theirs]); pipes[theirs] = IntPtr.Zero; }
-            child.Input = new StreamWriter(new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[1], true), FileAccess.Write, 4096, false), Console.InputEncoding);
+            inputHandle = new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[1], true);
             pipes[1] = IntPtr.Zero;
-            if (!start.RedirectStandardInput) child.Input.Dispose();
-            child.outputStream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[2], true), FileAccess.Read, 4096, true);
+            outputHandle = new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[2], true);
             pipes[2] = IntPtr.Zero;
-            child.errorStream = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[4], true), FileAccess.Read, 4096, true);
+            errorHandle = new Microsoft.Win32.SafeHandles.SafeFileHandle(pipes[4], true);
             pipes[4] = IntPtr.Zero;
-            Pump(child.outputStream, start.StandardOutputEncoding ?? Console.OutputEncoding, child.output, start.RedirectStandardOutput ? TextWriter.Null : Console.Out, () => child.outputEnded = true);
-            Pump(child.errorStream, start.StandardErrorEncoding ?? Console.OutputEncoding, child.error, start.RedirectStandardError ? TextWriter.Null : Console.Error, () => child.errorEnded = true);
+            child.Input = new StreamWriter(new FileStream(inputHandle, FileAccess.Write, 4096, false), Console.InputEncoding);
+            if (!start.RedirectStandardInput) child.Input.Dispose();
+            child.output = new Collector(new FileStream(outputHandle, FileAccess.Read, 4096, true), start.StandardOutputEncoding ?? Console.OutputEncoding, start.RedirectStandardOutput ? null : Console.OpenStandardOutput());
+            child.error = new Collector(new FileStream(errorHandle, FileAccess.Read, 4096, true), start.StandardErrorEncoding ?? Console.OutputEncoding, start.RedirectStandardError ? null : Console.OpenStandardError());
+            child.output.Next();
+            child.error.Next();
             return child;
         }
         catch
         {
             foreach (IntPtr handle in pipes) if (handle != IntPtr.Zero) CloseHandle(handle);
+            foreach (Microsoft.Win32.SafeHandles.SafeFileHandle handle in new[] { inputHandle, outputHandle, errorHandle }) if (handle != null) handle.Dispose();
             child.Dispose();
             throw;
         }
@@ -136,14 +136,12 @@ public sealed class RooIndustriesJobChild : IDisposable
         Stopwatch clock = Stopwatch.StartNew();
         while (true)
         {
-            bool ended = outputEnded;
-            lock (output)
-            {
-                string text = output.ToString(consumed, output.Length - consumed);
-                int end = text.IndexOf('\n');
-                if (end >= 0) { consumed += end + 1; return text.Substring(0, end).TrimEnd('\r'); }
-                if (ended) { consumed = output.Length; return text.Length == 0 ? null : text; }
-            }
+            bool ended = output.Ended;
+            string text = output.Text();
+            string rest = text.Length > consumed ? text.Substring(consumed) : "";
+            int end = rest.IndexOf('\n');
+            if (end >= 0) { consumed += end + 1; return rest.Substring(0, end).TrimEnd('\r'); }
+            if (ended) { consumed = text.Length; return rest.Length == 0 ? null : rest; }
             if (clock.ElapsedMilliseconds > milliseconds) Stop(label + " printed no line within " + milliseconds / 1000 + " s");
             Thread.Sleep(20);
         }
@@ -152,7 +150,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     public bool TryFinish(int milliseconds)
     {
         Stopwatch clock = Stopwatch.StartNew();
-        while (Running || !outputEnded || !errorEnded)
+        while (Running || !output.Ended || !error.Ended)
         {
             if (clock.ElapsedMilliseconds > milliseconds) return false;
             Thread.Sleep(20);
@@ -178,14 +176,25 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public void Dispose()
     {
-        if (job != IntPtr.Zero) { End(); CloseHandle(job); job = IntPtr.Zero; }
-        Close(outputStream);
-        Close(errorStream);
-        if (Input != null) Input.Dispose();
-        if (Process == null || disposed) return;
-        if (Process.HasExited) exitCode = Process.ExitCode;
-        Process.Dispose();
-        disposed = true;
+        try { End(); }
+        finally
+        {
+            if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; }
+            try { if (output != null) output.Close(); }
+            finally
+            {
+                try { if (error != null) error.Close(); }
+                finally
+                {
+                    if (Input != null) Input.Dispose();
+                    if (Process != null && !disposed)
+                    {
+                        try { if (Process.HasExited) exitCode = Process.ExitCode; }
+                        finally { Process.Dispose(); disposed = true; }
+                    }
+                }
+            }
+        }
     }
 
     private void End()
@@ -195,7 +204,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Stopwatch clock = Stopwatch.StartNew();
         while (Running && clock.ElapsedMilliseconds < 30000) Thread.Sleep(20);
         clock.Restart();
-        while ((!outputEnded || !errorEnded) && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
+        while (((output != null && !output.Ended) || (error != null && !error.Ended)) && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
     }
 
     private static void Outbound(out IntPtr read, out IntPtr write, ref Security inherit)
@@ -208,51 +217,79 @@ public sealed class RooIndustriesJobChild : IDisposable
         if (write == new IntPtr(-1)) { write = IntPtr.Zero; throw new Win32Exception(Marshal.GetLastWin32Error(), "The child output pipe could not be opened."); }
     }
 
-    private static async void Pump(FileStream stream, Encoding encoding, StringBuilder target, TextWriter echo, Action ended)
+    private sealed class Collector
     {
-        try
+        private readonly FileStream stream;
+        private readonly Encoding encoding;
+        private readonly Stream echo;
+        private readonly MemoryStream received = new MemoryStream();
+        private readonly byte[] buffer = new byte[4096];
+        private volatile bool ended;
+
+        public Collector(FileStream stream, Encoding encoding, Stream echo)
         {
-            StreamReader reader = new StreamReader(new EndingReads(stream), encoding);
-            char[] chars = new char[4096];
-            int count;
-            while ((count = await reader.ReadAsync(chars, 0, chars.Length)) > 0)
+            this.stream = stream;
+            this.encoding = encoding;
+            this.echo = echo;
+        }
+
+        public bool Ended { get { return ended; } }
+
+        public void Next()
+        {
+            while (true)
             {
-                lock (target) target.Append(chars, 0, count);
-                echo.Write(chars, 0, count);
+                IAsyncResult pending;
+                try { pending = stream.BeginRead(buffer, 0, buffer.Length, Completed, null); }
+                catch (IOException) { Finish(); return; }
+                catch (ObjectDisposedException) { Finish(); return; }
+                if (!pending.CompletedSynchronously || !Take(pending)) return;
             }
         }
-        catch (IOException) { }
-        catch (ObjectDisposedException) { }
-        catch (OperationCanceledException) { }
-        finally { stream.Dispose(); ended(); }
-    }
 
-    private sealed class EndingReads : Stream
-    {
-        private readonly Stream inner;
-        public EndingReads(Stream inner) { this.inner = inner; }
-        public override bool CanRead { get { return true; } }
-        public override bool CanSeek { get { return false; } }
-        public override bool CanWrite { get { return false; } }
-        public override long Length { get { throw new NotSupportedException(); } }
-        public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
-        public override int Read(byte[] buffer, int offset, int count) { return inner.Read(buffer, offset, count); }
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        public string Text()
         {
-            return Task<int>.Factory.FromAsync(inner.BeginRead, inner.EndRead, buffer, offset, count, null);
+            byte[] copy;
+            lock (received) copy = received.ToArray();
+            using (StreamReader reader = new StreamReader(new MemoryStream(copy), encoding)) return reader.ReadToEnd();
         }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
-        public override void SetLength(long value) { throw new NotSupportedException(); }
-        public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
-    }
 
-    private static void Close(FileStream stream)
-    {
-        if (stream == null) return;
-        try { CancelIoEx(stream.SafeFileHandle, IntPtr.Zero); }
-        catch (ObjectDisposedException) { }
-        stream.Dispose();
+        public void Close()
+        {
+            try { CancelIoEx(stream.SafeFileHandle, IntPtr.Zero); }
+            catch (ObjectDisposedException) { }
+            stream.Dispose();
+            Stopwatch clock = Stopwatch.StartNew();
+            while (!ended && clock.ElapsedMilliseconds < 5000) Thread.Sleep(10);
+        }
+
+        private void Completed(IAsyncResult pending)
+        {
+            if (!pending.CompletedSynchronously && Take(pending)) Next();
+        }
+
+        private bool Take(IAsyncResult pending)
+        {
+            int count;
+            try { count = stream.EndRead(pending); }
+            catch (IOException) { count = 0; }
+            catch (ObjectDisposedException) { count = 0; }
+            catch (OperationCanceledException) { count = 0; }
+            if (count == 0) { Finish(); return false; }
+            lock (received) received.Write(buffer, 0, count);
+            if (echo != null)
+            {
+                try { echo.Write(buffer, 0, count); }
+                catch (IOException) { }
+            }
+            return true;
+        }
+
+        private void Finish()
+        {
+            stream.Dispose();
+            ended = true;
+        }
     }
 
     private static string Arguments(ProcessStartInfo start)
