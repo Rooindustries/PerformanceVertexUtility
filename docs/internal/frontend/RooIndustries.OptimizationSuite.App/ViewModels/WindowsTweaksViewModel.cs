@@ -156,6 +156,8 @@ public partial class WindowsTweakRow : ObservableObject
         var on = devices[0].EnumerateObject().Where(field => field.Value.ValueKind == System.Text.Json.JsonValueKind.True).Select(field => field.Name switch { "ipv4v1" => "IPv4 version 1", "ipv4" => "IPv4", "ipv6" => "IPv6", _ => field.Name }).ToArray();
         return on.Length == 0 ? null : "On for " + (on.Length == 1 ? on[0] : string.Join(", ", on[..^1]) + " and " + on[^1]);
     }
+    public static string? SystemEffects(System.Text.Json.JsonElement value) => value.ValueKind == System.Text.Json.JsonValueKind.Null ? "Enabled"
+        : value.ValueKind == System.Text.Json.JsonValueKind.Number && value.TryGetUInt32(out var number) && number <= 1 ? number == 0 ? "Enabled" : "Disabled" : null;
     public static string? SampleSubmission(int value) => value switch { 0 => "Always ask before sending", 1 => "Windows default", 2 => "Never send samples", 3 => "Send all samples automatically", _ => null };
     private static string? ServiceState(TweakControlRead control) => (control.Address.Property, control.Value.ValueKind) switch
     {
@@ -272,6 +274,9 @@ public partial class WindowsTweakRow : ObservableObject
             : unset ? "No override"
             : status.ConfiguredChoices.Any(id => !HiddenHere(id)) ? string.Join(" / ", Choices.Where(choice => status.ConfiguredChoices.Contains(choice.Id) && !HiddenHere(choice.Id) && (!_resetIds.Contains(choice.Id) || AppliedChoice is null)).Select(choice => choice.Name)) : "Custom value";
         if (Current.Length == 0) Current = "Unknown value";
+        if (status is { Error: null, Controls: [{ Address.Kind: "audio-endpoint", Value.ValueKind: System.Text.Json.JsonValueKind.Object } audio] }
+            && audio.Value.EnumerateObject().Select(endpoint => SystemEffects(endpoint.Value)).Distinct().ToArray() is { Length: > 0 } effects && effects.All(effect => effect is not null))
+            Current = effects.Length > 1 ? "Varies by device" : effects[0]!;
         if (status is { Error: null, Controls: [var control] } && control.Address.Kind == "timer") Current = control.Value.GetBoolean() ? "Active" : "Stopped";
         if (status is { Error: null, ConfiguredChoices.Length: 0, Controls: [{ Address.Kind: "service" } service] } && ServiceState(service) is { } state) Current = state;
         if (status is { Error: null, ConfiguredChoices.Length: 0, Controls: [{ Address: { Kind: "filesystem", Property: "last-access" }, Value.ValueKind: System.Text.Json.JsonValueKind.Number } lastAccess] })
@@ -887,7 +892,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (address.Kind == "power-plan") return "Active plan: " + value.GetProperty("active").GetString();
         if (value.ValueKind == System.Text.Json.JsonValueKind.Object && value.TryGetProperty("addresses", out var addresses)) return addresses.GetArrayLength() + " blocked addresses or ranges";
         if (address.Kind is "network-adapter" or "device-power" or "audio-endpoint" && value.ValueKind == System.Text.Json.JsonValueKind.Object)
-            return string.Join(", ", value.EnumerateObject().GroupBy(device => device.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False ? Switch(address.Property, device.Value.GetBoolean())
+            return string.Join(", ", value.EnumerateObject().GroupBy(device => address.Kind == "audio-endpoint" && WindowsTweakRow.SystemEffects(device.Value) is { } effect ? effect
+                : device.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False ? Switch(address.Property, device.Value.GetBoolean())
                 : device.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? string.Join(", ", device.Value.EnumerateObject().Select(item => item.Name + " " + Humanize(item.Value))) : Humanize(device.Value))
                 .Select(group => group.Key + " on " + group.Count() + (group.Count() == 1 ? " device" : " devices")));
         if (value.ValueKind == System.Text.Json.JsonValueKind.Object)
