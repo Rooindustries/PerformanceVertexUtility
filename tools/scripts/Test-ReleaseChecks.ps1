@@ -53,6 +53,14 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('UseCustomSettingsFixture'))
     $fixture = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'UseCustomSettingsFixture'
     Assert $fixture 'The build refuses the custom settings fixture'
+    [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('FixtureRestoreStore'))
+    $restore = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'FixtureRestoreStore'
+    Assert $restore 'The build refuses the helper restore-point fixture switch'
+    foreach ($member in 'FixturePoints', 'TweakFixturePath') {
+        [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes($member))
+        $refused = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly } $member
+        Assert $refused ('The build refuses the ' + $member + ' test hook')
+    }
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
     [IO.File]::WriteAllText($unlisted, '# unlisted')
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'does not list') 'The build refuses a staged script that the release list does not name' } finally { Remove-Item -LiteralPath $unlisted -Force }
