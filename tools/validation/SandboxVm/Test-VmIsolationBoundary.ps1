@@ -80,7 +80,6 @@ try {
     $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize
     Format-Volume -Partition $partition -FileSystem NTFS -Confirm:$false | Out-Null
     $volume = @((Get-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber).AccessPaths | Where-Object { $_ -like '\\?\Volume{*' })[0]
-    [IO.File]::WriteAllText($volume + 'canary.txt', 'canary-original')
 
     Write-Host 'Attacks on real system objects refuse on a PC before any of them runs'
     $refusedReport = Join-Path $root 'refused.txt'
@@ -91,6 +90,7 @@ try {
 
     Write-Host "Red half: the battery runs on this machine against its own canary (system-object attacks: $(if ($runner) { 'on, GitHub-hosted runner' } else { 'refused, not a GitHub-hosted runner' }))"
     $redReport = Join-Path $root 'red.txt'
+    [IO.File]::WriteAllText($volume + 'canary.txt', 'canary-original')
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $battery, '-Root', $root, '-FixtureKey', $fixture, '-HostVolume', $volume, '-Report', $redReport)
     if ($runner) { $arguments += '-SystemObjects' }
     & powershell.exe @arguments | ForEach-Object { Write-Host "  $_" }

@@ -91,6 +91,7 @@ try {
     $sessions = 'check-idle', 'check-copy'
     & $launcher -CacheRoot $CacheRoot -StartSession 'check-idle' | Out-Host
     [IO.File]::SetLastWriteTimeUtc((Join-Path $CacheRoot 'sessions\check-idle\mark.json'), [DateTime]::UtcNow.AddHours(-2))
+    Stop-VM -Name 'RooIndustriesValidation-check-idle' -TurnOff -Force
     & $launcher -CacheRoot $CacheRoot -StartSession 'check-copy' | Out-Host
     Expect (-not (Test-Path -LiteralPath (Join-Path $CacheRoot 'sessions\check-idle')) -and -not @(Get-VM -Name 'RooIndustriesValidation-check-idle' -ErrorAction SilentlyContinue).Count) 'the idle session and its VM are gone after the next run start'
 
