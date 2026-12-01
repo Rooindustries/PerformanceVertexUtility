@@ -88,6 +88,7 @@ static class NoWayBackChecks
         var landing = subscribed with { ValueName = "SoftLandingEnabled" };
         var customOld = address with { ValueName = "CustomOld" };
         var windowed = catalog.Settings.Single(setting => setting.Id == "windows.2d6f1c41f1387e03");
+        var vrr = catalog.Settings.Single(setting => setting.Id == "windows.670228df8894e32e");
         var companion = catalog.Settings.Single(setting => setting.Id == "windows.8e26b01782e8e151");
         var sleOn = companion.Options.Single(option => option.Name == "On (1)").Id;
         var policy = soft.Options.Single(option => option.Id == softOff).Changes.Single(change => change.Address.ValueName == "DisableSoftLanding").Address;
@@ -95,7 +96,7 @@ static class NoWayBackChecks
         var extra = Row("extra", other, ("on", 1), ("off", 0));
         var off = news.Options.Single(option => option.Changes.Single().Dword == 0).Id;
         var remove = news.Options.Single(option => option.Changes.Single().Dword is null).Id;
-        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
+        var subset = catalog with { Settings = [news, edit, extra, soft, custom, windowed, companion, vrr], Presets = [new("drift", "Drift", [new(news.Id, remove), new(companion.Id, sleOn)]), new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
             new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")]), new("soft-on", "Soft on", [new(soft.Id, softOn), new("extra", "on")])], Incompatible = null };
         RegistryValueData Dword(uint value) => new(address.ValueName!, 4, BitConverter.GetBytes(value));
         Fixture Seed(string name, uint? value)
@@ -228,7 +229,7 @@ static class NoWayBackChecks
                 Put(import, customOld, 0);
                 Apply(import, import.Engine.Preview("my-settings", [new("custom.old", "on")]));
                 import.WriteRefused = (target, _) => target == customOld;
-                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
+                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, vrr, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
                 plan = replaced.Preview("my-settings", [new("extra", "on")]);
                 check(plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Skipped.Contains("CustomOld"),
                     "A re-imported custom setting whose release is refused keeps its saved claim while the other pick proceeds");
@@ -274,10 +275,27 @@ static class NoWayBackChecks
             {
                 var big = Seed("capture", null);
                 var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
-                PutRaw(big, dx, new(dx.ValueName!, 1, Encoding.Unicode.GetBytes("Outside=" + new string('x', 32758) + ";\0")));
-                var refused = Refusal(() => big.Engine.Preview("my-settings", [new(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id)]));
-                check(refused == windowed.Name + " is not supported on this Windows build or edition." && Now(big, dx)!.Bytes.Length == 65536,
-                    "A choice whose new value Undo couldn't read back is refused before anything is written: " + refused);
+                var original = new RegistryValueData(dx.ValueName!, 1, Encoding.Unicode.GetBytes("Outside=" + new string('x', 32758) + ";\0"));
+                PutRaw(big, dx, original);
+                Apply(big, big.Engine.Preview("my-settings", [new(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id)]));
+                var grown = Now(big, dx)!.Bytes.Length;
+                Apply(big, big.Engine.Preview("my-settings", []));
+                check(grown > 65536 && TweakRead.SameValue(Now(big, dx), original), "A choice that grows a value past 64 KiB applies, and Undo reads it back and restores the exact original bytes");
+                return Task.CompletedTask;
+            }),
+            ("shared", () =>
+            {
+                var both = Seed("shared-value", null);
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var original = new RegistryValueData(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', 32734) + ";\0"));
+                PutRaw(both, dx, original);
+                Apply(both, both.Engine.Preview("profile-a", [new(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id)]));
+                Apply(both, both.Engine.Preview("profile-b", [new(vrr.Id, vrr.Options.Single(option => option.Name == "On").Id)]));
+                Apply(both, both.Engine.Preview("profile-a", []));
+                var between = Now(both, dx)!.Bytes.Length;
+                Apply(both, both.Engine.Preview("profile-b", []));
+                check(original.Bytes.Length == 65520 && between > 65536 && TweakRead.SameValue(Now(both, dx), original) && both.Windows.ReadState()!.Profiles.Length == 0,
+                    "Two profiles sharing a 65,520-byte value both undo: the first Undo leaves " + between + " bytes and the second still restores the exact original");
                 return Task.CompletedTask;
             }),
             ("companion", () =>
@@ -332,10 +350,12 @@ static class NoWayBackChecks
                 var shape = Seed("shape", 0);
                 Apply(shape, shape.Engine.Preview("my-settings", [new(news.Id, off), new("extra", "on")]));
                 shape.WriteRefused = (target, _) => target == address;
-                var file = Path.Combine(root, "no-way-back-shape", "windows.json"); var before = OperationFiles.HashFile(file);
-                var refused = Refusal(() => shape.Engine.Preview("my-settings", [new(news.Id, remove)]));
-                check(refused == news.Name + " is not supported on this Windows build or edition." && OperationFiles.HashFile(file) == before,
-                    "An edit whose only requested choice is refused is refused whole, so no restore-shaped plan with kept claims is made: " + refused);
+                plan = shape.Engine.Preview("my-settings", [new(news.Id, remove)]);
+                check(plan.Skipped.Contains(news.Name) && plan.Selections.Length == 0 && plan.Kept.Contains(news.Id) && plan.Changes is [{ Before.Address: var changed, After: null }] && changed == other,
+                    "When the only requested choice is refused, the dropped row's safe release is still planned and the refused setting keeps its claim");
+                Apply(shape, plan);
+                check(Now(shape, other) is null && TweakRead.SameValue(Now(shape, address), Dword(0)) && shape.Windows.ReadState()!.Profiles.Single().Selections.SequenceEqual(new[] { new TweakSelection(news.Id, off) }),
+                    "Applying it releases the dropped row and leaves the refused setting held as it was");
                 return Task.CompletedTask;
             }),
         ];

@@ -378,7 +378,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool HasRows => Rows.Count > 0;
     public bool ShowEmpty => !Busy && _inspection is not null && !HasRows;
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
-    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check restart completion" : "Recover interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Restore settings" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Selections.Length == 0 ? "Restore settings" : _review is not null && Changes.Count == 0 ? "Save profile" : "3. Apply";
+    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check restart completion" : "Recover interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Restore settings" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Restore settings" : _review is not null && Changes.Count == 0 ? "Save profile" : "3. Apply";
     public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => "No changes yet", 1 => "1 change", var count => count + " changes" };
     partial void OnShowAdvancedChanged(bool value) { foreach (var row in _all) row.ShowDetails = value; Filter(); }
     partial void OnSearchChanged(string value) { _focusedSetting = null; Filter(); }

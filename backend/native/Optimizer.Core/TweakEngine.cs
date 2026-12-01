@@ -145,7 +145,7 @@ public sealed class TweakEngine
             {
                 keep.AddRange(refused.Except(keep));
                 requested = requested.Where(choice => !keep.Contains(choice.SettingId)).ToArray();
-                if (requested.Length == 0) throw;
+                if (requested.Length == 0 && (prior?.Selections ?? []).All(choice => keep.Contains(choice.SettingId))) throw;
             }
         }
     }

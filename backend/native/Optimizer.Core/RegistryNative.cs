@@ -37,6 +37,7 @@ public sealed class RegistryTransaction : SafeHandleZeroOrMinusOneIsInvalid
 
 public static partial class RegistryNative
 {
+    internal const int MaxValueBytes = 64 * 1024 * 1024;
     private const uint Query = 1, SetValue = 2, CreateSubKey = 4, Enumerate = 8, Delete = 0x10000, ReadControl = 0x20000, WriteDacl = 0x40000, WriteOwner = 0x80000;
     private const uint Read = Query | Enumerate | ReadControl;
     private const uint Change = Read | SetValue | CreateSubKey | Delete;
@@ -240,7 +241,7 @@ public static partial class RegistryNative
 
     private static void WriteValue(SafeRegistryHandle key, RegistryValueData value)
     {
-        if (!value.Recoverable) throw new InvalidDataException("This raw registry representation has no supported restoration contract.");
+        if (!value.Recoverable || value.Bytes.Length > MaxValueBytes) throw new InvalidDataException("This raw registry representation has no supported restoration contract.");
         Check(RegSetValueEx(key, value.Name, 0, value.Type, value.Bytes, (uint)value.Bytes.Length), "RegSetValueEx");
         if (!SameValue(ReadValue(key, value.Name) ?? throw new InvalidDataException("Registry value readback is missing."), value))
             throw new InvalidDataException("Registry value readback differs from the saved raw data.");
@@ -311,7 +312,7 @@ public static partial class RegistryNative
         if (result != 234) Check(result, "RegQueryValueEx(size)");
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            if (size > 64 * 1024 * 1024) throw new InvalidDataException("Registry value is too large to back up in this operation.");
+            if (size > MaxValueBytes) throw new InvalidDataException("Registry value is too large to back up in this operation.");
             var bytes = new byte[size];
             result = RegQueryValueEx(key, name, IntPtr.Zero, out type, bytes, ref size);
             if (result == 234) continue;
