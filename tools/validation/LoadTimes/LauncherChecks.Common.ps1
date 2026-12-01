@@ -74,7 +74,6 @@ function Check-Chain([string]$label, $worker, [string]$actionArguments) {
 }
 
 function Stop-ProcessRow($row) {
-    if(-not $row -or -not $row.CreationDate){throw 'Refusing to stop a process without its creation time.'}
     Stop-OwnedRow $row
 }
 function Child-Rows($parent) {

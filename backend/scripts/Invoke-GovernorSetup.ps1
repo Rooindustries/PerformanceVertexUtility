@@ -503,13 +503,8 @@ function Stop-GovernorIdentity([int]$ProcessId,[long]$Created,[long]$Precision=1
         Add-Type -Path $source
     }
     $code=0
-    if($Created -ge 0){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$hostExe,10000,[ref]$code)}
-    else{
-        $handle=$null
-        $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open($ProcessId,-1,1,$hostExe,[ref]$handle,[ref]$code)
-        if($result -eq 'Running'){$handle.Dispose();throw 'A Governor process is still running from the app folder.'}
-        if($code -eq 13){return 'Gone'}
-    }
+    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$hostExe,10000,[ref]$code)
+    if($result -eq 'Unverified'){throw 'A Governor process is still running from the app folder.'}
     if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
     $result
 }

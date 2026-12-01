@@ -5,8 +5,8 @@ New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
-    $created=$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()
-    [void](Stop-RooIndustriesProcess $Row.ProcessId $created 10 $Row.ExecutablePath 10000)
+    $created=if($Row.CreationDate){$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{-1}
+    if((Stop-RooIndustriesProcess $Row.ProcessId $created 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}
