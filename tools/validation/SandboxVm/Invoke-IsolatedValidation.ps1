@@ -6,7 +6,8 @@ param(
     [string]$OutRoot = '',
     [ValidateRange(1, 1440)][int]$Minutes = 240,
     [ValidatePattern('^$|^[A-Za-z0-9-]{1,40}$')][string]$StartSession = '',
-    [ValidatePattern('^$|^[A-Za-z0-9-]{1,40}$')][string]$StopSession = ''
+    [ValidatePattern('^$|^[A-Za-z0-9-]{1,40}$')][string]$StopSession = '',
+    [switch]$RemoveCache
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -15,7 +16,23 @@ $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [En
 if (-not $Source) { $Source = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
 if (-not $CacheRoot) { $CacheRoot = Join-Path $env:ProgramData 'RooIndustriesValidationVm' }
 if ($StopSession) { Stop-ValidationSession $CacheRoot $StopSession; exit 0 }
-if (-not $StartSession -and -not $Command.Count) { throw 'Give -Command, -StartSession or -StopSession.' }
+if ($RemoveCache) {
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheRoot).TrimEnd('\')
+    if (Test-Path -LiteralPath $full) {
+        if (-not (Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\BackupRestore\FilesNotToSnapshot').GetValue('RooIndustriesValidationVm ' + $full)) { throw "Not a validation VM cache this tool made, so it stays: $full" }
+        New-OwnedFolder $full
+        try { $building = [IO.File]::Open((Join-Path $full 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'A validation image build is running, so the cache stays.' }
+        try {
+            foreach ($vm in @(Get-VM | Where-Object { $_.Path.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) })) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
+            foreach ($item in @(Get-ChildItem -LiteralPath $full -Force | Where-Object Name -ne 'build.lock')) { Remove-OwnedTree $item.FullName }
+        } finally { $building.Dispose() }
+        Remove-OwnedTree $full
+    }
+    Set-CacheSnapshotExclusion $full -Remove
+    Write-Host "Validation VM cache removed: $full"
+    exit 0
+}
+if (-not $StartSession -and -not $Command.Count) { throw 'Give -Command, -StartSession, -StopSession or -RemoveCache.' }
 $base = & (Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1') -CacheRoot $CacheRoot | Select-Object -Last 1
 $runs = Join-Path $CacheRoot 'runs'
 New-OwnedFolder $runs

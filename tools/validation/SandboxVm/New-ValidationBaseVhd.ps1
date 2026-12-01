@@ -12,7 +12,7 @@ $recipe = (Get-FileHash -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'v
 $build = '{0}.{1}-{2}' -f $nt.CurrentBuildNumber, $nt.UBR, [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($recipe))).Replace('-', '').Substring(0, 8).ToLowerInvariant()
 $baseRoot = Join-Path $CacheRoot 'base'
 $target = Join-Path $baseRoot $build
-New-OwnedFolder $CacheRoot
+New-ValidationCache $CacheRoot
 try { $building = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'Another validation image build is running on this PC.' }
 try {
 function Dismount-BuildHives {

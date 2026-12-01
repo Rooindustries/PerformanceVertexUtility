@@ -48,6 +48,26 @@ try {
     $others = @($rules | Where-Object { $_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' -or $_.FileSystemRights -ne 'FullControl' })
     Expect ($acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and $rules.Count -eq 2 -and -not $others.Count) ('a new folder is made for SYSTEM and administrators only, from the start: ' + $acl.GetSecurityDescriptorSddlForm('Owner, Access'))
 
+    Write-Host 'The cache keeps one entry of its own in the list of files shadow copies leave out'
+    $list = 'HKLM:\SYSTEM\CurrentControlSet\Control\BackupRestore\FilesNotToSnapshot'
+    $cache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheRoot).TrimEnd('\')
+    $gone = Join-Path $scratch 'removed-cache'
+    New-ItemProperty -LiteralPath $list -Name ('RooIndustriesValidationVm ' + $gone) -PropertyType MultiString -Value ($gone + '\*.* /s') -Force | Out-Null
+    $entries = { $key = Get-Item -LiteralPath $list; @($key.GetValueNames() | Sort-Object | ForEach-Object { $_ + '=' + (@($key.GetValue($_)) -join '|') }) }
+    $othersBefore = @(& $entries | Where-Object { $_ -notlike 'RooIndustriesValidationVm *' })
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | Out-Null
+    $after = @(& $entries)
+    Expect ($after -contains "RooIndustriesValidationVm $cache=$cache\*.* /s") "the cache's entry is there once the builder has run: RooIndustriesValidationVm $cache"
+    Expect ($after -notcontains "RooIndustriesValidationVm $gone=$gone\*.* /s") 'an entry left for a folder that is gone is removed on the next run'
+    Expect ((@($after | Where-Object { $_ -notlike 'RooIndustriesValidationVm *' }) -join "`n") -ceq ($othersBefore -join "`n")) "every other entry in the list is untouched ($($othersBefore.Count) entries)"
+    $spare = Join-Path $scratch 'spare-cache'
+    New-ValidationCache $spare
+    $made = @(& $entries) -contains "RooIndustriesValidationVm $spare=$spare\*.* /s"
+    & $launcher -CacheRoot $spare -RemoveCache | Out-Host
+    Expect ($made -and -not (Test-Path -LiteralPath $spare) -and -not (@(& $entries) -like "RooIndustriesValidationVm $spare=*").Count) 'removing a cache removes its folder and its entry'
+    $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $fresh -RemoveCache }
+    Expect ($code -ne 0 -and (Test-Path -LiteralPath $fresh)) 'a folder that is not a cache the tool made is not removed'
+
     Write-Host 'The image builder takes its lock before it touches the cache'
     $decoy = Join-Path $CacheRoot 'base\0.0-decoy0000'
     New-OwnedFolder $decoy
