@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Assert-ClaimsRefusedWith([scriptblock]$Action,[string[]]$Parts,[string]$Message){
     $text=$null
     try {& $Action|Out-Null} catch {$text=$_.Exception.Message}

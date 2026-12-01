@@ -36,6 +36,7 @@ if receipt['sid'] != args.expected_sid:
     raise ValueError('Receipt SID differs')
 if args.host.startswith('-') or any(c.isspace() for c in args.host):
     raise ValueError('Unsafe host')
+t.require_runner(args.host, args.expected_machine)
 p = t.ps_literal
 helper = receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1'
 scope = (
@@ -45,18 +46,15 @@ scope = (
 )
 
 
-def ssh_command(script):
-    encoded = base64.b64encode(script.encode('utf-16le')).decode()
-    command = 'powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand ' + encoded
-    return ['ssh', '-T', *t.SSH_OPTIONS, args.host, command]
-
-
 def direct(script):
-    command = ssh_command(scope + script)
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12)
+    try:
+        result = t.invoke_runner(args.host, args.expected_machine, scope + script, timeout=12)
+    except subprocess.CalledProcessError as error:
+        result = error
     with (out / 'setup.jsonl').open('a') as log:
-        log.write(json.dumps({'command': command, 'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}) + '\n')
-    result.check_returncode()
+        log.write(json.dumps({'command': ['windows_ssh.invoke_runner', args.host], 'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}) + '\n')
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, ['windows_ssh.invoke_runner', args.host], result.stdout, result.stderr)
     return result.stdout
 
 
@@ -89,7 +87,7 @@ guard = (
     "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n"
     f"if ($env:COMPUTERNAME -ine {p(args.expected_machine)}) {{throw 'Unexpected Windows computer'}}\n"
 )
-invoke_tree = next(node for node in ast.parse((root / 'tools/validation/windows_ssh.py').read_text()).body if isinstance(node, ast.FunctionDef) and node.name == 'invoke_host')
+invoke_tree = next(node for node in ast.parse((root / 'tools/validation/windows_ssh.py').read_text()).body if isinstance(node, ast.FunctionDef) and node.name == '_invoke_host')
 original_bootstrap = next(ast.literal_eval(node.value) for node in invoke_tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'bootstrap' for target in node.targets))
 bootstrap = original_bootstrap
 if args.framing == 'line':
@@ -165,8 +163,7 @@ try {
  foreach($owned in $held.Values){$owned.process.Dispose()}
 }
 '''
-    controller_command = ssh_command(controller_script)
-    controller = subprocess.Popen(controller_command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    controller_command, controller = t.start_runner(args.host, args.expected_machine, controller_script)
     ready = selectors.DefaultSelector()
     ready.register(controller.stdout, selectors.EVENT_READ)
     if not ready.select(12) or controller.stdout.readline().strip() != 'READY':
@@ -194,7 +191,7 @@ try {
         t.remote_shell_is_cmd(args.host)
         t.base64.b64encode = identify
         t.subprocess.run = bounded
-        result = t.invoke_host(args.host, args.expected_machine, script)
+        result = t._invoke_host(args.host, args.expected_machine, script)
         target_output = {'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}
     except subprocess.TimeoutExpired as exc:
         error = 'target timeout after 12 seconds'

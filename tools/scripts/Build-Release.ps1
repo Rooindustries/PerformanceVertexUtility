@@ -179,8 +179,8 @@ foreach ($config in @((Join-Path $hostOut 'Optimizer.Host.runtimeconfig.json'), 
     if ((Get-Content -LiteralPath (Get-ReleaseToolPath $config) -Raw | ConvertFrom-Json).runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw ('Startup hooks are not disabled in ' + $config) }
 }
 $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $hostOut 'Optimizer.Host.dll'), (Join-Path $sessionOut 'RooIndustries.SessionHost.dll'), (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.dll'))
-Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
-Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
+Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\release\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
+Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\release\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
 
 Invoke-Obfuscar $obfuscar $hostOut @('Optimizer.Core.dll', 'Optimizer.Host.dll') $maps
 Invoke-Obfuscar $obfuscar $sessionOut @('Optimizer.Core.dll', 'RooIndustries.SessionHost.dll') $maps

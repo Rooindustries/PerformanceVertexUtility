@@ -8,6 +8,17 @@ PY="${PY:-python3}"
 OLD_INSTALLER="${OLD_INSTALLER:-}"
 mkdir -p "$OUT/runner" "$OUT/suites" "$OUT/lifecycle" "$OUT/screens" "$OUT/installer"
 
+session() {
+  if [[ -z "${ROO_INDUSTRIES_VM_SESSION:-}" && -s "$OUT/vm-session" ]]; then ROO_INDUSTRIES_VM_SESSION="$(cat "$OUT/vm-session")"; fi
+  if [[ -z "${ROO_INDUSTRIES_VM_SESSION:-}" ]]; then
+    local line
+    line="$("$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" vm-start | tail -1)" || return 1
+    [[ "$line" =~ (session-[0-9a-f]{12}) ]] || { echo "No validation VM session started: $line" >&2; return 1; }
+    ROO_INDUSTRIES_VM_SESSION="${BASH_REMATCH[1]}"
+    printf '%s\n' "$ROO_INDUSTRIES_VM_SESSION" > "$OUT/vm-session"
+  fi
+  export ROO_INDUSTRIES_VM_SESSION
+}
 winps() { "$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" run "$1"; }
 ps_literal() { "$PY" -c "import sys; print(\"'\" + sys.argv[1].replace(\"'\",\"''\") + \"'\")" "$1"; }
 winps_text() { local f status=0; f="$(mktemp /tmp/roo-industries-ps-XXXX.ps1)"; printf '%s\n' "$1" > "$f"; winps "$f" 2>&1 | sed '/^<Objs/d; /^#< CLIXML/d; s/\r$//' || status=$?; rm -f "$f"; return "$status"; }
@@ -169,6 +180,7 @@ lifecycle() {
   gi cleanup cleanup
 }
 step="${1:-}"; shift || true
+case "$step" in stage|phase|gi|script|screen|reboot|fetch|giui|lifecycle|all) session ;; esac
 case "$step" in
   stage) stage ;;
   phase) phase "$@" ;;
@@ -180,5 +192,6 @@ case "$step" in
   giui) giui "$@" ;;
   lifecycle) lifecycle "$@" ;;
   all) run_all ;;
-  *) echo "usage: $0 stage | phase <name> [parameters] | gi <label> <phase> | script <directory> <name> <minutes> [parameters] | screen <name> [page] | reboot | fetch <remote> <local dir> | lifecycle <installer> | all"; exit 2 ;;
+  done) [[ ! -s "$OUT/vm-session" ]] || { "$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" vm-stop --name "$(cat "$OUT/vm-session")" && rm -f "$OUT/vm-session"; } ;;
+  *) echo "usage: $0 stage | phase <name> [parameters] | gi <label> <phase> | script <directory> <name> <minutes> [parameters] | screen <name> [page] | reboot | fetch <remote> <local dir> | lifecycle <installer> | all | done (every step shares one validation VM session, kept in \$OUT/vm-session until done)"; exit 2 ;;
 esac

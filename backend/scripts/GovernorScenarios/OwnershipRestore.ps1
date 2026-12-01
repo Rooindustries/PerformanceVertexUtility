@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Test-ScenarioReassertRemove {Test-ScenarioReassert -RestoreAction 'Remove'}
 function Test-ScenarioReassertLaterDesired {Test-ScenarioReassert -FinalPriority 'AboveNormal'}
 function Test-ScenarioReassertCrash {Test-ScenarioReassert -Crash}

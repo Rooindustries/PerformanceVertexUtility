@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 
 function Assert([bool]$Condition,[string]$Message){

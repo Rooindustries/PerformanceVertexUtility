@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Use-Rule($Rule){
     Save-Rule $Rule|Out-Null
     return Worker 'Sync'

@@ -3,10 +3,10 @@
     {
       "suite": "backend/scripts/Measure-OptimizerGpu.ps1",
       "hardware": "a physical AMD or NVIDIA GPU; the VM has only the Hyper-V display adapter",
-      "status": "to confirm on the test PC",
-      "vmRun": "Baseline proof run 46213387813, job vm, step Try GPU measurement in the VM",
+      "status": "confirmed on the AMD test PC: it ran through Invoke-HardwareSuite.ps1 and measured the iGPU, with memory integrity and Hyper-V on",
+      "vmRun": "In the AMD test PC's validation VM, and in baseline proof run 46213387813 (job vm, step Try GPU measurement in the VM)",
       "vmFailure": "GpuWorkload.cs:34 The requested hardware GPU was not found.",
-      "confirm": "On the AMD PC, with no validation VM running: Invoke-HardwareSuite.ps1 -Suite backend/scripts/Measure-OptimizerGpu.ps1 -OutRoot '<new folder>' -Arguments '-OutputPath','<new folder>\\gpu.json','-Blocks','1','-Seconds','3' (on the NVIDIA PC add ,'-VendorId','0x10DE','-DeviceId','<its device id>')"
+      "confirm": "With no validation VM running: Invoke-HardwareSuite.ps1 -Suite backend/scripts/Measure-OptimizerGpu.ps1 -OutRoot '<new folder>' -Arguments '-OutputPath','<new folder>\\gpu.json','-Blocks','1','-Seconds','3','-VendorId','<0x1002 for AMD or 0x10DE for NVIDIA>','-DeviceId','<the GPU's device id>'"
     }
   ],
   "hostTools": [
@@ -18,6 +18,8 @@
     {"path": "tools/validation/SandboxVm/Test-VmIsolationBoundary.ps1", "reason": "the canary test: its red half attacks its own canary on the PC on purpose"},
     {"path": "tools/validation/SandboxVm/Invoke-AttackBattery.ps1", "reason": "the canary test's attacks, aimed only at the canary the test creates"},
     {"path": "tools/validation/SandboxVm/Test-EntryPointRefusal.ps1", "reason": "starts every entry point as if on a PC to see each one refuse"},
+    {"path": "tools/validation/SandboxVm/Test-HostCleanup.ps1", "reason": "checks that the host tools remove only what they marked; it refuses anywhere but a GitHub-hosted runner"},
+    {"path": "tools/scripts/Test-Baseline.ps1", "reason": "on a PC it only passes its arguments to Invoke-IsolatedValidation.ps1, which runs the suites inside the validation VM; on a runner or in the VM it runs them"},
     {"path": "tools/scripts/Build-Release.ps1", "reason": "builds the release installer on Windows (tools/release/PUBLISHING.md); not validation"},
     {"path": "tools/scripts/Build-Frontend.ps1", "reason": "builds the desktop app for Build-Release.ps1 and, inside the VM, for Test-Baseline.ps1 -BuildFrontend"},
     {"path": "tools/scripts/Release.Checks.ps1", "reason": "release build checks dot-sourced by Build-Release.ps1"}

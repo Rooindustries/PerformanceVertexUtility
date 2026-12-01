@@ -32,6 +32,8 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - run: python -m unittest discover -s tools/validation -p 'test_*.py'
       - run: python -I tools/validation/Update/check_publish_guard.py --local-only --out "$RUNNER_TEMP/publish-guard.json"
+      - name: PC drivers reach a PC only through windows_ssh.py and the validation VM session
+        run: python tools/validation/check_pc_transport.py
   powershell:
     runs-on: ubuntu-24.04
     steps:
@@ -80,9 +82,20 @@ jobs:
       - name: The canary start removed what a killed canary run left
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Verify
-      - name: A real suite inside the VM
+      - name: Test-Baseline started as on a PC runs its suite in the VM and returns its exit code
         shell: powershell
-        run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot artifacts\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+        run: |
+          $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
+          .\tools\scripts\Test-Baseline.ps1 -TestName Test-LegacyModuleRollback.ps1 -VmCacheRoot D:\vm -ResultsRoot artifacts\vm-results\baseline *>&1 | Tee-Object -Variable passed
+          if ($LASTEXITCODE -ne 0 -or -not ($passed -match 'Validation VM exit code: 0')) { throw "Test-Baseline did not route a passing suite into the VM (exit $LASTEXITCODE)" }
+          .\tools\scripts\Test-Baseline.ps1 -TestName Test-NoSuchSuite.ps1 -VmCacheRoot D:\vm *>&1 | Tee-Object -Variable failed
+          if ($LASTEXITCODE -eq 0 -or -not ($failed -match "Validation VM exit code: $LASTEXITCODE")) { throw "Test-Baseline did not return the VM's failing exit code (exit $LASTEXITCODE)" }
+      - name: A release build on a PC builds as on main
+        shell: powershell
+        run: |
+          $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
+          .\tools\scripts\Build-Release.ps1 -OutputRoot "$env:RUNNER_TEMP\release-as-pc"
+          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed as on a PC (exit $LASTEXITCODE)" }
       - name: Keep the image listing with the results
         if: always()
         shell: powershell

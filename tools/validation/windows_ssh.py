@@ -1,5 +1,6 @@
 """Inspect, stage, and validate a Windows development host directly over SSH."""
 from __future__ import annotations
+import os, runpy; GUARD = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
 
 import argparse
 import atexit
@@ -8,10 +9,8 @@ import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path, PureWindowsPath
 import re
-import runpy
 import subprocess
 import sys
 import tarfile
@@ -19,16 +18,24 @@ import tempfile
 import uuid
 import zipfile
 
-GUARD = runpy.run_path(str(Path(__file__).resolve().with_name('vm_guard.py')))
 HARDWARE = GUARD['pc_driver']()
-HARDWARE_TOKEN = uuid.uuid4().hex + uuid.uuid4().hex
-HARDWARE_PREFIX = (
-    "$vms=@(if(Get-Command Get-VM -ErrorAction SilentlyContinue){Get-VM -Name 'RooIndustriesValidation*'|Where-Object State -ne 'Off'});if($vms.Count){throw ('A validation VM is running ('+($vms.Name -join ', ')+'), so this PC is not as its users have it. Let it finish and run this again.')}\n"
-    "$building=Join-Path $env:ProgramData 'RooIndustriesValidationImageBuild.lock';if([IO.File]::Exists($building)){try{[IO.File]::Open($building,'Open','Read','None').Dispose()}catch [IO.IOException]{throw 'The validation base image is being built, so this PC is not as its users have it. Let the build finish and run this again.'}}\n"
-    "$guard=Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue;'HARDWARE STATE '+(@{vbsStatus=$guard.VirtualizationBasedSecurityStatus;vbsConfigured=@($guard.SecurityServicesConfigured);vbsRunning=@($guard.SecurityServicesRunning);hyperV=[string](Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue).State;hypervisorPresent=(Get-CimInstance Win32_ComputerSystem).HypervisorPresent;vmms=[string](Get-Service vmms -ErrorAction SilentlyContinue).Status}|ConvertTo-Json -Compress)\n"
-    f"$hardwareLock=Join-Path $env:ProgramData 'RooIndustriesHardwareRun.lock';[IO.File]::WriteAllText($hardwareLock,'{HARDWARE_TOKEN}');"
-    f"$hardwareRun=[IO.File]::Open($hardwareLock,'Open','Read','Read');$env:ROO_INDUSTRIES_HARDWARE_TOKEN='{HARDWARE_TOKEN}'\n"
-)
+HARDWARE_JOB = 'Global\\RooIndustriesHardwareRun-' + uuid.uuid4().hex
+HARDWARE_JOIN = {'holder': True}
+COMMON = (Path(__file__).resolve().parent / 'SandboxVm' / 'SandboxVm.Common.ps1').read_text(encoding='utf-8-sig')
+TRANSPORT = {'active': False}
+RUNNERS = set()
+HARDWARE_STATE = "$guard=Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue;'HARDWARE STATE '+(@{vbsStatus=$guard.VirtualizationBasedSecurityStatus;vbsConfigured=@($guard.SecurityServicesConfigured);vbsRunning=@($guard.SecurityServicesRunning);hyperV=[string](Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue).State;hypervisorPresent=(Get-CimInstance Win32_ComputerSystem).HypervisorPresent;vmms=[string](Get-Service vmms -ErrorAction SilentlyContinue).Status}|ConvertTo-Json -Compress)\n"
+
+
+def only_windows_ssh(event, arguments):
+    if event == 'subprocess.Popen' and not TRANSPORT['active']:
+        command = arguments[1].split() if isinstance(arguments[1], str) else list(arguments[1] or [])
+        program = command[0] if command else arguments[0]
+        if Path(str(program)).name.casefold() in ('ssh', 'scp', 'ssh.exe', 'scp.exe'):
+            raise RuntimeError('Only windows_ssh.py reaches a PC, and only through the validation VM session: use its invoke, run_transport and fetch_folder.')
+
+
+sys.addaudithook(only_windows_ssh)
 HOST_TOOLS = "(Join-Path $env:ProgramData 'RooIndustriesValidationVm\\host-tools')"
 SESSION_TOOLS = ('Invoke-IsolatedValidation.ps1', 'New-ValidationBaseVhd.ps1', 'SandboxVm.Common.ps1', 'validation-guest-init.ps1')
 SESSION = {'name': os.environ.get('ROO_INDUSTRIES_VM_SESSION', ''), 'machine': ''}
@@ -65,11 +72,15 @@ class RemoteTimeout(subprocess.CalledProcessError):
         super().__init__(124, ['ssh/scp', host], output='', stderr=reason)
 
 
-def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_TIMEOUT, host_level: bool = False, **kwargs):
+def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_TIMEOUT, _host: bool = False, **kwargs):
     if program not in ('ssh', 'scp') or not host or host.startswith('-') or any(char.isspace() for char in host):
         raise ValueError('Use a valid SSH hostname or alias and ssh/scp transport.')
-    if program == 'scp' and not host_level and not HARDWARE:
+    if program == 'ssh' and not _host:
+        raise ValueError('Commands reach a PC only through invoke, which runs them in the validation VM session.')
+    if program == 'scp' and not _host and not HARDWARE:
         return copy_through_session(host, [str(value) for value in arguments], timeout, kwargs)
+    kwargs['env'] = dict(kwargs.get('env') or os.environ, ROO_INDUSTRIES_PC_TRANSPORT='windows_ssh')
+    TRANSPORT['active'] = True
     try:
         return subprocess.run([program, *SSH_OPTIONS, *(str(value) for value in arguments)],
                               timeout=timeout, check=True, **kwargs)
@@ -85,6 +96,38 @@ def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_T
                 'kex_exchange_identification')):
             raise HostUnreachable(host, detail.strip()[-1000:]) from None
         raise
+    finally:
+        TRANSPORT['active'] = False
+
+
+def session_name(value: str) -> str:
+    if not re.fullmatch('[A-Za-z0-9-]{1,40}', value):
+        raise argparse.ArgumentTypeError('A validation VM session name has letters, digits and hyphens only.')
+    return value
+
+
+def require_runner(host: str, machine: str):
+    if host in RUNNERS:
+        return
+    probe = "$b=Get-ItemProperty -LiteralPath 'HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS';[string]($b.SystemManufacturer -eq 'Microsoft Corporation' -and $b.SystemProductName -eq 'Virtual Machine' -and [Environment]::GetEnvironmentVariable('ImageOS','Machine') -like 'win*')"
+    if _invoke_host(host, machine, probe).stdout.strip() != 'True':
+        raise ValueError('This check runs commands on the Windows host itself on purpose, so it runs only against a GitHub-hosted runner, never a PC.')
+    RUNNERS.add(host)
+
+
+def invoke_runner(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
+    require_runner(host, machine)
+    return _invoke_host(host, machine, script, capture, timeout)
+
+
+def start_runner(host: str, machine: str, script: str):
+    require_runner(host, machine)
+    command = ['ssh', '-T', *SSH_OPTIONS, host, 'powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand ' + base64.b64encode(script.encode('utf-16le')).decode()]
+    TRANSPORT['active'] = True
+    try:
+        return command, subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, ROO_INDUSTRIES_PC_TRANSPORT='windows_ssh'))
+    finally:
+        TRANSPORT['active'] = False
 
 
 def ps_literal(value: str) -> str:
@@ -102,21 +145,21 @@ def vm_session(host: str, machine: str):
 
 def start_session(host: str, machine: str, name: str):
     root = Path(__file__).resolve().parents[2]
-    folders = invoke_host(host, machine, f"$t={HOST_TOOLS};$c=Split-Path $t;foreach($p in $c,$t,(Join-Path $c 'transfer')){{if(-not[IO.Directory]::Exists($p)){{New-Item -ItemType Directory -Path $p|Out-Null;& icacls.exe $p /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'|Out-Null}}}};$t").stdout.strip()
+    folders = _invoke_host(host, machine, COMMON + f"\n$t={HOST_TOOLS};$c=Split-Path $t;foreach($p in $c,$t,(Join-Path $c 'transfer')){{New-OwnedFolder $p}};$t").stdout.strip()
     for tool in SESSION_TOOLS:
-        run_transport(host, 'scp', [root / 'tools/validation/SandboxVm' / tool, host + ':' + folders.replace('\\', '/') + '/' + tool], timeout=TRANSFER_TIMEOUT, host_level=True, capture_output=True)
+        run_transport(host, 'scp', [root / 'tools/validation/SandboxVm' / tool, host + ':' + folders.replace('\\', '/') + '/' + tool], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
     with tempfile.TemporaryDirectory(prefix='roo-industries-session-') as staging:
         archive = Path(staging) / (name + '.zip')
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
             for relative, content in snapshot_files(True).items():
                 bundle.writestr(relative, content)
         remote = folders.rsplit('\\', 1)[0] + '\\transfer\\' + archive.name
-        run_transport(host, 'scp', [archive, host + ':' + remote.replace('\\', '/')], timeout=TRANSFER_TIMEOUT, host_level=True, capture_output=True)
-    invoke_host(host, machine, f"try{{& (Join-Path {HOST_TOOLS} 'Invoke-IsolatedValidation.ps1') -StartSession {ps_literal(name)} -SourceZip {ps_literal(remote)}}}finally{{[IO.File]::Delete({ps_literal(remote)})}}", capture=False, timeout=4 * 3600)
+        run_transport(host, 'scp', [archive, host + ':' + remote.replace('\\', '/')], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
+    _invoke_host(host, machine, f"try{{& (Join-Path {HOST_TOOLS} 'Invoke-IsolatedValidation.ps1') -StartSession {ps_literal(name)} -SourceZip {ps_literal(remote)}}}finally{{[IO.File]::Delete({ps_literal(remote)})}}", capture=False, timeout=4 * 3600)
 
 
 def stop_session(host: str, machine: str, name: str):
-    invoke_host(host, machine, f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');Stop-ValidationSession (Join-Path $env:ProgramData 'RooIndustriesValidationVm') {ps_literal(name)}", capture=False)
+    _invoke_host(host, machine, f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');Stop-ValidationSession (Join-Path $env:ProgramData 'RooIndustriesValidationVm') {ps_literal(name)}", capture=False)
 
 
 def copy_through_session(host: str, arguments, timeout, kwargs):
@@ -127,33 +170,35 @@ def copy_through_session(host: str, arguments, timeout, kwargs):
     flags = [value for value in arguments if value.startswith('-')]
     source, target = [value for value in arguments if not value.startswith('-')][-2:]
     common = f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');"
-    transfer = invoke_host(host, machine, "$t=Join-Path $env:ProgramData ('RooIndustriesValidationVm\\transfer\\'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $t|Out-Null;$t").stdout.strip()
+    transfer = _invoke_host(host, machine, "$t=Join-Path $env:ProgramData ('RooIndustriesValidationVm\\transfer\\'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $t|Out-Null;$t").stdout.strip()
     try:
         if target.startswith(host + ':'):
-            run_transport(host, 'scp', [*flags, source, host + ':' + transfer.replace('\\', '/') + '/'], timeout, host_level=True, **kwargs)
-            return invoke_host(host, machine, common + f"Copy-IntoValidationSession {ps_literal(name)} {ps_literal(transfer)} {ps_literal(target[len(host) + 1:])}", timeout=timeout)
+            run_transport(host, 'scp', [*flags, source, host + ':' + transfer.replace('\\', '/') + '/'], timeout, _host=True, **kwargs)
+            return _invoke_host(host, machine, common + f"Copy-IntoValidationSession {ps_literal(name)} {ps_literal(transfer)} {ps_literal(target[len(host) + 1:])}", timeout=timeout)
         remote = source[len(host) + 1:]
-        invoke_host(host, machine, common + f"Copy-FromValidationSession {ps_literal(name)} {ps_literal(remote)} {ps_literal(transfer)}", timeout=timeout)
+        _invoke_host(host, machine, common + f"Copy-FromValidationSession {ps_literal(name)} {ps_literal(remote)} {ps_literal(transfer)}", timeout=timeout)
         leaf = PureWindowsPath(remote.replace('/', '\\').rstrip('\\')).name
-        return run_transport(host, 'scp', [*flags, host + ':' + (transfer + '\\out\\' + leaf).replace('\\', '/'), target], timeout, host_level=True, **kwargs)
+        return run_transport(host, 'scp', [*flags, host + ':' + (transfer + '\\out\\' + leaf).replace('\\', '/'), target], timeout, _host=True, **kwargs)
     finally:
-        invoke_host(host, machine, common + f"Remove-OwnedTree {ps_literal(transfer)}")
+        _invoke_host(host, machine, common + f"Remove-OwnedTree {ps_literal(transfer)}")
 
 
 def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
-    if HARDWARE:
-        return invoke_host(host, machine, script, capture, timeout)
-    name = vm_session(host, machine)
     guarded = f"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\nif ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n" + script
+    if len(guarded.encode('utf-8')) > 65536:
+        raise ValueError('Inline Windows SSH scripts are limited to 65536 UTF-8 bytes; transfer bulk data to a protected file and invoke its verified path.')
+    if HARDWARE:
+        return _invoke_host(host, machine, script, capture, timeout)
+    name = vm_session(host, machine)
     packed = base64.b64encode(gzip.compress(guarded.encode('utf-8'))).decode()
-    return invoke_host(host, machine, f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');Invoke-InValidationSession {ps_literal(name)} '{packed}'", capture, timeout)
+    return _invoke_host(host, machine, f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');Invoke-InValidationSession {ps_literal(name)} '{packed}'", capture, timeout)
 
 
-def invoke_host(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
+def _invoke_host(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
     guarded = (
         "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n"
         f"if ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n"
-        + (HARDWARE_PREFIX if HARDWARE else '')
+        + (COMMON + f"\n$null=Enter-HardwareRun -Name '{HARDWARE_JOB}'" + (' -Join' if HARDWARE_JOIN['holder'] else '') + "\n" + HARDWARE_STATE if HARDWARE else '')
         + script
     )
     payload = guarded.encode('utf-8')
@@ -183,7 +228,7 @@ def invoke_host(host: str, machine: str, script: str, capture: bool = True, time
         command, first = powershell + CMD_LOADER, base64.b64encode(bootstrap.encode('utf-8')).decode() + '\n'
     else:
         command, first = REMOTE_INPUT + powershell + base64.b64encode(bootstrap.encode('utf-16le')).decode(), ''
-    result = run_transport(host, 'ssh', ['-T', host, command], timeout=timeout, host_level=True,
+    result = run_transport(host, 'ssh', ['-T', host, command], timeout=timeout, _host=True,
                           input=first + base64.b64encode(payload).decode() + '\n',
                           capture_output=capture, text=True, encoding='utf-8')
     return result
@@ -191,7 +236,7 @@ def invoke_host(host: str, machine: str, script: str, capture: bool = True, time
 
 def remote_shell_is_cmd(host: str):
     if host not in SHELLS:
-        probe = run_transport(host, 'ssh', ['-T', host, 'echo %COMSPEC%'], host_level=True, input='', capture_output=True, text=True, encoding='utf-8')
+        probe = run_transport(host, 'ssh', ['-T', host, 'echo %COMSPEC%'], _host=True, input='', capture_output=True, text=True, encoding='utf-8')
         SHELLS[host] = probe.stdout.strip().casefold().endswith('cmd.exe')
     return SHELLS[host]
 
@@ -473,7 +518,7 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
     context = base64.b64encode(json.dumps(dict(protocol='roo-industries-verification-invocation/v2', run=run, taskName=task_name, nonce=nonce, frame=receipt)).encode()).decode()
     common = ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1')
     scope = f"Open-HarnessRun {ps_literal(receipt['runRoot'])} {ps_literal(receipt['frameId'])} {ps_literal(receipt['manifestSha256'])} '{nonce}'"
-    child = (f"$env:ROO_INDUSTRIES_HARDWARE_TOKEN='{HARDWARE_TOKEN}';" if HARDWARE else '') + f"$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$global:RooIndustriesVerificationInvocationContext=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{context}'))|ConvertFrom-Json;. {common};{scope};$deadline=[DateTime]::UtcNow.AddSeconds(15);while(-not(Get-HarnessProcess $PID)){{if([DateTime]::UtcNow -gt $deadline){{throw 'Child creation was not recorded'}};Start-Sleep -Milliseconds 50}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$scope=if($p.OutRoot){{$p.OutRoot}}elseif($p.OutputRoot){{$p.OutputRoot}}else{{$run}};Initialize-HarnessInvocation {ps_literal(relative.stem)} $scope|Out-Null;$env:ROO_HARNESS_NONCE='{nonce}';if($scope -ne $run){{Ensure-HarnessOutputDirectory $scope}};$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
+    child = (f". {ps_literal(receipt['stagingPath'] + '/tools/validation/SandboxVm/SandboxVm.Common.ps1')};Join-HardwareRun '{HARDWARE_JOB}';" if HARDWARE else '') + f"$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$global:RooIndustriesVerificationInvocationContext=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{context}'))|ConvertFrom-Json;. {common};{scope};$deadline=[DateTime]::UtcNow.AddSeconds(15);while(-not(Get-HarnessProcess $PID)){{if([DateTime]::UtcNow -gt $deadline){{throw 'Child creation was not recorded'}};Start-Sleep -Milliseconds 50}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$scope=if($p.OutRoot){{$p.OutRoot}}elseif($p.OutputRoot){{$p.OutputRoot}}else{{$run}};Initialize-HarnessInvocation {ps_literal(relative.stem)} $scope|Out-Null;$env:ROO_HARNESS_NONCE='{nonce}';if($scope -ne $run){{Ensure-HarnessOutputDirectory $scope}};$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     child_encoded = base64.b64encode(child.encode('utf-16le')).decode()
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'", f". {common}", scope,
@@ -573,7 +618,7 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     functions = harness_tree_helpers()
     helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
     native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
-    child = (f"$env:ROO_INDUSTRIES_HARDWARE_TOKEN='{HARDWARE_TOKEN}';" if HARDWARE else '') + f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json)}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
+    child = (f". {ps_literal(receipt['stagingPath'] + '/tools/validation/SandboxVm/SandboxVm.Common.ps1')};Join-HardwareRun '{HARDWARE_JOB}';" if HARDWARE else '') + f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json)}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'",
@@ -645,7 +690,7 @@ def main():
     task.add_argument('--minutes', type=float, default=45)
     task.add_argument('--task')
     commands.add_parser('vm-start')
-    commands.add_parser('vm-stop').add_argument('--name', required=True)
+    commands.add_parser('vm-stop').add_argument('--name', required=True, type=session_name)
     fetch = commands.add_parser('fetch')
     fetch.add_argument('remote', help='A folder on the PC that holds no link')
     fetch.add_argument('local', type=Path, help='The local folder that receives it')
@@ -657,6 +702,7 @@ def main():
         target = Path(args.script).resolve() if args.action == 'run' else Path(__file__).resolve().parents[2] / args.script.replace('\\', '/')
         relative = target.relative_to(Path(__file__).resolve().parents[2]).as_posix() if target.is_relative_to(Path(__file__).resolve().parents[2]) else ''
         HARDWARE = HARDWARE or (relative and GUARD['hardware_entry'](relative))
+        HARDWARE_JOIN['holder'] = args.action == 'run'
     try:
         if args.action == 'vm-start':
             name = 'session-' + uuid.uuid4().hex[:12]

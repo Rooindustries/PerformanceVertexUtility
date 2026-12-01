@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Get-InstanceLockName([Diagnostics.Process]$Process){
     return 'Local\RooProcessControls-'+$Process.Id+'-'+$Process.StartTime.ToFileTimeUtc()
 }

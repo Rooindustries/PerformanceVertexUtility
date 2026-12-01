@@ -293,3 +293,78 @@ function Assert-RoomForVm([string]$Folder, [string]$Base) {
     $free = [RooIndustriesOwnedTree]::FreeBytes($Folder)
     if ($free -lt $need) { throw ('A validation VM''s disk can grow to {0:N0} GB and the drive of {1} has {2:N0} GB free, so the VM does not start. Free up space there, or pass -CacheRoot on a drive with room.' -f ($need / 1GB), $Folder, ($free / 1GB)) }
 }
+
+function Add-HardwareJobType {
+    if ('RooIndustriesHardwareJob' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class RooIndustriesHardwareJob {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] information, int length);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public static IntPtr Enter(string name, bool join) {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
+        int code = Marshal.GetLastWin32Error();
+        if (job == IntPtr.Zero) throw new Win32Exception(code);
+        if (code == 183) { CloseHandle(job); throw new InvalidOperationException("Another object already has the hardware run's name."); }
+        byte[] limits = new byte[IntPtr.Size == 8 ? 144 : 112];
+        BitConverter.GetBytes(0x2000).CopyTo(limits, 16);
+        if (!SetInformationJobObject(job, 9, limits, limits.Length) || join && !AssignProcessToJobObject(job, GetCurrentProcess())) { code = Marshal.GetLastWin32Error(); CloseHandle(job); throw new Win32Exception(code); }
+        return job;
+    }
+    public static void Join(string name) {
+        IntPtr job = OpenJobObjectW(0x5, false, name);
+        if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), name);
+        try { if (!AssignProcessToJobObject(job, GetCurrentProcess())) throw new Win32Exception(Marshal.GetLastWin32Error(), name); } finally { CloseHandle(job); }
+    }
+    public static bool Close(IntPtr job) { return CloseHandle(job); }
+    public static bool Holds(string name) {
+        IntPtr job = OpenJobObjectW(0x4, false, name);
+        if (job == IntPtr.Zero) return false;
+        try { bool inside; return IsProcessInJob(GetCurrentProcess(), job, out inside) && inside; } finally { CloseHandle(job); }
+    }
+}
+'@
+}
+
+function Test-HardwareRun {
+    if ($env:ROO_INDUSTRIES_HARDWARE_JOB -notmatch '^Global\\RooIndustriesHardwareRun-[0-9a-f]{32}$') { return $false }
+    Add-HardwareJobType
+    return [RooIndustriesHardwareJob]::Holds($env:ROO_INDUSTRIES_HARDWARE_JOB)
+}
+
+function Assert-HardwareReady {
+    $vms = @(if (Get-Command Get-VM -ErrorAction SilentlyContinue) { Get-VM -Name 'RooIndustriesValidation*' | Where-Object State -ne 'Off' })
+    if ($vms.Count) {
+        $how = foreach ($vm in $vms) {
+            if ($vm.Name -match '^RooIndustriesValidation-(session-[0-9a-f]{12})$') { "$($vm.Name): a windows_ssh.py session; remove it with tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -StopSession $($Matches[1]), or the next validation run removes it after an hour unused" }
+            elseif ($vm.Name -like 'RooIndustriesValidationBuild-*') { "$($vm.Name): the image builder's; the next tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 start removes it once that build is gone" }
+            else { "$($vm.Name): a validation run's; the next tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 start removes it once that run is gone" }
+        }
+        throw ("A validation VM is running, so this PC is not as its users have it. " + ($how -join '; '))
+    }
+    $building = Join-Path $env:ProgramData 'RooIndustriesValidationVm\build.lock'
+    if ([IO.File]::Exists($building)) { try { [IO.File]::Open($building, 'Open', 'Read', 'ReadWrite').Dispose() } catch [IO.IOException] { throw 'The validation base image is being built, so this PC is not as its users have it. Let the build finish and run this again.' } }
+}
+
+function Enter-HardwareRun([ValidatePattern('^Global\\RooIndustriesHardwareRun-[0-9a-f]{32}$')][string]$Name = ('Global\RooIndustriesHardwareRun-' + [Guid]::NewGuid().ToString('N')), [switch]$Join) {
+    Assert-HardwareReady
+    Add-HardwareJobType
+    $script:HardwareJob = [RooIndustriesHardwareJob]::Enter($Name, $Join)
+    $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name
+    $env:MSBUILDDISABLENODEREUSE = '1'
+    return $Name
+}
+
+function Join-HardwareRun([string]$Name) {
+    Add-HardwareJobType
+    [RooIndustriesHardwareJob]::Join($Name)
+    $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name
+    $env:MSBUILDDISABLENODEREUSE = '1'
+}

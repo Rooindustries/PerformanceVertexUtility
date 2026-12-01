@@ -1,4 +1,4 @@
-<Project>
+<Project InitialTargets="RooIndustriesRefuseHostBuild">
   <ItemGroup Condition="'$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe'">
     <Compile Include="$(MSBuildThisFileDirectory)SandboxVm\IsolationGuard.cs" Link="IsolationGuard.cs" />
   </ItemGroup>
@@ -8,10 +8,39 @@
     <RooIndustriesImage>$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`, `ImageOS`, ``, RegistryView.Default))</RooIndustriesImage>
     <RooIndustriesThrowaway Condition="'$(RooIndustriesBios)' == 'Microsoft Corporation|Virtual Machine' And ('$(RooIndustriesGuest)' == '1' Or $(RooIndustriesImage.StartsWith(`win`)))">true</RooIndustriesThrowaway>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(ROO_INDUSTRIES_HARDWARE_TOKEN)' != '' And Exists('$(ProgramData)\RooIndustriesHardwareRun.lock')">
-    <RooIndustriesHardwareToken>$([System.IO.File]::ReadAllText(`$(ProgramData)\RooIndustriesHardwareRun.lock`).Trim())</RooIndustriesHardwareToken>
-  </PropertyGroup>
-  <Target Name="RooIndustriesRefuseHostBuild" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT' And '$(RooIndustriesThrowaway)' != 'true' And ('$(ROO_INDUSTRIES_HARDWARE_TOKEN)' == '' Or '$(RooIndustriesHardwareToken)' != '$(ROO_INDUSTRIES_HARDWARE_TOKEN)')">
-    <Error Text="This validation code builds and runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command dotnet,run,--project,$(MSBuildProjectFullPath). A suite on tools\validation\SandboxVm\hardware-list.json runs on the PC itself only through tools\validation\SandboxVm\Invoke-HardwareSuite.ps1 while no validation VM is running." />
+  <UsingTask TaskName="RooIndustriesHardwareRun" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Job ParameterType="System.String" Required="true" />
+      <Inside ParameterType="System.Boolean" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+using System;
+using System.Runtime.InteropServices;
+public class RooIndustriesHardwareRun : Microsoft.Build.Utilities.Task
+{
+    [Microsoft.Build.Framework.Required] public string Job { get; set; }
+    [Microsoft.Build.Framework.Output] public bool Inside { get; set; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll")] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public override bool Execute()
+    {
+        IntPtr job = OpenJobObjectW(4, false, Job);
+        if (job == IntPtr.Zero) return true;
+        try { bool inside; Inside = IsProcessInJob(GetCurrentProcess(), job, out inside) && inside; }
+        finally { CloseHandle(job); }
+        return true;
+    }
+}
+]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="RooIndustriesRefuseHostBuild" Condition="'$(OS)' == 'Windows_NT' And '$(RooIndustriesThrowaway)' != 'true'">
+    <RooIndustriesHardwareRun Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ROO_INDUSTRIES_HARDWARE_JOB)', '^Global\\RooIndustriesHardwareRun-[0-9a-f]{32}$'))" Job="$(ROO_INDUSTRIES_HARDWARE_JOB)">
+      <Output TaskParameter="Inside" PropertyName="RooIndustriesHardwareRunInside" />
+    </RooIndustriesHardwareRun>
+    <Error Condition="'$(RooIndustriesHardwareRunInside)' != 'true'" Text="This validation code builds and runs only inside the throwaway validation VM, never on this PC. From an administrator PowerShell run: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command dotnet,run,--project,$(MSBuildProjectFullPath). A suite on tools\validation\SandboxVm\hardware-list.json runs on the PC itself only through tools\validation\SandboxVm\Invoke-HardwareSuite.ps1 while no validation VM is running." />
   </Target>
 </Project>

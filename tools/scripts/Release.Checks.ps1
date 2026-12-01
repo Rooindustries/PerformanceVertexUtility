@@ -79,7 +79,8 @@ function Assert-ReleasePathBound([string]$RepoRoot, [string]$ProjectRoot = $Repo
     Write-Host ('Assert-ReleasePathBound passed: ' + $(if ($RepoRoot) { 'source' } else { 'outputs' }) + '; checked ' + $count + ' paths; maximum ' + $maximum + ' characters.')
 }
 
-$script:ForbiddenReleaseScripts = @('Test-*', 'Measure-Optimizer*', 'Measure-ProcessControlFootprint*', 'Build-NativeProcessGovernor*', 'Start-NativeProcessGovernorSession*', 'Get-NativeProcessGovernorToolchain*', 'Build-OptimizerHost*', 'Validation.Common*', 'Get-RooIndustriesValidationTempArtifacts*', 'Scenario.*')
+$script:ValidationScripts = @('Test-*', 'Measure-Optimizer*', 'Measure-ProcessControlFootprint*', 'Validation.Common*', 'Get-RooIndustriesValidationTempArtifacts*', 'Scenario.*')
+$script:ForbiddenReleaseScripts = $script:ValidationScripts + @('Build-NativeProcessGovernor*', 'Start-NativeProcessGovernorSession*', 'Get-NativeProcessGovernorToolchain*', 'Build-OptimizerHost*')
 
 function Get-ReleaseScriptNames([string]$RepoRoot) {
     $path = Join-Path $RepoRoot 'tools\release\shipped-scripts.txt'
@@ -93,10 +94,15 @@ function Get-ReleaseScriptNames([string]$RepoRoot) {
     return $names
 }
 
-function Test-ForbiddenReleaseScript([string]$RelativePath) {
-    $name = [IO.Path]::GetFileName($RelativePath)
+function Test-ValidationScript([string]$RelativePath) {
     if ($RelativePath -match '(^|[\\/])GovernorScenarios([\\/]|$)') { return $true }
-    foreach ($pattern in $script:ForbiddenReleaseScripts) { if ($name -like $pattern) { return $true } }
+    foreach ($pattern in $script:ValidationScripts) { if ([IO.Path]::GetFileName($RelativePath) -like $pattern) { return $true } }
+    return $false
+}
+
+function Test-ForbiddenReleaseScript([string]$RelativePath) {
+    if (Test-ValidationScript $RelativePath) { return $true }
+    foreach ($pattern in $script:ForbiddenReleaseScripts) { if ([IO.Path]::GetFileName($RelativePath) -like $pattern) { return $true } }
     return $false
 }
 

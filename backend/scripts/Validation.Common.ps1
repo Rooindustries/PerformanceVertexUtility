@@ -1,3 +1,4 @@
+using module ..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 function Wait-RooIndustriesValidationProcess {

@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Get-SpecialName([string]$Suffix='') {return 'a (b) & caf'+[char]0xE9+' '+[char]0x65E5+[char]0x672C+$Suffix}
 
 function Use-SpecialFolders {

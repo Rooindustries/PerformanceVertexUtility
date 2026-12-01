@@ -81,17 +81,19 @@ The static checker validates declared schemas, their mapped fixtures, route mani
 On Windows, validation runs only inside a throwaway Hyper-V VM, so nothing it does can reach the PC. It needs Windows Pro, Enterprise, Education or Server with Hyper-V turned on (`Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`, then restart). From an administrator PowerShell in a git checkout, run the complete suite:
 
 ```powershell
-.\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-BuildFrontend
+.\tools\scripts\Test-Baseline.ps1 -BuildFrontend
 ```
 
-The first run builds a read-only base image from the PC's own Windows, with no user folders, accounts or saved secrets, and writes its listing to `%ProgramData%\RooIndustriesValidationVm\base\<build>\listing.txt`; it rebuilds when the Windows build changes. Every run boots a fresh copy of that image with no network adapter and no access to the PC's disks, copies the checkout in, runs `Initialize-CiDataFolder.ps1` and the command, brings back only plain files under `artifacts\vm-<id>`, and deletes the VM. Started on their own, validation scripts and programs refuse on a PC. The few suites that need the PC's own hardware are listed in `tools/validation/SandboxVm/hardware-list.json`; run one with `Invoke-HardwareSuite.ps1` on the PC as its users have it. It refuses while a validation VM is running or the base image is being built, and writes `hardware-run.json` with the PC's virtualization-based security and Hyper-V state next to the suite's own results.
+On a PC, `Test-Baseline.ps1` runs itself inside the VM with the same arguments and returns the VM's exit code; pass `-ResultsRoot` to get the results there and `-VmCacheRoot` to keep the VM image on another drive. Any other command runs the same way through `.\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command <program>,<arguments>`.
+
+The first run builds a read-only base image from the PC's own Windows, with no user folders, accounts or saved secrets, and writes its listing to `%ProgramData%\RooIndustriesValidationVm\base\<build>\listing.txt`; it rebuilds when the Windows build changes. Every run boots a fresh copy of that image with no network adapter and no access to the PC's disks, copies the checkout in, runs `Initialize-CiDataFolder.ps1` and the command, brings back only plain files under `artifacts\vm-<id>`, and deletes the VM. Started on their own, validation scripts and programs refuse on a PC. The few suites that need the PC's own hardware are listed in `tools/validation/SandboxVm/hardware-list.json`; run one with `Invoke-HardwareSuite.ps1` on the PC as its users have it. It refuses while a validation VM is running or the base image is being built, names each such VM and how to remove it, lets only the suite and the processes it starts pass the guards, and writes `hardware-run.json` with the PC's virtualization-based security and Hyper-V state next to the suite's own results.
 
 Set `ROO_INDUSTRIES_PYTHON_EXE` or `ROO_INDUSTRIES_DOTNET_EXE` when the development interpreters are outside `PATH`. Desktop compilation needs the .NET 8 SDK. The suite invokes Windows PowerShell 5.1, captures one log per test and a JSON summary under ignored `artifacts/validation`, and checks that `backend/state` is empty. It does not launch the WinUI app.
 
 Run one regression with `-TestName`:
 
 ```powershell
-.\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+.\tools\scripts\Test-Baseline.ps1 -TestName Test-LegacyModuleRollback.ps1
 ```
 
 The legacy rollback suite also has a fixture-only base/new apply comparison. Supply the harness from your change's base branch (for example `git show origin/main:LeanClientOptimizer.ps1`), exported to an owned folder, and its SHA-256. On a disposable HKCU key it records what the base does with an absent or present UInt32-max DWORD and with an existing String value. The base must write the exact UInt32-max DWORD without an error, and its existing String may stay a String (harnesses before PR #78) or become the exact DWORD (later ones). The new harness must write exact DWORD data in all three cases:

@@ -1,0 +1,82 @@
+import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vm_guard.py'))
+import base64
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+FAKE = r'''#!/usr/bin/env bash
+input=''
+if [[ "$(basename "$0")" == ssh ]]; then input="$(cat)"; fi
+python3 - "$(basename "$0")" "${ROO_INDUSTRIES_PC_TRANSPORT:-}" "$input" "$@" <<'PY' >> "$FAKE_TRANSPORT_LOG"
+import json, sys
+print(json.dumps({'program': sys.argv[1], 'marker': sys.argv[2], 'stdin': sys.argv[3], 'arguments': sys.argv[4:]}))
+PY
+if [[ "$(basename "$0")" == ssh ]]; then printf '%s\n' "${FAKE_SSH_OUTPUT:-}"; fi
+'''
+
+
+def payloads(call):
+    for line in call['stdin'].splitlines():
+        try:
+            yield base64.b64decode(line, validate=True).decode('utf-8', errors='replace')
+        except ValueError:
+            continue
+
+
+def run(work, name, command, output=''):
+    log = work / (name + '.jsonl')
+    log.touch()
+    env = dict(os.environ, PATH=str(work / 'bin') + os.pathsep + os.environ['PATH'], FAKE_TRANSPORT_LOG=str(log), FAKE_SSH_OUTPUT=output,
+               HOST='pc.invalid', MACHINE='TEST-PC', OUT=str(work / (name + '-out')), PY=sys.executable)
+    env.pop('ROO_INDUSTRIES_VM_SESSION', None)
+    result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    return result, calls
+
+
+def main():
+    failures = []
+    with tempfile.TemporaryDirectory(prefix='roo-industries-transport-') as folder:
+        work = Path(folder)
+        (work / 'bin').mkdir()
+        for program in ('ssh', 'scp'):
+            (work / 'bin' / program).write_text(FAKE)
+            (work / 'bin' / program).chmod(0o755)
+        receipt = work / 'receipt.json'
+        receipt.write_text(json.dumps({'machine': 'TEST-PC', 'sid': 'S-1-5-21-1-2-3-1001', 'frameId': '0' * 32, 'runRoot': 'C:\\RooBuild\\roo-industries-check-' + '0' * 32,
+                                       'stagingPath': 'C:\\RooBuild\\roo-industries-check-' + '0' * 32 + '\\source', 'manifestSha256': '0' * 64}))
+        evidence = work / 'evidence'
+        evidence.mkdir()
+        (evidence / 'setup.jsonl').write_text(json.dumps({'command': ['x', 'powershell.exe -EncodedCommand AAAA']}) + '\n')
+        (evidence / 'checks.json').write_text('[]')
+        release = ROOT / 'tools/validation/Release'
+        cases = [
+            ('inline-limit-refusal', [sys.executable, str(release / 'Test-WindowsSshInlineLimit.py'), '--refusal-only', '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--out', str(work / 'inline')], ''),
+            ('payload', [sys.executable, str(release / 'Test-WindowsSshPayload.py'), '--out', str(work / 'payload'), '--receipt', str(receipt), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--case', 'direct-5446-guarded'], ''),
+            ('payload-leftovers', [sys.executable, str(release / 'Test-WindowsSshPayloadLeftovers.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--receipt', str(receipt), '--evidence', str(evidence), '--out', str(work / 'leftovers.json')], ''),
+            ('final-verification-fetch', ['bash', str(release / 'Run-FinalVerification.sh'), 'fetch', 'C:\\RooBuild\\evidence', str(work / 'fetched')], 'PLAIN'),
+            ('inspect', [sys.executable, str(ROOT / 'tools/validation/windows_ssh.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', 'inspect'], ''),
+        ]
+        for name, command, output in cases:
+            result, calls = run(work, name, command, output)
+            own = [call for call in calls if call['marker'] != 'windows_ssh']
+            starts = sum('-StartSession' in text for call in calls for text in payloads(call))
+            refused = 'Only windows_ssh.py reaches a PC' in result.stderr
+            if own or refused:
+                failures.append(f'{name} opened its own connection to the PC: ' + json.dumps((own or [result.stderr[-300:]])[0])[:300])
+            if starts > 1:
+                failures.append(f'{name} started {starts} validation VM sessions; a driver keeps one')
+            if name == 'inline-limit-refusal' and (calls or result.returncode):
+                failures.append(f'{name} connected before refusing oversized input locally: {len(calls)} calls, exit {result.returncode}: {result.stderr[-300:]}')
+            print(f'{name}: {len(calls)} transport calls, all through windows_ssh.py: {not own and not refused}, sessions started: {starts}, exit {result.returncode}')
+    for failure in failures:
+        print('FAIL ' + failure)
+    print('PC transport check: ' + ('PASS' if not failures else f'{len(failures)} failures'))
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

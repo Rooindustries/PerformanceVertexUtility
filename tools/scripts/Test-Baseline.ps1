@@ -1,4 +1,3 @@
-using module ..\validation\SandboxVm\IsolationGuard.psm1
 param(
     [string[]]$TestName = @(),
     [string]$ResultsRoot = '',
@@ -10,9 +9,23 @@ param(
     [ValidateRange(1, 64)][int]$ShardCount = 1,
     [ValidateRange(0, 63)][int]$ShardIndex = 0,
     [ValidateRange(1, 64)][int]$ScenarioShardCount = 1,
-    [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0
+    [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0,
+    [string]$VmCacheRoot = ''
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\validation\SandboxVm\SandboxVm.Common.ps1')
+if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWindows)) {
+    $forward = foreach ($parameter in $PSBoundParameters.GetEnumerator()) {
+        if ($parameter.Key -in 'ResultsRoot', 'DotNetPath', 'VmCacheRoot') { continue }
+        if ($parameter.Value -is [Management.Automation.SwitchParameter]) { '-' + $parameter.Key + ':$' + [bool]$parameter.Value; continue }
+        '-' + $parameter.Key + ' ' + ((@($parameter.Value) | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',')
+    }
+    $run = @{ Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + ($forward -join ' ') + '; exit $LASTEXITCODE')) }
+    if ($ResultsRoot) { $run.OutRoot = $ResultsRoot }
+    if ($VmCacheRoot) { $run.CacheRoot = $VmCacheRoot }
+    & (Join-Path $PSScriptRoot '..\validation\SandboxVm\Invoke-IsolatedValidation.ps1') @run
+    exit $LASTEXITCODE
+}
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')
 if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repoRoot ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }

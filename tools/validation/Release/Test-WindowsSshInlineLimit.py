@@ -4,7 +4,6 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import time
 import uuid
 
@@ -56,7 +55,7 @@ try:
         payload.write_text(guard + bulk)
         digest = hashlib.sha256(payload.read_bytes()).hexdigest()
         remote = frame.replace('\\', '/') + '/bulk.ps1'
-        subprocess.run(['scp', *w.SSH_OPTIONS, str(payload), host + ':' + remote], capture_output=True, text=True, check=True)
+        w.run_transport(host, 'scp', [str(payload), host + ':' + remote], timeout=w.TRANSFER_TIMEOUT, capture_output=True, text=True)
         result = w.invoke(host, machine, w.REMOTE_GUARDS + f"\nAssert-ProtectedFrame {p(frame)};if((Get-FileHash -LiteralPath {p(remote)}).Hash -ine {p(digest)}){{throw 'Bulk hash differs'}};& {p(remote)};if([IO.File]::ReadAllText({p(frame + '/boundary.txt')}) -cne 'MAX' -or [IO.File]::ReadAllText({p(frame + '/bulk.txt')}) -cne 'FILE'){{throw 'Markers differ'}};'PASS both native markers'")
         assert 'PASS both native markers' in result.stdout and 'PASS protected bulk file' in result.stdout
         proof['checks'].append({'fileBytes': payload.stat().st_size, 'fileHash': digest, 'accepted': True})

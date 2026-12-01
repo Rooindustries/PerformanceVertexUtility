@@ -16,6 +16,7 @@ public static class SetupMigrationBootstrap
     [ModuleInitializer]
     public static void Initialize()
     {
+        RooIndustriesIsolationGuard.Refuse();
         var descriptor = Path.Combine(AppContext.BaseDirectory, "setup-migration-fixture.json");
         if (!File.Exists(descriptor)) throw new InvalidDataException("Missing test-only descriptor.");
         Fixture = JsonSerializer.Deserialize<MigrationFixture>(File.ReadAllBytes(descriptor), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;

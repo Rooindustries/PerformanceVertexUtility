@@ -18,6 +18,7 @@ static class PrivateRegistry
     [ModuleInitializer]
     public static void Initialize()
     {
+        RooIndustriesIsolationGuard.Refuse();
         using var descriptor = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "release-host-fixture.json")));
         var work = descriptor.RootElement.GetProperty("work").GetString()!;
         var local = descriptor.RootElement.GetProperty("local").GetString()!;

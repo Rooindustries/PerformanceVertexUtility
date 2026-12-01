@@ -1,11 +1,9 @@
 import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vm_guard.py'))
 import argparse
-import base64
 import hashlib
 import importlib.util
 import json
 import re
-import subprocess
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -70,11 +68,9 @@ try {
  @{leftovers=$found;tokensChecked=@($hashes).Count;identitiesChecked=@($ids).Count}|ConvertTo-Json -Depth 8 -Compress
 } finally {$sha.Dispose()}
 '''
-    command = ['ssh', '-T', *t.SSH_OPTIONS, args.host, 'powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand ' + base64.b64encode(script.encode('utf-16le')).decode()]
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=12)
-    result.check_returncode()
-    observed = json.loads(result.stdout)
-    checks.append({'command': command, 'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr, 'observed': observed})
+    result = t.invoke_runner(args.host, args.expected_machine, script, timeout=12)
+    observed = json.loads(result.stdout.strip().splitlines()[-1])
+    checks.append({'command': ['windows_ssh.invoke_runner', args.host], 'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr, 'observed': observed})
 report = {'tokenCount': len(tokens), 'nativeIdentityCount': len(identities), 'checks': checks, 'passed': all(not check['observed']['leftovers'] for check in checks)}
 with args.out.open('x') as output:
     json.dump(report, output, indent=2)

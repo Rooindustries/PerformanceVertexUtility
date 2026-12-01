@@ -1,3 +1,4 @@
+using module ..\..\..\tools\validation\SandboxVm\IsolationGuard.psm1
 function Invoke-HostLater([string]$CoreAction,[hashtable]$Values,[hashtable]$Environment=@{}){
     $request=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$script:policyRoot;confirm=$true}
     foreach($key in $Values.Keys){$request[$key]=$Values[$key]}
