@@ -98,6 +98,10 @@ foreach ($relative in @(
 $stateBefore = Get-StateEntryCount
 $testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
 $fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData
+$commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
+$ownershipRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-ownership-' + [guid]::NewGuid().ToString('N'))
+$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-cleanup-fixture-$([guid]::NewGuid().ToString('N'))"
+Start-RooIndustriesFixtureGuard -Folders @($fixtureData, $commandLineRoot, $ownershipRoot, $fixtureRoot)
 
 $sampleInventory = Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json'
 $sampleScan = Join-Path $repoRoot 'backend\samples\leftover-scan-preview.sample.json'
@@ -152,7 +156,6 @@ try {
     Add-Failure "Official uninstall preview failed: $($_.Exception.Message)"
 }
 
-$commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
 try {
     $spacedRemover = Join-Path $commandLineRoot 'Roo Industries Fixture\Uninstall Me.exe'
     [IO.Directory]::CreateDirectory((Split-Path $spacedRemover -Parent)) | Out-Null
@@ -231,7 +234,6 @@ try {
     Add-Failure "The Windows-owned path check failed without a local app data folder: $($_.Exception.Message)"
 }
 
-$ownershipRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-ownership-' + [guid]::NewGuid().ToString('N'))
 try {
     [IO.Directory]::CreateDirectory($ownershipRoot) | Out-Null
     $guid = '{12345678-1234-1234-1234-1234567890AB}'
@@ -351,7 +353,6 @@ try {
     Add-Failure "Uninstall cleanup execution plan failed: $($_.Exception.Message)"
 }
 
-$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-cleanup-fixture-$([guid]::NewGuid().ToString('N'))"
 $fixtureCleanupDone = $false
 try {
     New-RooIndustriesFixtureFolder $fixtureRoot
