@@ -408,8 +408,8 @@ try {
     $listing.AddRange([string[]]$guest)
     Check 'guest-first-start' (@($guest | Where-Object { $_ -like 'CHECK PASS guest-account *' -or $_ -like 'CHECK PASS guest-sign-in-password *' -or $_ -like 'CHECK PASS guest-first-sign-in *' }).Count -eq 3 -and @($guest | Where-Object { $_ -like 'CHECK FAIL*' }).Count -eq 0) 'the guest created its administrator, signed in once and checked itself'
     Check 'guest-password-file' (-not (Test-Path -LiteralPath (Join-Path $v 'Windows\Temp\validation-guest-password'))) 'the first start deleted it'
-    $rootAccess = (Get-Acl -LiteralPath ($v + '\')).GetSecurityDescriptorSddlForm('Owner, Access') -ceq (Get-Acl -LiteralPath ($env:SystemDrive + '\')).GetSecurityDescriptorSddlForm('Owner, Access')
-    Check 'root-permissions' $rootAccess 'the image root has the owner and permissions of this PC''s system drive root'
+    $imageRoot, $systemRoot = foreach ($root in ($v + '\'), ($env:SystemDrive + '\')) { (Get-Acl -LiteralPath $root).GetSecurityDescriptorSddlForm('Owner, Access') -replace 'D:[A-Z]*\(', 'D:(' }
+    Check 'root-permissions' ($imageRoot -ceq $systemRoot) $(if ($imageRoot -ceq $systemRoot) { 'the image root has the owner and access entries of this PC''s system drive root' } else { "image root $imageRoot; system drive root $systemRoot" })
     $users = @(Get-ChildItem -LiteralPath (Join-Path $v 'Users') -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object Name)
     Check 'user-folders' (@($users | Where-Object { $_ -notin 'Default', 'Public', 'ValidationGuest' }).Count -eq 0) ('Users holds: ' + ($users -join ', '))
     $secretNames = '^(id_rsa|id_dsa|id_ecdsa|id_ed25519|\.git-credentials|\.netrc|_netrc|login data|logins\.json|key4\.db|cookies|web data)$|\.(ppk|kdbx|pfx|p12)$'
