@@ -18300,7 +18300,7 @@
     },
     {
       "id": "windows.09f86440438b2b8e",
-      "name": "Audio Enhancements",
+      "name": "Audio Enhancements: microphones",
       "category": "Devices",
       "description": "Changes audio Enhancements. Applies to this PC.",
       "minimumBuild": 10240,
@@ -18372,7 +18372,7 @@
     },
     {
       "id": "windows.aaa540980436f504",
-      "name": "Audio Enhancements",
+      "name": "Audio Enhancements: speakers",
       "category": "Devices",
       "description": "Changes audio Enhancements. Applies to this PC.",
       "minimumBuild": 10240,

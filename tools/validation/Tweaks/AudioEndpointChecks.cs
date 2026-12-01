@@ -1,57 +1,79 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
 static class AudioEndpointChecks
 {
+    private const string FixtureHardware = @"ROOT\VirtualAudioDriver";
     private const string Off = "choice-6b253977ea5987f3";
     private const string Default = "choice-c4697634bc8964cb";
     public static void Run(string files, TweakCatalog catalog, Action<bool, string> check)
     {
-        var rows = new[] { "windows.aaa540980436f504", "windows.09f86440438b2b8e" };
-        var addresses = rows.Select(id => catalog.Settings.Single(row => row.Id == id).Options[0].Controls![0].Address).ToArray();
+        var rows = new[] { "windows.aaa540980436f504", "windows.09f86440438b2b8e" }.Select(id => catalog.Settings.Single(row => row.Id == id)).ToArray();
+        var addresses = rows.Select(row => row.Options[0].Controls![0].Address).ToArray();
         var native = new WindowsControlStore();
-        var originals = addresses.Select(native.Read).ToArray();
+        var originals = new TweakControlRead[rows.Length];
+        var fixtures = new string[rows.Length][];
+        for (var row = 0; row < rows.Length; row++)
+        {
+            try { originals[row] = native.Read(addresses[row]); }
+            catch (InvalidDataException) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+            fixtures[row] = originals[row].Value.EnumerateObject().Select(endpoint => endpoint.Name).Where(Fixture).ToArray();
+            if (fixtures[row].Length == 0) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+        }
+        var fixtureRows = rows.Select((row, index) => row with
+        {
+            Options = row.Options.Select(option => option with
+            {
+                Controls = [option.Controls![0] with { Value = ControlValues.From(fixtures[index].ToDictionary(id => id, _ => option.Controls[0].Value)), Patch = true }],
+            }).ToArray(),
+        }).ToArray();
         using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
         using var user = users.OpenSubKey(OperationOwner.Current().UserSid, true)!;
         using (var existing = user.OpenSubKey(RegistryTweakChecks.Root)) if (existing is not null) throw new InvalidDataException("A fixture recovery record already exists.");
         bool parentExisted;
         using (var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
         var store = new RegistryTweakStore(new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State"));
-        var engine = new TweakEngine(catalog, store);
+        var engine = new TweakEngine(catalog with { Settings = fixtureRows, Presets = [], Incompatible = null }, store);
         void Apply(string? option)
         {
-            var plan = engine.Preview("audio-fixture", option is null ? [] : rows.Select(id => new TweakSelection(id, option)).ToArray());
+            var plan = engine.Preview("audio-fixture", option is null ? [] : rows.Select(row => new TweakSelection(row.Id, option)).ToArray());
             var path = Path.Combine(files, plan.OperationId + ".json"); OperationFiles.Write(path, plan); engine.Apply(path, OperationFiles.HashFile(path));
         }
-        uint?[] Values(int row) => native.Read(addresses[row]).Value.EnumerateObject().Select(endpoint => endpoint.Value.ValueKind == JsonValueKind.Null ? (uint?)null : endpoint.Value.GetUInt32()).ToArray();
+        uint? Number(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetUInt32();
+        uint?[] Values(int row) => fixtures[row].Select(id => Number(native.Read(addresses[row]).Value.GetProperty(id))).ToArray();
         bool All(uint? value) => Enumerable.Range(0, rows.Length).All(row => Values(row).All(item => item == value));
+        bool OthersKept() => Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Value.EnumerateObject()
+            .Where(endpoint => !fixtures[row].Contains(endpoint.Name)).All(endpoint => ControlValues.Equal(endpoint.Value, originals[row].Value.GetProperty(endpoint.Name))));
+        void Put(int row, Func<string, uint?> value)
+        {
+            var current = native.Read(addresses[row]);
+            native.Write(current, ControlValues.From(current.Value.EnumerateObject().ToDictionary(endpoint => endpoint.Name, endpoint => fixtures[row].Contains(endpoint.Name) ? value(endpoint.Name) : Number(endpoint.Value))));
+        }
         try
         {
-            check(originals.All(read => read.Value.EnumerateObject().Any()), "Both audio enhancement rows read every active endpoint through the property store");
             Apply(Off);
-            check(All(1), "Disabled writes system effects off on every render and capture endpoint and reads it back");
+            check(All(1) && OthersKept(), "Disabled writes system effects off on the fixture speaker and microphone only and reads it back");
             Apply(null);
             check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Undo restores the exact captured values, including endpoints that had no value");
-            var outside = native.Read(addresses[0]);
-            var first = outside.Value.EnumerateObject().First().Name;
-            native.Write(outside, ControlValues.From(outside.Value.EnumerateObject().ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Name == first ? 0u : (uint?)null)));
+            Put(0, _ => 0);
             var seeded = Values(0);
             Apply(Default);
-            check(All(null), "Enabled clears every endpoint value, including one set before the apply");
+            check(All(null) && OthersKept(), "Enabled clears the fixture endpoint values, including one set before the apply");
             Apply(null);
             check(Values(0).SequenceEqual(seeded), "Undo after Enabled restores the value captured on each endpoint");
             Apply(Off);
             Apply(null);
-            check(Values(0).SequenceEqual(seeded), "Undo after Disabled restores the value captured on each endpoint");
+            check(Values(0).SequenceEqual(seeded) && OthersKept(), "Undo after Disabled restores the value captured on each endpoint");
             check(store.ReadState()!.Profiles.Length == 0 && store.Recovery().Pending is null, "Audio profile restore closes ownership and its operation journal");
         }
         finally
         {
             for (var row = 0; row < rows.Length; row++)
             {
-                var current = native.Read(addresses[row]);
-                if (!current.Same(originals[row])) native.Write(current, originals[row].Value);
+                var captured = originals[row].Value;
+                if (!native.Read(addresses[row]).Same(originals[row])) Put(row, id => Number(captured.GetProperty(id)));
                 if (!native.Read(addresses[row]).Same(originals[row])) throw new InvalidDataException("Audio fixture recovery is incomplete; its receipt was retained.");
             }
             user.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
@@ -63,4 +85,14 @@ static class AudioEndpointChecks
         }
         check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Audio validation ends with every endpoint at its captured value");
     }
+    private static bool Fixture(string endpoint)
+    {
+        if (CM_Locate_DevNode(out var node, @"SWD\MMDEVAPI\" + endpoint, 0) != 0 || CM_Get_Parent(out var parent, node, 0) != 0) return false;
+        var buffer = new char[1024]; var length = buffer.Length * 2;
+        if (CM_Get_DevNode_Registry_Property(parent, 2, out _, buffer, ref length, 0) != 0) return false;
+        return new string(buffer, 0, length / 2).Split('\0').Contains(FixtureHardware, StringComparer.OrdinalIgnoreCase);
+    }
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Locate_DevNodeW")] private static extern int CM_Locate_DevNode(out int node, string id, int flags);
+    [DllImport("cfgmgr32.dll")] private static extern int CM_Get_Parent(out int parent, int node, int flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_DevNode_Registry_PropertyW")] private static extern int CM_Get_DevNode_Registry_Property(int node, int property, out int type, char[] buffer, ref int length, int flags);
 }

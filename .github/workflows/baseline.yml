@@ -84,6 +84,12 @@ jobs:
       - name: Protect the app data folder as the app does on first start
         shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Add the virtual audio driver the audio enhancement checks use
+        if: startsWith(matrix.shard, 'suites')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\tools\scripts\Install-CiVirtualAudio.ps1
       - name: Backend regression suite
         shell: powershell
         run: .\tools\scripts\Test-Baseline.ps1 ${{ matrix.arguments }}

@@ -30,6 +30,7 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         if (Address.Kind == "power-plan") return PowerPlanControl.Expand(this, value);
         if (!Address.PerDevice) return value;
         if (Value.ValueKind != JsonValueKind.Object || !Value.EnumerateObject().Any()) throw new InvalidDataException("The selected device values are incomplete.");
+        if (value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Any() && value.EnumerateObject().All(device => Value.TryGetProperty(device.Name, out _))) return value;
         return ControlValues.From(Value.EnumerateObject().ToDictionary(property => property.Name, _ => value));
     }
     public bool Allows(JsonElement value) => (Address.Kind != "hibernation" || !value.TryGetProperty("mode", out var mode) || mode.GetString() != "Full" || Binding == "power-capabilities:s4=True") &&
