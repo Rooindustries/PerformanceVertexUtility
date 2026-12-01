@@ -51,9 +51,9 @@ try {
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
-        Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey
         $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
     }
+    if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
@@ -95,7 +95,7 @@ try {
             $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
             if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
-            if($FixtureClaimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
+            if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
         } elseif($Action -eq 'Apply') {
             $states=@($plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})
             $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$input.sha256;plan=$plan;entries=$states;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}

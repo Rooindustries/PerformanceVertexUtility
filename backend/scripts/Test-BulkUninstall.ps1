@@ -180,6 +180,12 @@ public class RooIndustriesBulkFixture {
     $queueBefore=(Get-FileHash -LiteralPath $mixedQueue).Hash
     $queueRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $msiPlanPath -ReviewSha256 (Get-FileHash $msiPlanPath).Hash -JournalPath $mixedQueue -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved @msiClaims}
     Assert ($queueRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and (Get-FileHash -LiteralPath $mixedQueue).Hash -eq $queueBefore) 'A fixture claim folder is refused when the saved journal it resumes includes an installed app'
+    $rootPlan=Join-Path $msiDirectory 'root-plan.json';$rootJournal=Join-Path $msiDirectory 'root-journal.json'
+    $mixed.data|Add-Member -NotePropertyName fixtureRoot -NotePropertyValue $root -Force
+    $mixed.data.PSObject.Properties.Remove('fixtureUninstallKey')
+    Write-RooIndustriesOperationJson $mixed $rootPlan
+    $rootRefusal=Get-Refusal {& $runScript -Action Apply -InputPath $rootPlan -ReviewSha256 (Get-FileHash $rootPlan).Hash -JournalPath $rootJournal -TimeoutSeconds 30 -ConfirmApply -ManualReviewApproved -AllowFixtureExecution}
+    Assert ($rootRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $rootJournal)) 'A fixture folder plan that includes an installed app is refused before it claims anything'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply @msiClaims)
     $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT'
