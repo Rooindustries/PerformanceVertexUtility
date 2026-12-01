@@ -149,7 +149,7 @@ public class FileTweakStore : ITweakStore
             {
                 if (actual.Values.Count == 0 && actual.Metadata == key.MetadataHash && !fixture.Keys.Values.Any(child => child.NativeKey.StartsWith(key.NativeKey + "\\", StringComparison.OrdinalIgnoreCase)))
                     fixture.Keys.Remove(key.NativeKey.ToUpperInvariant());
-                else notices.Add("Kept registry key with other data or changed permissions: " + key.Address.KeyPath);
+                else notices.Add(RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath);
             }
             created.Remove(key);
         }

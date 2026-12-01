@@ -220,6 +220,7 @@ public sealed class RegistryTweakStore : ITweakStore
         }
         finally { guard.ReleaseMutex(); }
     }
+    public const string KeptKeyNotice = "Kept registry key with other data or changed permissions: ";
     public const string FeaturesUndone = "Windows undid these feature changes when it restarted, so they're back to how they were: ";
     public const string FeaturesRemoved = "Windows no longer lists these features after the restart, so there's nothing to undo: ";
     public const string RestartNotice = "Restart Windows (choose Restart, not Shut down) to finish the feature changes, then check restart completion in Windows settings.";
@@ -312,7 +313,7 @@ public sealed class RegistryTweakStore : ITweakStore
             bool removed;
             try { removed = RegistryNative.RemoveTweakKey(key, transaction); }
             catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { removed = false; }
-            if (!removed) notices.Add("Kept registry key with other data or changed permissions: " + key.Address.KeyPath);
+            if (!removed) notices.Add(KeptKeyNotice + key.Address.KeyPath);
             created.Remove(key);
         }
         if (restartPending) notices.Add(RestartNotice);

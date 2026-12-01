@@ -245,6 +245,8 @@ public sealed class TweakEngine
         var left = new List<string>();
         var probed = new List<((TweakRead Target, RegistryValueData?[] Values) Writes, string[] Settings)>();
         var refusedTargets = new List<string>();
+        var sizes = new List<(string[] Settings, long Bytes)>();
+        var creating = new List<TweakCreatedKey>();
         var mine = (profiles.SingleOrDefault(profile => profile.Id == profileId)?.Claims ?? []).Concat(prior?.Claims ?? []).Where(claim => !keep.Contains(claim.SettingId)).ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var id in held.Keys.Concat(wanted.Keys).Distinct().Order(StringComparer.Ordinal))
         {
@@ -276,6 +278,10 @@ public sealed class TweakEngine
                 try { var future = after.Value is null ? observed with { Value = null } : observed with { Value = after.Value, KeyExists = true, MissingKeys = [] }; future.Validate(); baseline = desired is null ? after.Value : TweakComposition.Resolve(future, holding, desired, []).Value; }
                 catch (InvalidDataException) { restorable = false; }
                 var writes = new[] { after.Value, baseline }.Where((value, index) => index == 0 ? !TweakRead.SameValue(observed.Value, value) : !TweakRead.SameValue(after.Value, value)).ToArray();
+                sizes.Add((settings, (observed.Value?.Bytes.Length ?? 0L) + (after.Value?.Bytes.Length ?? 0) + (baseline?.Bytes.Length ?? 0)));
+                var native = observed.NativeKey.Split('\\'); var depth = observed.Address.KeyPath.Split('\\').Length;
+                if (after.Value is not null) creating.AddRange(observed.MissingKeys.Select(path => new TweakCreatedKey(observed.Address with { KeyPath = path, Kind = "key", ValueName = null },
+                    string.Join('\\', native[..^(depth - path.Split('\\').Length)]), new string('0', 64))));
                 if (!restorable || !observed.KeyExists && baseline is not null && writes.Length > 0) refusedTargets.AddRange(settings);
                 else if (observed.KeyExists && writes.Length > 0) probed.Add(((observed, writes), settings));
             }
@@ -287,7 +293,7 @@ public sealed class TweakEngine
         if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
-        return new()
+        var plan = new TweakPlan
         {
             SchemaVersion = 1, OperationId = operationId, CreatedAtUtc = created, Context = _store.Context, CatalogHash = _catalog.Digest,
             BeforeRevision = state?.Revision, AfterRevision = revision, ProfileId = profileId, Selections = selections,
@@ -297,6 +303,18 @@ public sealed class TweakEngine
             Kept = keep, DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
                 : state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss is { Length: > 0 } ? ["Restore returns the saved settings. Data deleted by the earlier changes cannot be restored."] : [],
         };
+        var receipt = NextState(plan, new string('0', 64), state);
+        var keys = receipt.CreatedKeys.Concat(creating).ToArray();
+        receipt.CreatedKeys = keys.Where(key => receipt.Held.Any(item => TweakRead.IsInside(item.Original.NativeKey, key.NativeKey))).ToArray();
+        receipt.Notices = keys.Except(receipt.CreatedKeys).Select(key => RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath)
+            .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
+        try { SerializeState(receipt); }
+        catch (InvalidDataException) when (editing && sizes.Count > 0)
+        {
+            var largest = sizes.MaxBy(item => item.Bytes).Settings;
+            throw new InvalidDataException(Name(largest[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = largest } };
+        }
+        return plan;
     }
 
     private void CheckIncompatible(TweakState? state, List<TweakMutation> changes, List<TweakHeldValue> held, List<TweakProfile> profiles, ControlPlan controls, Func<RegistryAddress, TweakRead> capture)

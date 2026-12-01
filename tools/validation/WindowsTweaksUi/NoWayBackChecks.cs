@@ -283,6 +283,27 @@ static class NoWayBackChecks
                 check(grown > 65536 && TweakRead.SameValue(Now(big, dx), original), "A choice that grows a value past 64 KiB applies, and Undo reads it back and restores the exact original bytes");
                 return Task.CompletedTask;
             }),
+            ("receipt", () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var on = windowed.Options.Single(option => option.Name == "On").Id;
+                var huge = Seed("receipt-huge", null);
+                var large = new RegistryValueData(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', 1000000) + ";\0"));
+                PutRaw(huge, dx, large);
+                var refused = Refusal(() => huge.Engine.Preview("my-settings", [new(windowed.Id, on)]));
+                check(large.Bytes.Length == 2000052 && refused == windowed.Name + " is not supported on this Windows build or edition." && TweakRead.SameValue(Now(huge, dx), large) && huge.Windows.ReadState() is null,
+                    "A choice whose recovery receipt would pass the 8 MiB state limit is refused at review, before anything is written: " + refused);
+                var near = Seed("receipt-near", null);
+                var original = new RegistryValueData(dx.ValueName!, 1, Encoding.Unicode.GetBytes("SwapEffectUpgradeEnable=" + new string('x', 774974) + ";\0"));
+                PutRaw(near, dx, original);
+                var reviewed = near.Engine.Preview("my-settings", [new(windowed.Id, on)]);
+                var receipt = TweakEngine.SerializeState(TweakEngine.NextState(reviewed, new string('0', 64), near.Windows.ReadState())).Length;
+                Apply(near, reviewed);
+                Apply(near, near.Engine.Preview("my-settings", []));
+                check(receipt > 8000000 && receipt <= 8 * 1024 * 1024 && TweakRead.SameValue(Now(near, dx), original) && near.Windows.ReadState()!.Profiles.Length == 0,
+                    "A choice whose receipt is just under the limit (" + receipt + " bytes) applies, and Undo restores the exact original");
+                return Task.CompletedTask;
+            }),
             ("shared", () =>
             {
                 var both = Seed("shared-value", null);
