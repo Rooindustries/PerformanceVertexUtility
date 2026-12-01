@@ -19,7 +19,7 @@ function Assert-ValidationVmHost {
 }
 
 function New-OwnedFolder([string]$Path) {
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     for ($up = Split-Path -Parent $full; $up; $up = Split-Path -Parent $up) {
         if ((Test-Path -LiteralPath $up) -and ([IO.File]::GetAttributes($up) -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing a folder under a link: $up" }
     }
@@ -98,7 +98,7 @@ function Dismount-OwnedDisk([string]$Disk) {
 }
 
 function Get-OwnedTree([string]$Path) {
-    $root = if ($Path.StartsWith('\\?\')) { $Path } else { '\\?\' + [IO.Path]::GetFullPath($Path) }
+    $root = if ($Path.StartsWith('\\?\')) { $Path } else { '\\?\' + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
     $tree = [pscustomobject]@{ Root = $root; Links = New-Object System.Collections.Generic.List[string]; Files = New-Object System.Collections.Generic.List[string]; Folders = New-Object System.Collections.Generic.List[string] }
     try { $attributes = [IO.File]::GetAttributes($root) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $tree }
     $pending = New-Object System.Collections.Generic.Stack[object]
@@ -125,7 +125,7 @@ function Remove-OwnedTree([string]$Path) {
 
 function Expand-PlainArchive([string]$Archive, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $Destination = [IO.Path]::GetFullPath($Destination)
+    $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
     if (Test-Path -LiteralPath $Destination) { throw "The results folder already exists: $Destination" }
     $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)$'
     $budget = 2GB
