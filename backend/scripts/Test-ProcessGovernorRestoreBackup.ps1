@@ -311,6 +311,7 @@ try {
     Stop-RooIndustriesValidationProcess $duringProbe
 
     $preProbe = Start-BusyProbe 'RooIndustriesGovernorPreLockProbe.exe' 300
+    $preOriginal = [string]$preProbe.PriorityClass
     $case = Start-Case 'prelock' 12 -Candidates @('RooIndustriesGovernorPreLockProbe.exe')
     $marker = Join-Path $case.faults 'lock-attempt'
     [IO.File]::WriteAllText((Join-Path $case.faults 'mark-lock'), '')
@@ -318,7 +319,8 @@ try {
     $preBackup = Join-Path (@(Get-ChildItem -LiteralPath $case.state -Filter 'session.json' -Recurse -File)[0].DirectoryName) 'backup.json'
     $lease = Lock-RooIndustriesOperation $preBackup
     try {
-        $heldFirst = -not (Test-Path -LiteralPath $marker)
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $heldFirst = Test-Priority $preProbe $preOriginal
         while (-not (Test-Path -LiteralPath $marker) -and -not $script:governor.HasExited) { Start-Sleep -Milliseconds 20 }
         $preProbe.PriorityClass = 'AboveNormal'
     } finally { $lease.Dispose() }
