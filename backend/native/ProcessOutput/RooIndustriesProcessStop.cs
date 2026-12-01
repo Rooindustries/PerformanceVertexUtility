@@ -62,9 +62,10 @@ namespace RooIndustries.Optimization.ProcessOutput
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
             if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
-            if (SameFile(path.ToString(), image)) return ProcessStopResult.Running;
+            int same = SameFile(path.ToString(), image);
+            if (same == 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
-            error = 13;
+            error = same;
             return ProcessStopResult.Error;
         }
 
@@ -76,19 +77,35 @@ namespace RooIndustries.Optimization.ProcessOutput
             return ProcessStopResult.Gone;
         }
 
-        private static bool SameFile(string live, string expected)
+        private static int SameFile(string live, string expected)
         {
-            if (string.Equals(live, expected, StringComparison.OrdinalIgnoreCase)) return true;
-            FileIdentity first, second;
-            return Identity(live, out first) && Identity(expected, out second) && first.Volume == second.Volume && first.High == second.High && first.Low == second.Low;
+            if (string.Equals(live, expected, StringComparison.OrdinalIgnoreCase)) return 0;
+            FileIdentity first, second = new FileIdentity();
+            int error = Identity(live, out first);
+            if (error == 0) error = Identity(expected, out second);
+            if (error != 0) return error;
+            return first.Volume == second.Volume && first.Low == second.Low && first.High == second.High ? 0 : 13;
         }
 
-        private static bool Identity(string path, out FileIdentity identity)
+        private static int Identity(string path, out FileIdentity identity)
         {
             identity = new FileIdentity();
             using (SafeFileHandle file = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))
             {
-                return !file.IsInvalid && GetFileInformationByHandle(file, out identity);
+                if (file.IsInvalid) return Marshal.GetLastWin32Error();
+                FileIdInfo id;
+                if (!GetFileInformationByHandleEx(file, 18, out id, (uint)Marshal.SizeOf(typeof(FileIdInfo)))) return Marshal.GetLastWin32Error();
+                if (id.Low == 0 && id.High == 0) return 50;
+                StringBuilder name = new StringBuilder(32768);
+                uint length = GetFinalPathNameByHandleW(file, name, (uint)name.Capacity, 1);
+                if (length == 0) return Marshal.GetLastWin32Error();
+                if (length >= name.Capacity) return 122;
+                string volume = name.ToString();
+                int end = volume.IndexOf('\\', 4);
+                identity.Volume = end < 0 ? volume : volume.Substring(0, end);
+                identity.Low = id.Low;
+                identity.High = id.High;
+                return 0;
             }
         }
 
@@ -107,14 +124,20 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity identity);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
 
-        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileIdInfo
+        {
+            public ulong VolumeSerialNumber;
+            public ulong Low, High;
+        }
+
         private struct FileIdentity
         {
-            public uint Attributes;
-            public long Created, Accessed, Written;
-            public uint Volume, SizeHigh, SizeLow, Links, High, Low;
+            public string Volume;
+            public ulong Low, High;
         }
     }
 }
