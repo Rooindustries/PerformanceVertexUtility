@@ -261,14 +261,16 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
-function Stop-RooIndustriesProcess([int]$ProcessId,[long]$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
+function Stop-RooIndustriesProcess([int]$ProcessId,$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
     if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
         $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
         if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
         Add-Type -Path $source
     }
     $code=0
-    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$Image,$TimeoutMilliseconds,[ref]$code)
+    $known=0L
+    if($Created -is [datetime]){$known=$Created.ToUniversalTime().ToFileTimeUtc()}elseif(-not [long]::TryParse([string]$Created,[ref]$known)){$known=-1}
+    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$known,$Precision,$Image,$TimeoutMilliseconds,[ref]$code)
     if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
     $result
 }

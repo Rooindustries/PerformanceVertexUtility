@@ -88,12 +88,10 @@ function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
         . $common
     }
     $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)
-    $created=if($Identity.creationTimeFileTimeUtc){[long]$Identity.creationTimeFileTimeUtc}else{-1}
-    if((Stop-RooIndustriesProcess ([int]$Identity.pid) $created $Precision $image 5000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
+    if((Stop-RooIndustriesProcess ([int]$Identity.pid) $Identity.creationTimeFileTimeUtc $Precision $image 5000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
 function Stop-OwnedRow($Row) {
-    $created=if($Row.CreationDate){$Row.CreationDate.ToUniversalTime().ToFileTimeUtc()}
-    Stop-OwnedProcessIdentity ([pscustomobject]@{pid=$Row.ProcessId;creationTimeFileTimeUtc=$created;imagePath=$Row.ExecutablePath}) 10
+    Stop-OwnedProcessIdentity ([pscustomobject]@{pid=$Row.ProcessId;creationTimeFileTimeUtc=$Row.CreationDate;imagePath=$Row.ExecutablePath}) 10
 }
 function Get-OwnedRegistryField($Key,[string]$Name) {
     if($Key.GetValueNames() -notcontains $Name){return 'absent'}

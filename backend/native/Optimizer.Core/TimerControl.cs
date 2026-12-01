@@ -84,8 +84,7 @@ public static class TimerControl
         {
             var state = OperationFiles.Deserialize<TimerWorkerState>(bytes);
             state.Launch.Owner.Verify();
-            if (string.IsNullOrEmpty(state.Launch.SessionId) || string.IsNullOrEmpty(state.Executable) || state.ProcessId <= 0) return null;
-            return state.CreationTime > 0 ? state : state with { CreationTime = -1 };
+            return string.IsNullOrEmpty(state.Launch.SessionId) || string.IsNullOrEmpty(state.Executable) || state.ProcessId <= 0 ? null : state;
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return null; }
     }

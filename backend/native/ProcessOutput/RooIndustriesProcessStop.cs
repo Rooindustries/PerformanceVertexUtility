@@ -58,12 +58,12 @@ namespace RooIndustries.Optimization.ProcessOutput
             long start, exit, kernel, user;
             if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(process, out error);
             error = 0;
-            if (created >= 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
+            if (created > 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
             if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
             int same = SameFile(path.ToString(), image);
-            if (same == 0 && created >= 0) return ProcessStopResult.Running;
+            if (same == 0 && created > 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
             if (same == 0) return ProcessStopResult.Unverified;
             if (same < 0) return ProcessStopResult.Different;
