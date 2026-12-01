@@ -16,10 +16,11 @@ New-OwnedFolder $CacheRoot
 try { $building = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'Another validation image build is running on this PC.' }
 try {
 function Dismount-BuildHives {
+    $ErrorActionPreference = 'Continue'
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     foreach ($name in @(Get-ChildItem -LiteralPath 'HKLM:\' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'RooIndustriesVm*' } | ForEach-Object PSChildName)) {
-        & reg.exe unload ('HKLM\' + $name) | Out-Null
-        if (Test-Path -LiteralPath ('HKLM:\' + $name)) { throw "The offline registry hive HKLM\$name is still loaded, so the build's files are kept." }
+        $result = & reg.exe unload ('HKLM\' + $name) 2>&1
+        if (Test-Path -LiteralPath ('HKLM:\' + $name)) { throw "The offline registry hive HKLM\$name is still loaded ($result), so the build's files are kept." }
     }
 }
 function Get-BuildVm([string]$Folder, [string]$Token) { @(Get-VM | Where-Object { $Token -and $_.Notes -ceq $Token -and $_.Path.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase) }) }
@@ -436,6 +437,9 @@ try {
     Set-ItemProperty -LiteralPath $vhd -Name IsReadOnly -Value $true
     Set-Content -LiteralPath (Join-Path $target 'ready') -Value $build
     $complete = $true
+} catch {
+    Write-Host ('The image build stopped: ' + ($_ | Out-String).Trim())
+    throw
 } finally {
     if ($buildVm) { Stop-VM -VM $buildVm -TurnOff -Force -ErrorAction SilentlyContinue; Remove-VM -VM $buildVm -Force -ErrorAction SilentlyContinue }
     if ((Get-BuildVm $work $buildMark.token).Count) { throw "The build VM could not be removed, so $work is kept for the next build to remove." }

@@ -7,6 +7,7 @@ Add-OwnedTreeType
 $failures = New-Object System.Collections.Generic.List[string]
 function Expect([bool]$Pass, [string]$Text) { if ($Pass) { Write-Host "PASS $Text" } else { Write-Host "FAIL $Text"; $failures.Add($Text) } }
 function Refuses([scriptblock]$Action) { try { & $Action; return $false } catch { return $true } }
+function Invoke-Native([scriptblock]$Command) { $ErrorActionPreference = 'Continue'; $text = & $Command 2>&1 | Out-String; return $text, $LASTEXITCODE }
 function New-ScratchVolume([string]$File, [string]$Mount) {
     New-VHD -Path $File -SizeBytes 64MB -Dynamic | Out-Null
     $disk = Mount-VHD -Path $File -NoDriveLetter -Passthru | Get-Disk
@@ -51,16 +52,16 @@ try {
     Set-Content -LiteralPath (Join-Path $decoy 'guest.key') -Value 'decoy'
     $workBefore = @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count
     $held = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-    try { $output = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot 2>&1 | Out-String); $code = $LASTEXITCODE } finally { $held.Dispose() }
+    try { $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot } } finally { $held.Dispose() }
     Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Anothervalidationimagebuildisrunning') -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key')) -and @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count -eq $workBefore) 'a second build refuses while the first holds the lock, and leaves the cache as it was'
     Remove-OwnedTree $decoy
 
     Write-Host 'Host tools started directly where they do not belong refuse before doing anything'
     $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
     try {
-        $guestInit = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validation-guest-init.ps1') 2>&1 | Out-String); $guestInitCode = $LASTEXITCODE
+        $guestInit, $guestInitCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validation-guest-init.ps1') }
         $stray = Join-Path $scratch 'stray-root'
-        $battery = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $stray -FixtureKey 'RooIndustriesFixture-stray' -HostVolume 'none' -Report (Join-Path $stray 'report.txt') 2>&1 | Out-String); $batteryCode = $LASTEXITCODE
+        $battery, $batteryCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $stray -FixtureKey 'RooIndustriesFixture-stray' -HostVolume 'none' -Report (Join-Path $stray 'report.txt') }
     } finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
     Expect ($guestInitCode -ne 0 -and ($guestInit -replace '\s+', '').Contains('runsonlyinsidethevalidationimage')) 'the guest first-start script refuses outside the image'
     Expect ($batteryCode -ne 0 -and ($battery -replace '\s+', '').Contains('attacksonlyacanaryfolder') -and -not (Test-Path -LiteralPath $stray)) 'the attack battery refuses a folder the canary did not make, and writes nothing'

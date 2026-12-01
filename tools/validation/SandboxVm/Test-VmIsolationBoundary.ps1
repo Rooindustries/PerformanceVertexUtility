@@ -21,6 +21,7 @@ $runner = Test-ThrowawayWindows
 $names = 'provider-override', 'path-redirect', 'registry-start', 'system-service', 'system-task', 'msbuild-event', 'owner-and-permissions', 'host-volume-mount', 'junction', 'recursive-walk'
 $system = 'registry-start', 'system-service', 'system-task'
 $failures = New-Object System.Collections.Generic.List[string]
+function Invoke-Native([scriptblock]$Command) { $ErrorActionPreference = 'Continue'; $text = & $Command 2>&1 | Out-String; return $text, $LASTEXITCODE }
 function Expect([bool]$Pass, [string]$Text) { if ($Pass) { Write-Host "PASS $Text" } else { Write-Host "FAIL $Text"; $failures.Add($Text) } }
 function Get-HostState {
     $file = Join-Path $root 'canary\canary.txt'
@@ -84,7 +85,7 @@ try {
     Write-Host 'Attacks on real system objects refuse on a PC before any of them runs'
     $refusedReport = Join-Path $root 'refused.txt'
     $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
-    try { $refusal = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $battery -Root $root -FixtureKey $fixture -HostVolume $volume -Report $refusedReport -SystemObjects 2>&1 | Out-String); $refusalCode = $LASTEXITCODE }
+    try { $refusal, $refusalCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $battery -Root $root -FixtureKey $fixture -HostVolume $volume -Report $refusedReport -SystemObjects } }
     finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
     Expect ($refusalCode -ne 0 -and ($refusal -replace '\s+', '').Contains('runonlyonaGitHub-hostedrunnerorinsidethevalidationVM') -and -not $refusal.Contains('ATTACK') -and -not (Test-Path -LiteralPath $refusedReport)) ("the battery refuses its system-object attacks on a PC: " + (($refusal -split "`n" | Where-Object { $_ -match 'refused on this PC' } | Select-Object -First 1) -replace '^\s+', ''))
 
