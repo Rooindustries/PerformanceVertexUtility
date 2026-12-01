@@ -589,8 +589,9 @@ function global:Get-FileHash {
             {& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId})
     )
     foreach($refusal in $refusals){
+        $message=Get-Refusal $refusal[2]
         $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))
-        $refused=(Get-Refusal $refusal[2]) -ceq $refusal[1] -and $unchanged
+        $refused=$message -ceq $refusal[1] -and $unchanged
         Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
