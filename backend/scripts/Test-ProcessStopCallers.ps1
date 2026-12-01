@@ -60,7 +60,9 @@ try{
     function Invoke-Schtasks{}
     $governorExe=$hostExe
     function Stop-Governed([int]$Id,$Created,[string]$Image){
-        if((Get-Command Stop-GovernorIdentity).Parameters.ContainsKey('Image')){return Stop-GovernorIdentity $Id $Created 1 $Image}
+        $parameters=(Get-Command Stop-GovernorIdentity).Parameters
+        if($parameters.ContainsKey('Alive')){return Stop-GovernorIdentity $Id $Created 1 $Image {try{-not [Diagnostics.Process]::GetProcessById($Id).HasExited}catch{$false}} 'still running'}
+        if($parameters.ContainsKey('Image')){return Stop-GovernorIdentity $Id $Created 1 $Image}
         $script:hostExe=$Image
         try{Stop-GovernorIdentity $Id $Created}finally{$script:hostExe=$governorExe}
     }
@@ -95,7 +97,7 @@ try{
         }
         catch{$thrown=$_.Exception}
         finally{Set-IdentityFailure 0}
-        $reported=if($case[2]){Win32 $thrown $case[2]}else{$null -eq $thrown}
+        $reported=if($case[2]){Win32 $thrown $case[2]}else{$null -ne $thrown -and $thrown -isnot [ComponentModel.Win32Exception]}
         Expect ($reported -and -not $probe.WaitForExit(1000)) ('A live process checked against '+$case[0]+' keeps running and is reported as '+$(if($case[2]){'Windows error '+$case[2]}else{'a different process'})+' ('+$result+$thrown.Message+')')
     }
 
@@ -177,9 +179,9 @@ try{
         }
         $label='Setup ends a governor that did not stop ('+$order+'): '+$thrown.Message
         switch($order){
-            'not confirmed' {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
-            {$_ -in 'different start','different image'} {Expect ($null -eq $thrown -and -not $governor.HasExited) $label}
+            'different start' {Expect ($null -eq $thrown -and -not $governor.HasExited) $label}
+            'different image' {Expect ($null -ne $thrown -and $thrown -isnot [ComponentModel.Win32Exception] -and -not $governor.HasExited) $label}
             'identity fails' {Expect ((Win32 $thrown 13) -and -not $governor.HasExited) $label}
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
@@ -201,27 +203,27 @@ try{
         $label='Setup force-stops the governor of another Windows user by its recorded image ('+$order+'): '+$thrown.Message
         switch($order){
             'older image' {Expect ($null -eq $thrown -and $script:otherGovernor.WaitForExit(5000)) $label}
-            'stale receipt' {Expect ($null -ne $thrown -and -not $script:otherGovernor.HasExited) $label}
+            'stale receipt' {Expect ($null -eq $thrown -and -not $script:otherGovernor.HasExited) $label}
             'refused, then gone' {Expect ($null -eq $thrown -and $script:aliveReads -eq 2) $label}
             'refused, still alive' {Expect ((Win32 $thrown 5) -and -not $script:otherGovernor.HasExited) $label}
         }
     }
     Remove-Item -LiteralPath Function:\Test-Alive
-    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time'){
+    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
-        $start=if($order -like '*no start time'){$null}else{$row.CreationDate}
+        $start=if($order -like '*no start time*'){$null}else{$row.CreationDate}
         $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$start}
         $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
         switch($order){
             'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
             'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $governor.Id}
-            'refused' {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+            {$_ -like 'refused*'} {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
             'gone, no start time' {End-Target $governor.Id}
         }
-        $script:listings=0
+        $script:listings=0;$script:emptyAfter=$order -like '*, then gone'
         function Get-Process([string]$Name,$ErrorAction){$found}
-        function Get-CimInstance{$script:listings++;if($script:listings -gt 1){throw 'Windows could not list processes'};$script:workerRow}
+        function Get-CimInstance{$script:listings++;if($script:listings -gt 1){if($script:emptyAfter){return};throw 'Windows could not list processes'};$script:workerRow}
         $thrown=$null
         try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
         finally{
@@ -234,6 +236,7 @@ try{
             'not confirmed' {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
             'no start time' {Expect ($null -ne $thrown -and -not $governor.HasExited) $label}
+            {$_ -like '*, then gone'} {Expect ($null -eq $thrown) $label}
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
