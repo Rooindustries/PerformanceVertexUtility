@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+if ((Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustriesValidationGuest' -ErrorAction SilentlyContinue).Guest -ne 1) { throw 'This runs only inside the validation image, on its first start.' }
 $report = New-Object System.Collections.Generic.List[string]
 function Check([string]$Name, [bool]$Pass, [string]$Detail) { $report.Add(('CHECK {0} guest-{1} {2}' -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Detail)) }
 $keyFile = 'C:\Windows\Temp\validation-guest-password'

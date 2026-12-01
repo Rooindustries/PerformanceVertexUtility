@@ -55,6 +55,16 @@ try {
     Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Anothervalidationimagebuildisrunning') -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key')) -and @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count -eq $workBefore) 'a second build refuses while the first holds the lock, and leaves the cache as it was'
     Remove-OwnedTree $decoy
 
+    Write-Host 'Host tools started directly where they do not belong refuse before doing anything'
+    $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
+    try {
+        $guestInit = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validation-guest-init.ps1') 2>&1 | Out-String); $guestInitCode = $LASTEXITCODE
+        $stray = Join-Path $scratch 'stray-root'
+        $battery = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $stray -FixtureKey 'RooIndustriesFixture-stray' -HostVolume 'none' -Report (Join-Path $stray 'report.txt') 2>&1 | Out-String); $batteryCode = $LASTEXITCODE
+    } finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
+    Expect ($guestInitCode -ne 0 -and ($guestInit -replace '\s+', '').Contains('runsonlyinsidethevalidationimage')) 'the guest first-start script refuses outside the image'
+    Expect ($batteryCode -ne 0 -and ($battery -replace '\s+', '').Contains('attacksonlyacanaryfolder') -and -not (Test-Path -LiteralPath $stray)) 'the attack battery refuses a folder the canary did not make, and writes nothing'
+
     Write-Host 'The next build removes what a killed build left: its VM, loaded hive, shadow copy and work folder'
     $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
     New-OwnedFolder $work
