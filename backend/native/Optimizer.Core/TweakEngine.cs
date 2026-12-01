@@ -136,16 +136,16 @@ public sealed class TweakEngine
     }
     private TweakPlan Skipping(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision)
     {
-        var previous = State()?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.Selections ?? [];
+        var prior = State()?.Profiles.SingleOrDefault(profile => profile.Id == profileId);
         var requested = selections; var keep = new List<string>();
         while (true)
         {
-            try { return Plan(profileId, requested, operationId, created, revision, keep.ToArray()) with { Skipped = keep.Select(id => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? id).Distinct().ToArray() }; }
+            try { return Plan(profileId, requested, operationId, created, revision, keep.ToArray()) with { Skipped = keep.Select(id => Name(id, prior)).Distinct().ToArray() }; }
             catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && refused.Except(keep).Any() && selections.Length > 0)
             {
                 keep.AddRange(refused.Except(keep));
                 requested = requested.Where(choice => !keep.Contains(choice.SettingId)).ToArray();
-                if (requested.Concat(previous.Where(choice => keep.Contains(choice.SettingId))).ToHashSet().SetEquals(previous)) throw;
+                if (requested.Length == 0) throw;
             }
         }
     }
@@ -222,6 +222,9 @@ public sealed class TweakEngine
                 foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); controlClaims.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); }
                 foreach (var change in option.Changes.SelectMany(_store.Resolve)) claims.Add(new(definition.Id, option.Id, Capture(change.Address), Desired(change), change.Token, change.Bits));
             }
+            var reserved = (prior?.Claims ?? []).Where(claim => keep.Contains(claim.SettingId)).Select(claim => claim.Target.Id).ToHashSet(StringComparer.Ordinal);
+            var touching = claims.Concat(prior?.Claims ?? []).Where(claim => !keep.Contains(claim.SettingId) && reserved.Contains(claim.Target.Id)).Select(claim => claim.SettingId).Distinct(StringComparer.Ordinal).ToArray();
+            if (touching.Length > 0) throw new InvalidDataException(Name(touching[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = touching } };
             foreach (var claim in claims) affected.Add(claim.Target.Id);
             claims.AddRange((prior?.Claims ?? []).Where(claim => keep.Contains(claim.SettingId)));
             controlClaims.AddRange((prior?.Controls ?? []).Where(claim => keep.Contains(claim.SettingId)));
@@ -270,7 +273,7 @@ public sealed class TweakEngine
             {
                 var settings = oldClaims.Concat(desired ?? []).Where(mine.Contains).Select(claim => claim.SettingId).Distinct(StringComparer.Ordinal).ToArray();
                 RegistryValueData? baseline = null; var restorable = true;
-                try { baseline = desired is null ? after.Value : TweakComposition.Resolve(observed with { Value = after.Value }, holding, desired, []).Value; }
+                try { var future = observed with { Value = after.Value }; future.Validate(); baseline = desired is null ? after.Value : TweakComposition.Resolve(future, holding, desired, []).Value; }
                 catch (InvalidDataException) { restorable = false; }
                 var writes = new[] { after.Value, baseline }.Where((value, index) => index == 0 ? !TweakRead.SameValue(observed.Value, value) : !TweakRead.SameValue(after.Value, value)).ToArray();
                 if (!restorable || !observed.KeyExists && baseline is not null && writes.Length > 0) refusedTargets.AddRange(settings);
@@ -281,7 +284,7 @@ public sealed class TweakEngine
         }
         bool[] answers = probed.Count == 0 ? [] : _store.Writable(probed.Select(item => item.Writes).ToArray());
         var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Concat(refusedTargets).Distinct(StringComparer.Ordinal).ToArray();
-        if (refused.Length > 0) throw new InvalidDataException((_catalog.Settings.FirstOrDefault(definition => definition.Id == refused[0])?.Name ?? refused[0]) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
+        if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
         var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
         return new()
@@ -411,6 +414,7 @@ public sealed class TweakEngine
         }
     }
     private const string NoWayBack = "no-way-back";
+    private string Name(string id, TweakProfile? prior) => _catalog.Settings.FirstOrDefault(definition => definition.Id == id)?.Name ?? prior?.Claims.FirstOrDefault(claim => claim.SettingId == id)?.Target.Address.ValueName ?? id;
     public static TweakState NextState(TweakPlan plan, string reviewHash, TweakState? previous) => new()
     {
         SchemaVersion = 1, Context = plan.Context, Revision = plan.AfterRevision, Profiles = plan.Profiles, Held = plan.Held,
