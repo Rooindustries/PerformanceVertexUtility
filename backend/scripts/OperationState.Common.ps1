@@ -59,25 +59,28 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     return [IO.File]::Exists($full)
 }
 
+function Get-RooIndustriesOperationRecoverable([string]$Full, [string]$ExpectedSha256 = '') {
+    $settled = [DateTime]::UtcNow.AddSeconds(-5)
+    $started = @(Get-RooIndustriesOperationTemporaries $Full)
+    if (@($started | Where-Object { $_.LastWriteTimeUtc -gt $settled }).Count -gt 0) { return $null }
+    return @($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName $ExpectedSha256 } | Sort-Object LastWriteTimeUtc -Descending) | Select-Object -First 1
+}
+
 function Get-RooIndustriesOperationSourceFile([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     if ([IO.File]::Exists($full)) { return Get-Item -LiteralPath $full -Force }
-    return @(Get-RooIndustriesOperationTemporaries $full | Where-Object { Test-RooIndustriesOperationComplete $_.FullName } | Sort-Object LastWriteTimeUtc -Descending) | Select-Object -First 1
+    return Get-RooIndustriesOperationRecoverable $full
 }
 
 function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
-    $settled = [DateTime]::UtcNow.AddSeconds(-5)
-    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
-    foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
-        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
-        try {
-            [IO.File]::Move($candidate.FullName, $Full)
-            return $true
-        } catch {
-            if ([IO.File]::Exists($Full)) { return $true }
-        }
+    $candidate = Get-RooIndustriesOperationRecoverable $Full $ExpectedSha256
+    if ($null -eq $candidate) { return $false }
+    try {
+        [IO.File]::Move($candidate.FullName, $Full)
+        return $true
+    } catch {
+        return [IO.File]::Exists($Full)
     }
-    return $false
 }
 
 function Read-RooIndustriesOperationJson {

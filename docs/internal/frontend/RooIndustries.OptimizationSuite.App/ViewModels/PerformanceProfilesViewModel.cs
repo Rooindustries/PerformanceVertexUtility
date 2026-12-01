@@ -1074,16 +1074,14 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         try
         {
-            using var sessionDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadBytes<JsonElement>(evidence.SessionPath));
-            var session = sessionDoc.RootElement;
+            var session = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.SessionPath);
             if (ExtractString(session, "sessionId") != evidence.SessionId
                 || ExtractString(session, "profileId") != evidence.ProfileId
                 || !TryExtractBool(session, out var sessionDryRun, "dryRun") || sessionDryRun
                 || !TryExtractBool(session, out var restorable, "restorable") || !restorable
                 || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
 
-            using var backupDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadBytes<JsonElement>(evidence.BackupManifestPath));
-            var backup = backupDoc.RootElement;
+            var backup = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.BackupManifestPath);
             var expectedAction = evidence.Kind == "gameTune"
                 ? "performance.gameTune.startSession"
                 : "performance.governor.startSession";

@@ -1583,13 +1583,13 @@ function Invoke-RooIndustriesProcessControlChange {
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
-        $before = $null
-        if ($action -like 'restore*') {
-            $before = Get-RooIndustriesProcessControlReadback $Process $control
-            if (-not (Test-RooIndustriesControlValueEqual $control $before (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
-        }
-        if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
-            $directionReason = Get-RooIndustriesPriorityDirectionReason $Change (Get-RooIndustriesProcessControlReadback $Process $control)
+        $expected = Get-RooIndustriesPropertyValue $Change 'currentValue' $null
+        $checked = $action -like 'restore*' -or -not [string]::IsNullOrWhiteSpace([string]$expected)
+        $directed = [string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise'
+        $before = if ($checked -or $directed) { Get-RooIndustriesProcessControlReadback $Process $control } else { $null }
+        if ($checked -and -not (Test-RooIndustriesControlValueEqual $control $before $expected)) { throw $script:RooIndustriesChangedExternally }
+        if ($directed) {
+            $directionReason = Get-RooIndustriesPriorityDirectionReason $Change $before
             if ($directionReason) { throw $directionReason }
         }
         switch ($control) {

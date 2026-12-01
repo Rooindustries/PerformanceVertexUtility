@@ -497,61 +497,61 @@ try {
                         continue
                     }
 
-                    $entryToApply = New-RooIndustriesProcessGovernorPreviewEntry $proc $profile $protectedCatalog $foregroundPid $config ([double](Get-RooIndustriesPropertyValue $sample 'totalCpuPercent' 0)) 'restrain' $sustainedSeconds
-                    $entryChanges = @(Get-RooIndustriesGovernorApplicableControlChanges @(Get-RooIndustriesPreviewControlChanges $entryToApply))
-                    if ($entryChanges.Count -eq 0 -or [bool](Get-RooIndustriesPropertyValue $entryToApply 'blocked' $false)) {
-                        $skip = New-GovernorSkippedItem $entryToApply (Get-RooIndustriesPropertyValue $entryToApply 'blockedReason' (Get-RooIndustriesPropertyValue $entryToApply 'reason' 'No process control change was needed for governor restraint.')) $pollIndex
-                        $skipped.Add($skip) | Out-Null
-                        $pollSkipped.Add($skip) | Out-Null
-                        continue
-                    }
-                    $pollWouldRestrain.Add($entryToApply) | Out-Null
-                    $identity = Get-RooIndustriesProcessGovernorLiveIdentity $entryToApply
-                    if (-not $identity.exists -or -not $identity.matches) {
-                        $skip = New-GovernorSkippedItem $entryToApply $identity.reason $pollIndex
-                        $skipped.Add($skip) | Out-Null
-                        $pollSkipped.Add($skip) | Out-Null
-                        continue
-                    }
-                    $originalState = $identity.currentControlState
-                    $livePlan = Get-RooIndustriesApplicableProcessControlChanges $entryChanges $originalState
-                    foreach ($skippedControl in @(Get-RooIndustriesPropertyArray $livePlan 'skippedControls')) {
-                        $skip = New-GovernorSkippedItem $entryToApply ([string](Get-RooIndustriesPropertyValue $skippedControl 'reason' 'Process control was skipped.')) $pollIndex
-                        $skipped.Add($skip) | Out-Null
-                        $pollSkipped.Add($skip) | Out-Null
-                    }
-                    $entryChanges = @(Get-RooIndustriesPropertyArray $livePlan 'changes')
-                    if ($entryChanges.Count -eq 0) {
-                        continue
-                    }
-                    $snapshot = [pscustomobject]@{
-                        processId = $processId
-                        processName = $processName
-                        executablePath = Get-RooIndustriesPropertyValue $entryToApply 'executablePath' $identity.currentPath
-                        originalPriorityClass = $originalState.priorityClass
-                        proposedPriorityClass = Get-RooIndustriesPropertyValue $entryToApply 'proposedPriorityClass' $null
-                        originalAffinityMask = $originalState.affinityMask
-                        proposedAffinityMask = Get-RooIndustriesPropertyValue $entryToApply 'proposedAffinityMask' $null
-                        originalIoPriority = $originalState.ioPriority
-                        originalMemoryPriority = $originalState.memoryPriority
-                        proposedIoPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedIoPriority' $null
-                        proposedMemoryPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedMemoryPriority' $null
-                        originalGpuPriority = $originalState.gpuPriority
-                        proposedGpuPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedGpuPriority' $null
-                        controlChanges = @($entryChanges)
-                        processStartTimeUtc = $identity.processStartTimeUtc
-                        capturedAtUtc = Get-RooIndustriesUtcStamp
-                        profileId = $profileId
-                        ruleId = [string](Get-RooIndustriesPropertyValue $entryToApply 'ruleId' '')
-                        reason = [string](Get-RooIndustriesPropertyValue $entryToApply 'reason' '')
-                        sessionId = $sessionId
-                    }
-                    # A new restraint cycle captures the user's current originals. An
-                    # older cycle must not overwrite values changed between cycles.
                     try { $lease = Lock-RooIndustriesOperation $backupPath } catch { continue }
                     $appliedControls = New-Object System.Collections.Generic.List[object]
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     try {
+                        $entryToApply = New-RooIndustriesProcessGovernorPreviewEntry $proc $profile $protectedCatalog $foregroundPid $config ([double](Get-RooIndustriesPropertyValue $sample 'totalCpuPercent' 0)) 'restrain' $sustainedSeconds
+                        $entryChanges = @(Get-RooIndustriesGovernorApplicableControlChanges @(Get-RooIndustriesPreviewControlChanges $entryToApply))
+                        if ($entryChanges.Count -eq 0 -or [bool](Get-RooIndustriesPropertyValue $entryToApply 'blocked' $false)) {
+                            $skip = New-GovernorSkippedItem $entryToApply (Get-RooIndustriesPropertyValue $entryToApply 'blockedReason' (Get-RooIndustriesPropertyValue $entryToApply 'reason' 'No process control change was needed for governor restraint.')) $pollIndex
+                            $skipped.Add($skip) | Out-Null
+                            $pollSkipped.Add($skip) | Out-Null
+                            continue
+                        }
+                        $pollWouldRestrain.Add($entryToApply) | Out-Null
+                        $identity = Get-RooIndustriesProcessGovernorLiveIdentity $entryToApply
+                        if (-not $identity.exists -or -not $identity.matches) {
+                            $skip = New-GovernorSkippedItem $entryToApply $identity.reason $pollIndex
+                            $skipped.Add($skip) | Out-Null
+                            $pollSkipped.Add($skip) | Out-Null
+                            continue
+                        }
+                        $originalState = $identity.currentControlState
+                        $livePlan = Get-RooIndustriesApplicableProcessControlChanges $entryChanges $originalState
+                        foreach ($skippedControl in @(Get-RooIndustriesPropertyArray $livePlan 'skippedControls')) {
+                            $skip = New-GovernorSkippedItem $entryToApply ([string](Get-RooIndustriesPropertyValue $skippedControl 'reason' 'Process control was skipped.')) $pollIndex
+                            $skipped.Add($skip) | Out-Null
+                            $pollSkipped.Add($skip) | Out-Null
+                        }
+                        $entryChanges = @(Get-RooIndustriesPropertyArray $livePlan 'changes')
+                        if ($entryChanges.Count -eq 0) {
+                            continue
+                        }
+                        $snapshot = [pscustomobject]@{
+                            processId = $processId
+                            processName = $processName
+                            executablePath = Get-RooIndustriesPropertyValue $entryToApply 'executablePath' $identity.currentPath
+                            originalPriorityClass = $originalState.priorityClass
+                            proposedPriorityClass = Get-RooIndustriesPropertyValue $entryToApply 'proposedPriorityClass' $null
+                            originalAffinityMask = $originalState.affinityMask
+                            proposedAffinityMask = Get-RooIndustriesPropertyValue $entryToApply 'proposedAffinityMask' $null
+                            originalIoPriority = $originalState.ioPriority
+                            originalMemoryPriority = $originalState.memoryPriority
+                            proposedIoPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedIoPriority' $null
+                            proposedMemoryPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedMemoryPriority' $null
+                            originalGpuPriority = $originalState.gpuPriority
+                            proposedGpuPriority = Get-RooIndustriesPropertyValue $entryToApply 'proposedGpuPriority' $null
+                            controlChanges = @($entryChanges)
+                            processStartTimeUtc = $identity.processStartTimeUtc
+                            capturedAtUtc = Get-RooIndustriesUtcStamp
+                            profileId = $profileId
+                            ruleId = [string](Get-RooIndustriesPropertyValue $entryToApply 'ruleId' '')
+                            reason = [string](Get-RooIndustriesPropertyValue $entryToApply 'reason' '')
+                            sessionId = $sessionId
+                        }
+                        # A new restraint cycle captures the user's current originals. An
+                        # older cycle must not overwrite values changed between cycles.
                         $backup = Read-RooIndustriesProcessGovernorBackup $backupPath $backupManifest
                         $backup.snapshots = @(Get-RooIndustriesPropertyArray $backup 'snapshots' | Where-Object { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -ne $processId }) + @($snapshot)
                         Write-RooIndustriesProcessGovernorJsonFile $backup $backupPath
