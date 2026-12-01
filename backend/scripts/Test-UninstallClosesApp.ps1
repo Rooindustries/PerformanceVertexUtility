@@ -148,11 +148,12 @@ function Get-Process([int]$Id,$ErrorAction) {
     $text=$text.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'SAVED-NAME').Replace("' + AppPath + '",'SAVED-PATH').Replace("' + StopSource + '",'SAVED-STOP').Replace('{#AppExe}','saved-settings-copy.exe').Replace("''","'")
     $copyExe=Join-Path $base 'saved-settings-copy.exe';Copy-Item -LiteralPath $standIn -Destination $copyExe
     $savedScript=Join-Path $base 'saved-copy.ps1'
-    $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks)'
+    $elsewhere=Join-Path $base 'elsewhere\saved-settings-copy.exe';[void][IO.Directory]::CreateDirectory((Split-Path $elsewhere));Copy-Item -LiteralPath $standIn -Destination $elsewhere
+    $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$Fixture,[string]$StopSource,[string]$StopHooks,[string]$StopFile)'
     $savedBody=@'
 if($Order -in 'refused','unreadable'){Add-Type -Path $Fixture;[void][RooIndustriesProcessFixture]::SetDebug($false)}
-if($StopSource){Add-Type -Path $StopSource,$StopHooks}
-Set-StopHooks 0 $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
+if($StopSource -and $Order -notin 'production loader','missing loader'){Add-Type -Path $StopSource,$StopHooks}
+Set-StopHooks $(if($Order -eq 'outside vanishes'){$Target}else{0}) $(if($Order -eq 'ends at kill'){$Target}else{0}) $(if($Order -eq 'not confirmed'){$Target}else{0})
 $candidates=@($Target)+@(if($Other){$Other})
 function Get-CimInstance{
     foreach($id in $candidates){
@@ -173,22 +174,25 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
     }
 }
 '@
-    $payload=$text.Replace('SAVED-PATH',$copyExe).Replace('SAVED-STOP',$(if($stopSource){$stopSource}else{''}))
+    $payload=$text.Replace('SAVED-PATH',$copyExe).Replace("'SAVED-STOP'",'$StopFile')
     Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
     $counted=$iss.Contains('(Code >= 4096)')
     function Closed([long]$Code){if(-not $counted){return $Code -gt 0};$Code -ge 4096 -and ($Code-4096)%256 -gt 0 -and [Math]::Floor(($Code-4096)/256) -eq 0}
-    foreach($order in 'closed','ends at kill','no start time','no image','refused','not confirmed','unreadable'){
-        $copy=Start-Held $copyExe @('wait');$other=$null
+    foreach($order in 'closed','production loader','missing loader','outside vanishes','ends at kill','no start time','no image','refused','not confirmed','unreadable'){
+        $copy=Start-Held $(if($order -eq 'outside vanishes'){$elsewhere}else{$copyExe}) @('wait');$other=$null
         if($order -eq 'refused'){Deny $copy 0x101410}
         if($order -eq 'unreadable'){$other=$copy;Deny $other 0;$copy=Start-Held $copyExe @('wait')}
         if($order -eq 'no image'){$other=Start-Held $copyExe @('wait')}
         $savedArgs=@('-Order',$order,'-Target',$copy.Id,'-Other',$(if($other){$other.Id}else{0}),'-Fixture',$fixture)+$stopArgs
+        $stopFile=if($order -eq 'missing loader'){Join-Path $base 'missing-loader.cs'}else{$stopSource}
+        if($stopFile){$savedArgs+=@('-StopFile',$stopFile)}
         $ErrorActionPreference='Continue'
         try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs 2>$null|Out-Null;$code=$LASTEXITCODE}
         finally{$ErrorActionPreference='Stop'}
-        $wanted=$order -in 'closed','ends at kill','no start time','no image'
+        $wanted=$order -in 'closed','production loader','ends at kill','no start time','no image'
         $ended=-not $wanted -or ($copy.WaitForExit(5000) -and (-not $other -or $other.WaitForExit(5000)))
-        Expect ((Closed $code) -eq $wanted -and $ended) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
+        $exact=($order -ne 'outside vanishes' -or $code -eq 4096) -and ($order -ne 'missing loader' -or -not $copy.HasExited)
+        Expect ((Closed $code) -eq $wanted -and $ended -and $exact) ('Setup counts the saved-settings copy as closed only when it ended ('+$order+': exit '+$code+')')
     }
 
     $long=Join-Path $base 'image spelling folder with a long name'
@@ -210,6 +214,14 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
         }
     }
     finally{& subst.exe ($drive+':') /d|Out-Null;$drive=$null}
+    $identityProbe=Join-Path $base 'identity-probe.exe';Copy-Item -LiteralPath $standIn -Destination $identityProbe
+    foreach($case in @(@('a different file',$spelled,13),@('a file that cannot be opened',(Join-Path $base 'missing-image.exe'),2))){
+        $probe=Start-Held $identityProbe @('wait')
+        $created=$probe.get_StartTime().ToUniversalTime().ToFileTimeUtc()
+        $thrown=$null
+        try{[void](Stop-RooIndustriesProcess $probe.Id $created 1 $case[1] 10000)}catch{$thrown=$_.Exception}
+        Expect ((Win32 $thrown $case[2]) -and -not $probe.HasExited) ('A live process checked against '+$case[0]+' keeps running with Windows error '+$case[2]+' ('+$thrown.Message+')')
+    }
 
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
     $workerKill=[scriptblock]::Create($workerKill.Extent.Text)
@@ -291,16 +303,17 @@ function Get-Process([string]$Name,[int]$Id,$ErrorAction){
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
-    foreach($order in 'at kill','not confirmed','refused','no start time'){
+    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
-        $start=if($order -eq 'no start time'){$null}else{$row.CreationDate}
+        $start=if($order -like '*no start time'){$null}else{$row.CreationDate}
         $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$start}
         $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
         switch($order){
             'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
             'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $governor.Id}
             'refused' {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+            'gone, no start time' {End-Target $governor.Id}
         }
         $script:listings=0
         function Get-Process([string]$Name,$ErrorAction){$found}
