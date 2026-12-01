@@ -18,9 +18,9 @@ static class AudioEndpointChecks
         for (var row = 0; row < rows.Length; row++)
         {
             try { originals[row] = native.Read(addresses[row]); }
-            catch (InvalidDataException) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+            catch (InvalidDataException) { Missing(); return; }
             fixtures[row] = originals[row].Value.EnumerateObject().Select(endpoint => endpoint.Name).Where(Fixture).ToArray();
-            if (fixtures[row].Length == 0) { Console.WriteLine("SKIP Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed"); return; }
+            if (fixtures[row].Length == 0) { Missing(); return; }
         }
         var fixtureRows = rows.Select((row, index) => row with
         {
@@ -34,7 +34,8 @@ static class AudioEndpointChecks
         using (var existing = user.OpenSubKey(RegistryTweakChecks.Root)) if (existing is not null) throw new InvalidDataException("A fixture recovery record already exists.");
         bool parentExisted;
         using (var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
-        var store = new RegistryTweakStore(new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State"));
+        var flaky = new FlakyStore(native);
+        var store = new RegistryTweakStore(new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State"), flaky);
         var engine = new TweakEngine(catalog with { Settings = fixtureRows, Presets = [], Incompatible = null }, store);
         void Apply(string? option)
         {
@@ -66,6 +67,27 @@ static class AudioEndpointChecks
             Apply(Off);
             Apply(null);
             check(Values(0).SequenceEqual(seeded) && OthersKept(), "Undo after Disabled restores the value captured on each endpoint");
+            var settled = Enumerable.Range(0, rows.Length).Select(Values).ToArray();
+            bool Settled() => Enumerable.Range(0, rows.Length).All(row => Values(row).SequenceEqual(settled[row]));
+            Apply(Off);
+            Device(fixtures[0][0], false);
+            try { Apply(null); }
+            finally { Device(fixtures[0][0], true); }
+            check(Settled() && OthersKept(), "Undo restores the speaker and microphone while their device is disconnected");
+            Apply(Off);
+            flaky.Hidden = fixtures[0][0];
+            var refused = "";
+            try { Apply(null); } catch (InvalidDataException error) { refused = error.Message; }
+            flaky.Hidden = null;
+            check(refused.Length > 0 && store.ReadState()!.Profiles.Length == 1 && Values(0).All(value => value == 1),
+                "Undo keeps the profile and its saved values while an owned endpoint can't be reached: " + refused);
+            Apply(null);
+            check(Settled() && store.ReadState()!.Profiles.Length == 0, "Undo restores every endpoint once the missing one is back");
+            flaky.Armed = true;
+            var failure = "";
+            try { Apply(Off); } catch (Exception error) { failure = error.Message; }
+            check(failure.Length > 0 && Settled() && OthersKept() && store.Recovery().Pending is null && store.ReadState()!.Profiles.Length == 0,
+                "A write that fails after another endpoint changed rolls back every endpoint it wrote, even after the endpoint list changed, and closes its journal: " + failure);
             check(store.ReadState()!.Profiles.Length == 0 && store.Recovery().Pending is null, "Audio profile restore closes ownership and its operation journal");
         }
         finally
@@ -85,6 +107,23 @@ static class AudioEndpointChecks
         }
         check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Audio validation ends with every endpoint at its captured value");
     }
+    private static void Device(string endpoint, bool enable)
+    {
+        if (CM_Locate_DevNode(out var node, @"SWD\MMDEVAPI\" + endpoint, 0) != 0 || CM_Get_Parent(out var parent, node, 0) != 0) throw new InvalidDataException("The fixture audio device was not found.");
+        var buffer = new char[400];
+        if (CM_Get_Device_ID(parent, buffer, buffer.Length, 0) != 0) throw new InvalidDataException("The fixture audio device was not found.");
+        var start = new System.Diagnostics.ProcessStartInfo("pnputil.exe") { UseShellExecute = false, RedirectStandardOutput = true };
+        start.ArgumentList.Add(enable ? "/enable-device" : "/disable-device"); start.ArgumentList.Add(new string(buffer).TrimEnd('\0'));
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd(); process.WaitForExit();
+        if (process.ExitCode != 0) throw new IOException("pnputil exited " + process.ExitCode + ": " + output.Trim());
+    }
+    private static void Missing()
+    {
+        var reason = "Audio endpoint checks need the virtual audio driver " + FixtureHardware + " installed";
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") throw new InvalidDataException(reason);
+        Console.WriteLine("SKIP " + reason);
+    }
     private static bool Fixture(string endpoint)
     {
         if (CM_Locate_DevNode(out var node, @"SWD\MMDEVAPI\" + endpoint, 0) != 0 || CM_Get_Parent(out var parent, node, 0) != 0) return false;
@@ -94,5 +133,27 @@ static class AudioEndpointChecks
     }
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Locate_DevNodeW")] private static extern int CM_Locate_DevNode(out int node, string id, int flags);
     [DllImport("cfgmgr32.dll")] private static extern int CM_Get_Parent(out int parent, int node, int flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_IDW")] private static extern int CM_Get_Device_ID(int node, char[] buffer, int length, int flags);
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_DevNode_Registry_PropertyW")] private static extern int CM_Get_DevNode_Registry_Property(int node, int property, out int type, char[] buffer, ref int length, int flags);
+}
+sealed class FlakyStore(WindowsControlStore inner) : IControlStore
+{
+    private const string Added = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
+    private string? _written;
+    public bool Armed { get; set; }
+    public string? Hidden { get; set; }
+    public TweakControlRead Read(ControlAddress address)
+    {
+        var read = inner.Read(address);
+        if (_written != address.Target && Hidden is null) return read;
+        var values = read.Value.EnumerateObject().Where(endpoint => endpoint.Name != Hidden).ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Value);
+        if (_written == address.Target) values[Added] = ControlValues.From<uint?>(null);
+        return read with { Binding = string.Join('|', values.Keys), Value = ControlValues.From(values) };
+    }
+    public void Write(TweakControlRead before, JsonElement after)
+    {
+        if (Armed && _written is not null) { Armed = false; throw new IOException("The fixture endpoint refused the write."); }
+        inner.Write(inner.Read(before.Address), ControlValues.From(after.EnumerateObject().Where(endpoint => endpoint.Name != Added).ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Value)));
+        if (Armed) _written = before.Address.Target;
+    }
 }

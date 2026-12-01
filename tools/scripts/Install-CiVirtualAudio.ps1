@@ -73,8 +73,10 @@ do {
     $children = (Get-PnpDeviceProperty -InstanceId $adapter[0].InstanceId -KeyName DEVPKEY_Device_Children).Data
     $endpoints = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue)
     $endpoints = @($endpoints | Where-Object { $_.Status -eq 'OK' -and $children -contains $_.InstanceId })
-    if ($endpoints.Count -ge 2) { break }
+    $speakers = @($endpoints | Where-Object { $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' })
+    $microphones = @($endpoints | Where-Object { $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.1.*' })
+    if ($speakers.Count -ge 1 -and $microphones.Count -ge 1) { break }
     Start-Sleep -Milliseconds 200
 } while ([DateTime]::UtcNow -lt $deadline)
-if ($endpoints.Count -lt 2) { throw 'The virtual audio driver did not add its speaker and microphone endpoints.' }
+if ($speakers.Count -lt 1 -or $microphones.Count -lt 1) { throw 'The virtual audio driver did not add its speaker and microphone endpoints.' }
 $endpoints | ForEach-Object { Write-Host ('Virtual audio endpoint: ' + $_.FriendlyName) }
