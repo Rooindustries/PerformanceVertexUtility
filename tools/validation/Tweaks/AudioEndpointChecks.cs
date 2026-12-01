@@ -70,22 +70,26 @@ static class AudioEndpointChecks
             var settled = Enumerable.Range(0, rows.Length).Select(Values).ToArray();
             bool Settled() => Enumerable.Range(0, rows.Length).All(row => Values(row).SequenceEqual(settled[row]));
             Apply(Off);
-            Device(fixtures[0][0], false);
+            var device = Parent(fixtures[0][0]);
+            Device(device, false);
             try { Apply(null); }
-            finally { Device(fixtures[0][0], true); }
+            finally { Device(device, true); }
             check(Settled() && OthersKept(), "Undo restores the speaker and microphone while their device is disconnected");
+            flaky.Grown = "render";
             Apply(Off);
             flaky.Hidden = fixtures[0][0];
             var refused = "";
             try { Apply(null); } catch (InvalidDataException error) { refused = error.Message; }
             flaky.Hidden = null;
             check(refused.Length > 0 && store.ReadState()!.Profiles.Length == 1 && Values(0).All(value => value == 1),
-                "Undo keeps the profile and its saved values while an owned endpoint can't be reached: " + refused);
+                "Undo keeps the profile and its saved values while one of two owned speakers can't be reached: " + refused);
             Apply(null);
+            flaky.Grown = null;
             check(Settled() && store.ReadState()!.Profiles.Length == 0, "Undo restores every endpoint once the missing one is back");
             flaky.Armed = true;
             var failure = "";
             try { Apply(Off); } catch (Exception error) { failure = error.Message; }
+            flaky.Grown = null;
             check(failure.Length > 0 && Settled() && OthersKept() && store.Recovery().Pending is null && store.ReadState()!.Profiles.Length == 0,
                 "A write that fails after another endpoint changed rolls back every endpoint it wrote, even after the endpoint list changed, and closes its journal: " + failure);
             check(store.ReadState()!.Profiles.Length == 0 && store.Recovery().Pending is null, "Audio profile restore closes ownership and its operation journal");
@@ -107,13 +111,17 @@ static class AudioEndpointChecks
         }
         check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Audio validation ends with every endpoint at its captured value");
     }
-    private static void Device(string endpoint, bool enable)
+    private static string Parent(string endpoint)
     {
-        if (CM_Locate_DevNode(out var node, @"SWD\MMDEVAPI\" + endpoint, 0) != 0 || CM_Get_Parent(out var parent, node, 0) != 0) throw new InvalidDataException("The fixture audio device was not found.");
         var buffer = new char[400];
-        if (CM_Get_Device_ID(parent, buffer, buffer.Length, 0) != 0) throw new InvalidDataException("The fixture audio device was not found.");
+        if (CM_Locate_DevNode(out var node, @"SWD\MMDEVAPI\" + endpoint, 0) != 0 || CM_Get_Parent(out var parent, node, 0) != 0 || CM_Get_Device_ID(parent, buffer, buffer.Length, 0) != 0)
+            throw new InvalidDataException("The fixture audio device was not found.");
+        return new string(buffer).TrimEnd('\0');
+    }
+    private static void Device(string instance, bool enable)
+    {
         var start = new System.Diagnostics.ProcessStartInfo("pnputil.exe") { UseShellExecute = false, RedirectStandardOutput = true };
-        start.ArgumentList.Add(enable ? "/enable-device" : "/disable-device"); start.ArgumentList.Add(new string(buffer).TrimEnd('\0'));
+        start.ArgumentList.Add(enable ? "/enable-device" : "/disable-device"); start.ArgumentList.Add(instance);
         using var process = System.Diagnostics.Process.Start(start)!;
         var output = process.StandardOutput.ReadToEnd(); process.WaitForExit();
         if (process.ExitCode != 0) throw new IOException("pnputil exited " + process.ExitCode + ": " + output.Trim());
@@ -139,21 +147,27 @@ static class AudioEndpointChecks
 sealed class FlakyStore(WindowsControlStore inner) : IControlStore
 {
     private const string Added = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
-    private string? _written;
+    private JsonElement _added = ControlValues.From<uint?>(null);
+    private bool _wrote;
     public bool Armed { get; set; }
+    public string? Grown { get; set; }
     public string? Hidden { get; set; }
     public TweakControlRead Read(ControlAddress address)
     {
         var read = inner.Read(address);
-        if (_written != address.Target && Hidden is null) return read;
+        if (Grown != address.Target && Hidden is null) return read;
         var values = read.Value.EnumerateObject().Where(endpoint => endpoint.Name != Hidden).ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Value);
-        if (_written == address.Target) values[Added] = ControlValues.From<uint?>(null);
-        return read with { Binding = string.Join('|', values.Keys), Value = ControlValues.From(values) };
+        if (Grown == address.Target) values[Added] = _added;
+        if (values.Count == 0) throw new InvalidDataException("No devices expose this setting.");
+        return read with { Binding = address.Kind + ":" + string.Join('|', values.Keys), Value = ControlValues.From(values) };
     }
     public void Write(TweakControlRead before, JsonElement after)
     {
-        if (Armed && _written is not null) { Armed = false; throw new IOException("The fixture endpoint refused the write."); }
+        if (Armed && _wrote) { Armed = false; _wrote = false; throw new IOException("The fixture endpoint refused the write."); }
+        if (after.TryGetProperty(Added, out var added)) _added = added;
         inner.Write(inner.Read(before.Address), ControlValues.From(after.EnumerateObject().Where(endpoint => endpoint.Name != Added).ToDictionary(endpoint => endpoint.Name, endpoint => endpoint.Value)));
-        if (Armed) _written = before.Address.Target;
+        if (!Armed) return;
+        _wrote = true;
+        Grown = before.Address.Target;
     }
 }
