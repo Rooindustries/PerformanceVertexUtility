@@ -503,7 +503,13 @@ function Stop-GovernorIdentity([int]$ProcessId,[long]$Created,[long]$Precision=1
         Add-Type -Path $source
     }
     $code=0
-    $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$hostExe,10000,[ref]$code)
+    if($Created -ge 0){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($ProcessId,$Created,$Precision,$hostExe,10000,[ref]$code)}
+    else{
+        $handle=$null
+        $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open($ProcessId,-1,1,$hostExe,[ref]$handle,[ref]$code)
+        if($result -eq 'Running'){$handle.Dispose();throw 'A Governor process is still running from the app folder.'}
+        if($code -eq 13){return 'Gone'}
+    }
     if($result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($code)}
     $result
 }
@@ -517,8 +523,7 @@ function Stop-Leftovers($Tasks){
         return
     }
     foreach($worker in $workers){
-        if(-not $worker.CreationDate){throw 'A Governor process is still running from the app folder.'}
-        $created=$worker.CreationDate.ToUniversalTime().ToFileTimeUtc()
+        $created=if($worker.CreationDate){$worker.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{-1}
         if((Stop-GovernorIdentity ([int]$worker.ProcessId) $created 10) -eq 'Stopped'){
             Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
         }
