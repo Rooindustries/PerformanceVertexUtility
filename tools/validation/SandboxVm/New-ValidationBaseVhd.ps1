@@ -28,6 +28,7 @@ function Remove-BuildShadow([string]$Id) {
     Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id } | Remove-CimInstance
     if (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id }) { throw "The build's shadow copy $Id could not be deleted." }
 }
+Assert-ShadowRoom $CacheRoot (@(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*' | ForEach-Object FullName) + @(if (-not (Test-Path -LiteralPath (Join-Path $target 'ready'))) { $baseRoot })) 'The image builder'
 Dismount-BuildHives
 foreach ($old in Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*') {
     $markFile = Join-Path $old.FullName 'build-mark.json'
@@ -45,6 +46,7 @@ foreach ($old in Get-ChildItem -LiteralPath $baseRoot -Directory -Force) {
     if (Test-Path -LiteralPath (Join-Path $old.FullName 'builder-mark')) { Step "Removing the image for an earlier Windows build: $($old.Name)"; Remove-OwnedTree $old.FullName }
 }
 if (Test-Path -LiteralPath $target) { throw "An unfinished folder without the builder mark is in the way: $target" }
+$copiesBefore = @(Get-CimInstance Win32_ShadowCopy)
 New-OwnedFolder $target
 Set-Content -LiteralPath (Join-Path $target 'builder-mark') -Value $build
 $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
@@ -434,7 +436,6 @@ try {
     Set-Content -LiteralPath (Join-Path $target 'listing.txt') -Value $listing
     $listing | ForEach-Object { Write-Host $_ }
     if ($failed.Count) { throw ('The image failed its checks: ' + ($failed -join ', ')) }
-    Set-ItemProperty -LiteralPath $vhd -Name IsReadOnly -Value $true
     Set-Content -LiteralPath (Join-Path $target 'ready') -Value $build
     $complete = $true
 } catch {
@@ -448,6 +449,7 @@ try {
     if ($shadowId) { Remove-BuildShadow $shadowId }
     Remove-OwnedTree $work
     if (-not $complete) { Remove-OwnedTree $target }
+    Assert-ShadowCopiesKept $copiesBefore 'the validation image was built'
 }
 } finally { $building.Dispose() }
 Step "Base image ready: $target (listing: $(Join-Path $target 'listing.txt'))"

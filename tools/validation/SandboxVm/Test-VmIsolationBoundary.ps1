@@ -1,6 +1,7 @@
 param([string]$CacheRoot = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+Assert-ShadowRoom ($env:SystemDrive + '\') @(Get-ChildItem -LiteralPath ($env:SystemDrive + '\') -Directory -Force -Filter 'RooIndustriesCanary-*' | ForEach-Object FullName) 'The canary test'
 foreach ($old in Get-ChildItem -LiteralPath ($env:SystemDrive + '\') -Directory -Force -Filter 'RooIndustriesCanary-*') {
     $mark = Join-Path $old.FullName 'canary-mark.json'
     if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { Write-Host "Left a folder named like a canary that this test did not mark: $($old.FullName)"; continue }

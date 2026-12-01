@@ -31,7 +31,7 @@ if ($Phase -eq 'Verify') {
 
 $scratch = Join-Path $env:SystemDrive ('RooIndustriesHostCheck-' + [Guid]::NewGuid().ToString('N'))
 New-OwnedFolder $scratch
-$work = $null; $vm = $null; $shadowId = $null; $sessions = @()
+$work = $null; $vm = $null; $shadowId = $null; $heldCopy = $null; $leftover = $null; $unmarked = $null; $later = $null; $sessions = @()
 try {
     Write-Host 'Owned folders'
     $open = Join-Path $scratch 'open'
@@ -67,6 +67,31 @@ try {
     Expect ($made -and -not (Test-Path -LiteralPath $spare) -and -not (@(& $entries) -like "RooIndustriesValidationVm $spare=*").Count) 'removing a cache removes its folder and its entry'
     $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $fresh -RemoveCache }
     Expect ($code -ne 0 -and (Test-Path -LiteralPath $fresh)) 'a folder that is not a cache the tool made is not removed'
+
+    Write-Host 'A run refuses before it deletes or rewrites cache files that shadow copies hold more of than their storage has room for'
+    $drive = $cache.Substring(0, 2)
+    $leftover = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
+    $unmarked = Join-Path $CacheRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
+    $later = Join-Path $CacheRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
+    $write = { param($Folder) New-OwnedFolder $Folder; $stream = [IO.File]::Create((Join-Path $Folder 'held.bin')); try { $buffer = New-Object byte[] 4MB; for ($index = 0; $index -lt 256; $index++) { $stream.Write($buffer, 0, $buffer.Length) } } finally { $stream.Dispose() } }
+    foreach ($folder in $leftover, $unmarked) { & $write $folder }
+    $heldCopy = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $drive + '\'; Context = 'ClientAccessible' }).ShadowID
+    & vssadmin.exe resize shadowstorage /For=$drive /On=$drive /MaxSize=400MB | Out-Host
+    & $write $later
+    Expect (-not (Refuses { Assert-ShadowRoom $CacheRoot @($later) 'A check' })) 'files written after the shadow copy do not count as held'
+    Remove-OwnedTree $later
+    $names = { param($Text) (($Text -replace '\s+', '').ToUpperInvariant()).Contains($heldCopy.ToUpperInvariant()) }
+    $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot }
+    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Theimagebuilderwoulddeleteorrewrite') -and (& $names $output) -and (Test-Path -LiteralPath (Join-Path $leftover 'held.bin'))) 'the image builder refuses, naming the shadow copy at risk, and leaves the files'
+    Remove-OwnedTree $leftover
+    $refusal = try { & $launcher -CacheRoot $CacheRoot -Command 'cmd.exe' | Out-Host; '' } catch { $_.Exception.Message }
+    Expect ($refusal.StartsWith('This validation run would delete or rewrite') -and (& $names $refusal) -and -not @(Get-VM -Name 'RooIndustriesValidation-*').Count -and (Test-Path -LiteralPath (Join-Path $unmarked 'held.bin'))) "the launcher refuses before it starts a VM: $refusal"
+    $copies = @(Get-CimInstance Win32_ShadowCopy)
+    Expect (-not (Refuses { Assert-ShadowCopiesKept $copies 'the check ran' })) 'the after-build check passes while every shadow copy is still there'
+    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $heldCopy } | Remove-CimInstance
+    $loss = try { Assert-ShadowCopiesKept $copies 'the check ran'; '' } catch { $_.Exception.Message }
+    Expect (& $names $loss) "the after-build check fails loudly, naming the shadow copy that is gone: $loss"
+    Remove-OwnedTree $unmarked
 
     Write-Host 'The image builder takes its lock before it touches the cache'
     $decoy = Join-Path $CacheRoot 'base\0.0-decoy0000'
@@ -140,7 +165,8 @@ try {
     foreach ($name in $sessions) { Stop-ValidationSession $CacheRoot $name }
     if ($vm -and (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue)) { Remove-VM -VM $vm -Force }
     if ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') { [GC]::Collect(); & reg.exe unload 'HKLM\RooIndustriesVmSOFTWARE' | Out-Null }
-    if ($shadowId) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId } | Remove-CimInstance }
+    foreach ($id in $shadowId, $heldCopy) { if ($id) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $id } | Remove-CimInstance } }
+    foreach ($folder in $leftover, $unmarked, $later) { if ($folder) { Remove-OwnedTree $folder } }
     if ($work) { Remove-OwnedTree $work }
     Remove-OwnedTree $scratch
 }
