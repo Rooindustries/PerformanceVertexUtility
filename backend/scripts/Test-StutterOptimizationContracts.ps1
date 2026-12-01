@@ -150,6 +150,29 @@ try {
         Add-Failure 'Shader cache fixture restore did not restore expected files'
     }
 
+    $markedCache = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-marked-cache-' + [guid]::NewGuid().ToString('N'))
+    try {
+        New-RooIndustriesFixtureFolder $markedCache
+        [IO.File]::WriteAllText((Join-Path $markedCache 'a.bin'), 'marked cache')
+        $markedBackup = Join-Path $tempRoot 'marked-cache-backup'
+        $markedApply = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $markedCache -BackupRoot $markedBackup -ConfirmApply -AllowDisposableFixtureApply)
+        $markerKept = Test-Path -LiteralPath (Join-Path $markedCache 'roo-industries-fixture.marker')
+        $markedRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath (Join-Path $markedBackup 'shader-cache-rollback-manifest.json') -ConfirmApply -AllowDisposableFixtureApply)
+        if ($markedApply.status -eq 'success' -and $markerKept -and $markedRestore.status -eq 'success' -and (Test-Path -LiteralPath (Join-Path $markedCache 'a.bin'))) {
+            Add-Pass 'A shader cache apply in a marked fixture folder keeps its test marker, so its restore still runs'
+        } else { Add-Failure 'A shader cache apply in a marked fixture folder must keep its test marker so its restore still runs' }
+        $foreign = Join-Path $tempRoot 'not-a-backup.bin'
+        [IO.File]::WriteAllText($foreign, 'not a backup')
+        $escapeTarget = Join-Path $markedCache 'escape.bin'
+        $escapeManifest = Join-Path $markedBackup 'escape-manifest.json'
+        $escapeBackup = @{ itemId = 'escape'; source = $escapeTarget; backupPath = $foreign }
+        @{ optimizationId = 'shader-cache-cleanup'; fixtureRoot = $markedCache; backupRoot = $markedBackup; fileBackups = @($escapeBackup) } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $escapeManifest -Encoding UTF8
+        $escape = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $escapeManifest -ConfirmApply -AllowDisposableFixtureApply)
+        if ($escape.status -eq 'failed' -and $escape.errors[0].message -like "*outside the fixture's backup folder*" -and -not (Test-Path -LiteralPath $escapeTarget)) {
+            Add-Pass 'A shader cache restore refuses a backup from outside its backup folder'
+        } else { Add-Failure 'A shader cache restore must refuse a backup from outside its backup folder' }
+    } finally { if (Test-Path -LiteralPath $markedCache) { Remove-Item -LiteralPath $markedCache -Recurse -Force } }
+
     $firstApply = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderRoot -ConfirmApply -AllowDisposableFixtureApply)
     $laterFile = Join-Path $shaderRoot 'NVIDIA\DXCache\later.bin'
     New-Item -ItemType Directory -Path (Split-Path $laterFile -Parent) -Force | Out-Null

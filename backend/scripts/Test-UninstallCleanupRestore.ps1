@@ -50,7 +50,7 @@ function Write-RestoreManifest {
     param([object]$Case, [object[]]$Backups)
     [pscustomobject]@{
         schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; actionId = 'apps.rollbackCleanup'
-        manifestId = $Case.name; fixtureRoot = $Case.target; realSystemRollback = $false; fileBackups = $Backups
+        manifestId = $Case.name; fixtureRoot = $Case.target; backupRoot = $Case.backup; realSystemRollback = $false; fileBackups = $Backups
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $Case.manifest -Encoding UTF8
 }
 
@@ -163,6 +163,15 @@ try {
     } else { Add-Failure 'Changed file must block the whole restore before an absent target is copied' }
 
     $case = New-RestoreCase 'file-became-folder'
+    $outsideCase = New-RestoreCase 'outside-backup'
+    $foreign = Join-Path $tempRoot 'outside-backup.txt'; Write-FixtureFile $foreign 'not a backup'
+    $foreignTarget = Join-Path $outsideCase.target 'restored.txt'
+    Write-RestoreManifest $outsideCase @([pscustomobject]@{ itemId = 'foreign'; type = 'file'; source = $foreignTarget; backupPath = $foreign; copied = $true })
+    $foreignResult = Invoke-RestoreCase $outsideCase
+    if ($foreignResult.status -eq 'failed' -and $foreignResult.errors[0].message -like "*outside the fixture's backup folder*" -and -not (Test-Path -LiteralPath $foreignTarget)) {
+        Add-Pass 'A cleanup fixture restore refuses a backup from outside its backup folder'
+    } else { Add-Failure 'A cleanup fixture restore must refuse a backup from outside its backup folder' }
+
     $saved = Join-Path $case.backup 'record.txt'; $target = Join-Path $case.target 'original.txt'
     Write-FixtureFile $saved 'backed-up file'; Write-FixtureFile (Join-Path $target 'new.txt') 'new folder contents'
     Write-RestoreManifest $case @([pscustomobject]@{ itemId = 'file'; type = 'file'; source = $target; backupPath = $saved; copied = $true })

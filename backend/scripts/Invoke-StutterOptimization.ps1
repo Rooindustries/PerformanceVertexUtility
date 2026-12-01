@@ -66,6 +66,7 @@ try {
         $rootGate = New-RooIndustriesStutterGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason $rootEvidence
     }
     $items = @(Get-RooIndustriesStutterShaderCacheItems $resolvedRoot)
+    if ($AllowDisposableFixtureApply) { $items = @($items | Where-Object { $_.relativePath -ine 'roo-industries-fixture.marker' }) }
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-apply' 'Confirmed apply requested' $true ([bool]$ConfirmApply) 'Shader cache fixture deletion remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture apply allowed' $true ([bool]$AllowDisposableFixtureApply) 'Shader cache deletion is allowed only for disposable temp fixtures.' $null),

@@ -109,6 +109,13 @@ try {
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
     if ($canRestore) {
+        if (-not $realSystemRollback) {
+            $fixtureBackups = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'backupRoot' '')
+            if (-not (Test-RooIndustriesFixturePath $fixtureBackups -Recurse)) { throw 'The backup folder must be a marked test fixture folder, without links.' }
+            foreach ($backup in $backups) {
+                if (-not (Test-RooIndustriesCleanupPathWithin ([string]$backup.backupPath) $fixtureBackups)) { throw ("Restore backup is outside the fixture's backup folder: " + $backup.backupPath) }
+            }
+        }
         $lock = [System.IO.FileStream]::new($manifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         foreach ($backup in $backups) {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')

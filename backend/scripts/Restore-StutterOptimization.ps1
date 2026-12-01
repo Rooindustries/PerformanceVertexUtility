@@ -30,6 +30,12 @@ try {
     $canRestore = ($blockingGateCount -eq 0)
     $restored = New-Object System.Collections.Generic.List[object]
     if ($canRestore) {
+        $backupRoot = [string](Get-RooIndustriesPropertyValue $manifest 'backupRoot' '')
+        if (-not (Test-RooIndustriesFixturePath $backupRoot -Recurse)) { throw 'The backup folder must be a marked test fixture folder, without links.' }
+        foreach ($backup in @(Get-RooIndustriesPropertyArray $manifest 'fileBackups')) {
+            $source = [string](Get-RooIndustriesPropertyValue $backup 'backupPath' '')
+            if (-not (Test-RooIndustriesStutterPathInsideRoot $source $backupRoot)) { throw "Restore backup is outside the fixture's backup folder: $source" }
+        }
         foreach ($backup in @(Get-RooIndustriesPropertyArray $manifest 'fileBackups')) {
             $source = [string](Get-RooIndustriesPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesPropertyValue $backup 'source' '')
