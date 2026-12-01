@@ -460,7 +460,7 @@ function Assert-ShadowRoom([string]$OnVolume, [string[]]$Folders, [string]$Doing
     $held = [RooIndustriesOwnedTree]::HeldBlocks([string[]]@($copies | ForEach-Object DeviceObject), [string[]]$files, [int]$volume.BlockSize)
     $storage = Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq $volume.DeviceID }
     $room = [math]::Min([decimal]$storage.MaxSpace - $storage.UsedSpace, [decimal][RooIndustriesOwnedTree]::FreeBytes($storage.DiffVolume.DeviceID) + $storage.AllocatedSpace - $storage.UsedSpace)
-    if ($held -gt $room) {
+    if ($held -gt 0 -and $held -gt $room) {
         throw ('{0} would delete or rewrite {1:N2} GB of validation files that shadow copies of {2} still hold, and its shadow storage has {3:N2} GB of room, so Windows could delete these shadow copies, oldest first: {4}. Nothing was changed. Run it again once they are gone, or pass -CacheRoot on a drive without shadow copies.' -f $Doing, ($held / 1GB), $mount, ($room / 1GB), ((Get-ShadowCopyNames $copies) -join '; '))
     }
 }
