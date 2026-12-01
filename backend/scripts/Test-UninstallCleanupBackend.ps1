@@ -506,10 +506,11 @@ try {
     ($cleanupFixture | ConvertTo-Json -Depth 16) | Set-Content -LiteralPath $linkedManifestPath -Encoding UTF8
     $redirectedApply = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialFixturePath -CleanupManifestPath $linkedManifestPath -FixtureRoot $linkedRoot -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
     $redirectedJson = ($redirectedApply -join [Environment]::NewLine) | ConvertFrom-Json
-    if ($redirectedJson.status -eq 'success' -and $redirectedJson.summary.deletedCount -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $redirectedTarget 'fixture\FakeAppCache')) -and -not (Test-Path -LiteralPath (Join-Path $redirectedTarget 'fixture\loose-cache.bin'))) {
-        Add-Pass 'Cleanup executor cleans an ordinary target whose parent folder is redirected through a junction'
+    $redirectedBlocking = @($redirectedJson.gates | Where-Object { $_.blocking } | ForEach-Object { $_.gateId }) -join ', '
+    if ($redirectedJson.status -eq 'blocked' -and $redirectedBlocking -eq 'fixture-root-temp' -and (Test-Path -LiteralPath (Join-Path $redirectedTarget 'fixture\FakeAppCache\cache.txt')) -and (Test-Path -LiteralPath (Join-Path $redirectedTarget 'fixture\loose-cache.bin'))) {
+        Add-Pass 'Cleanup executor refuses a fixture root reached through a junction, deletes nothing, and its target link check stops at the fixture root'
     } else {
-        Add-Failure "Cleanup executor refused an ordinary target under a redirected parent: $(@($redirectedJson.gates | Where-Object { $_.blocking } | ForEach-Object { $_.gateId }) -join ', ')"
+        Add-Failure "Cleanup executor ran from a fixture root reached through a junction, or blocked it for another reason: $($redirectedJson.status) $redirectedBlocking"
     }
     & cmd.exe /d /c rmdir "$redirected"
     if ($LASTEXITCODE -ne 0) { throw 'The fixture junction could not be removed.' }
