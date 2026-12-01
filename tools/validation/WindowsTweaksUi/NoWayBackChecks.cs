@@ -228,7 +228,7 @@ static class NoWayBackChecks
                 Put(import, customOld, 0);
                 Apply(import, import.Engine.Preview("my-settings", [new("custom.old", "on")]));
                 import.WriteRefused = (target, _) => target == customOld;
-                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
+                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, windowed, companion, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
                 plan = replaced.Preview("my-settings", [new("extra", "on")]);
                 check(plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Skipped.Contains("CustomOld"),
                     "A re-imported custom setting whose release is refused keeps its saved claim while the other pick proceeds");
