@@ -43,7 +43,7 @@ function Set-CacheSnapshotExclusion([string]$CacheRoot, [switch]$Remove) {
         foreach ($name in $list.GetValueNames()) {
             if ($name.StartsWith($prefix) -and (($Remove -and $name -eq $prefix + $full) -or -not (Test-Path -LiteralPath $name.Substring($prefix.Length) -PathType Container))) { $list.DeleteValue($name) }
         }
-        if (-not $Remove) { $list.SetValue($prefix + $full, [string[]]@($full + '\*.* /s'), [Microsoft.Win32.RegistryValueKind]::MultiString) }
+        if (-not $Remove) { $list.SetValue($prefix + $full, [string[]]@($full + '\* /s'), [Microsoft.Win32.RegistryValueKind]::MultiString) }
     } finally { $list.Dispose() }
 }
 
