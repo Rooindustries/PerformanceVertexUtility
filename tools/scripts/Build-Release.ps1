@@ -191,11 +191,7 @@ $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $ho
 Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
 Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
 $shipped = @($productAssemblies) + @(Get-ChildItem -LiteralPath (Get-ReleaseToolPath $stage) -Recurse -File | Where-Object { $_.Name -like 'Optimizer.*.dll' -or $_.Name -like 'RooIndustries.*.dll' } | ForEach-Object { $_.FullName })
-if (-not $TestHooks) { Assert-ReleaseAssembliesWithoutTestHooks @($shipped | Select-Object -Unique) }
-
-foreach ($output in @($hostOut, $sessionOut, $appOut)) {
-    Assert-ReleaseHasNoGovernorHooks (Join-Path $output 'Optimizer.Core.dll')
-}
+Assert-ReleaseAssembliesWithoutTestHooks @($shipped | Select-Object -Unique) -AllowAppHooks:$TestHooks
 
 Invoke-Obfuscar $obfuscar $hostOut @('Optimizer.Core.dll', 'Optimizer.Host.dll') $maps
 Invoke-Obfuscar $obfuscar $sessionOut @('Optimizer.Core.dll', 'RooIndustries.SessionHost.dll') $maps
