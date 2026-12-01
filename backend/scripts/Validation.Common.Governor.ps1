@@ -105,7 +105,7 @@ function global:Invoke-RooIndustriesFaultChange {
     }
 }
 function global:Invoke-RooIndustriesFaultWrite {
-    param([object]$Value, [string]$Path)
+    param([object]$Value, [string]$Path, [IDisposable]$Lease)
     foreach ($snapshot in @($Value.snapshots)) {
         if ($null -eq $snapshot) { continue }
         $intent = @(@($snapshot.controlChanges) | Where-Object { $null -ne $_ -and $_.outcome -eq 'applyIntent' }).Count -gt 0

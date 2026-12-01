@@ -12,11 +12,12 @@ public sealed class RooIndustriesOrderScheduler {
     private readonly Dictionary<string, SemaphoreSlim> turns = new Dictionary<string, SemaphoreSlim>();
     private readonly Dictionary<string, string> pending = new Dictionary<string, string>();
     private readonly HashSet<string> done = new HashSet<string>();
+    private readonly HashSet<string> refused = new HashSet<string>();
     private bool aborted;
     public void Reset(string[] actors) {
-        lock (gate) { pending.Clear(); done.Clear(); aborted = false; foreach (string actor in actors) { turns[actor] = new SemaphoreSlim(0); } }
+        lock (gate) { pending.Clear(); done.Clear(); refused.Clear(); aborted = false; foreach (string actor in actors) { turns[actor] = new SemaphoreSlim(0); } }
     }
-    public void Step(string actor, string step) {
+    public bool Step(string actor, string step) {
         lock (gate) {
             if (aborted) { throw new OperationCanceledException(); }
             pending[actor] = step;
@@ -24,6 +25,11 @@ public sealed class RooIndustriesOrderScheduler {
         }
         turns[actor].Wait();
         if (aborted) { throw new OperationCanceledException(); }
+        lock (gate) { return !refused.Remove(actor); }
+    }
+    public void Refuse(string actor) {
+        lock (gate) { refused.Add(actor); pending.Remove(actor); }
+        turns[actor].Release();
     }
     public void Abort() {
         lock (gate) {
@@ -62,13 +68,14 @@ public sealed class RooIndustriesOrderScheduler {
 public sealed class RooIndustriesOrderLease : IDisposable {
     private readonly RooIndustriesOrderScheduler scheduler;
     private readonly string actor;
+    private readonly string resource;
     private IDisposable lease;
-    public RooIndustriesOrderLease(RooIndustriesOrderScheduler scheduler, string actor, IDisposable lease) { this.scheduler = scheduler; this.actor = actor; this.lease = lease; }
+    public RooIndustriesOrderLease(RooIndustriesOrderScheduler scheduler, string actor, string resource, IDisposable lease) { this.scheduler = scheduler; this.actor = actor; this.resource = resource; this.lease = lease; }
     public void Dispose() {
         if (lease == null) { return; }
         IDisposable held = lease;
         lease = null;
-        try { scheduler.Step(actor, "unlock|lock|w"); } finally { held.Dispose(); }
+        try { scheduler.Step(actor, "unlock|" + resource + "|w"); } finally { held.Dispose(); }
     }
 }
 public sealed class RooIndustriesOrderFrame {
@@ -89,8 +96,12 @@ public sealed class RooIndustriesOrderExplorer {
     public static bool Independent(string first, string second) {
         string[] a = first.Split('|');
         string[] b = second.Split('|');
-        if (a[1].Length == 0 || b[1].Length == 0 || a[1] != b[1]) { return true; }
-        return a[2] == "r" && b[2] == "r";
+        if (a[2] == "r" && b[2] == "r") { return true; }
+        foreach (string left in a[1].Split('+')) {
+            if (left.Length == 0) { continue; }
+            foreach (string right in b[1].Split('+')) { if (left == right) { return false; } }
+        }
+        return true;
     }
     public void StartRun() { Run = new List<RooIndustriesOrderFrame>(); asleep = new Dictionary<string, string>(); Redundant = false; }
     public string Choose(string[] enabled, Dictionary<string, string> pending) {
@@ -102,7 +113,7 @@ public sealed class RooIndustriesOrderExplorer {
         } else {
             if (depth == prefix.Count) { asleep = new Dictionary<string, string>(sleepAtPrefix); }
             choice = null;
-            foreach (string actor in enabled) { if (!asleep.ContainsKey(actor)) { choice = actor; break; } }
+            foreach (string actor in enabled) { if (!Sleeping(asleep, actor, pending[actor])) { choice = actor; break; } }
             if (choice == null) { Redundant = true; choice = enabled[0]; }
         }
         RooIndustriesOrderFrame frame = new RooIndustriesOrderFrame();
@@ -151,7 +162,7 @@ public sealed class RooIndustriesOrderExplorer {
         for (int depth = Frames.Count - 1; depth >= 0; depth--) {
             RooIndustriesOrderFrame frame = Frames[depth];
             string alternative = null;
-            foreach (string actor in frame.Enabled) { if (frame.Backtrack.Contains(actor) && !frame.Asleep.ContainsKey(actor) && !frame.Done.Contains(actor)) { alternative = actor; break; } }
+            foreach (string actor in frame.Enabled) { if (frame.Backtrack.Contains(actor) && !Sleeping(frame.Asleep, actor, frame.Pending[actor]) && !frame.Done.Contains(actor)) { alternative = actor; break; } }
             if (alternative == null) { continue; }
             string step = frame.Pending[alternative];
             Dictionary<string, string> sleep = new Dictionary<string, string>();
@@ -189,7 +200,6 @@ public sealed class RooIndustriesOrderExplorer {
             for (int i = j - 1; i >= 0; i--) {
                 string other = Frames[i].Choice;
                 if (other == actor || Independent(Frames[i].Pending[other], step)) { continue; }
-                if (Frames[i].Pending[other].StartsWith("unlock|") && step.StartsWith("lock|")) { continue; }
                 int seen = baseClock.ContainsKey(other) ? baseClock[other] : 0;
                 if (eventClocks[i][other] <= seen) { continue; }
                 List<int> later = new List<int>();
@@ -213,6 +223,10 @@ public sealed class RooIndustriesOrderExplorer {
             }
         }
     }
+    private static bool Sleeping(Dictionary<string, string> asleep, string actor, string step) {
+        string held;
+        return asleep.TryGetValue(actor, out held) && held == step;
+    }
     private bool HappensBefore(List<Dictionary<string, int>> clocks, int earlier, int later) {
         string actor = Frames[earlier].Choice;
         return clocks[later].ContainsKey(actor) && clocks[later][actor] >= earlier + 1;
@@ -227,8 +241,9 @@ $ErrorActionPreference = 'Stop'
 $global:OrderScheduler = $Scheduler
 $global:OrderStore = $Store
 $global:OrderActor = $Actor
-function global:Step([string]$Name, [string]$Resource, [string]$Access) { $global:OrderScheduler.Step($global:OrderActor, "$Name|$Resource|$Access") }
-function global:Get-OrderResource([string]$Path) { return [IO.Path]::GetFileName($Path).ToLowerInvariant() }
+function global:Step([string]$Name, [string]$Resource, [string]$Access) { [void]$global:OrderScheduler.Step($global:OrderActor, "$Name|$Resource|$Access") }
+function global:Get-OrderFolder([string]$Path) { if ((Split-Path (Split-Path $Path -Parent) -Leaf) -eq 'process-governor-orders-older') { 'older' } else { 'session' } }
+function global:Get-OrderResource([string]$Path) { return (Get-OrderFolder $Path) + '/' + [IO.Path]::GetFileName($Path).ToLowerInvariant() }
 function global:Get-RooIndustriesProcessMemoryPriority {
     param([System.Diagnostics.Process]$Process)
     $value = [int]$global:OrderStore.value
@@ -259,9 +274,14 @@ function global:Invoke-OrderState {
     & (Get-Command -Name Get-RooIndustriesProcessControlState -CommandType Function) @PSBoundParameters
 }
 function global:Invoke-OrderCheck { param([System.Diagnostics.Process]$Process, [string]$Control) Step 'check' 'control' 'r'; & (Get-Command -Name Get-RooIndustriesProcessControlReadback -CommandType Function) $Process $Control }
-function global:Invoke-OrderLock { param([string]$Path) Step 'lock' 'lock' 'w'; [RooIndustriesOrderLease]::new($global:OrderScheduler, $global:OrderActor, (& (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) -Path $Path)) }
+function global:Invoke-OrderLock {
+    param([string]$Path)
+    $resource = 'lock:' + (Get-OrderFolder $Path)
+    if (-not $global:OrderScheduler.Step($global:OrderActor, "lock|$resource|w")) { [void][IO.FileStream]::new($Path + '.lock', [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose) }
+    [RooIndustriesOrderLease]::new($global:OrderScheduler, $global:OrderActor, $resource, (& (Get-Command -Name Lock-RooIndustriesOperation -CommandType Function) -Path $Path))
+}
 function global:Invoke-OrderRead { param([string]$Path) Step 'read' (Get-OrderResource $Path) 'r'; & (Get-Command -Name Read-RooIndustriesProcessGovernorJsonFile -CommandType Function) -Path $Path }
-function global:Invoke-OrderSave { param([object]$Value, [string]$Path) Step 'save' (Get-OrderResource $Path) 'w'; & (Get-Command -Name Write-RooIndustriesProcessGovernorJsonFile -CommandType Function) $Value $Path }
+function global:Invoke-OrderSave { param([object]$Value, [string]$Path, [IDisposable]$Lease) Step 'save' ((Get-OrderResource $Path) + $(if ($global:OrderActor -eq 'start' -and -not [IO.File]::Exists($Path) -and $Path.EndsWith('session.json')) { '+session-created' })) 'w'; & (Get-Command -Name Write-RooIndustriesProcessGovernorJsonFile -CommandType Function) $Value $Path $Lease }
 function global:Invoke-OrderRestorePlan { param($Snapshot, $CurrentState) Step 'plan' '' ''; & (Get-Command -Name Get-RooIndustriesGovernorRestorePlan -CommandType Function) $Snapshot $CurrentState }
 function global:Invoke-OrderApplyPlan { param([object[]]$ControlChanges, [object]$CurrentState) Step 'plan' '' ''; & (Get-Command -Name Get-RooIndustriesApplicableProcessControlChanges -CommandType Function) $ControlChanges $CurrentState }
 function global:Invoke-OrderDrop { param($Snapshot, $Control) Step 'drop' '' ''; & (Get-Command -Name Complete-RooIndustriesGovernorRestoreControl -CommandType Function) $Snapshot $Control }
@@ -290,7 +310,7 @@ try {
 $stopRun = @'
 param($Run)
 try {
-    Step 'begin' '' ''
+    Step 'begin' 'session-created' 'r'
     & $global:OrderEntry -StateRoot $Run.stateRoot -OutputPath $Run.stopOutput -ConfirmApply | Out-Null
 } finally {
     $global:OrderScheduler.Finish($global:OrderActor)
@@ -346,6 +366,7 @@ function Invoke-OrderRun {
         $invocations[$actor] = [pscustomobject]@{ shell = $shell; handle = $shell.BeginInvoke() }
     }
     $directory = $null
+    $timedOut = New-Object System.Collections.Generic.List[string]
     $externalDone = $false
     $stuck = $null
     while ($true) {
@@ -361,8 +382,6 @@ function Invoke-OrderRun {
         foreach ($actor in 'start', 'stop') {
             $step = $scheduler.Pending($actor)
             if ($null -eq $step) { continue }
-            if ($step.StartsWith('lock|') -and (Test-OrderLockHeld $run.backupPath)) { continue }
-            if ($step.StartsWith('begin|') -and ($null -eq $directory -or -not [IO.File]::Exists($run.sessionPath))) { continue }
             $pending[$actor] = $step
         }
         if (-not $externalDone) { $pending['external'] = 'external|control|w' }
@@ -379,6 +398,9 @@ function Invoke-OrderRun {
         if ($choice -eq 'external') {
             $store.value = 4
             $externalDone = $true
+        } elseif ($pending[$choice].StartsWith('lock|') -and (Test-OrderLockHeld $(if ($pending[$choice] -like '*lock:older*') { Join-Path (Join-Path $sessions 'process-governor-orders-older') 'backup.json' } else { $run.backupPath }))) {
+            $timedOut.Add("${choice}:$($explorer.Run.Count - 1)") | Out-Null
+            $scheduler.Refuse($choice)
         } else {
             $scheduler.Grant($choice)
         }
@@ -408,22 +430,29 @@ function Invoke-OrderRun {
         }
     }
     if (-not $explorer.Redundant -and -not $stuck) {
-        if (-not $window -and [int]$store.value -ne 4) { $problems.Add("memory priority ended at $($store.value), expected the other program's 4") | Out-Null }
-        $start = if (Test-Path -LiteralPath $run.startOutput) { Get-Content -LiteralPath $run.startOutput -Raw | ConvertFrom-Json } else { $null }
-        if ($null -eq $start -or $start.status -eq 'failed') { $problems.Add('Start failed') | Out-Null }
-        $stop = if (Test-Path -LiteralPath $run.stopOutput) { Get-Content -LiteralPath $run.stopOutput -Raw | ConvertFrom-Json } else { $null }
         $steps = @($explorer.Run | ForEach-Object { "$($_.Choice):$($_.Pending[$_.Choice])" })
-        $firstBackupSave = [array]::IndexOf($steps, 'start:save|backup.json|w')
-        $firstUndoRead = [array]::IndexOf($steps, 'stop:read|backup.json|r')
-        $earlyUndo = $firstBackupSave -lt 0 -or ($firstUndoRead -ge 0 -and $firstUndoRead -lt $firstBackupSave)
-        if ($null -eq $stop -or ($stop.status -eq 'failed' -and -not $earlyUndo)) { $problems.Add("Undo failed: $(if ($stop) { @($stop.errors | ForEach-Object { $_.message }) -join '; ' } else { 'no result' })") | Out-Null }
+        $created = @(for ($i = 0; $i -lt $steps.Count; $i++) { if ($steps[$i] -like 'start:save|*+session-created|w') { $i } }) | Select-Object -First 1
+        $begin = [array]::IndexOf($steps, 'stop:begin|session-created|r')
+        $session = Read-RooIndustriesProcessGovernorJsonFile $run.sessionPath
+        $target = if ($null -ne $created -and $begin -gt $created) { [string]$session.sessionId } elseif ($Setup -ne 'plain') { 'orders-older' } else { $null }
+        $start = if (Test-Path -LiteralPath $run.startOutput) { Get-Content -LiteralPath $run.startOutput -Raw | ConvertFrom-Json } else { $null }
+        $startFailed = $null -eq $start -or $start.status -eq 'failed'
+        if ($startFailed -and @($timedOut | Where-Object { $_ -like 'start:*' }).Count -eq 0) { $problems.Add('Start failed') | Out-Null }
+        $stop = if (Test-Path -LiteralPath $run.stopOutput) { Get-Content -LiteralPath $run.stopOutput -Raw | ConvertFrom-Json } else { $null }
+        $firstBackupSave = [array]::IndexOf($steps, 'start:save|session/backup.json|w')
+        $firstUndoRead = [array]::IndexOf($steps, 'stop:read|session/backup.json|r')
+        $earlyUndo = $target -eq [string]$session.sessionId -and ($firstBackupSave -lt 0 -or ($firstUndoRead -ge 0 -and $firstUndoRead -lt $firstBackupSave))
+        if ($null -eq $stop -or $stop.status -eq 'failed') {
+            if (-not ($null -eq $target -or $earlyUndo -or @($timedOut | Where-Object { $_ -like 'stop:*' }).Count -gt 0)) { $problems.Add("Undo failed: $(if ($stop) { @($stop.errors | ForEach-Object { $_.message }) -join '; ' } else { 'no result' })") | Out-Null }
+        } elseif ($stop.sessionId -ne $target) { $problems.Add("Undo picked session $($stop.sessionId) where the latest readable session was $target") | Out-Null }
         $backup = if (Test-RooIndustriesOperationWriteStarted $run.backupPath) { Read-RooIndustriesProcessGovernorJsonFile $run.backupPath } else { $null }
         $left = @(@($backup.snapshots) | Where-Object { $null -ne $_ } | ForEach-Object { @($_.controlChanges) } | Where-Object { $null -ne $_ })
-        if ($left.Count -gt 0) { $problems.Add("backup still holds $($left.Count) record(s)") | Out-Null }
-        $session = Read-RooIndustriesProcessGovernorJsonFile $run.sessionPath
-        if ([bool]$session.restorable) { $problems.Add('session still offers Restore') | Out-Null }
-        if ($null -ne $stop -and $stop.status -ne 'failed' -and $stop.sessionId -ne $session.sessionId) { $problems.Add("Undo picked session $($stop.sessionId)") | Out-Null }
+        $allowed = @(4) + @(if ($window) { 5 }) + @(if ($left.Count -gt 0) { 2 })
+        if ($allowed -notcontains [int]$store.value) { $problems.Add("memory priority ended at $($store.value), allowed $($allowed -join ' or ')") | Out-Null }
+        if ($left.Count -gt 0 -and $timedOut.Count -eq 0) { $problems.Add("backup still holds $($left.Count) record(s)") | Out-Null }
+        if (-not $startFailed -and [bool]$session.restorable -ne ($left.Count -gt 0)) { $problems.Add("session offers Restore $($session.restorable) with $($left.Count) record(s) left") | Out-Null }
     }
+    if ($timedOut.Count -gt 0) { $names = @($names) + @('timed out: ' + ($timedOut -join ', ')) }
     return [pscustomobject]@{ names = $names; problems = @($problems.ToArray()); redundant = $explorer.Redundant; window = $window; form = $explorer.Form($false); full = $explorer.Form($true) }
 }
 

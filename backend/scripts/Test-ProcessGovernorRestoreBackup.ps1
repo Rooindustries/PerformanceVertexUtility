@@ -384,6 +384,34 @@ try {
         'Governor status read files saved with a byte order mark and waited while a newer backup save was still being written' `
         "Governor status misread saved files: with a byte order mark $($bomStatus.restorable), while a newer save was being written $($writingStatus.restorable)"
     Stop-RooIndustriesValidationProcess $bomProbe
+
+    $quietProbe = Start-BusyProbe 'RooIndustriesGovernorQuietProbe.exe' 300
+    $quietOriginal = [string]$quietProbe.PriorityClass
+    $case = Start-Case 'readonly' 12 -Candidates @('RooIndustriesGovernorQuietProbe.exe')
+    [void](Wait-Case { Test-Priority $quietProbe 'BelowNormal' })
+    $session = Complete-Case $case
+    $quietTemporary = New-RooIndustriesTemporaryPath $session.backupManifestPath
+    [IO.File]::Move($session.backupManifestPath, $quietTemporary)
+    [IO.File]::SetLastWriteTimeUtc($quietTemporary, [DateTime]::UtcNow.AddSeconds(-20))
+    $lease = Lock-RooIndustriesOperation $session.backupManifestPath
+    try {
+        $quietStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
+        $published = Test-Path -LiteralPath $session.backupManifestPath
+    } finally { $lease.Dispose() }
+    $saved = Get-Content -LiteralPath $session.sessionPath -Raw | ConvertFrom-Json
+    $saved.restorable = 'false'
+    [IO.File]::WriteAllText($session.sessionPath, ($saved | ConvertTo-Json -Depth 32))
+    $textStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
+    $saved.restorable = $true
+    [IO.File]::WriteAllText($session.sessionPath, ($saved | ConvertTo-Json -Depth 32))
+    [void](Invoke-Undo $case $session)
+    Test-Case ($quietStatus.restorable -eq $true -and -not $published -and (Test-Path -LiteralPath $quietTemporary) -and (Test-Priority $quietProbe $quietOriginal)) `
+        'Governor status read a backup saved under its temporary name without publishing it while another writer held the backup' `
+        "Governor status published a backup while another writer held it: restorable $($quietStatus.restorable), published $published, priority after Undo $($quietProbe.PriorityClass)"
+    Test-Case ($textStatus.restorable -eq $false) `
+        'Governor status counts a session as restorable only when its saved flag is a real true' `
+        "Governor status took a text flag for restorable: $($textStatus.restorable)"
+    Stop-RooIndustriesValidationProcess $quietProbe
 } catch {
     Add-Failure "Governor backup validation failed: $($_.Exception.Message)"
 } finally {

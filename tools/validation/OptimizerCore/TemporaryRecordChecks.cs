@@ -63,6 +63,12 @@ static class TemporaryRecordChecks
                 "A record another reader publishes while the shared reader tries to recover it is still read");
 #endif
 
+            var unpublished = Path.Combine(parent, "unpublished", "journal.json");
+            OperationFiles.Write(unpublished, new { status = "applied" });
+            var stranded = Strand(unpublished, -30);
+            check(OperationFiles.Read<JsonElement>(unpublished).GetProperty("status").GetString() == "applied" && !File.Exists(unpublished) && File.Exists(stranded),
+                "A reader reads a record left under a temporary name where it lies and never publishes it");
+
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var inherited = Review("adopt-" + Guid.NewGuid().ToString("N"), "BelowNormal");
             engine.Adopt(inherited.Preview, inherited.Hash, inherited.Journal);

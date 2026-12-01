@@ -439,30 +439,17 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         Capture("governor-action-restore", App.Live.GovernorRestoreText, governorActions);
         Verify(governorActions.GovernorDetail.Contains("Peer: CPU AboveNormal → Normal", StringComparison.Ordinal) && !governorActions.GovernorRestoreAvailable,
             "Governor confirmed restore retains actual restored control rows and closes its exact recovery");
-        var temporaryBackup = RooIndustries.Optimizer.OperationFiles.TemporaryPath(governorBackup);
-        File.Move(governorBackup, temporaryBackup);
-        File.SetLastWriteTimeUtc(temporaryBackup, DateTime.UtcNow.AddMinutes(-1));
+        File.Delete(governorSession);
+        File.Delete(governorBackup);
         App.Live.GovernorText = governorRestorable;
         await governorActions.StartGovernorCommand.ExecuteAsync(null);
-        Capture("governor-action-temporary-backup", App.Live.GovernorText, governorActions);
+        Capture("governor-action-backend-verdict", App.Live.GovernorText, governorActions);
         Verify(governorActions.GovernorRestoreAvailable,
-            "Governor Restore stays available when the session backup was saved under its temporary name");
-        foreach (var governorFile in new[] { governorSession, governorBackup })
-            File.WriteAllBytes(governorFile, [0xEF, 0xBB, 0xBF, .. File.ReadAllBytes(governorFile)]);
-        App.Live.GovernorText = governorRestorable;
+            "Governor Restore follows the backend's restorable answer without reading the saved files itself");
+        App.Live.GovernorText = governorRestorable.Replace("\"restorable\":true", "\"restorable\":false");
         await governorActions.StartGovernorCommand.ExecuteAsync(null);
-        Capture("governor-action-byte-order-mark", App.Live.GovernorText, governorActions);
-        Verify(governorActions.GovernorRestoreAvailable,
-            "Governor Restore reads a session and backup saved with a byte order mark the way the backend does");
-        var agedBackup = RooIndustries.Optimizer.OperationFiles.TemporaryPath(governorBackup);
-        File.Move(governorBackup, agedBackup);
-        File.SetLastWriteTimeUtc(agedBackup, DateTime.UtcNow.AddSeconds(-20));
-        File.WriteAllText(RooIndustries.Optimizer.OperationFiles.TemporaryPath(governorBackup), "{\"actionId\":");
-        App.Live.GovernorText = governorRestorable;
-        await governorActions.StartGovernorCommand.ExecuteAsync(null);
-        Capture("governor-action-backup-being-saved", App.Live.GovernorText, governorActions);
         Verify(!governorActions.GovernorRestoreAvailable,
-            "Governor Restore waits while a newer backup save is still being written, the way the backend does");
+            "Governor Restore closes when the backend says nothing is left to restore");
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_RESTORE_BACKEND_ARTIFACTS") is { Length: > 0 } backendArtifacts)
         {
         foreach (var afterUndo in new[] { false, true })
