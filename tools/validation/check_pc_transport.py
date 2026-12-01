@@ -46,8 +46,8 @@ def main():
             (work / 'bin' / program).write_text(FAKE)
             (work / 'bin' / program).chmod(0o755)
         receipt = work / 'receipt.json'
-        receipt.write_text(json.dumps({'machine': 'TEST-PC', 'sid': 'S-1-5-21-1-2-3-1001', 'frameId': '0' * 32, 'runRoot': 'C:\\RooBuild\\roo-industries-check-' + '0' * 32,
-                                       'stagingPath': 'C:\\RooBuild\\roo-industries-check-' + '0' * 32 + '\\source', 'manifestSha256': '0' * 64}))
+        receipt.write_text(json.dumps({'machine': 'TEST-PC', 'sid': 'S-1-5-21-1-2-3-1001', 'frameId': '0' * 32, 'runRoot': 'C:\\Temp\\roo-industries-check-' + '0' * 32,
+                                       'stagingPath': 'C:\\Temp\\roo-industries-check-' + '0' * 32 + '\\source', 'manifestSha256': '0' * 64}))
         evidence = work / 'evidence'
         evidence.mkdir()
         (evidence / 'setup.jsonl').write_text(json.dumps({'command': ['x', 'powershell.exe -EncodedCommand AAAA']}) + '\n')
@@ -57,7 +57,7 @@ def main():
             ('inline-limit-refusal', [sys.executable, str(release / 'Test-WindowsSshInlineLimit.py'), '--refusal-only', '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--out', str(work / 'inline')], ''),
             ('payload', [sys.executable, str(release / 'Test-WindowsSshPayload.py'), '--out', str(work / 'payload'), '--receipt', str(receipt), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--case', 'direct-5446-guarded'], ''),
             ('payload-leftovers', [sys.executable, str(release / 'Test-WindowsSshPayloadLeftovers.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--receipt', str(receipt), '--evidence', str(evidence), '--out', str(work / 'leftovers.json')], ''),
-            ('final-verification-fetch', ['bash', str(release / 'Run-FinalVerification.sh'), 'fetch', 'C:\\RooBuild\\evidence', str(work / 'fetched')], 'PLAIN'),
+            ('final-verification-fetch', ['bash', str(release / 'Run-FinalVerification.sh'), 'fetch', 'C:\\Temp\\evidence', str(work / 'fetched')], 'PLAIN'),
             ('inspect', [sys.executable, str(ROOT / 'tools/validation/windows_ssh.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', 'inspect'], ''),
         ]
         for name, command, output in cases:
