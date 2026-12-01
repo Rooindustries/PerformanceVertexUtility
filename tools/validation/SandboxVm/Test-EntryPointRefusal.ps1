@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+if (-not (Test-ThrowawayWindows)) { throw 'The sweep starts every validation entry point and builds validation programs, so it runs only on a GitHub-hosted runner.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 . (Join-Path $root 'tools\scripts\Release.Checks.ps1')
 $hostTools = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'hardware-list.json') -Raw | ConvertFrom-Json).hostTools | ForEach-Object path)
