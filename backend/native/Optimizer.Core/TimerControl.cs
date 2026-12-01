@@ -213,16 +213,17 @@ public static class TimerControl
         {
             var found = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out var error);
             if (found == ProcessStopResult.Error) throw new Win32Exception(error);
-            if (found == ProcessStopResult.Running)
+            var running = found == ProcessStopResult.Running;
+            if (running)
             {
                 using (worker)
                 {
                     OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), state.Launch);
                     if (!WaitForWorker(worker, 10000)) throw new TimeoutException("The identified timer worker has not stopped; its recovery state was retained.");
                 }
-                var stopped = State(roots);
-                if (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.ReleaseStatus is < 0 || stopped.Released && stopped.ReleaseStatus is null) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             }
+            var stopped = State(roots);
+            if (stopped?.ReleaseStatus is < 0 && (running || state.ReleaseStatus is not < 0) || running && (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.Released && stopped.ReleaseStatus is null)) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             Retire(roots, state.Launch.SessionId);
         }
         foreach (var name in new[] { "launch.json", "stop.json" }) File.Delete(Path.Combine(roots.Control, name));
