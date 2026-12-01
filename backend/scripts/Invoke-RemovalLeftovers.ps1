@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory=$true)][string]$AppId,
     [string[]]$ItemId=@(),
     [string]$ReviewPath='', [string]$ReviewSha256='',
-    [string]$OutputPath='', [switch]$ConfirmApply, [switch]$ManualReviewApproved
+    [string]$OutputPath='', [switch]$ConfirmApply, [switch]$ManualReviewApproved,
+    [string]$FixtureDataRoot='', [string]$FixtureMarkerKey='',
+    [string]$FixtureUninstallKey='', [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -12,6 +14,11 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Act
 $scratch=$null
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
+    $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
+    if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+    $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
+    $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
+    $uninstallKey=if($FixtureUninstallKey){Assert-RooIndustriesFixtureKey $FixtureUninstallKey}else{''}
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
@@ -20,13 +27,20 @@ try {
     if($entries.Count -ne 1 -or $states.Count -ne 1){throw 'App identity is not unique in the removal journal.'}
     $entry=$entries[0];$state=$states[0]
     if($entry.protected -or -not $state.registrationAbsent -or $state.state -notin @('removed','already-absent')){throw 'Official removal must be reconciled before leftover cleanup.'}
-    if(Test-RooIndustriesBulkAppPresent $entry.identity ([string]$queue.plan.fixtureRoot)){throw 'The app registration is present again. Review the current installation instead.'}
+    $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
+    Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
+    if(($removedFrom[0] -or $removedFrom[1]) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    if($removedFrom[0]){$removedFrom[0]=Assert-RooIndustriesBulkFixtureRoot $removedFrom[0]}
+    $present=Test-RooIndustriesBulkAppPresent $entry.identity @removedFrom
+    if($present){throw 'The app registration is present again. Review the current installation instead.'}
     if($Action -in @('Scan','Preview')) {
         if($null -eq $entry.appSnapshot){throw 'This older queue has no saved app metadata for a post-removal scan.'}
         $scratch=Join-Path (Split-Path ([IO.Path]::GetFullPath($QueueJournalPath)) -Parent) ('leftover-discovery-'+[guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($scratch)|Out-Null
         $inventoryPath=Join-Path $scratch 'inventory.json';$scanPath=Join-Path $scratch 'scan.json'
-        $live=Get-RooIndustriesInstalledAppInventory ''
+        $inventoryKey=if($uninstallKey){$uninstallKey}else{[string]$removedFrom[1]}
+        $live=if($removedFrom[0] -and -not $inventoryKey){[pscustomobject]@{complete=$true;errors=@();apps=@()}}
+            else{Get-RooIndustriesInstalledAppInventory '' -FixtureUninstallKey $inventoryKey -AllowFixtureExecution:$AllowFixtureExecution}
         $current=@(Get-RooIndustriesUninstallPropertyArray $live 'apps' | Where-Object {[string](Get-RooIndustriesUninstallPropertyValue $_ 'appId' '') -cne $AppId})
         Write-RooIndustriesOperationJson @{schemaVersion=1;complete=($live.complete -eq $true);errors=@($live.errors);apps=@(@($entry.appSnapshot)+$current)} $inventoryPath
         $scan=(& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -AppId $AppId -InventoryPath $inventoryPath -OutputPath $scanPath)|ConvertFrom-Json
@@ -41,7 +55,10 @@ try {
             $directory=Join-Path (Split-Path ([IO.Path]::GetFullPath($OutputPath)) -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
-            $manifest=(& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $scanPath -ItemId $ItemId -OutputPath $manifestPath)|ConvertFrom-Json
+            $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
+            $manifestArgs=@{ScanPath=$scanPath;ItemId=$ItemId;OutputPath=$manifestPath}
+            $manifestArgs+=@{FixtureDataRoot=$dataRoot;AllowFixtureExecution=$AllowFixtureExecution}
+            $manifest=(& $manifestScript @manifestArgs)|ConvertFrom-Json
             if(@($manifest.errors).Count -gt 0){throw 'The selected cleanup manifest could not be built.'}
             $official=@{schemaVersion=1;status='preview';commands=@(@{appId=$AppId;displayName=$entry.displayName;executable=$null;blocked=$false;protected=$false;reviewRequired=[bool]$entry.reviewRequired});errors=@()}
             Write-RooIndustriesOperationJson $official $officialPath
@@ -60,11 +77,14 @@ try {
                 OfficialPreviewSha256=$data.officialSha256;CleanupManifestSha256=$data.manifestSha256;ExactTargetAllowlist=@($data.items|ForEach-Object {$_.target});
                 BackupRoot=$data.backupRoot;RollbackManifestPath=$data.rollbackPath;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;
                 ManualReviewApproved=[bool]$ManualReviewApproved;ConfirmApply=[bool]$ConfirmApply;UserApproved=[bool]$ConfirmApply;AllowRealSystemExecution=[bool]$ConfirmApply;
-                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'}}
+                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
-            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath))){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
-            $applied=(& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $data.rollbackPath -ConfirmApply:$ConfirmApply -AllowRealSystemExecution:$ConfirmApply -UserApproved:$ConfirmApply)|ConvertFrom-Json
+            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
+            $restore=@{RollbackManifestPath=$data.rollbackPath;ConfirmApply=$ConfirmApply}
+            $restore+=@{AllowRealSystemExecution=$ConfirmApply;UserApproved=$ConfirmApply}
+            $restore+=@{FixtureMarkerKey=$FixtureMarkerKey;AllowDisposableFixtureApply=$AllowFixtureExecution}
+            $applied=(& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') @restore)|ConvertFrom-Json
         }
         $result.status=$applied.status;$result.dryRun=$applied.dryRun;$result.data=$applied
         $result.errors=@($applied.errors)

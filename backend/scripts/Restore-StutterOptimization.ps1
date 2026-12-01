@@ -13,20 +13,35 @@ try {
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
-    $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($fixtureRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $fixtureRoot))
+    if ($AllowDisposableFixtureApply) {
+        Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
+        $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
+        $rootName, $rootReason = 'Fixture root is a test fixture folder', 'The restore root must be a marked test fixture folder, without links.'
+    } else {
+        $rootIsTemp = ((-not [string]::IsNullOrWhiteSpace($fixtureRoot)) -and (Test-RooIndustriesStutterPathInsideTemp $fixtureRoot))
+        $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
+    }
     $gates = @(
         (New-RooIndustriesStutterGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesStutterGate 'disposable-fixture-flag' 'Disposable fixture restore allowed' $true ([bool]$AllowDisposableFixtureApply) 'Restore is allowed only for disposable temp fixtures.' $null),
-        (New-RooIndustriesStutterGate 'fixture-root-temp' 'Fixture root is inside temp' $true $rootIsTemp 'Fixture restore root must be under the OS temp path.' ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
+        (New-RooIndustriesStutterGate 'fixture-root-temp' $rootName $true $rootIsTemp $rootReason ([pscustomobject]@{ fixtureRoot = $fixtureRoot }))
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
     $restored = New-Object System.Collections.Generic.List[object]
     if ($canRestore) {
+        $backupRoot = [string](Get-RooIndustriesPropertyValue $manifest 'backupRoot' '')
+        if (-not (Test-RooIndustriesFixturePath $backupRoot -Recurse)) { throw 'The backup folder must be a marked test fixture folder, without links.' }
+        foreach ($backup in @(Get-RooIndustriesPropertyArray $manifest 'fileBackups')) {
+            $source = [string](Get-RooIndustriesPropertyValue $backup 'backupPath' '')
+            if (-not (Test-RooIndustriesStutterPathInsideRoot $source $backupRoot)) { throw "Restore backup is outside the fixture's backup folder: $source" }
+        }
         foreach ($backup in @(Get-RooIndustriesPropertyArray $manifest 'fileBackups')) {
             $source = [string](Get-RooIndustriesPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesPropertyValue $backup 'source' '')
             if (-not (Test-RooIndustriesStutterPathInsideRoot $target $fixtureRoot)) { throw "Restore target escaped fixture root: $target" }
+            $linked = (Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)
+            if ($linked) { throw "Restore encountered a link: $target" }
             Ensure-RooIndustriesDirectory (Split-Path $target -Parent)
             Copy-Item -LiteralPath $source -Destination $target -Force
             $restored.Add([pscustomobject]@{

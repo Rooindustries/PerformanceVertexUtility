@@ -1,12 +1,15 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + [guid]::NewGuid().ToString('N'))
+$markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
+$dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
-$userClaimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'})
-$userClaimBefore = Test-Path -LiteralPath $userClaimPath
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
 $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+$realRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
+$realRestore += @{ FixtureMarkerKey = $markerKey; AllowDisposableFixtureApply = $true }
 function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
     Write-Host "PASS $Message"
@@ -241,7 +244,7 @@ function New-Case([string]$Name) {
     Write-Input $official $officialPath; Write-Input $manifest $manifestPath
     $args = @{OfficialPreviewPath=$officialPath; CleanupManifestPath=$manifestPath; ApprovedAppId='fixture:app'; ExecutorMode='Real';
         ExactTargetAllowlist=$targets; BackupRoot=(Join-Path $root 'backup'); RollbackManifestPath=(Join-Path $root 'backup\rollback.json');
-        ConfirmApply=$true; OfficialUninstallCommandApproved=$true; CleanupDeletionManifestApproved=$true; UserApproved=$true; AllowRealSystemExecution=$true; FixtureRoot=$tempRoot; AllowFixtureClaims=$true;
+        ConfirmApply=$true; OfficialUninstallCommandApproved=$true; CleanupDeletionManifestApproved=$true; UserApproved=$true; AllowRealSystemExecution=$true; FixtureRoot=$tempRoot; AllowFixtureClaims=$true; DataRoot=$dataRoot;
         OfficialPreviewSha256=(Get-FileHash $officialPath -Algorithm SHA256).Hash; CleanupManifestSha256=(Get-FileHash $manifestPath -Algorithm SHA256).Hash }
     return @{root=$root; targets=$targets; official=$official; manifest=$manifest; args=$args}
 }
@@ -290,7 +293,6 @@ function Refresh-Hashes($Case) {
     $Case.args.OfficialPreviewSha256=(Get-FileHash $Case.args.OfficialPreviewPath -Algorithm SHA256).Hash
     $Case.args.CleanupManifestSha256=(Get-FileHash $Case.args.CleanupManifestPath -Algorithm SHA256).Hash
 }
-$markerKey = 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $fixtureMarker = $null
 function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.' }
@@ -304,15 +306,13 @@ function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
         $key.SetValue($script:fixtureMarker, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value, [Microsoft.Win32.RegistryValueKind]::String)
     } finally { $key.Dispose() }
 }
-function Remove-FixtureProtection {
-    if (-not $script:fixtureMarker) { return }
-    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey, $true)
-    if ($key) { try { $key.DeleteValue($script:fixtureMarker, $false); $key.DeleteValue($script:fixtureMarker + '|protected-at', $false) } finally { $key.Dispose() } }
-}
+function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
+    New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
-    $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath)
+    $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot)
     Assert ($preview.status -eq 'preview' -and (Test-Path $case.targets[0]) -and -not (Test-Path $a.BackupRoot)) 'Default preview writes no backup or deletion state'
     Assert ($preview.approval.officialPreviewSha256 -eq $a.OfficialPreviewSha256) 'Preview binds approval to the exact input bytes'
     $vanished=New-Case 'targets-disappeared'; $vanishedArgs=$vanished.args
@@ -372,13 +372,13 @@ try {
     $again=Read-Result (& $applyScript @a)
     Assert ($again.executionReused -and $again.summary.deletedCount -eq 2) 'Duplicate apply reuses the saved operation without executing again'
     1..2 | ForEach-Object {
-        $restore=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved)
+        $restore=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
         if ($restore.status -ne 'success') { Write-Host ($restore | ConvertTo-Json -Depth 12) }
         Assert ($restore.status -eq 'success' -and (Get-Content (Join-Path $case.targets[0] 'nested\data.txt') -Raw).Trim() -eq 'original cache' -and (Get-Content $case.targets[1] -Raw).Trim() -eq 'original file') "Restore attempt $_ returns the exact original contents"
         Assert (@(Get-ChildItem $case.targets[0] -Recurse -File).Count -eq 1) 'Repeated folder restore does not nest backup folders'
     }
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
-    $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved)
+    $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($earlier.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($earlier.gates | Where-Object { $_.blocking }).Count -eq 1 -and @($earlier.restoredItems).Count -eq 0) 'A backup written before its folder was protected is refused by the protection gate alone'
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow.AddDays(-1))
@@ -390,7 +390,7 @@ try {
     Assert ($partialJournal.fileBackups[1].deleteAttempted -and -not $partialJournal.fileBackups[1].deleted) 'Failed deletion remains distinguishable from successful deletion'
     $retry=Read-Result (& $applyScript @a)
     Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
-    $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved)
+    $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
@@ -480,7 +480,9 @@ public class RooIndustriesHandoffFixture {
     Assert (-not $missing.summary.approvalReady -and @($missing.gates | Where-Object { $_.blocking -and $_.gateId -eq 'exact-target-allowlist' }).Count -eq 1) 'A cleanup list with no items field cannot authorize a remover-only run'
     $case=New-HandoffCase 'handoff-hang' 'handoff-hang'; $a=$case.args; $a.TimeoutSeconds=3
     $hung=Read-Result (& $applyScript @a)
-    Assert ((Test-Path -LiteralPath $claimPath) -and ((Test-Path -LiteralPath $userClaimPath) -eq $userClaimBefore)) 'A running leftover-tab remover keeps its claim in the fixture root, never in the user profile'
+    $claimFolder = Join-Path $tempRoot '.removal-claims\'
+    $claimKept = $claimPath.StartsWith($claimFolder, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $claimPath)
+    Assert $claimKept 'A running leftover-tab remover keeps its claim in the fixture claim folder'
     $journal=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
     $child=@($journal.officialInvocation.descendants | Where-Object { $_.name -ieq 'Au_.exe' })
     Assert ($hung.status -eq 'needs-reconciliation' -and -not $hung.summary.officialRunnerCompleted -and $child.Count -eq 1) 'A handed-off remover still running at the timeout is reported as needing checking'
@@ -802,9 +804,6 @@ try {
     }
     if ($null -eq $primaryFailure -and $null -ne $cleanupFailure) { throw $cleanupFailure }
 }
-$markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
-Assert (-not $markers -or @($markers.GetValueNames() | Where-Object { $fixtureMarker -and ($_ -replace '\|protected-at$', '') -eq $fixtureMarker }).Count -eq 0) 'Restore tests remove the fixture folder protection marker'
-if ($markers) { $markers.Dispose() }
-Assert ((Test-Path -LiteralPath $userClaimPath) -eq $userClaimBefore) 'Leftover cleanup tests leave the user profile removal claims untouched'
+Assert (-not (Test-Path -LiteralPath ('HKLM:\' + $markerKey))) 'Restore tests remove the fixture folder protection marker'
 $stateRoot=Join-Path $repoRoot 'backend\state'
 Assert ((-not (Test-Path $stateRoot)) -or @(Get-ChildItem $stateRoot -Force -Recurse).Count -eq 0) 'backend/state remains empty'

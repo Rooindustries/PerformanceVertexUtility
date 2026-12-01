@@ -24,6 +24,7 @@ if ($signing) {
 if ($TestHooks) { $env:RooIndustriesTestHooks = 'true' }
 elseif ($env:RooIndustriesTestHooks) { throw 'RooIndustriesTestHooks is set in this environment, so this build would contain test hooks. Remove it, or pass -TestHooks to build a test installer on purpose.' }
 if ($env:GovernorTestHooks) { throw 'GovernorTestHooks is set in this environment, so this build would contain governor test hooks. Remove it before building a release.' }
+if ($env:DefineConstants) { throw 'DefineConstants is set in this environment, so this build would compile extra symbols, test hooks included. Remove it before building a release.' }
 
 $repoRoot = (Resolve-Path (Get-ReleaseToolPath (Join-Path $PSScriptRoot '..\..'))).ProviderPath
 Assert-ReleasePathBound -RepoRoot $repoRoot
@@ -167,10 +168,33 @@ $hostOut = Join-Path $stage 'backend\bin\optimizer'
 $sessionOut = Join-Path $hostOut 'session'
 $appOut = Join-Path $stage 'app'
 $common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:UseSharedCompilation=false', '-p:DebugType=none', '-p:ContinuousIntegrationBuild=true', '-p:GenerateDocumentationFile=false', '-p:RooIndustriesRelease=true')
-Invoke-Checked $dotnet (@('publish', (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'), '-o', $hostOut) + $common) 'Helper publish'
-Invoke-Checked $dotnet (@('publish', (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj'), '-o', $sessionOut) + $common) 'Session helper publish'
-Invoke-Checked $dotnet (@('publish', $appProject, '-o', $appOut, '-p:Platform=x64', '-p:WindowsAppSDKSelfContained=true', '-p:WindowsPackageType=None', ('-p:SelfContainedIntermediateOutputPath=' + (Join-Path $work 'wasdk') + '/'),
-    ('-p:ApplicationManifest=' + (Join-Path $releaseTools 'app.release.manifest')), ('-p:ROO_INDUSTRIES_UPDATE_FEED=' + $UpdateFeedUrl)) + $common) 'App publish'
+$appPublish = @('-p:Platform=x64', '-p:WindowsAppSDKSelfContained=true', '-p:WindowsPackageType=None', ('-p:SelfContainedIntermediateOutputPath=' + (Join-Path $work 'wasdk') + '/'),
+    ('-p:ApplicationManifest=' + (Join-Path $releaseTools 'app.release.manifest')), ('-p:ROO_INDUSTRIES_UPDATE_FEED=' + $UpdateFeedUrl))
+$evaluation = @(for ($i = 0; $i -lt $common.Count; $i++) {
+    switch ($common[$i]) {
+        '-c' { '-p:Configuration=' + $common[++$i] }
+        '-r' { '-p:RuntimeIdentifier=' + $common[++$i] }
+        '--self-contained' { '-p:SelfContained=' + $common[++$i] }
+        default { $common[$i] }
+    }
+}) + '-p:_IsPublishing=true'
+$coreProject = Join-Path $repoRoot 'backend\native\Optimizer.Core\Optimizer.Core.csproj'
+$hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+$sessionProject = Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj'
+$allowedHook = if ($TestHooks) { 'ROO_INDUSTRIES_TEST_HOOKS' } else { '' }
+$inherited = @(foreach ($product in @(@($coreProject, @()), @($hostProject, @()), @($sessionProject, @()), @($appProject, $appPublish), @($coreProject, $appPublish))) {
+    $reply = (& $dotnet msbuild $product[0] -nologo '-getProperty:DefineConstants' '-getProperty:CompilerResponseFile' '-getProperty:CscToolExe' '-getProperty:CscToolPath' @evaluation @($product[1])) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw ('Reading the compiler inputs of ' + $product[0] + ' failed.') }
+    $properties = ($reply | ConvertFrom-Json).Properties
+    $hooks = @($properties.DefineConstants -split '[;,\s]+' | Where-Object { $_ -like '*_TEST_HOOKS' -and $_ -ne $allowedHook })
+    $extra = @('CompilerResponseFile', 'CscToolExe', 'CscToolPath' | Where-Object { $properties.$_ })
+    $found = @($hooks + $extra | Select-Object -Unique)
+    if ($found.Count) { (Split-Path $product[0] -Leaf) + ' (' + ($found -join ', ') + ')' }
+})
+if ($inherited.Count) { throw ('Test hook symbols or extra compiler inputs reach the release build from outside its projects: ' + ($inherited -join '; ') + '. Remove them before building a release.') }
+Invoke-Checked $dotnet (@('publish', $hostProject, '-o', $hostOut) + $common) 'Helper publish'
+Invoke-Checked $dotnet (@('publish', $sessionProject, '-o', $sessionOut) + $common) 'Session helper publish'
+Invoke-Checked $dotnet (@('publish', $appProject, '-o', $appOut) + $appPublish + $common) 'App publish'
 
 $boundedOutputs = @($stage, (Join-Path $work 'wasdk'))
 Assert-ReleasePathBound -OutputRoots $boundedOutputs
@@ -181,10 +205,8 @@ foreach ($config in @((Join-Path $hostOut 'Optimizer.Host.runtimeconfig.json'), 
 $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $hostOut 'Optimizer.Host.dll'), (Join-Path $sessionOut 'RooIndustries.SessionHost.dll'), (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.dll'))
 Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
 Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\validation\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
-
-foreach ($output in @($hostOut, $sessionOut, $appOut)) {
-    Assert-ReleaseHasNoGovernorHooks (Join-Path $output 'Optimizer.Core.dll')
-}
+$shipped = @($productAssemblies) + @(Get-ChildItem -LiteralPath (Get-ReleaseToolPath $stage) -Recurse -File | Where-Object { $_.Name -like 'Optimizer.*.dll' -or $_.Name -like 'RooIndustries.*.dll' } | ForEach-Object { $_.FullName })
+Assert-ReleaseAssembliesWithoutTestHooks @($shipped | Select-Object -Unique) -AllowAppHooks:$TestHooks
 
 Invoke-Obfuscar $obfuscar $hostOut @('Optimizer.Core.dll', 'Optimizer.Host.dll') $maps
 Invoke-Obfuscar $obfuscar $sessionOut @('Optimizer.Core.dll', 'RooIndustries.SessionHost.dll') $maps

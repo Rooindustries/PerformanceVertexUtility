@@ -4,7 +4,9 @@ param(
     [switch]$Quiet,
     [switch]$IncludeAllAppxUsers,
     [string]$FixtureRoot='',
-    [string]$OutputPath=''
+    [string]$OutputPath='',
+    [string]$FixtureUninstallKey='',
+    [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -14,8 +16,13 @@ try {
     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
     $outputSafe=$true
     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}
+    if (($FixtureRoot -or $FixtureUninstallKey) -and -not $AllowFixtureExecution) {
+        throw 'Fixture storage requires AllowFixtureExecution.'
+    }
     if ($FixtureRoot) {$FixtureRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureRoot}
-    $inventory=Get-RooIndustriesInstalledAppInventory $InventoryPath -IncludeAllAppxUsers:$IncludeAllAppxUsers
+    $uninstallKey=if ($FixtureUninstallKey) {Assert-RooIndustriesFixtureKey $FixtureUninstallKey} else {''}
+    $scope=@{IncludeAllAppxUsers=$IncludeAllAppxUsers;FixtureUninstallKey=$uninstallKey;AllowFixtureExecution=$AllowFixtureExecution}
+    $inventory=Get-RooIndustriesInstalledAppInventory $InventoryPath @scope
     if($IncludeAllAppxUsers -and $inventory.complete -ne $true){throw 'All-user package inventory is incomplete. Refresh it before reviewing other accounts.'}
     $policy=Read-RooIndustriesUninstallPolicy ''; $protected=Read-RooIndustriesProtectedAppsCatalog ''
     $entries=New-Object System.Collections.Generic.List[object]
@@ -23,10 +30,10 @@ try {
         $matches=@($inventory.apps|Where-Object {$_.appId -ceq $id})
         if($matches.Count -ne 1){throw "App identity must resolve to exactly one installed record: $id"}
         $app=$matches[0];$identity=Get-RooIndustriesUninstallPropertyValue $app 'sourceIdentity' $null
-        Assert-RooIndustriesBulkIdentity $identity $FixtureRoot
+        Assert-RooIndustriesBulkIdentity $identity $FixtureRoot $uninstallKey
         if ($FixtureRoot -and $identity.kind -ne 'fixture') {throw 'Fixture plans may contain only disposable fixture identities.'}
-        if (-not (Test-RooIndustriesBulkAppPresent $identity $FixtureRoot)) {throw "The selected app registration is no longer present: $id"}
-        $registration=Get-RooIndustriesBulkRegistrationState $identity $FixtureRoot
+        if (-not (Test-RooIndustriesBulkAppPresent $identity $FixtureRoot $uninstallKey)) {throw "The selected app registration is no longer present: $id"}
+        $registration=Get-RooIndustriesBulkRegistrationState $identity $FixtureRoot $uninstallKey
         Assert-RooIndustriesBulkInventoryBinding $app $registration
         $classification=Get-RooIndustriesAppClassification $app $protected $policy
         $arguments=@();$rawArguments='';$mode='tokens';$exitPolicy='generic'
@@ -69,6 +76,7 @@ try {
         limits=@('Completion verifies the selected app registration is absent; vendor removal is not reversible.',
             'Canceled, interrupted or uncertain invocations are never automatically repeated.',
             'Leftover deletion requires a fresh scan and separate review.')}
+    if ($uninstallKey) {$result.data|Add-Member -NotePropertyName fixtureUninstallKey -NotePropertyValue $uninstallKey}
 } catch {$result.errors=@([pscustomobject]@{code='BULK_PLAN_REJECTED';message=$_.Exception.Message})}
 if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
 $result|ConvertTo-Json -Depth 32
