@@ -19,7 +19,7 @@ try {
     $env:GovernorTestHooks = 'true'
     try { & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper } finally { $env:GovernorTestHooks = $savedEnvironment.GovernorTestHooks }
     if ($LASTEXITCODE -ne 0) { throw 'Test helper build failed' }
-    foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @(); mode = @('--release-app') })) {
+    foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @('-p:RooIndustriesTestHooks=false'); mode = @('--release-app') })) {
         $output = Join-Path $fixture ('build-' + $run.name)
         $work = Join-Path $fixture ('work-' + $run.name)
         & $DotNetPath build $project --configuration Release -p:GovernorTestHooks=true @($run.build) -p:UseSharedCompilation=false --disable-build-servers -o $output
