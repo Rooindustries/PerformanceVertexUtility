@@ -11,6 +11,7 @@ $dataFolder=Join-Path $root 'data'
 $policy=Join-Path $dataFolder 'cleanup-exclusions.json'
 $command=Join-Path $scripts 'Invoke-CleanupExclusions.ps1'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT'
 try {
     Start-RooIndustriesFixtureGuard -Folders @($root)
     New-RooIndustriesFixtureFolder $root
@@ -66,7 +67,7 @@ try {
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $arguments.RollbackManifestPath)) 'Legacy execution cannot bypass the current exclusion list'
 } finally {
-    Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT -ErrorAction SilentlyContinue
+    Restore-RooIndustriesEnvironment $savedEnvironment
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path $root)) 'Exclusion validation removes its fixture and its exclusion list'

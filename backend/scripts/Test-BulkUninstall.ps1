@@ -175,6 +175,7 @@ public class RooIndustriesBulkFixture {
     Assert ($mixedRefusal -ceq 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.' -and -not(Test-Path -LiteralPath $mixedJournal)) 'A fixture claim folder is refused for a plan that includes an installed app'
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($msiKeyPath)
     $msiReconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $msiJournal -ConfirmApply @msiClaims)
+    $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT'
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=Join-Path $root 'old-setting'
     try {
         $appData=Join-Path $root 'app-data'
@@ -182,7 +183,7 @@ public class RooIndustriesBulkFixture {
             function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $appData}
             Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId})
         }
-    } finally {Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT}
+    } finally {Restore-RooIndustriesEnvironment $savedEnvironment}
     $inAppData=$oldClaim.StartsWith((Join-Path $appData 'uninstall-claims\'),[StringComparison]::OrdinalIgnoreCase)
     Assert $inAppData 'A removal started with the old test data setting still keeps its claim in the app data folder'
     Assert ($msiReconciled.data.entries[0].state -eq 'removed' -and -not(Test-Path -LiteralPath $msiClaim)) 'The MSI fixture queue reconciles after its registration is removed and releases its removal claim'
@@ -195,9 +196,9 @@ public class RooIndustriesBulkFixture {
         $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
     } finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath,$false)}
     Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
-    $case=New-Case 'success';$a=$case.args
     $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and @($_.metadata.sharedOwners) -contains 'Roo Industries shared fixture peer'})
     Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees the other apps in its fixture uninstall key'
+    $case=New-Case 'success';$a=$case.args
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
     $preview=Read-Result (& $runScript @withoutApproval)

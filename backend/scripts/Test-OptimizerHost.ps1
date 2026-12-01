@@ -126,6 +126,7 @@ function Get-HelperEnvironment {
     $null=Core 'cleanup-authority' @{repoRoot=$probeRepo;queueJournalPath=$queue;appId=$apps[0].appId}
     return @([IO.File]::ReadAllLines($helperLog))[-1]
 }
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 try {
     New-RooIndustriesFixtureFolder $root
     Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root,$unmarked)
@@ -326,7 +327,7 @@ public class RooIndustriesHostRemover {
     $maps=@();$removed=@()
     $teardown=@(
         {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
-        {Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT,Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue},
+        {Restore-RooIndustriesEnvironment $savedEnvironment},
         {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
         {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},

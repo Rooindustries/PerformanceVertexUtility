@@ -5,6 +5,16 @@ function New-RooIndustriesFixtureFolder([string]$Path) {
     [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
 }
 
+function Save-RooIndustriesEnvironment([string[]]$Names) {
+    $saved = @{}
+    foreach ($name in $Names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    return $saved
+}
+
+function Restore-RooIndustriesEnvironment([hashtable]$Saved) {
+    foreach ($name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($name, $Saved[$name]) }
+}
+
 function Wait-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 5)
     if ($null -eq $Process) { return }

@@ -53,6 +53,7 @@ try {
     Assert $refused 'A fixture data folder reached through a link is refused'
     $oldSetting=Join-Path $root 'old-setting'
     [IO.Directory]::CreateDirectory($oldSetting)|Out-Null
+    $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$oldSetting
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     try {
@@ -63,7 +64,7 @@ try {
             Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt')
         }
         $markers=Get-RooIndustriesMarkerKey
-    } finally {Remove-Item Env:\ROO_INDUSTRIES_TEST_DATA_ROOT,Env:\ROO_INDUSTRIES_TEST_REGISTRY_ROOT}
+    } finally {Restore-RooIndustriesEnvironment $savedEnvironment}
     $message='A script started with the old test data setting still checks the app data folder''s exclusion list'
     Assert ((Get-CheckCount) -gt $before) $message
     $product='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
