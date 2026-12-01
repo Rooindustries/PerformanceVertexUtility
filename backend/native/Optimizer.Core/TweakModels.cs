@@ -148,6 +148,7 @@ public sealed record TweakPlan
     public string[] DataLoss { get; init; } = [];
     public string? PresetId { get; init; }
     public string[] Skipped { get; init; } = [];
+    public string[] Kept { get; init; } = [];
     public string[] LeftAsChanged { get; init; } = [];
 }
 

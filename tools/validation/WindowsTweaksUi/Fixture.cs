@@ -47,6 +47,7 @@ namespace RooIndustries.OptimizationSuite.Services
             }
             Engine = new(Catalog, new FaultingStore(Path.Combine(root, "windows.json"), this));
         }
+        public TweakEngine EngineFor(TweakCatalog catalog) => new(catalog, new FaultingStore(Path.Combine(_root, "windows.json"), this));
         sealed class FaultingStore(string path, Fixture fixture) : FileTweakStore(path), ITweakStore
         {
             public new TweakRead Read(RegistryAddress address) => fixture.RegistryReadError?.Invoke(address) is { } error ? throw error : base.Read(address);

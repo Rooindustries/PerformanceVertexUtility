@@ -80,10 +80,18 @@ static class NoWayBackChecks
         TweakDefinition Row(string id, RegistryAddress target, params (string Id, uint Value)[] options) => new(id, id, "System", "Fixture", 10240, 26200, ["*"], "none",
             options.Select(option => new TweakOption(option.Id, option.Id, [new(target, option.Value)])).ToArray(), [new("Fixture", "fixture", "isolated UI validation")]);
         var edit = Row("edit", address, ("one", 1), ("two", 2));
+        var soft = catalog.Settings.Single(setting => setting.Id == "windows.d09ccd0fee309f49");
+        var softOff = soft.Options.Single(option => option.Changes.Length == 3).Id;
+        var softOn = soft.Options.Single(option => option.Name == "On for this user").Id;
+        var subscribed = soft.Options.Single(option => option.Id == softOn).Changes.Single(change => change.Address.ValueName == "SubscribedContent-338389Enabled").Address;
+        var landing = subscribed with { ValueName = "SoftLandingEnabled" };
+        var customOld = address with { ValueName = "CustomOld" };
+        var custom = Row("custom.old", customOld, ("on", 1));
         var extra = Row("extra", other, ("on", 1), ("off", 0));
         var off = news.Options.Single(option => option.Changes.Single().Dword == 0).Id;
         var remove = news.Options.Single(option => option.Changes.Single().Dword is null).Id;
-        var subset = catalog with { Settings = [news, edit, extra], Presets = [new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]), new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")])], Incompatible = null };
+        var subset = catalog with { Settings = [news, edit, extra, soft, custom], Presets = [new("held-off", "Held off", [new(news.Id, off), new("extra", "on")]),
+            new("held-remove", "Held remove", [new(news.Id, remove), new("extra", "on")]), new("soft-on", "Soft on", [new(soft.Id, softOn), new("extra", "on")])], Incompatible = null };
         RegistryValueData Dword(uint value) => new(address.ValueName!, 4, BitConverter.GetBytes(value));
         Fixture Seed(string name, uint? value)
         {
@@ -98,6 +106,16 @@ static class NoWayBackChecks
             if (value is { } seeded) data.Keys[(@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = Dword(seeded);
             OperationFiles.Write(path, data);
             return fixture;
+        }
+        void Put(Fixture fixture, RegistryAddress target, uint? value)
+        {
+            var path = fixture.Windows.Context.StoreId["fixture:".Length..]; var data = OperationFiles.Read<TweakFixture>(path);
+            var hive = target.Hive == "CurrentUser" ? @"\REGISTRY\USER\" + fixture.Windows.Context.Owner.UserSid : @"\REGISTRY\MACHINE";
+            var parts = target.KeyPath.Split('\\');
+            for (var count = 1; count <= parts.Length; count++) { var key = hive + "\\" + string.Join('\\', parts.Take(count)); data.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", [])); }
+            var values = data.Keys[(hive + "\\" + target.KeyPath).ToUpperInvariant()].Values;
+            if (value is { } set) values[target.ValueName!.ToUpperInvariant()] = new(target.ValueName, 4, BitConverter.GetBytes(set)); else values.Remove(target.ValueName!.ToUpperInvariant());
+            OperationFiles.Write(path, data);
         }
         void Apply(Fixture fixture, TweakPlan plan) { var file = Path.Combine(Path.GetDirectoryName(fixture.Windows.Context.StoreId["fixture:".Length..])!, plan.OperationId + ".json"); OperationFiles.Write(file, plan); fixture.Engine.Apply(file, OperationFiles.HashFile(file)); }
         RegistryValueData? Now(Fixture fixture, RegistryAddress target) => fixture.Windows.Read(target).Value;
@@ -145,12 +163,12 @@ static class NoWayBackChecks
                 Apply(held, held.Engine.Preview("my-settings", [new(news.Id, remove)]));
                 held.WriteRefused = (target, _) => target == address;
                 plan = held.Engine.PreviewPreset("my-settings", "held-off");
-                check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address == other) && plan.Selections.Contains(new(news.Id, remove)),
+                check(plan.Skipped.Contains(news.Name) && plan.Changes.All(change => change.Before.Address == other) && plan.Profiles.Single(profile => profile.Id == "my-settings").Selections.Contains(new(news.Id, remove)),
                     "A preset skips the refused pick, leaves its target and the profile's earlier claim alone, and changes only the other pick");
                 Apply(held, plan);
                 check(Now(held, address) is null && TweakRead.SameValue(Now(held, other), Dword(1) with { Name = "Other" }), "That preset applies its writable pick and nothing for the skipped one");
                 plan = held.Engine.Preview("my-settings", [new("extra", "off")]);
-                check(plan.Skipped.Contains(news.Name) && plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Selections.Contains(new(news.Id, remove)),
+                check(plan.Skipped.Contains(news.Name) && plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Profiles.Single(profile => profile.Id == "my-settings").Selections.Contains(new(news.Id, remove)),
                     "Dropping a pick whose release would write a value Windows refuses keeps that claim and its target as they are");
                 return Task.CompletedTask;
             }),
@@ -175,6 +193,75 @@ static class NoWayBackChecks
                         "Applying the desktop " + route + " writes the writable pick and leaves the refused one's value as it was: " + model.Status);
                     await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
                     check(Now(desk, other) is null && TweakRead.SameValue(Now(desk, address), Dword(0)), "Undo of the desktop " + route + " removes the writable pick: " + model.Status);
+                }
+            }),
+            ("ownership", () =>
+            {
+                var owner = Seed("held-ownership", 0);
+                owner.WriteRefused = (target, _) => target == address;
+                Apply(owner, owner.Engine.Preview("my-settings", [new(news.Id, off)]));
+                Put(owner, address, null);
+                var refused = Refusal(() => owner.Engine.Preview("my-settings", [new(news.Id, remove)]));
+                check(refused.Length > 0 && Now(owner, address) is null, "Taking ownership of an absent value whose saved original Windows won't write back is refused: " + refused);
+                return Task.CompletedTask;
+            }),
+            ("overlap", () =>
+            {
+                var shared = Seed("held-overlap", 0);
+                Apply(shared, shared.Engine.Preview("profile-a", [new(news.Id, remove)]));
+                shared.WriteRefused = (target, _) => target == address;
+                Put(shared, address, 0);
+                var refused = Refusal(() => shared.Engine.Preview("profile-b", [new(news.Id, remove)]));
+                check(refused.Length > 0 && TweakRead.SameValue(Now(shared, address), Dword(0)),
+                    "A second profile can't delete a value another profile holds when the last Undo couldn't write it back: " + refused);
+                return Task.CompletedTask;
+            }),
+            ("reimport", () =>
+            {
+                var import = Seed("held-reimport", null);
+                Put(import, customOld, 0);
+                Apply(import, import.Engine.Preview("my-settings", [new("custom.old", "on")]));
+                import.WriteRefused = (target, _) => target == customOld;
+                var replaced = import.EngineFor(subset with { Settings = [news, edit, extra, soft, Row("custom.new", address with { ValueName = "CustomNew" }, ("on", 1))] });
+                plan = replaced.Preview("my-settings", [new("extra", "on")]);
+                check(plan.Changes is [{ Before.Address: var changed }] && changed == other && plan.Skipped.Contains("custom.old"),
+                    "A re-imported custom setting whose release is refused keeps its saved claim while the other pick proceeds");
+                var file = Path.Combine(root, "no-way-back-held-reimport", plan.OperationId + ".json"); OperationFiles.Write(file, plan); replaced.Apply(file, OperationFiles.HashFile(file));
+                check(TweakRead.SameValue(Now(import, customOld), Dword(1) with { Name = "CustomOld" }) && TweakRead.SameValue(Now(import, other), Dword(1) with { Name = "Other" }),
+                    "Applying it writes the other pick and leaves the old custom value as it was");
+                return Task.CompletedTask;
+            }),
+            ("soft", async () =>
+            {
+                foreach (var route in new[] { "preset", "explicit", "desktop", "omitted" })
+                {
+                    var land = Seed("soft-" + route, null);
+                    Put(land, landing, 0);
+                    if (route == "omitted") Put(land, subscribed, 1);
+                    Apply(land, land.Engine.Preview("my-settings", [new(soft.Id, softOff)]));
+                    Put(land, landing, 0);
+                    land.WriteRefused = (target, _) => target == subscribed;
+                    TweakPlan? reviewed = null;
+                    if (route == "preset") reviewed = land.Engine.PreviewPreset("my-settings", "soft-on");
+                    else if (route == "explicit") reviewed = land.Engine.Preview("my-settings", [new(soft.Id, softOn), new("extra", "on")]);
+                    else if (route == "omitted") reviewed = land.Engine.Preview("my-settings", [new("extra", "on")]);
+                    if (reviewed is not null)
+                    {
+                        check(reviewed.Skipped.Contains(soft.Name) && reviewed.Changes is [{ Before.Address: var changed }] && changed == other,
+                            "Soft Landing " + route + ": the refused setting keeps its claims and only the other pick changes");
+                        Apply(land, reviewed);
+                    }
+                    else
+                    {
+                        App.Operations = land; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                        model.SelectedPreset = model.Presets.Single(choice => choice.Id == "soft-on");
+                        await model.ReviewCommand.ExecuteAsync(null);
+                        check(model.Changes.Count == 1 && model.Detail.Contains(soft.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
+                            "Soft Landing desktop: the review lists it only as not supported and shows one change: " + model.Detail);
+                        model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                    }
+                    check(TweakRead.SameValue(Now(land, landing), Dword(0) with { Name = "SoftLandingEnabled" }) && TweakRead.SameValue(Now(land, other), Dword(1) with { Name = "Other" }),
+                        "Soft Landing " + route + ": applying leaves SoftLandingEnabled as read and writes the other pick");
                 }
             }),
         ];
