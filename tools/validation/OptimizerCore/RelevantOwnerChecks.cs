@@ -50,13 +50,11 @@ static class RelevantOwnerChecks
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         var previews = new List<ApplicationCleanupPreview>();
-        var links = new List<string>();
         OwnedRegistryKey? owned = null;
 
         string Link(string path, string target)
         {
-            links.Add(path);
-            AliasOwnershipChecks.Junction(path, target);
+            TestFixtures.Junction(path, target);
             return path;
         }
         CleanupApplication Notes(Fixture f, string version) => Peer("contoso.notes_" + version, "Contoso.Notes",
@@ -122,7 +120,7 @@ static class RelevantOwnerChecks
                 Change = f =>
                 {
                     Directory.Delete(Path.Combine(f.Root, "Retarget Peer"));
-                    AliasOwnershipChecks.Junction(Path.Combine(f.Root, "Retarget Peer"), f.Folder);
+                    TestFixtures.Junction(Path.Combine(f.Root, "Retarget Peer"), f.Folder);
                 },
             },
             new("F10", "An installed app's missing folder whose parent becomes a network link", OwnedAtApply, "folder", f => [Peer("f10", "Contoso Missing", Path.Combine(f.Root, "Peer Parent", "Missing Peer"))])
@@ -132,8 +130,7 @@ static class RelevantOwnerChecks
                 {
                     var parent = Path.Combine(f.Root, "Peer Parent");
                     Directory.Delete(parent);
-                    links.Add(parent);
-                    Directory.CreateSymbolicLink(parent, Offline);
+                    TestFixtures.Symlink(parent, Offline);
                 },
             },
             new("F13", "A Store app whose external location is the reviewed folder", OwnedAtReview, "folder",
@@ -153,10 +150,8 @@ static class RelevantOwnerChecks
         {
             foreach (var preview in previews)
                 if (preview.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
-            foreach (var link in links.AsEnumerable().Reverse())
-                try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
             owned?.Dispose();
-            Directory.Delete(root, true);
+            TestFixtures.Remove(root);
         }
         using (var left = hive.OpenSubKey(registryRoot))
             check(!Directory.Exists(root) && left is null, "Relevant-owner checks remove their folders, links, keys and receipts");
