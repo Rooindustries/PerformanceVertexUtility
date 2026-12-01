@@ -80,6 +80,8 @@ foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
     $deadlineLog = Join-Path $ResultsRoot ($test.BaseName + '.' + $invocation + '.deadlines.log')
+    $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
+    $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
     Write-Host "RUN $($test.Name)"
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -95,6 +97,7 @@ foreach ($test in $testScripts) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_LOG'] = $deadlineLog
+    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
     $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
     $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
     $job = [RooIndustriesJobChild]::Start($start, $true)
@@ -165,7 +168,10 @@ foreach ($test in $testScripts) {
     if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
     [IO.File]::WriteAllText($errorLog, $errorOutput)
     $watch.Stop()
+    $fired = $signal.WaitOne(0)
+    $signal.Dispose()
     $deadlines = if (Test-Path -LiteralPath $deadlineLog) { [IO.File]::ReadAllText($deadlineLog) } else { '' }
+    if ($fired -and $deadlines.Length -eq 0) { $deadlines = 'A deadline fired, but its record could not be written.' }
     $missedDeadline = $deadlines.Length -ne 0
     $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }

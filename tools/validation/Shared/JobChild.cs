@@ -13,6 +13,9 @@ public sealed class RooIndustriesJobChild : IDisposable
 {
     private static readonly List<RooIndustriesJobChild> unreported = new List<RooIndustriesJobChild>();
     private static readonly string deadlineLog = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_LOG");
+    private static readonly string deadlineSignalName =
+        Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_SIGNAL");
+    private static readonly Semaphore deadlineSignal = OpenSignal();
     private IntPtr job;
     private string name;
     private bool shown;
@@ -239,11 +242,14 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public void Stop(string message)
     {
+        string signalProblem = Signal();
         string state = State();
         Exception ending = null;
         try { End(); }
         catch (Exception problem) { ending = problem; }
         string recorded = ending == null ? message : message + " (the child could not be ended: " + ending.Message + ")";
+        if (signalProblem != null)
+            recorded += " (the runner's deadline signal could not be raised: " + signalProblem + ")";
         Record(recorded, state);
         if (ending != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ending).Throw();
         string said = Output;
@@ -252,38 +258,76 @@ public sealed class RooIndustriesJobChild : IDisposable
         throw new TimeoutException(message + ". Output: " + (said + " " + complained).Trim());
     }
 
+    private static Semaphore OpenSignal()
+    {
+        if (string.IsNullOrEmpty(deadlineSignalName)) return null;
+        try { return Semaphore.OpenExisting(deadlineSignalName); }
+        catch (Exception) { return null; }
+    }
+
+    private static string Signal()
+    {
+        if (string.IsNullOrEmpty(deadlineSignalName)) return null;
+        try
+        {
+            (deadlineSignal ?? OpenSignal()).Release();
+            return null;
+        }
+        catch (Exception problem) { return problem.Message; }
+    }
+
     private void Record(string message, string state)
     {
         if (string.IsNullOrEmpty(deadlineLog)) return;
-        MemoryStream entry = new MemoryStream();
-        Append(entry, "Deadline: " + message + Environment.NewLine);
-        Append(entry, "Child: " + name + " " + id + " (" + state + " at the deadline)" + Environment.NewLine);
-        Append(entry, "Stdout: ");
+        string heading = "Deadline: " + message + Environment.NewLine;
+        heading += "Child: " + name + " " + id + " (" + state + " at the deadline)" + Environment.NewLine;
+        MemoryStream raw = new MemoryStream();
+        Append(raw, heading + "Stdout bytes: ");
         byte[] said = output == null ? new byte[0] : output.Bytes();
-        entry.Write(said, 0, said.Length);
-        Append(entry, Environment.NewLine + "Stderr: ");
+        raw.Write(said, 0, said.Length);
+        Append(raw, Environment.NewLine + "Stderr bytes: ");
         byte[] complained = error == null ? new byte[0] : error.Bytes();
-        entry.Write(complained, 0, complained.Length);
-        Append(entry, Environment.NewLine + Environment.NewLine);
-        byte[] bytes = entry.ToArray();
+        raw.Write(complained, 0, complained.Length);
+        Append(raw, Environment.NewLine + Environment.NewLine);
+        Write(deadlineLog + ".raw", raw.ToArray());
+        string text;
+        try
+        {
+            text = heading + "Stdout (" + output.EncodingName + "): " + Output + Environment.NewLine;
+            text += "Stderr (" + error.EncodingName + "): " + Error + Environment.NewLine + Environment.NewLine;
+        }
+        catch (Exception problem)
+        {
+            text = heading + "The output could not be decoded: " + problem.Message;
+            text += Environment.NewLine + Environment.NewLine;
+        }
+        Write(deadlineLog, Encoding.UTF8.GetBytes(text));
+    }
+
+    private static void Write(string path, byte[] bytes)
+    {
         Stopwatch clock = Stopwatch.StartNew();
         while (true)
         {
             try
             {
-                using (FileStream log = new FileStream(deadlineLog, FileMode.Append, FileAccess.Write, FileShare.Read))
+                using (FileStream log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
                     log.Write(bytes, 0, bytes.Length);
                 return;
             }
             catch (Exception problem)
             {
                 if (clock.ElapsedMilliseconds < 10000) { Thread.Sleep(20); continue; }
-                Stream console = Console.OpenStandardError();
-                string failure = "The deadline record could not be written to " + deadlineLog + ": " + problem.Message;
-                Append(console, failure + Environment.NewLine);
-                console.Write(bytes, 0, bytes.Length);
-                console.Flush();
-                Environment.Exit(1);
+                try
+                {
+                    Stream console = Console.OpenStandardError();
+                    string failure = "The deadline record could not be written to " + path + ": " + problem.Message;
+                    Append(console, failure + Environment.NewLine);
+                    console.Write(bytes, 0, bytes.Length);
+                    console.Flush();
+                }
+                catch (Exception) { }
+                return;
             }
         }
     }
@@ -354,6 +398,8 @@ public sealed class RooIndustriesJobChild : IDisposable
         }
 
         public bool Ended { get { return ended; } }
+
+        public string EncodingName { get { return encoding.WebName; } }
 
         public void Next()
         {
