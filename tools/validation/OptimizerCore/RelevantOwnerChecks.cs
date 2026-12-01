@@ -45,6 +45,7 @@ static class RelevantOwnerChecks
         GoldenInventoryHash(check);
         ManyApps(check, 51);
         ManyApps(check, 120);
+        ManyApps(check, 3, lockFirst: true);
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
@@ -361,7 +362,7 @@ static class RelevantOwnerChecks
                 row.Id + ": " + row.Text + " is " + row.Outcome + ", so the cleanup stops before any backup or deletion: " + string.Join("; ", result.Errors));
         }
     }
-    static void ManyApps(Action<bool, string> check, int count)
+    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false)
     {
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
@@ -393,13 +394,26 @@ static class RelevantOwnerChecks
             CleanupBatch.Preview(batchPath, parts.ToArray());
             var batch = new CleanupBatch((_, appId) => engines[appId]);
             var journal = Path.Combine(root, "batch-journal.json");
-            var applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
+            CleanupBatchJournal applied;
+            using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var restored = batch.Restore(journal);
             var back = Directory.GetDirectories(apps).Length == count;
             var first = applied.Entries.FirstOrDefault(entry => entry.Status != "applied");
+            if (lockFirst)
+            {
+                var stayed = File.Exists(firstMap);
+                File.SetLastWriteTimeUtc(firstMap, DateTime.UtcNow.AddDays(-8));
+                ApplicationCleanupRegistrations.Save(maps, 2000.ToString("x64"), []);
+                check(applied.Status == "applied" && gone && mapsLeft == 1 && stayed && !File.Exists(firstMap) && resumed.Status == "applied" && restored.Status == "restored" && back,
+                    "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full, keeps that file, and a later review prunes it once it is older than seven days: " +
+                    applied.Status + ", fingerprint files left " + mapsLeft + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+                return;
+            }
             check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
                 "B" + count + ": a batch of " + count + " apps prepared and applied in full removes each review's fingerprint file once applied, stays applied when resumed, and Undo puts everything back: " +
                 applied.Status + ", fingerprint files left " + mapsLeft + ", resumed " + resumed.Status + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));

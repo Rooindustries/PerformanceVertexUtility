@@ -73,7 +73,8 @@ public sealed record ApplicationCleanupRegistrations
 
     public static void Remove(string folder, string reviewHash)
     {
-        if (!Linked(folder)) File.Delete(PathFor(folder, reviewHash));
+        try { if (!Linked(folder)) File.Delete(PathFor(folder, reviewHash)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     private static bool Linked(string folder)
