@@ -1,6 +1,7 @@
 #nullable enable
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -718,6 +719,8 @@ public static class PolicyRootSecurity
         if (Problem(root, kind, deep) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " is not protected (" + problem + "). Open the app as an administrator to repair it.");
     }
 
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+
     public static string? Problem(string root, bool deep = true) => Problem(root, ProtectedFolder.Rules, deep);
 
     public static string? Problem(string root, ProtectedFolder kind, bool deep = true)
@@ -730,26 +733,56 @@ public static class PolicyRootSecurity
         if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return "the folder owner is not Administrators";
         if (Writers(security) is { } writer) return writer + " can change the folder";
         if (!Limited(security, OwnerRights)) return "the folder does not limit owner rights";
-        foreach (var entry in Entries(directory, kind, deep))
+        var deferred = new List<(string Path, Exception Error)>();
+        return Check(Entries(directory, kind, deep, deferred), deferred);
+    }
+
+    internal static string? Check(IEnumerable<FileSystemInfo> entries, List<(string Path, Exception Error)> deferred)
+    {
+        foreach (var entry in entries)
+            if (EntryProblem(entry, deferred) is { } problem) return problem;
+        var settling = Stopwatch.StartNew();
+        for (var index = 0; index < deferred.Count; index++)
         {
-            try
+            var (path, error) = deferred[index];
+            var presence = NativeFiles.Probe(path);
+            while (presence == NativeFiles.Presence.DeletePending && settling.Elapsed < Settle)
             {
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return entry.Name + " is a link";
-                using var handle = NativeFiles.OpenEntry(entry.FullName, forDelete: false);
-                if (NativeFiles.Info(handle).IsLink) return entry.Name + " is a link";
-                FileSystemSecurity child = entry is DirectoryInfo ? new DirectorySecurity() : new FileSecurity();
-                child.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + entry.Name + " could not be read."));
-                if (!Trusted(child.GetOwner(typeof(SecurityIdentifier))) && !Limited(child, OwnerRights)) return entry.Name + " has an untrusted owner";
-                if (Writers(child) is { } childWriter) return childWriter + " can change " + entry.Name;
+                Thread.Sleep(20);
+                presence = NativeFiles.Probe(path);
             }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
-            catch (UnauthorizedAccessException) when (!File.Exists(entry.FullName) && !Directory.Exists(entry.FullName)) { }
+            if (presence == NativeFiles.Presence.DeletePending) ExceptionDispatchInfo.Capture(error).Throw();
+            if (presence == NativeFiles.Presence.Missing) continue;
+            FileSystemInfo settled = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            foreach (var entry in Tree([settled], deferred))
+                if (EntryProblem(entry, deferred) is { } problem) return problem;
         }
         return null;
     }
 
-    private static IEnumerable<FileSystemInfo> Entries(DirectoryInfo directory, ProtectedFolder kind, bool deep)
+    internal static string? EntryProblem(FileSystemInfo entry, List<(string Path, Exception Error)> deferred)
+    {
+        try
+        {
+            using var handle = NativeFiles.OpenEntry(entry.FullName, forDelete: false);
+            if (NativeFiles.Info(handle).IsLink) return entry.Name + " is a link";
+            FileSystemSecurity child = entry is DirectoryInfo ? new DirectorySecurity() : new FileSecurity();
+            child.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + entry.Name + " could not be read."));
+            if (!Trusted(child.GetOwner(typeof(SecurityIdentifier))) && !Limited(child, OwnerRights)) return entry.Name + " has an untrusted owner";
+            if (Writers(child) is { } childWriter) return childWriter + " can change " + entry.Name;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException && Absent(entry.FullName, error, deferred)) { }
+        return null;
+    }
+
+    private static bool Absent(string path, Exception error, List<(string Path, Exception Error)> deferred)
+    {
+        var presence = NativeFiles.Probe(path);
+        if (presence == NativeFiles.Presence.DeletePending) deferred.Add((path, error));
+        return presence != NativeFiles.Presence.Present;
+    }
+
+    internal static IEnumerable<FileSystemInfo> Entries(DirectoryInfo directory, ProtectedFolder kind, bool deep, List<(string Path, Exception Error)> deferred)
     {
         var top = directory.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false });
         if (!deep)
@@ -758,19 +791,30 @@ public static class PolicyRootSecurity
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    foreach (var child in folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0 })) yield return child;
+                    foreach (var child in Listed(folder, deferred)) yield return child;
             }
             yield break;
         }
+        foreach (var entry in Tree(top, deferred)) yield return entry;
+    }
+
+    private static IEnumerable<FileSystemInfo> Tree(IEnumerable<FileSystemInfo> first, List<(string Path, Exception Error)> deferred)
+    {
         var pending = new Stack<IEnumerable<FileSystemInfo>>();
-        pending.Push(top);
+        pending.Push(first);
         while (pending.Count > 0)
             foreach (var entry in pending.Pop())
             {
                 yield return entry;
                 if (entry is DirectoryInfo folder && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    pending.Push(folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }));
+                    pending.Push(Listed(folder, deferred));
             }
+    }
+
+    private static FileSystemInfo[] Listed(DirectoryInfo folder, List<(string Path, Exception Error)> deferred)
+    {
+        try { return folder.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }).ToArray(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException && Absent(folder.FullName, error, deferred)) { return []; }
     }
 
     public static string Normalize(string path) => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
