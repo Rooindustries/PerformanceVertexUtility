@@ -17,6 +17,14 @@ function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     if($key){$key=Assert-RooIndustriesFixtureKey $key}
     return @($root,$key)
 }
+function Assert-BulkClaimPlanFixtureOnly($Plan,[string]$FixtureRoot,[string]$UninstallKey) {
+    $installed=@($Plan.entries|Where-Object {
+        $id=$_.identity
+        $inKey=$UninstallKey -and $id.kind -eq 'registry' -and $id.hive -eq 'CurrentUser' -and ([string]$id.keyPath).StartsWith($UninstallKey+'\',[StringComparison]::OrdinalIgnoreCase)
+        -not (($FixtureRoot -and $id.kind -eq 'fixture') -or $inKey)
+    })
+    if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
+}
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@()}
 $lease=$null;$journal=$null
 $attemptsBefore=$null
@@ -43,12 +51,7 @@ try {
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
-        $installed=@($plan.entries|Where-Object {
-            $id=$_.identity
-            $inKey=$uninstallKey -and $id.kind -eq 'registry' -and $id.hive -eq 'CurrentUser' -and ([string]$id.keyPath).StartsWith($uninstallKey+'\',[StringComparison]::OrdinalIgnoreCase)
-            -not (($fixtureRoot -and $id.kind -eq 'fixture') -or $inKey)
-        })
-        if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
+        Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey
         $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
     }
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
@@ -92,6 +95,7 @@ try {
             $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
             if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
+            if($FixtureClaimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
         } elseif($Action -eq 'Apply') {
             $states=@($plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})
             $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$input.sha256;plan=$plan;entries=$states;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}
