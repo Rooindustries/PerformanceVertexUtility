@@ -11,11 +11,14 @@ if($Build -eq 0){$Build=$checked+100}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-newer-build-ui-'+[guid]::NewGuid().ToString('N'))
 $appRoot=Join-Path $work 'root'
 $appOut=Join-Path $work 'app\'
-$releaseOut=Join-Path $work 'release\'
+$releaseHost=Join-Path $work 'release-host\'
+$releaseApp=Join-Path $work 'release-app\'
+$markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $fixture=Join-Path $work 'windows.json'
 $points=Join-Path $work 'restore-points.json'
 $switches=Join-Path $work 'newer-build-switch.json'
 $data=Join-Path $work 'data'
+$token=(Split-Path $work -Leaf).ToUpperInvariant()
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $dot=' '+[char]0x00B7+' '
@@ -65,22 +68,6 @@ function Invoke-Host([string]$Command,[hashtable]$Request){
     $hostDll=Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll'
     $output=($Request|ConvertTo-Json -Depth 10)|& $DotNetPath $hostDll $Command '-'
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
-}
-function Find-ReleaseText([string]$File,[string]$Text){
-    $latin=[Text.Encoding]::GetEncoding(28591)
-    $bytes=$latin.GetString([IO.File]::ReadAllBytes((Join-Path $releaseOut $File)))
-    $wide=$latin.GetString([Text.Encoding]::Unicode.GetBytes($Text))
-    $narrow=$latin.GetString([Text.Encoding]::UTF8.GetBytes($Text))
-    $bytes.Contains($wide) -or $bytes.Contains($narrow)
-}
-function Invoke-ReleaseRestorePreview([bool]$Fresh,[string]$Fixture){
-    $request=@{schemaVersion=1;repoRoot=$appRoot;allowFreshRestorePoint=$Fresh}
-    $request.outputPath=Join-Path $work ('restore-preview-'+[guid]::NewGuid().ToString('N')+'.json')
-    if($Fixture){$request.fixturePath=$Fixture}
-    $hostDll=Join-Path $releaseOut 'Optimizer.Host.dll'
-    $output=(($request|ConvertTo-Json)|& $DotNetPath $hostDll 'restore-point-preview' '-') -join ' '
-    $answer=$output|ConvertFrom-Json
-    $answer.status+' '+$answer.error.type+' '+$answer.error.message
 }
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
     $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
@@ -157,6 +144,14 @@ function Stop-App{
     $script:app.Kill()
     $script:app.WaitForExit()
 }
+function Remove-FixtureMarkers{
+    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
+    if(-not $key){return}
+    try{
+        $own=@($key.GetValueNames()|Where-Object {$_.ToUpperInvariant().Contains($token)})
+        foreach($name in $own){$key.DeleteValue($name,$false)}
+    }finally{$key.Dispose()}
+}
 function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
 function Invoke-Step([string]$Name,[scriptblock]$Body){
     try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
@@ -168,6 +163,7 @@ try {
     $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
     New-Item -ItemType File -Force -Path (Join-Path $work 'roo-industries-fixture.marker')|Out-Null
     New-Item -ItemType Directory -Force -Path $data|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
@@ -181,30 +177,22 @@ try {
     $platform=@('-p:Platform=x64','-p:WindowsAppSDKSelfContained=true')
     & $DotNetPath build $appProject -c Debug @platform "-p:OutDir=$appOut" @hooks
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
-    & $DotNetPath build $hostProject -c Release "-p:OutDir=$releaseOut" @quiet
+    & $DotNetPath build $hostProject -c Release "-p:OutDir=$releaseHost" @quiet
     if($LASTEXITCODE -ne 0){throw 'The helper release build failed'}
-    & $DotNetPath build $appProject -c Release -p:Platform=x64 "-p:OutDir=$releaseOut" @quiet
+    & $DotNetPath build $appProject -c Release -p:Platform=x64 "-p:OutDir=$releaseApp" @quiet
     if($LASTEXITCODE -ne 0){throw 'The app release build failed'}
-    $hookInCore=Find-ReleaseText 'Optimizer.Core.dll' 'ROO_INDUSTRIES_TEST_RESTORE_POINTS'
-    Check (-not $hookInCore) 'A release build carries no restore-point fixture hook'
-    $hookInApp=Find-ReleaseText 'RooIndustries.OptimizationSuite.App.dll' 'ROO_INDUSTRIES_TEST_TWEAK_FIXTURE'
-    Check (-not $hookInApp) 'A release build carries no tweak fixture hook'
-    $hookInData=Find-ReleaseText 'Optimizer.Core.dll' 'ROO_INDUSTRIES_TEST_DATA_ROOT'
-    Check (-not $hookInData) 'A release build carries no test data folder hook'
-    $missing=Join-Path $work 'no-fixture.json'
-    foreach($fresh in $false,$true){
-        $plain=Invoke-ReleaseRestorePreview $fresh ''
-        $fixed=Invoke-ReleaseRestorePreview $fresh $missing
-        $ignored='A release helper ignores a tweak fixture on a restore-point preview, fresh '+$fresh
-        Check ($fixed -eq $plain) ($ignored+': '+$fixed)
-    }
+    $checker=Join-Path $root 'tools\validation\ReleaseHooks\ReleaseHooks.csproj'
+    $shipped=@((Join-Path $releaseHost 'Optimizer.Host.dll'),(Join-Path $releaseHost 'Optimizer.Core.dll'))
+    $shipped+=Join-Path $releaseApp 'RooIndustries.OptimizationSuite.App.dll'
+    $shipped+=Join-Path $releaseApp 'Optimizer.Core.dll'
+    & $DotNetPath run --project $checker -c Release -p:UseSharedCompilation=false -- @shipped
+    Check ($LASTEXITCODE -eq 0) 'The release helper, app and every Core copy carry no test hook'
     Invoke-Host 'tweak-fixture-create' @{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}
     $values=@{Section='User';Path='Software\RooIndustriesNewerBuildUi';Name='Newer'}
     $values+=@{ValueOn='1';ValueOff='0';ValueKind='DWord'}
     $switch=@{Type='Registry';Header='Newer build switch';Params=$values}
     [IO.File]::WriteAllText($switches,(@{switches=@{newer=$switch}}|ConvertTo-Json -Depth 5),$utf8)
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
-    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
@@ -290,6 +278,7 @@ try {
     }
 } finally {
     Stop-App
+    Remove-FixtureMarkers
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 if($failures.Count){throw ('Newer build UI checks failed: '+($failures -join '; '))}
