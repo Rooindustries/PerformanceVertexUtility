@@ -14,6 +14,9 @@ public sealed class RooIndustriesJobChild : IDisposable
     private static readonly List<RooIndustriesJobChild> unreported = new List<RooIndustriesJobChild>();
     private IntPtr job;
     private string name;
+    private bool shown;
+    private int outputShown;
+    private int errorShown;
     private Collector output;
     private Collector error;
     private int consumed;
@@ -56,15 +59,43 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public static string Report()
     {
-        RooIndustriesJobChild[] children;
-        lock (unreported) { children = unreported.ToArray(); unreported.Clear(); }
         StringBuilder text = new StringBuilder();
-        foreach (RooIndustriesJobChild child in children)
+        lock (unreported)
         {
-            text.Append(Environment.NewLine).Append("Output of ").Append(child.name).Append(' ').Append(child.id);
-            text.Append(" (").Append(child.State()).Append("): ").Append((child.Output + " " + child.Error).Trim());
+            foreach (RooIndustriesJobChild child in unreported.ToArray())
+            {
+                bool done = child.disposed;
+                try { text.Append(child.Unshown()); }
+                catch (Exception problem)
+                {
+                    text.Append(Environment.NewLine).Append("Output of ").Append(child.name).Append(' ').Append(child.id);
+                    text.Append(" could not be read: ").Append(problem.Message);
+                    continue;
+                }
+                if (done) unreported.Remove(child);
+            }
         }
         return text.ToString();
+    }
+
+    private string Unshown()
+    {
+        string state = State();
+        string said = Output;
+        string complained = Error;
+        string fresh = said.Substring(Math.Min(outputShown, said.Length)) + " ";
+        fresh = (fresh + complained.Substring(Math.Min(errorShown, complained.Length))).Trim();
+        if (shown && fresh.Length == 0) return "";
+        string heading = (shown ? "More output of " : "Output of ") + name + " " + id + " (" + state + "): ";
+        Shown(said, complained);
+        return Environment.NewLine + heading + fresh;
+    }
+
+    private void Shown(string said, string complained)
+    {
+        shown = true;
+        outputShown = said.Length;
+        errorShown = complained.Length;
     }
 
     private string State()
@@ -200,9 +231,41 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public void Stop(string message)
     {
+        string state = State();
         End();
-        lock (unreported) unreported.Remove(this);
-        throw new TimeoutException(message + ". Output: " + (Output + " " + Error).Trim());
+        string said = Output;
+        string complained = Error;
+        Record(message, state, said, complained);
+        lock (unreported) Shown(said, complained);
+        throw new TimeoutException(message + ". Output: " + (said + " " + complained).Trim());
+    }
+
+    private void Record(string message, string state, string said, string complained)
+    {
+        string path = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_LOG");
+        if (string.IsNullOrEmpty(path)) return;
+        StringBuilder entry = new StringBuilder();
+        entry.Append("Deadline: ").Append(message).AppendLine();
+        entry.Append("Child: ").Append(name).Append(' ').Append(id);
+        entry.Append(" (").Append(state).Append(" at the deadline)").AppendLine();
+        entry.Append("Stdout: ").Append(said).AppendLine();
+        entry.Append("Stderr: ").Append(complained).AppendLine().AppendLine();
+        byte[] bytes = Encoding.UTF8.GetBytes(entry.ToString());
+        Stopwatch clock = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                using (FileStream log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
+                    log.Write(bytes, 0, bytes.Length);
+                return;
+            }
+            catch (IOException)
+            {
+                if (clock.ElapsedMilliseconds > 10000) throw;
+                Thread.Sleep(20);
+            }
+        }
     }
 
     public void Kill() { End(); }

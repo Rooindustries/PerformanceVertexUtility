@@ -34,7 +34,8 @@ Write-Host 'PASS native setter output cannot contaminate the structured readback
 $wrong=$source.Replace('$null=Write-Control $request.address $request.after','Write-Control $request.address $request.after')
 if($wrong -ceq $source){throw 'Negative control did not modify the output boundary'}
 $rejected=$false
-try{$null=(Run-Helper $wrong)|ConvertFrom-Json}catch{$rejected=$true}
+$mixed=Run-Helper $wrong
+try{$null=$mixed|ConvertFrom-Json}catch{$rejected=$true}
 if(-not $rejected){throw 'Negative control accepted mixed formatter output and JSON'}
 Write-Host 'PASS the original mixed-output behavior fails the same JSON boundary'
 $providers=@'
