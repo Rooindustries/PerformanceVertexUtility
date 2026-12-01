@@ -57,7 +57,7 @@ public sealed record ApplicationCleanupRegistrations
     {
         if (Linked(Directory.CreateDirectory(folder).FullName)) throw new UnauthorizedAccessException(DataFolder.NotProtected);
         OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations });
-        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name) && DateTime.UtcNow - file.LastWriteTimeUtc > Kept)) old.Delete();
+        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name) && DateTime.UtcNow - file.LastWriteTimeUtc > Kept)) Delete(old.FullName);
     }
 
     public static Dictionary<string, string>? Read(string folder, string reviewHash)
@@ -73,7 +73,13 @@ public sealed record ApplicationCleanupRegistrations
 
     public static void Remove(string folder, string reviewHash)
     {
-        try { if (!Linked(folder)) File.Delete(PathFor(folder, reviewHash)); }
+        try { if (!Linked(folder)) Delete(PathFor(folder, reviewHash)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void Delete(string path)
+    {
+        try { File.Delete(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 

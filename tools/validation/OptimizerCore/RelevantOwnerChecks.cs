@@ -407,11 +407,20 @@ static class RelevantOwnerChecks
             if (lockFirst)
             {
                 var stayed = File.Exists(firstMap);
-                File.SetLastWriteTimeUtc(firstMap, DateTime.UtcNow.AddDays(-8));
-                ApplicationCleanupRegistrations.Save(maps, 2000.ToString("x64"), []);
-                check(applied.Status == "applied" && gone && mapsLeft == 1 && stayed && !File.Exists(firstMap) && resumed.Status == "applied" && restored.Status == "restored" && back,
-                    "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full, keeps that file, and a later review prunes it once it is older than seven days: " +
-                    applied.Status + ", fingerprint files left " + mapsLeft + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+                var other = engines["fixture:batch-1"];
+                var otherFolder = Path.Combine(apps, "Roo Industries Batch 1");
+                string[] Item() => [other.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == otherFolder).ItemId];
+                string? previewError = null;
+                if (stayed) File.SetLastWriteTimeUtc(firstMap, DateTime.UtcNow.AddDays(-8));
+                using (stayed ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                    try { other.Preview(Path.Combine(root, "reviews", "while-locked-review.json"), Item(), true, true); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { previewError = error.Message; }
+                var keptWhileLocked = File.Exists(firstMap);
+                other.Preview(Path.Combine(root, "reviews", "after-release-review.json"), Item(), true, true);
+                check(applied.Status == "applied" && gone && mapsLeft == 1 && stayed && previewError is null && keptWhileLocked && !File.Exists(firstMap) &&
+                    resumed.Status == "applied" && restored.Status == "restored" && back,
+                    "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full and keeps that file; once it is older than seven days a review prepared while it is still locked succeeds and leaves it, and the next review prunes it: " +
+                    applied.Status + ", fingerprint files left " + mapsLeft + ", review while locked " + (previewError ?? "prepared") + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
                 return;
             }
             check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
