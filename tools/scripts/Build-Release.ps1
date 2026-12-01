@@ -182,6 +182,10 @@ $productAssemblies = @((Join-Path $hostOut 'Optimizer.Core.dll'), (Join-Path $ho
 Invoke-Checked $dotnet @('run', '--project', (Join-Path $repoRoot 'tools\release\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--', '--self-test') 'Dynamic binding guard self-test'
 Invoke-Checked $dotnet (@('run', '--project', (Join-Path $repoRoot 'tools\release\DynamicBinding\DynamicBinding.csproj'), '-c', 'Release', '--') + $productAssemblies) 'Dynamic binding check'
 
+foreach ($output in @($hostOut, $sessionOut, $appOut)) {
+    Assert-ReleaseHasNoGovernorHooks (Join-Path $output 'Optimizer.Core.dll')
+}
+
 Invoke-Obfuscar $obfuscar $hostOut @('Optimizer.Core.dll', 'Optimizer.Host.dll') $maps
 Invoke-Obfuscar $obfuscar $sessionOut @('Optimizer.Core.dll', 'RooIndustries.SessionHost.dll') $maps
 Invoke-Obfuscar $obfuscar $appOut @('Optimizer.Core.dll', 'RooIndustries.OptimizationSuite.App.dll') $maps

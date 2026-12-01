@@ -74,7 +74,7 @@ function Test-ScenarioOtherAccount {
     Start-Sleep -Seconds 3
     $byPath=@((Get-GovernorState).issues|Where-Object {$_.processId -eq $system.Id})
     Note 'otherAccountByPath' $byPath
-    Assert ($byPath.Count -ge 1 -and $byPath[0].kind -eq 'otherAccount' -and $byPath[0].executablePath -eq $path) 'A path rule names the other account''s app at its own path'
+    Assert ($byPath.Count -ge 1 -and $byPath[0].kind -eq 'otherAccount' -and (Test-SamePath $byPath[0].executablePath $path)) 'A path rule names the other account''s app at its own path'
 }
 
 function Test-ScenarioOtherAccountElsewhere {
@@ -140,10 +140,10 @@ function Test-ScenarioMigrationRace {
     $after=if(Test-Path -LiteralPath $ruleFile){(Get-FileHash -LiteralPath $ruleFile).Hash}else{$null}
     Note 'migrationRace' ([ordered]@{status=$result.status;error=$result.error.message;folders=$folders;protectedCopies=@($kept|ForEach-Object {$_.FullName});hashBefore=$before;hashAfter=$after})
     Assert ($kept.Count -ge 1) 'The protected copy of the rules is never deleted when the folder is recreated between the two moves'
-    Assert ($result.status -eq 'completed' -and $after -eq $before -and (Core 'policy-summary').secured -and (Get-ExposedWriters $legacy).Count -eq 0) 'The protected copy is already the rules folder when the call returns, with the rule byte for byte as before'
-    Assert (@($folders|Where-Object {$_ -ne 'process-rules'}).Count -eq 0) 'The empty folder recreated in between is folded into the protected copy and removed, and no half-finished copy is left behind'
+    Assert ($result.status -eq 'completed' -and (Test-SameText $after $before) -and (Core 'policy-summary').secured -and (Get-ExposedWriters $legacy).Count -eq 0) 'The protected copy is already the rules folder when the call returns, with the rule byte for byte as before'
+    Assert (@($folders|Where-Object {-not (Test-SameText $_ 'process-rules')}).Count -eq 0) 'The empty folder recreated in between is folded into the protected copy and removed, and no half-finished copy is left behind'
     Core 'policy-secure'|Out-Null
-    Assert ((Get-FileHash -LiteralPath $ruleFile).Hash -eq $before -and (Core 'policy-summary').secured -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'Replaying migration after the race retains the exact bytes and protected rules ACL'
+    Assert ((Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before) -and (Core 'policy-summary').secured -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'Replaying migration after the race retains the exact bytes and protected rules ACL'
 }
 
 function Test-ScenarioMigrationRacePlanted {
@@ -175,7 +175,7 @@ try {[IO.Directory]::CreateDirectory('ROOT\rules')|Out-Null;[IO.File]::WriteAllT
     Note 'migrationRacePlanted' ([ordered]@{planted=$planted;status=$result.status;error=$result.error.message;copies=@($copies|ForEach-Object {$_.FullName});protectedCopies=@($inProtected|ForEach-Object {$_.FullName});hashBefore=$before;hashAfter=$after;again=$again})
     Assert ($planted -eq 'planted') 'A process without elevation could write into the recreated folder'
     Assert ($inProtected.Count -eq 0) 'A file planted without elevation never ends up inside the protected folder'
-    Assert ($after -eq $before -and (Core 'policy-summary').secured -and (Get-ExposedWriters $legacy).Count -eq 0) 'The protected rules folder holds the original rule byte for byte and stays protected'
+    Assert ((Test-SameText $after $before) -and (Core 'policy-summary').secured -and (Get-ExposedWriters $legacy).Count -eq 0) 'The protected rules folder holds the original rule byte for byte and stays protected'
 }
 
 function Test-ScenarioMigrationBusy {
@@ -198,23 +198,23 @@ function Test-ScenarioMigrationBusy {
     $folders=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|ForEach-Object {$_.Name})
     Note 'migrationBusy' ([ordered]@{failure=$failure;folders=$folders})
     Assert ($null -ne $failure -and $failure -like 'Stop the Governor before protecting its saved rules folder.*') 'A migration that cannot move the earlier folder away says so'
-    $kept=@($folders|Where-Object {$_ -ne 'process-rules'})
-    $copy=if($kept.Count -eq 1 -and $kept[0] -like 'process-rules.secure-*'){Join-Path $script:policyParent $kept[0]}else{$null}
+    $kept=@($folders|Where-Object {-not (Test-SameText $_ 'process-rules')})
+    $copy=if($kept.Count -eq 1 -and $kept[0].StartsWith('process-rules.secure-',[StringComparison]::OrdinalIgnoreCase)){Join-Path $script:policyParent $kept[0]}else{$null}
     $copyId=if($copy -and (Test-Path -LiteralPath (Join-Path $copy '.migrating'))){(Get-Content -LiteralPath (Join-Path $copy '.migrating') -Raw|ConvertFrom-Json).id}else{$null}
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
     Assert (-not (Test-RooIndustriesDataRootMarked $legacy)) 'The writable original has no trusted root marker after the failed migration'
     if($copy){Assert ((Get-ExposedWriters $copy).Count -eq 0 -and (Get-Item -LiteralPath $copy).GetAccessControl().AreAccessRulesProtected) 'The unfinished recovery copy has a protected administrators-only ACL'}
     $savedCopy=if($copy){Join-Path $copy ('rules\'+$rule.ruleId+'.json')}else{$null}
-    Assert ($savedCopy -and (Test-Path -LiteralPath $savedCopy) -and (Get-FileHash -LiteralPath $savedCopy).Hash -eq $before -and (Get-ExposedWriters $savedCopy).Count -eq 0) 'The retained copy contains the exact saved rule bytes under a protected file ACL'
+    Assert ($savedCopy -and (Test-Path -LiteralPath $savedCopy) -and (Test-SameText (Get-FileHash -LiteralPath $savedCopy).Hash $before) -and (Get-ExposedWriters $savedCopy).Count -eq 0) 'The retained copy contains the exact saved rule bytes under a protected file ACL'
     Note 'migrationBusyKept' ([ordered]@{copy=$copy;copyId=$copyId;exposed=if($copy){@(Get-ExposedWriters $copy)}else{$null}})
-    Assert ((Test-Path -LiteralPath $ruleFile) -and (Get-FileHash -LiteralPath $ruleFile).Hash -eq $before -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'The earlier folder is untouched and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
+    Assert ((Test-Path -LiteralPath $ruleFile) -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before) -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'The earlier folder is untouched and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
     if(-not $holder.HasExited){$holder.Kill()}
     $holder.WaitForExit(10000)|Out-Null
     Core 'policy-secure'|Out-Null
-    $leftover=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|Where-Object {$_.Name -ne 'process-rules'})
+    $leftover=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|Where-Object {-not (Test-SameText $_.Name 'process-rules')})
     $finishedId=if(Test-Path -LiteralPath (Join-Path $legacy '.migrated')){(Get-Content -LiteralPath (Join-Path $legacy '.migrated') -Raw|ConvertFrom-Json).id}else{$null}
-    Assert ((Core 'policy-summary').secured -and (Get-FileHash -LiteralPath $ruleFile).Hash -eq $before) 'Once nothing holds the folder the migration completes with the rule byte for byte as before'
-    Assert ($null -ne $finishedId -and $finishedId -eq $copyId -and $leftover.Count -eq 0 -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'The retry finishes the kept copy instead of starting another one, and nothing is left beside the rules folder'
+    Assert ((Core 'policy-summary').secured -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before)) 'Once nothing holds the folder the migration completes with the rule byte for byte as before'
+    Assert ($null -ne $finishedId -and (Test-Exact $finishedId $copyId) -and $leftover.Count -eq 0 -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'The retry finishes the kept copy instead of starting another one, and nothing is left beside the rules folder'
 }
 
 function Test-ScenarioMigrationFileLocked {
@@ -233,18 +233,18 @@ function Test-ScenarioMigrationFileLocked {
     $folders=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|ForEach-Object {$_.Name})
     Note 'migrationFileLocked' ([ordered]@{failure=$failure;folders=$folders})
     Assert ($null -ne $failure -and $failure -like '*because it is being used by another process*') 'A rule file that another process holds stops the migration with the system message'
-    $kept=@($folders|Where-Object {$_ -ne 'process-rules'})
-    $copy=if($kept.Count -eq 1 -and $kept[0] -like 'process-rules.secure-*'){Join-Path $script:policyParent $kept[0]}else{$null}
+    $kept=@($folders|Where-Object {-not (Test-SameText $_ 'process-rules')})
+    $copy=if($kept.Count -eq 1 -and $kept[0].StartsWith('process-rules.secure-',[StringComparison]::OrdinalIgnoreCase)){Join-Path $script:policyParent $kept[0]}else{$null}
     $copyId=if($copy -and (Test-Path -LiteralPath (Join-Path $copy '.migrating'))){(Get-Content -LiteralPath (Join-Path $copy '.migrating') -Raw|ConvertFrom-Json).id}else{$null}
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
     Assert (-not (Test-RooIndustriesDataRootMarked $legacy)) 'The writable original has no trusted root marker after the failed migration'
     if($copy){Assert ((Get-ExposedWriters $copy).Count -eq 0 -and (Get-Item -LiteralPath $copy).GetAccessControl().AreAccessRulesProtected) 'The unfinished recovery copy has a protected administrators-only ACL'}
-    Assert ((Test-Path -LiteralPath $ruleFile) -and (Get-FileHash -LiteralPath $ruleFile).Hash -eq $before -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'Nothing is moved and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
+    Assert ((Test-Path -LiteralPath $ruleFile) -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before) -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'Nothing is moved and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
     Core 'policy-secure'|Out-Null
-    $leftover=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|Where-Object {$_.Name -ne 'process-rules'})
+    $leftover=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|Where-Object {-not (Test-SameText $_.Name 'process-rules')})
     $finishedId=if(Test-Path -LiteralPath (Join-Path $legacy '.migrated')){(Get-Content -LiteralPath (Join-Path $legacy '.migrated') -Raw|ConvertFrom-Json).id}else{$null}
-    Assert ((Core 'policy-summary').secured -and (Get-FileHash -LiteralPath $ruleFile).Hash -eq $before) 'Once the file is free the migration completes with the rule byte for byte as before'
-    Assert ($null -ne $finishedId -and $finishedId -eq $copyId -and $leftover.Count -eq 0 -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'The retry finishes the kept copy instead of starting another one, and nothing is left beside the rules folder'
+    Assert ((Core 'policy-summary').secured -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before)) 'Once the file is free the migration completes with the rule byte for byte as before'
+    Assert ($null -ne $finishedId -and (Test-Exact $finishedId $copyId) -and $leftover.Count -eq 0 -and (Get-ExposedWriters (Join-Path $legacy 'rules')).Count -eq 0) 'The retry finishes the kept copy instead of starting another one, and nothing is left beside the rules folder'
 }
 
 function Test-ScenarioRenamedMachine {
@@ -274,13 +274,13 @@ function Test-ScenarioRenamedMachine {
     $resumed=Worker 'Resume'
     $adopted=(Read-RooIndustriesOperationJson $ruleFile).data
     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
-    Assert ($adopted.owner.machine -eq $current -and $adopted.owner.userSid -eq $rule.owner.userSid -and $adopted.name -eq 'Kept across a PC rename') 'The saved rule of this Windows user is kept and now carries the current PC name'
+    Assert ((Test-SameText $adopted.owner.machine $current) -and (Test-SameText $adopted.owner.userSid $rule.owner.userSid) -and (Test-SameText $adopted.name 'Kept across a PC rename')) 'The saved rule of this Windows user is kept and now carries the current PC name'
     Assert ($resumed.worker.hostRunning -eq $true) 'The governor starts again after the rename'
     $fresh=Start-Probe $path
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'
-    Assert ((Get-FileHash -LiteralPath $otherFile).Hash -eq $otherHash -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
+    Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
     $document.owner.machine=$renamed
     Write-RooIndustriesOperationJson $document $ruleFile
@@ -329,7 +329,7 @@ function Test-ScenarioGateRace {
     try {Save-Rule (New-Rule $context.game @{gpuPriority=1} 'Racing rule')|Out-Null} catch {$refusal=$_.Exception.Message}
     $start.WaitForExit(90000)|Out-Null
     $sessionState=if(Test-Path -LiteralPath (Join-Path $session.root 'session.json')){(Read-RooIndustriesOperationJson (Join-Path $session.root 'session.json')).data.status}else{$null}
-    $rules=@(Core 'rules-list'|Where-Object {$_.name -eq 'Racing rule'})
+    $rules=@(Core 'rules-list'|Where-Object {Test-SameText $_.name 'Racing rule'})
     Note 'gateRace' ([ordered]@{refusal=$refusal;session=$sessionState;savedRules=$rules.Count})
     Assert (-not ($sessionState -and $sessionState -notin @('stopped','stoppedWithErrors') -and $rules.Count -gt 0)) 'A rule save racing a game session start never leaves both controlling the same field'
     Assert ($refusal -like 'A game session for RooIndustriesGovernorGame.exe already controls gpuPriority*') 'The rule save waits for the starting session and is refused with a clear message'
@@ -361,7 +361,7 @@ function Test-ScenarioUnreadableSession {
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     Note 'unrelated' ([ordered]@{error=$error1;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{$null})})
     Assert ($null -ne $saved -and $null -eq $error1) 'A broken game session folder does not block an unrelated rule'
-    Assert ((Test-Path -LiteralPath $log) -and ([IO.File]::ReadAllText($log) -like ('*'+(Split-Path (Split-Path $broken -Parent) -Leaf)+'*'))) 'The skipped folder is logged'
+    Assert ((Test-Path -LiteralPath $log) -and (Test-HasText ([IO.File]::ReadAllText($log)) (Split-Path (Split-Path $broken -Parent) -Leaf))) 'The skipped folder is logged'
     $context=New-GameContext
     $session=New-GameSession $context
     [IO.Directory]::CreateDirectory($session.root)|Out-Null

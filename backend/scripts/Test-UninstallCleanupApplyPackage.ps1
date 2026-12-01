@@ -14,6 +14,219 @@ function Assert([bool]$Condition, [string]$Message) {
 }
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
 function Read-Result($Output) { ($Output -join [Environment]::NewLine) | ConvertFrom-Json }
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class RooIndustriesFixtureProcesses {
+    public static string[] Stop(string root, int budget) {
+        string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
+        Stopwatch watch = Stopwatch.StartNew();
+        while (true) {
+            bool late = watch.ElapsedMilliseconds >= budget;
+            bool clean = Pass(root, folder, watch, late ? watch.ElapsedMilliseconds + 10000 : budget);
+            if (clean || late) {
+                List<string> left;
+                bool settled = Verify(root, folder, out left);
+                for (int check = 1; late && !settled && check < 5; check++) settled = Verify(root, folder, out left);
+                if (settled && left.Count == 0) return new string[0];
+                if (late) return left.ToArray();
+            }
+            else System.Threading.Thread.Sleep(50);
+        }
+    }
+    private static HashSet<string> Names(string root) {
+        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(root)) return names;
+        string[] files = Directory.GetFiles(root, "*.exe", SearchOption.AllDirectories);
+        foreach (string file in files) names.Add(Path.GetFileName(file));
+        return names;
+    }
+    private static bool Verify(string root, string folder, out List<string> left) {
+        left = new List<string>();
+        List<string> changed = new List<string>();
+        List<Tuple<string, string, IntPtr>> seen = new List<Tuple<string, string, IntPtr>>();
+        List<Tuple<string, string, int>> unseen = new List<Tuple<string, string, int>>();
+        try {
+            List<Entry> snapshot = Snapshot();
+            HashSet<string> names = Names(root);
+            int self = Process.GetCurrentProcess().Id;
+            foreach (Entry entry in snapshot) {
+                if (entry.Id == self) continue;
+                string label = entry.Id + " " + entry.Name + ": ";
+                bool named = names.Contains(entry.Name);
+                IntPtr process = OpenProcess(0x101000, false, entry.Id);
+                if (process == IntPtr.Zero) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (!named) continue;
+                    if (error == 87) changed.Add(label + "exited during the final check");
+                    else unseen.Add(Tuple.Create(label, "could not be opened: " + Describe(error), entry.Id));
+                    continue;
+                }
+                bool kept = false;
+                try {
+                    StringBuilder image = new StringBuilder(32768);
+                    int size = image.Capacity;
+                    string state = "still running";
+                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+                        int error = Marshal.GetLastWin32Error();
+                        if (!named) continue;
+                        state = "its path could not be read: " + Describe(error);
+                    }
+                    else if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) {
+                        continue;
+                    }
+                    seen.Add(Tuple.Create(label, state, process));
+                    kept = true;
+                }
+                finally { if (!kept) CloseHandle(process); }
+            }
+            HashSet<int> present = new HashSet<int>();
+            foreach (Entry entry in Snapshot()) present.Add(entry.Id);
+            foreach (Tuple<string, string, int> item in unseen) {
+                if (present.Contains(item.Item3)) left.Add(item.Item1 + item.Item2);
+                else changed.Add(item.Item1 + "exited during the final check");
+            }
+            if (seen.Count > 64) throw new InvalidOperationException(Uncheckable);
+            if (seen.Count > 0) {
+                IntPtr[] handles = new IntPtr[seen.Count];
+                for (int i = 0; i < handles.Length; i++) handles[i] = seen[i].Item3;
+                uint state = WaitForMultipleObjects((uint)handles.Length, handles, false, 0);
+                if (state == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), Uncheckable);
+                if (state == 0x102) {
+                    foreach (Tuple<string, string, IntPtr> item in seen) left.Add(item.Item1 + item.Item2);
+                }
+                else changed.Add(seen[(int)state].Item1 + "exited during the final check");
+            }
+            left.AddRange(changed);
+            return changed.Count == 0;
+        }
+        finally {
+            foreach (Tuple<string, string, IntPtr> item in seen) CloseHandle(item.Item3);
+        }
+    }
+    private static bool Pass(string root, string folder, Stopwatch watch, long until) {
+        bool clean = true;
+        List<IntPtr> held = new List<IntPtr>();
+        try {
+            List<Entry> snapshot = Snapshot();
+            HashSet<string> names = Names(root);
+            int self = Process.GetCurrentProcess().Id;
+            foreach (Entry entry in snapshot) {
+                if (entry.Id == self) continue;
+                bool named = names.Contains(entry.Name);
+                bool denied = false;
+                IntPtr process = OpenProcess(0x101001, false, entry.Id);
+                if (process == IntPtr.Zero && Marshal.GetLastWin32Error() != 87) {
+                    denied = true;
+                    process = OpenProcess(0x101000, false, entry.Id);
+                }
+                if (process == IntPtr.Zero) {
+                    if (named) clean = false;
+                    continue;
+                }
+                bool kept = false;
+                try {
+                    if (WaitForSingleObject(process, 0) == 0) {
+                        if (named) clean = false;
+                        continue;
+                    }
+                    StringBuilder image = new StringBuilder(32768);
+                    int size = image.Capacity;
+                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
+                        if (!named) continue;
+                        clean = false;
+                        held.Add(process);
+                        kept = true;
+                        continue;
+                    }
+                    if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                    clean = false;
+                    if (!denied) TerminateProcess(process, 1);
+                    held.Add(process);
+                    kept = true;
+                }
+                finally { if (!kept) CloseHandle(process); }
+            }
+            foreach (IntPtr process in held) {
+                WaitForSingleObject(process, (uint)Math.Max(0, until - watch.ElapsedMilliseconds));
+            }
+            return clean;
+        }
+        finally {
+            foreach (IntPtr process in held) CloseHandle(process);
+        }
+    }
+    private static string Describe(int error) {
+        return new Win32Exception(error).Message;
+    }
+    private static string LongPath(string path) {
+        StringBuilder full = new StringBuilder(32768);
+        uint length = GetLongPathNameW(path, full, (uint)full.Capacity);
+        return length > 0 && length < full.Capacity ? full.ToString() : path;
+    }
+    private struct Entry {
+        internal int Id;
+        internal string Name;
+    }
+    private const string Unlisted = "Running processes could not be listed.";
+    private const string Uncheckable = "The fixture processes could not be checked together.";
+    private static List<Entry> Snapshot() {
+        IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
+        if (snapshot == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
+        try {
+            List<Entry> result = new List<Entry>();
+            ProcessEntry entry = new ProcessEntry();
+            entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+            if (!Process32FirstW(snapshot, ref entry)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
+            do result.Add(new Entry { Id = (int)entry.ProcessId, Name = entry.ExeFile });
+            while (Process32NextW(snapshot, ref entry));
+            int last = Marshal.GetLastWin32Error();
+            if (last != 18) throw new Win32Exception(last, Unlisted);
+            return result;
+        }
+        finally { CloseHandle(snapshot); }
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProcessEntry {
+        public uint Size, Usage, ProcessId;
+        public IntPtr DefaultHeapId;
+        public uint ModuleId, Threads, ParentProcessId;
+        public int PriorityClassBase;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+}
+'@
+$primaryFailure=$null
+function Stop-FixtureProcesses {
+    $running=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, 30000))
+    if ($running.Count) { throw ('Fixture processes still running: ' + ($running -join '; ')) }
+}
 function New-Case([string]$Name) {
     $root = Join-Path $tempRoot $Name
     New-Item -ItemType Directory -Path (Join-Path $root 'cache\nested') -Force | Out-Null
@@ -230,7 +443,7 @@ public class RooIndustriesHandoffFixture {
                 while(!File.Exists(args[0]+".stop")&&DateTime.UtcNow.Ticks<until){
                     ProcessStartInfo helper=new ProcessStartInfo(self,"\""+args[0]+"\" noop");
                     helper.UseShellExecute=false;helper.CreateNoWindow=true;
-                    try{Process.Start(helper).Dispose();}catch(Exception){}
+                    using(Process started=Process.Start(helper))started.WaitForExit();
                 }
             };
             Thread[] threads=new Thread[3];
@@ -504,19 +717,91 @@ function global:Get-FileHash {
     $waitShell.Dispose()
     $refreshes=if ($waitResult.Count -eq 2) { [int]$waitResult[1] - 1 } else { -1 }
     Assert ($waitFinished -and $waitWatch.Elapsed.TotalSeconds -lt 10 -and $waitResult.Count -eq 2 -and -not $waitResult[0].completed -and -not $waitResult[0].rootRunning -and $refreshes -ge 1 -and $refreshes -le 30) "A remover tree whose helpers keep appearing and exiting returns at its 2 s deadline after a paced number of refreshes ($([math]::Round($waitWatch.Elapsed.TotalSeconds,1)) s, $refreshes refreshes)"
+    $refreshScript=Join-Path $tempRoot 'refresh limit.ps1'
+    Set-Content -LiteralPath $refreshScript -Encoding UTF8 -Value @'
+param([string]$TreeSource, [string]$Executable, [string]$State)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $TreeSource
+Add-Type -TypeDefinition 'public static class RooIndustriesRefreshPasses {
+    public static int Count;
+    public static readonly System.Func<bool> Hook = Next;
+    private static bool Next() { System.Threading.Interlocked.Increment(ref Count); return true; }
+}'
+$launch = [RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($Executable, ('"' + $State + '" noop'), $null)
+try {
+    $tree = [RooIndustries.Optimization.ProcessOutput.Tree]::new($launch)
+    try {
+        [RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests = [RooIndustriesRefreshPasses]::Hook
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $tree.Refresh()
+        $seconds = $watch.Elapsed.TotalSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+        $seconds + ' ' + [RooIndustriesRefreshPasses]::Count
+    } finally { $tree.Dispose() }
+} finally {
+    $launch.Resume()
+    $launch.Dispose()
+}
+'@
+    $refreshArguments='-NoProfile -ExecutionPolicy Bypass -File "' + $refreshScript + '"'
+    $refreshArguments+=' -TreeSource "' + $treeSource + '"'
+    $refreshArguments+=' -Executable "' + $handoffExe + '" -State "' + (Join-Path $tempRoot 'refresh limit') + '"'
+    $refreshStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $refreshArguments)
+    $refreshStart.UseShellExecute=$false
+    $refreshStart.CreateNoWindow=$true
+    $refreshStart.RedirectStandardOutput=$true
+    $refreshStart.RedirectStandardError=$true
+    $refreshChild=[Diagnostics.Process]::Start($refreshStart)
+    try {
+        $refreshOut=$refreshChild.StandardOutput.ReadToEndAsync()
+        $refreshErr=$refreshChild.StandardError.ReadToEndAsync()
+        $refreshReturned=$refreshChild.WaitForExit(15000)
+        if (-not $refreshReturned) {
+            $refreshChild.Kill()
+            [void]$refreshChild.WaitForExit(10000)
+        }
+        $refreshRead=[Threading.Tasks.Task]::WaitAll(@($refreshOut, $refreshErr), 10000)
+        $refreshExit=if ($refreshReturned) { $refreshChild.ExitCode } else { $null }
+    } finally { $refreshChild.Dispose() }
+    $refreshText=if ($refreshRead) { $refreshOut.Result.Trim() } else { '' }
+    $refreshErrors=if ($refreshRead) { $refreshErr.Result.Trim() } else { 'output not read' }
+    $refreshValues=@($refreshText -split ' ')
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    $refreshSeconds=if ($refreshValues.Count -eq 2) { [double]::Parse($refreshValues[0], $invariant) } else { -1 }
+    $refreshPasses=if ($refreshValues.Count -eq 2) { [int]$refreshValues[1] } else { -1 }
+    $refreshClean=$refreshReturned -and $refreshExit -eq 0 -and -not $refreshErrors
+    $refreshLimited=$refreshClean -and $refreshPasses -ge 5 -and $refreshSeconds -ge 1.9 -and $refreshSeconds -lt 2.5
+    $refreshNote="$([math]::Round($refreshSeconds,2)) s, $refreshPasses passes"
+    if (-not $refreshReturned) { $refreshNote='did not return in 15 s' }
+    if ($refreshErrors) { $refreshNote+=", errors: $refreshErrors" }
+    Assert $refreshLimited "One tree refresh that finds a new member on every pass stops at its 2 s limit ($refreshNote)"
+    $simulateMember='[RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[Func[bool]]{ $true }'
+    $newMemberEachPass="Add-Type -Path '$treeSource'`n$simulateMember"
     $case=New-HandoffCase 'endless-helpers' 'spawner' @([DateTime]::UtcNow.AddSeconds(90).Ticks.ToString()); $a=$case.args; $a.TimeoutSeconds=3
     $watch=[Diagnostics.Stopwatch]::StartNew()
-    $endless=Read-Result (& $applyScript @a)
+    $endless=Read-Result (Invoke-ChildApply $a $newMemberEachPass $case.root)
     $watch.Stop()
     [IO.File]::WriteAllText($case.remover+'.stop','stop')
-    $settleDeadline=[DateTime]::UtcNow.AddSeconds(30)
-    while (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $handoffExe }).Count -gt 0 -and [DateTime]::UtcNow -lt $settleDeadline) { Start-Sleep -Milliseconds 200 }
-    Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
+    Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers, with a new tree member on every pass, is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
+} catch {
+    $primaryFailure=$_
+    throw
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
-    foreach ($process in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) })) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    $cleanupFailure=$null
+    try { Stop-FixtureProcesses }
+    catch {
+        $cleanupFailure=$_
+        Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
+    }
+    try {
+        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+    }
+    catch {
+        if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }
+        Write-Host "FAIL Fixture folder removal failed: $($_.Exception.Message)"
+    }
+    if ($null -eq $primaryFailure -and $null -ne $cleanupFailure) { throw $cleanupFailure }
 }
 $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey)
 Assert (-not $markers -or @($markers.GetValueNames() | Where-Object { $fixtureMarker -and ($_ -replace '\|protected-at$', '') -eq $fixtureMarker }).Count -eq 0) 'Restore tests remove the fixture folder protection marker'

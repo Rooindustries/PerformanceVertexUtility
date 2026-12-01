@@ -97,30 +97,45 @@ function Test-ScenarioReassert {
     Assert ($journal.status -eq 'restored' -and $journal.changes.Count -eq 1 -and $journal.changes[0].status -eq 'leftAsSet' -and $journal.changes[0].error -eq 'Left as another program set it.') 'The stepped-back recovery journal is closed without claiming the original was restored'
 }
 
+function Get-OrphanOpen([Diagnostics.Process]$Probe){
+    return @(Get-Open $Probe.Id|Where-Object {-not $_.field -or $_.field -eq 'cpuPriority'})
+}
+
+function Wait-OrphanSettled([Diagnostics.Process]$Probe,[string]$Before){
+    $owned={$o=@(Get-OrphanOpen $Probe);$o.Count -eq 1 -and -not (Test-SameText $o[0].ruleHash $Before) -and $o[0].status -eq 'active'}
+    return Wait-Until $owned 40 250
+}
+
 function Test-ScenarioRuleEditOrphan {
     $path=Copy-Probe
     $probe=Start-Probe $path
     $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Orphan'
     Use-Rule $rule|Out-Null
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
+    $before=@(Get-OrphanOpen $probe)[0].ruleHash
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     $rule.name='Orphan renamed'
     Save-Rule $rule|Out-Null
-    Start-Sleep -Seconds 40
-    $open=@(Get-Open $probe.Id|Where-Object {-not $_.field -or $_.field -eq 'cpuPriority'})
-    Note 'afterRename' ([ordered]@{value=(Read-Field $probe 'cpuPriority');open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Forty seconds after a rule edit the app has the rule''s value, not an old original'
+    $settled=Wait-OrphanSettled $probe $before
+    $open=@(Get-OrphanOpen $probe)
+    Note 'afterRename' ([ordered]@{seconds=$settled;value=(Read-Field $probe 'cpuPriority');open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
+    Assert ($null -ne $settled) 'The old record closes and the edited rule owns the field'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'After a rule edit the app has the rule''s value, not an old original'
     Assert ($open.Count -eq 1) 'Only one unfinished record controls the field after the edit'
+    $before=$open[0].ruleHash
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     $rule.enabled=$false
-    Save-Rule $rule|Out-Null
-    Start-Sleep -Milliseconds 300
+    $off=Use-Rule $rule
+    $open=@(Get-OrphanOpen $probe)
+    Note 'afterOff' ([ordered]@{running=$off.worker.hostRunning;open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
+    Assert ($off.worker.hostRunning -ne $true -and $open.Count -eq 0) 'Turning the rule off stops the governor and closes its record'
     $rule.enabled=$true
-    Save-Rule $rule|Out-Null
-    Start-Sleep -Seconds 40
-    $open=@(Get-Open $probe.Id|Where-Object {-not $_.field -or $_.field -eq 'cpuPriority'})
-    Note 'afterOffOn' ([ordered]@{value=(Read-Field $probe 'cpuPriority');open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Forty seconds after turning the rule off and on the app has the rule''s value'
+    Use-Rule $rule|Out-Null
+    $settled=Wait-OrphanSettled $probe $before
+    $open=@(Get-OrphanOpen $probe)
+    Note 'afterOffOn' ([ordered]@{seconds=$settled;value=(Read-Field $probe 'cpuPriority');open=@($open|ForEach-Object {$_.ruleHash.Substring(0,8)+' '+$_.status})})
+    Assert ($null -ne $settled) 'The rule turned back on owns the field with a new record'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'After turning the rule off and on the app has the rule''s value'
     Assert ($open.Count -eq 1) 'Only one unfinished record controls the field after off and on'
 }
 
@@ -242,7 +257,7 @@ function Test-ScenarioCrashAfterRestore {
     Core 'process-restore' @{journalPath=$record.journalPath} $empty|Out-Null
     $statePath=Join-Path $script:policyRoot 'host.json'
     $state=(Read-RooIndustriesOperationJson $statePath).data
-    foreach($instance in @($state.instances|Where-Object {$_.journalPath -eq $record.journalPath})){$instance.status='conflict';$instance.error='Windows did not accept the requested value.'}
+    foreach($instance in @($state.instances|Where-Object {(Test-SamePath $_.journalPath $record.journalPath)})){$instance.status='conflict';$instance.error='Windows did not accept the requested value.'}
     Write-RooIndustriesOperationJson $state $statePath
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal' -and (Read-RooIndustriesOperationJson $record.journalPath).data.status -eq 'restored') 'The journal is restored while the governor record still says conflict, as after a crash between the two writes'
     Enable-ScheduledTask -TaskName $synced.taskName|Out-Null
@@ -367,7 +382,8 @@ while(Get-Process -Id $($worker.Id) -ErrorAction SilentlyContinue){Start-Sleep -
 Start-ScheduledTask -TaskName '$($synced.taskName)'
 "@))) -WindowStyle Hidden -PassThru
     $script:probes.Add($watcher)
-    Start-Sleep -Seconds 17
+    $stale=Wait-Until {(Core 'policy-status').error -like '*heartbeat is stale*'} 30 500
+    Assert ($null -ne $stale) 'The suspended governor is reported as not answering'
     $env:ROO_INDUSTRIES_TEST_RESTORE_RUN_DELAY_MS='3000'
     $result=$null;$failure=$null
     try {$result=Worker 'Sync'} catch {$failure=$_.Exception.Message} finally {Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_RUN_DELAY_MS}
@@ -427,22 +443,62 @@ function Test-ScenarioTickError {
     Assert ($null -ne $applied) 'The new app gets its rules once the state file can be written again'
 }
 
+function Get-GovernorRuns([string]$Request){
+    $folder=Join-Path (Split-Path $Request -Parent) 'governor-runs'
+    return @(Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue|ForEach-Object {
+        $run=Get-Content -LiteralPath $_.FullName -Raw|ConvertFrom-Json
+        $run|Add-Member started ([DateTime]::FromFileTimeUtc([int64]$run.processStartFileTimeUtc))
+        $run
+    })
+}
+
+function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
+    $service=New-Object -ComObject Schedule.Service
+    $service.Connect()
+    $registered=$service.GetFolder('\').GetTask($Task)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $seen=$null
+    while($clock.Elapsed.TotalSeconds -lt $Seconds){
+        $running=@($registered.GetInstances(0))
+        if(-not $seen -and $running.Count -gt 0){
+            $instance=$running[0]
+            $seen=[pscustomobject]@{instance=[string]$instance.InstanceGuid;enginePid=[int]$instance.EnginePID;engineCreated=$null;ended=$false}
+            $engine=Get-Process -Id $seen.enginePid -ErrorAction SilentlyContinue
+            try {$created=[RooIndustriesGovernorScenarioOracle]::Created($engine.Handle)} catch {$created=$null}
+            $same={(Test-Exact $_.InstanceGuid $seen.instance) -and $_.EnginePID -eq $seen.enginePid}
+            if(@($registered.GetInstances(0)|Where-Object $same).Count -eq 1){$seen.engineCreated=$created}
+            if($engine){$engine.Dispose()}
+        }
+        if($seen -and @($running|Where-Object {Test-Exact $_.InstanceGuid $seen.instance}).Count -eq 0){$seen.ended=$true;return $seen}
+        Start-Sleep -Milliseconds 20
+    }
+    return $seen
+}
+
 function Test-ScenarioIdleExit {
     $path=Copy-Probe
     $probe=Start-Probe $path
     $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Idle exit'
-    Use-Rule $rule|Out-Null
+    $task=(Use-Rule $rule).taskName
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The rule is applied'
     $rule.enabled=$false
     Save-Rule $rule|Out-Null
-    Assert ($null -ne (Wait-Until {(Core 'policy-status').hostRunning -ne $true} 15 500)) 'The governor exits when no rule is on'
+    $ended={(Core 'policy-status').hostRunning -ne $true -and (Get-ScheduledTask -TaskName $task).State -eq 'Ready'}
+    Assert ($null -ne (Wait-Until $ended 15 500)) 'The governor exits when no rule is on'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'The app gets its original value back'
-    Start-Sleep -Seconds 2
     $state=Join-Path $script:policyRoot 'host.json'
     $stamp=(Get-Item -LiteralPath $state).LastWriteTimeUtc
-    Start-Sleep -Seconds 130
+    $request=Join-Path $script:policyRoot 'worker-request.json'
+    $occurrence=Wait-TaskOccurrence $task 90
+    $all=@(Get-GovernorRuns $request)
+    $launched={$p=@($_.processes);$p.Count -ge 3 -and $p[2].processId -eq $occurrence.enginePid -and $p[2].processStartFileTimeUtc -eq $occurrence.engineCreated}
+    $runs=@($all|Where-Object {Test-SamePath $_.request $request}|Where-Object $launched)
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
-    Note 'stateWrites' ([ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')})
+    $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
+    Note 'restart' ([ordered]@{occurrence=$occurrence;runs=$all;state=$writes})
+    Assert ($null -ne $occurrence.engineCreated -and $occurrence.ended) 'The waiter holds the one-minute restart it observed, from its launch to its end'
+    $clean=$runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
+    Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
 }
 
@@ -569,7 +625,7 @@ function Test-ScenarioRuleFileUnreadable {
     $summary=Core 'policy-summary'
     $state=Get-GovernorState
     Note 'damaged' ([ordered]@{unreadableRules=$summary.unreadableRules;rulesError=$summary.rulesError;rules=$summary.rules;errors=$state.errors;status=$state.status})
-    Assert (@($summary.unreadableRules).Count -eq 1 -and @($summary.unreadableRules)[0] -like ('*'+$ruleB.ruleId+'.json*') -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
+    Assert (@($summary.unreadableRules).Count -eq 1 -and (Test-HasText @($summary.unreadableRules)[0] ($ruleB.ruleId+'.json')) -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Normal') 'The app of the damaged rule is given its original setting back'
     Worker 'Pause'|Out-Null
     $resumed=$null;$resumeError=$null
@@ -577,7 +633,7 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'resumeWithDamagedFile' ([ordered]@{error=$resumeError;running=$(if($resumed){$resumed.worker.hostRunning})})
     Assert ($null -eq $resumeError -and $resumed.worker.hostRunning -eq $true) 'Start governor works while one rule file is damaged'
     Assert ($null -ne (Wait-Field $a 'cpuPriority' 'AboveNormal' 25)) 'The readable rule is applied again after the restart'
-    $ruleA=@(Core 'rules-list'|Where-Object {$_.name -eq 'Rule A'})[0]
+    $ruleA=@(Core 'rules-list'|Where-Object {Test-SameText $_.name 'Rule A'})[0]
     $ruleA.enabled=$false
     $off=$null;$offError=$null
     try {$off=Save-Rule $ruleA} catch {$offError=$_.Exception.Message}
@@ -591,6 +647,8 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'editsWhileDamaged' ([ordered]@{turnOn=$onError;addRule=$addError})
     Assert ($null -eq $onError -and $null -eq $addError) 'Rules can be turned on and added while another rule file is damaged'
     $c=Start-Probe $pathC
+    $settled=Wait-Until {@(Get-Open $c.Id|Where-Object {$_.status -eq 'active'}).Count -gt 0} 15 250
+    Assert ($null -ne $settled -and (Read-Field $c 'ioPriority') -eq 1) 'The rule added while a rule file is damaged applies'
     $operation=Join-Path $script:policyParent ('operations\process-'+[Guid]::NewGuid().ToString('N'))
     $preview=Join-Path $operation 'preview.json'
     $journal=Join-Path $operation 'journal.json'
@@ -613,7 +671,7 @@ function Test-ScenarioPinnedUnreadable {
     $rule.executableHash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     $snapshot=Core 'process-status' @{processId=$probe.Id}
     Note 'pinnedIdentity' $snapshot.identity
-    Assert ($snapshot.identity.processId -eq $probe.Id -and $snapshot.identity.executablePath -ieq $path -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The pinned rule names the exact running fixture before read access is denied'
+    Assert ($snapshot.identity.processId -eq $probe.Id -and (Test-SamePath $snapshot.identity.executablePath $path) -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The pinned rule names the exact running fixture before read access is denied'
     $script:pinnedPath=$path
     $script:cleanups.Add({Set-ClaimsReadDenied $script:pinnedPath $false})
     Set-ClaimsReadDenied $path $true
@@ -621,9 +679,9 @@ function Test-ScenarioPinnedUnreadable {
     try {$opened=[IO.File]::OpenRead($path);$opened.Dispose()} catch {$denied=$true}
     Assert $denied 'The exact pinned executable denies an actual byte read before the governor starts'
     $synced=Use-Rule $rule
-    $saved=@(Core 'rules-list'|Where-Object {$_.ruleId -eq $rule.ruleId})
+    $saved=@(Core 'rules-list'|Where-Object {Test-SameText $_.ruleId $rule.ruleId})
     Note 'pinnedInputs' @{worker=$synced.worker;rule=$saved;summary=(Core 'policy-summary')}
-    Assert ($synced.worker.hostRunning -eq $true -and $saved.Count -eq 1 -and $saved[0].enabled -eq $true -and $saved[0].executablePath -ieq $path -and $saved[0].executableHash -ceq $rule.executableHash) 'The live worker reads the exact enabled pinned rule from this fixture root'
+    Assert ($synced.worker.hostRunning -eq $true -and $saved.Count -eq 1 -and $saved[0].enabled -eq $true -and (Test-SamePath $saved[0].executablePath $path) -and (Test-Exact $saved[0].executableHash $rule.executableHash)) 'The live worker reads the exact enabled pinned rule from this fixture root'
     Start-Sleep -Seconds 15
     $beat=Get-Heartbeat
     $issues=@((Get-GovernorState).issues|Where-Object {$_.processId -eq $probe.Id})

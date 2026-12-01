@@ -42,11 +42,11 @@ function Test-ScenarioCrashAfterLeftAsSetJournal {
     Assert ($null -ne $record -and (Read-RooIndustriesOperationJson $record.journalPath).data.status -eq 'restored') 'The actual governor closes the foreign journal as leftAsSet before the interrupted state write'
     $statePath=Join-Path $script:policyRoot 'host.json'
     $state=(Read-RooIndustriesOperationJson $statePath).data
-    foreach($instance in @($state.instances|Where-Object {$_.journalPath -eq $record.journalPath})){$instance.status='active';$instance.error=$null;$instance.errorKind=$null}
+    foreach($instance in @($state.instances|Where-Object {(Test-SamePath $_.journalPath $record.journalPath)})){$instance.status='active';$instance.error=$null;$instance.errorKind=$null}
     Write-RooIndustriesOperationJson $state $statePath
     Worker 'Resume'|Out-Null
-    $completed=Wait-Until {@(Get-Records $probe.Id|Where-Object {$_.journalPath -eq $record.journalPath -and $_.status -eq 'restored'}).Count -eq 1} 10
-    $closed=@(Get-Records $probe.Id|Where-Object {$_.journalPath -eq $record.journalPath -and $_.status -eq 'restored'})[0]
+    $completed=Wait-Until {@(Get-Records $probe.Id|Where-Object {(Test-SamePath $_.journalPath $record.journalPath) -and $_.status -eq 'restored'}).Count -eq 1} 10
+    $closed=@(Get-Records $probe.Id|Where-Object {(Test-SamePath $_.journalPath $record.journalPath) -and $_.status -eq 'restored'})[0]
     Note 'terminalJournalRecoveredState' $closed
     Assert ($null -ne $completed -and $null -ne $closed -and $closed.errorKind -eq 'leftAsSet' -and $closed.error -ceq 'Left as another program set it.') 'Restart preserves the terminal foreign journal outcome when the state write was interrupted'
 }
@@ -64,7 +64,7 @@ function Test-ScenarioRestoreTemporaryRecord {
     $record=@(Get-Open $probe.Id)[0]
     $statePath=Join-Path $script:policyRoot 'host.json'
     $state=(Read-RooIndustriesOperationJson $statePath).data
-    $stranded=@($state.instances|Where-Object {$_.journalPath -eq $record.journalPath})
+    $stranded=@($state.instances|Where-Object {(Test-SamePath $_.journalPath $record.journalPath)})
     foreach($instance in $stranded){$instance.status='applying'}
     Write-RooIndustriesOperationJson $state $statePath
     $temporary=New-RooIndustriesTemporaryPath $record.journalPath
@@ -72,7 +72,7 @@ function Test-ScenarioRestoreTemporaryRecord {
     (Get-Item -LiteralPath $temporary).LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-30)
     Core 'policy-run' @{durationSeconds=0}|Out-Null
     $value=Read-Field $probe 'cpuPriority'
-    $closed=@(Get-Records $probe.Id|Where-Object {$_.journalPath -eq $record.journalPath})[0]
+    $closed=@(Get-Records $probe.Id|Where-Object {(Test-SamePath $_.journalPath $record.journalPath)})[0]
     Note 'temporaryRecordRestore' @{value=$value;status=$closed.status;error=$closed.error}
     $restored=$value -eq 'Normal' -and $closed.status -eq 'restored'
     Assert $restored 'Put settings back reads a record left under its temporary name and puts the priority back'

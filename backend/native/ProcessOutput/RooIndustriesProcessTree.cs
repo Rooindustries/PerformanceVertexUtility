@@ -67,9 +67,12 @@ namespace RooIndustries.Optimization.ProcessOutput
                     tracked[entry.ProcessId] = new Tracked { Handle = handle, Created = created, Member = Member(entry.ProcessId, created, entry.Name) };
                     added = true;
                 }
+                if (SimulateNewMemberForTests != null && SimulateNewMemberForTests()) added = true;
                 if (added) System.Threading.Thread.Sleep(20);
             }
         }
+
+        public static Func<bool> SimulateNewMemberForTests;
 
         public int Count { get { return tracked.Count; } }
 

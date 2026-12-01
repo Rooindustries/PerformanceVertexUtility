@@ -502,9 +502,7 @@ try {
         '-MaxDurationSeconds',
         '4',
         '-PollIntervalMilliseconds',
-        '1000',
-        '-BudgetProfilePath',
-        (Join-Path $repoRoot 'backend\profiles\lightweight-governor-budget.profile.json')
+        '1000'
     )
     $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -Wait -PassThru
     $resident = Get-Content -LiteralPath $residentOut -Raw | ConvertFrom-Json

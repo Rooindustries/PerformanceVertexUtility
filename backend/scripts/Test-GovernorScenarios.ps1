@@ -7,13 +7,13 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'GovernorScenarios\Scenario.Common.ps1')
 foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'GovernorScenarios') -Filter '*.ps1' -File|Where-Object {$_.Name -ne 'Scenario.Common.ps1'}|Sort-Object Name)){. $file.FullName}
 $available=@(Get-Command -CommandType Function -Name 'Test-Scenario*'|ForEach-Object {$_.Name.Substring(13)}|Sort-Object)
-$selected=if($Scenario -contains 'all'){$available}else{@($Scenario|ForEach-Object {$_ -split ','}|Where-Object {$_})}
-foreach($name in $selected){if($available -notcontains $name){throw ('Unknown scenario '+$name+'. Known: '+($available -join ', '))}}
+$selected=if(Test-Listed $Scenario 'all'){$available}else{@($Scenario|ForEach-Object {$_ -split ','}|Where-Object {$_})}
+foreach($name in $selected){if(-not (Test-Listed $available $name)){throw ('Unknown scenario '+$name+'. Known: '+($available -join ', '))}}
 if($ShardIndex -ge $ShardCount){throw 'ShardIndex must be lower than ShardCount.'}
 $allSelected=@($selected)
 if($ShardCount -gt 1){
     $seconds=@{PerFieldRetry=436;PidReuse=164;RestoreRace=68;ConfigErrorRestoreBackoff=62;DeniedLookups=55;SleepGap=52}
-    $seconds+=@{ConflictHoldsField=51;SaveLockWaitBounded=49;RetryRestore=45;RuleFileUnreadable=44}
+    $seconds+=@{IdleExit=69;ConflictHoldsField=51;SaveLockWaitBounded=49;RetryRestore=45;RuleFileUnreadable=44}
     $weight=@{}
     foreach($name in $allSelected){$weight[$name]=if($seconds.ContainsKey($name)){$seconds[$name]}else{12}}
     $load=@(0)*$ShardCount
