@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'This check is authorized only on Blackwell'}
 if(-not([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'An elevated desktop parent is required'}
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-. (Join-Path $root 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $root 'tools\validation\Update\Harness.Common.ps1')
 if(-not$DotNetPath){$DotNetPath=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe'}
 if(-not(Test-Path -LiteralPath $DotNetPath)){throw 'The explicitly selected SDK is missing'}
 if(Test-Path -LiteralPath $Evidence){throw 'Evidence already exists; preserve it and select a fresh path'}
@@ -60,7 +60,7 @@ finally {
     try {
         $unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.Name -notin 'compiled-probe.exe','probe-report.json','probe-report.json.tmp','probe-error.txt'})
         if($unknown.Count){throw 'Unknown fixture files retained'}
-        if(@(Get-ChildItem -LiteralPath $fixture -Recurse -Force|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){throw 'Reparse fixture retained'}
+        $null=@(Get-HarnessTree $fixture)
         Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)
     }catch{$result.error+='; fixture cleanup: '+$_.Exception.Message;$result.passed=$false;$failure=$_}
     $key.Dispose();Save-Result
