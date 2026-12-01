@@ -87,8 +87,8 @@ function New-RooIndustriesBackendBudgetEvaluation {
     )
     if ($null -eq $BudgetProfile) { return $null }
     $budgets = Get-RooIndustriesPropertyValue $BudgetProfile 'budgets' $null
-    $cpuMax = [double](Get-RooIndustriesPropertyValue $budgets 'idleBackendCpuAveragePercentMax' 0.5)
-    $privateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'backendPowerShellPrivateBytesMax' 78643200)
+    $cpuMax = [double](Get-RooIndustriesPropertyValue $budgets 'idleGovernorCpuAveragePercentMax' 0.5)
+    $privateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'governorPrivateBytesMax' 78643200)
     $stateMax = [int64](Get-RooIndustriesPropertyValue $budgets 'backendStateEntryCountMaxAfterValidation' 0)
     $idleWithinBudget = ($AverageCpuPercent -le $cpuMax)
     $privateWithinBudget = ($PrivateBytes -le $privateMax)
@@ -96,8 +96,8 @@ function New-RooIndustriesBackendBudgetEvaluation {
     $uiWithinBudget = (-not $PersistentUiProcessRequired)
     return [pscustomobject]@{
         profileId = [string](Get-RooIndustriesPropertyValue $BudgetProfile 'profileId' 'lightweight-governor-budget')
-        idleBackendCpuAveragePercentMax = $cpuMax
-        backendPowerShellPrivateBytesMax = $privateMax
+        idleGovernorCpuAveragePercentMax = $cpuMax
+        governorPrivateBytesMax = $privateMax
         backendStateEntryCountMaxAfterValidation = $stateMax
         persistentUiProcessRequired = $PersistentUiProcessRequired
         withinBudget = ($idleWithinBudget -and $privateWithinBudget -and $stateWithinBudget -and $uiWithinBudget)
@@ -105,6 +105,221 @@ function New-RooIndustriesBackendBudgetEvaluation {
         privateBytesWithinBudget = $privateWithinBudget
         stateEntryCountWithinBudget = $stateWithinBudget
         persistentUiRequirementWithinBudget = $uiWithinBudget
+    }
+}
+
+if (-not ('RooIndustriesGovernorHandle' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public sealed class RooIndustriesGovernorHandle : IDisposable {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessTimes(
+        SafeProcessHandle h, out long created, out long exited, out long kernel, out long user);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessHandleCount(SafeProcessHandle h, out uint count);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(
+        SafeProcessHandle h, int flags, System.Text.StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(SafeProcessHandle h, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool TerminateProcess(SafeProcessHandle h, uint code);
+    [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CommandLineToArgvW(string line, out int count);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(
+        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle file, int kind, out FileIdInformation information, int size);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int GetFinalPathNameByHandle(SafeFileHandle file, System.Text.StringBuilder path, int size, int flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileIdInformation { public ulong volume; public ulong idLow; public ulong idHigh; }
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, IntPtr buffer, int size, out int returned);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, long[] buffer, int size, out int returned);
+    readonly SafeProcessHandle handle;
+    public readonly int ProcessId;
+    public readonly long CreationFileTime;
+    public readonly string CommandLine;
+    public readonly string ImagePath;
+    RooIndustriesGovernorHandle(SafeProcessHandle opened, int id) {
+        handle = opened;
+        ProcessId = id;
+        long created, exited, kernel, user;
+        if (!GetProcessTimes(handle, out created, out exited, out kernel, out user))
+            throw new System.ComponentModel.Win32Exception();
+        CreationFileTime = created;
+        var name = new System.Text.StringBuilder(32768);
+        var size = name.Capacity;
+        if (!QueryFullProcessImageName(handle, 0, name, ref size))
+            throw new System.ComponentModel.Win32Exception(
+                Marshal.GetLastWin32Error(), "The program path could not be read");
+        ImagePath = name.ToString();
+        var buffer = Marshal.AllocHGlobal(65536);
+        try {
+            int returned;
+            var status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
+            if (status != 0)
+                throw new InvalidOperationException("The command line could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
+            var length = (ushort)Marshal.ReadInt16(buffer) / 2;
+            CommandLine = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+    public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
+        var opened = OpenProcess(0x00101000u | (terminate ? 1u : 0u), false, id);
+        if (opened.IsInvalid) {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 87) return null;
+            throw new System.ComponentModel.Win32Exception(error);
+        }
+        try { return new RooIndustriesGovernorHandle(opened, id); }
+        catch { opened.Dispose(); throw; }
+    }
+    public static string[] SplitArguments(string line) {
+        if (string.IsNullOrEmpty(line)) return new string[0];
+        int count;
+        var list = CommandLineToArgvW(line, out count);
+        if (list == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        try {
+            var parts = new string[count];
+            for (var i = 0; i < count; i++) parts[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size));
+            return parts;
+        } finally { LocalFree(list); }
+    }
+    public static string FileKey(string path) {
+        using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (file.IsInvalid) throw Failure("CreateFile", path);
+            var name = new System.Text.StringBuilder(32768);
+            var length = GetFinalPathNameByHandle(file, name, name.Capacity, 1);
+            if (length == 0) throw Failure("GetFinalPathNameByHandle(VOLUME_NAME_GUID)", path);
+            if (length >= name.Capacity)
+                throw new InvalidOperationException(
+                    "GetFinalPathNameByHandle(VOLUME_NAME_GUID) returned a path too long for " + path);
+            var full = name.ToString();
+            var end = full.IndexOf('\\', 4);
+            var volume = full.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) && end > 0 ? full.Substring(0, end) : "";
+            FileIdInformation information;
+            if (!GetFileInformationByHandleEx(file, 18, out information, 24))
+                throw Failure("GetFileInformationByHandleEx(FileIdInfo)", path);
+            return ComposeFileKey(path, volume, information.volume, information.idLow, information.idHigh);
+        }
+    }
+    public static string ComposeFileKey(string path, string volume, ulong serial, ulong idLow, ulong idHigh) {
+        if (string.IsNullOrEmpty(volume))
+            throw new InvalidOperationException(
+                "GetFinalPathNameByHandle(VOLUME_NAME_GUID) gave no volume name for " + path);
+        if (serial == 0) throw new InvalidOperationException("The volume serial number of " + path + " is unavailable");
+        if ((idLow == 0 && idHigh == 0) || (idLow == ulong.MaxValue && idHigh == ulong.MaxValue))
+            throw new InvalidOperationException("The file ID of " + path + " is unavailable");
+        return volume + ":" + serial.ToString("X16") + ":" + idHigh.ToString("X16") + idLow.ToString("X16");
+    }
+    static Exception Failure(string call, string path) {
+        var code = Marshal.GetLastWin32Error();
+        return new System.ComponentModel.Win32Exception(code, call + " failed for " + path + " (Win32 " + code + ")");
+    }
+    public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
+    public double CpuSeconds {
+        get {
+            long created, exited, kernel, user;
+            if (!GetProcessTimes(handle, out created, out exited, out kernel, out user))
+                throw new System.ComponentModel.Win32Exception();
+            return (kernel + user) / 10000000.0;
+        }
+    }
+    public long[] MemoryCounters() {
+        if (IntPtr.Size != 8) throw new PlatformNotSupportedException("Memory counters are read in 64-bit PowerShell.");
+        var counters = new long[12];
+        int returned;
+        var status = NtQueryInformationProcess(handle, 3, counters, 96, out returned);
+        if (status != 0)
+            throw new InvalidOperationException("Memory counters could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
+        return counters;
+    }
+    public int HandleCount() {
+        uint count;
+        if (!GetProcessHandleCount(handle, out count)) throw new System.ComponentModel.Win32Exception();
+        return (int)count;
+    }
+    public bool Terminate() {
+        if (!Exited && !TerminateProcess(handle, 1) && !Exited) return false;
+        return WaitForSingleObject(handle, 10000) == 0;
+    }
+    public void Dispose() { handle.Dispose(); }
+}
+'@
+}
+
+function Test-RooIndustriesSameFile {
+    param([string]$Left, [string]$Right)
+    $leftKey = [RooIndustriesGovernorHandle]::FileKey($Left)
+    return [string]::Equals($leftKey, [RooIndustriesGovernorHandle]::FileKey($Right), [StringComparison]::Ordinal)
+}
+
+function Test-RooIndustriesGovernorArguments {
+    param([string]$CommandLine, [string]$PolicyRoot)
+    $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
+    if ($parts.Count -ne 3 -or -not [string]::Equals($parts[1], 'policy-run', [StringComparison]::Ordinal)) { return $false }
+    return Test-RooIndustriesSameFile $parts[2] (Join-Path $PolicyRoot 'worker-request.json')
+}
+
+function Test-RooIndustriesGovernorIdentity {
+    param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
+    $image = Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable
+    return $image -and (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot) -and -not $Governor.Exited
+}
+
+function Open-RooIndustriesResidentGovernor {
+    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate)
+    $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
+    if ($null -eq $governor) { return $null }
+    try {
+        $same = [string]::Equals([string]$governor.CreationFileTime, $CreationFileTime, [StringComparison]::Ordinal)
+        if ($same -and (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable)) { return $governor }
+    } catch { $governor.Dispose(); throw }
+    $governor.Dispose()
+    return $null
+}
+
+function Get-RooIndustriesResidentGovernors {
+    param([string]$PolicyRoot, [string]$HostExecutable, [switch]$Terminate)
+    $found = New-Object System.Collections.Generic.List[object]
+    $errors = New-Object System.Collections.Generic.List[string]
+    foreach ($row in @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%policy-run%'" -ErrorAction Stop)) {
+        try {
+            if (-not (Test-RooIndustriesGovernorArguments ([string]$row.CommandLine) $PolicyRoot)) { continue }
+            $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
+            if ($null -eq $governor) { continue }
+            $ours = $false
+            try { $ours = Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable }
+            finally { if (-not $ours) { $governor.Dispose() } }
+            if ($ours) { $found.Add($governor) }
+        } catch {
+            $errors.Add("process $($row.ProcessId): $($_.Exception.Message)")
+        }
+    }
+    return [pscustomobject]@{ governors = $found.ToArray(); errors = $errors.ToArray() }
+}
+
+function Get-RooIndustriesGovernorMeasurement {
+    param([object]$Governor)
+    $counters = $Governor.MemoryCounters()
+    return [pscustomobject]@{
+        processId = $Governor.ProcessId
+        processName = [IO.Path]::GetFileNameWithoutExtension($Governor.ImagePath)
+        workingSetBytes = $counters[4]
+        privateBytes = $counters[11]
+        cpuSeconds = [math]::Round($Governor.CpuSeconds, 6)
+        handleCount = $Governor.HandleCount()
+        handleCountAvailable = $true
     }
 }
 

@@ -1,7 +1,6 @@
 param(
     [int]$MaxDurationSeconds = 5,
     [int]$PollIntervalMilliseconds = 1000,
-    [string]$BudgetProfilePath = '',
     [string]$OutputPath = ''
 )
 
@@ -15,7 +14,6 @@ try {
     if ($PollIntervalMilliseconds -gt 60000) { $PollIntervalMilliseconds = 60000 }
 
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-    $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
     $sessionId = "resident-host-$(Get-RooIndustriesFileStamp)"
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $process = Get-Process -Id $PID
@@ -55,16 +53,6 @@ try {
     if ([int64]$after.privateBytes -gt $peakPrivateBytes) { $peakPrivateBytes = [int64]$after.privateBytes }
     $delta = Get-RooIndustriesBackendFootprintDelta $before $after $watch.Elapsed.TotalSeconds
     $stateEntryCount = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
-    $budgetEvaluation = if ($budget.profile) {
-        New-RooIndustriesBackendBudgetEvaluation `
-            -BudgetProfile $budget.profile `
-            -AverageCpuPercent $delta.averageCpuPercent `
-            -PrivateBytes $after.privateBytes `
-            -StateEntryCount $stateEntryCount `
-            -PersistentUiProcessRequired:$false
-    } else {
-        $null
-    }
     $footprint = [pscustomobject]@{
         elapsedRuntimeSeconds = $delta.elapsedRuntimeSeconds
         cpuTimeDeltaSeconds = $delta.cpuTimeDeltaSeconds
@@ -81,8 +69,6 @@ try {
             after = $processCountAfter
             delta = ($processCountAfter - $processCountBefore)
         }
-        budgetProfilePath = $budget.path
-        budgetEvaluation = $budgetEvaluation
     }
     $bounds = [pscustomobject]@{
         maxDurationSeconds = $MaxDurationSeconds

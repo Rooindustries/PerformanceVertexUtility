@@ -1,5 +1,10 @@
 param(
-    [int]$SampleDurationSeconds = 3,
+    [string]$PolicyRoot = '',
+    [int]$ProcessId = 0,
+    [string]$CreationFileTime = '',
+    [string]$HostExecutable = '',
+    [string]$ReadyPath = '',
+    [int]$SampleDurationSeconds = 120,
     [int]$PollIntervalMilliseconds = 1000,
     [string]$BudgetProfilePath = '',
     [string]$OutputPath = ''
@@ -16,19 +21,33 @@ try {
 
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
-    $process = Get-Process -Id $PID
+    $process = $null
+    if ($ProcessId -gt 0) {
+        if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
+        if (-not $HostExecutable) { throw 'Name the governor executable to measure a governor.' }
+        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime $HostExecutable
+        if ($null -eq $process) { throw 'That process is not the governor of these rules.' }
+    }
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
-    $before = Get-RooIndustriesBackendScriptProcessMeasurement $process
     $samples = New-Object System.Collections.Generic.List[object]
+    $warnings = @()
+    if ($null -eq $process) {
+        $message = 'No governor process was named, so nothing was measured.'
+        $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_NAMED' $message 'warning' 'backend.footprint'))
+    } else {
+        $before = Get-RooIndustriesGovernorMeasurement $process
+        if ($ReadyPath) { [IO.File]::WriteAllText($ReadyPath, [string]$process.ProcessId) }
+    }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
 
-    while ($watch.Elapsed.TotalSeconds -lt $SampleDurationSeconds) {
+    while ($process -and $watch.Elapsed.TotalSeconds -lt $SampleDurationSeconds) {
         $remainingMs = [int](([double]$SampleDurationSeconds - $watch.Elapsed.TotalSeconds) * 1000)
         if ($remainingMs -le 0) { break }
         $sleepMs = [math]::Min($PollIntervalMilliseconds, $remainingMs)
         if ($sleepMs -gt 0) { Start-Sleep -Milliseconds $sleepMs }
-        $sampleProcess = Get-RooIndustriesBackendScriptProcessMeasurement $process
+        if ($process.Exited) { throw 'The governor exited during the measurement.' }
+        $sampleProcess = Get-RooIndustriesGovernorMeasurement $process
         $samples.Add([pscustomobject]@{
             capturedAtUtc = Get-RooIndustriesUtcStamp
             elapsedRuntimeSeconds = [math]::Round($watch.Elapsed.TotalSeconds, 3)
@@ -41,19 +60,33 @@ try {
     }
 
     $watch.Stop()
-    $after = Get-RooIndustriesBackendScriptProcessMeasurement $process
-    $delta = Get-RooIndustriesBackendFootprintDelta $before $after $watch.Elapsed.TotalSeconds
     $processCountAfter = Get-RooIndustriesBackendProcessCount
     $stateEntryCount = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
-    $budgetEvaluation = if ($budget.profile) {
-        New-RooIndustriesBackendBudgetEvaluation `
+    $residentProcess = $null
+    $budgetEvaluation = $null
+    if ($process) {
+        if ($process.Exited) { throw 'The governor exited during the measurement.' }
+        $after = Get-RooIndustriesGovernorMeasurement $process
+        $delta = Get-RooIndustriesBackendFootprintDelta $before $after $watch.Elapsed.TotalSeconds
+        $residentProcess = [pscustomobject]@{
+            processId = $after.processId
+            processName = $after.processName
+            workingSetBytes = $after.workingSetBytes
+            privateBytes = $after.privateBytes
+            cpuTimeSecondsBefore = $before.cpuSeconds
+            cpuTimeSecondsAfter = $after.cpuSeconds
+            cpuTimeDeltaSeconds = $delta.cpuTimeDeltaSeconds
+            averageCpuPercent = $delta.averageCpuPercent
+            processorCount = $delta.processorCount
+            handleCount = $after.handleCount
+            handleCountAvailable = $after.handleCountAvailable
+        }
+        $budgetEvaluation = New-RooIndustriesBackendBudgetEvaluation `
             -BudgetProfile $budget.profile `
             -AverageCpuPercent $delta.averageCpuPercent `
             -PrivateBytes $after.privateBytes `
             -StateEntryCount $stateEntryCount `
             -PersistentUiProcessRequired:$false
-    } else {
-        $null
     }
 
     $result = [pscustomobject]@{
@@ -67,27 +100,14 @@ try {
         status = 'completed'
         sampleDurationSeconds = $SampleDurationSeconds
         pollIntervalMilliseconds = $PollIntervalMilliseconds
-        elapsedRuntimeSeconds = $delta.elapsedRuntimeSeconds
+        elapsedRuntimeSeconds = [math]::Round($watch.Elapsed.TotalSeconds, 3)
         currentProcessCount = $processCountAfter
         processCount = [pscustomobject]@{
             before = $processCountBefore
             after = $processCountAfter
             delta = ($processCountAfter - $processCountBefore)
         }
-        backendScriptProcess = [pscustomobject]@{
-            processId = $after.processId
-            processName = $after.processName
-            scriptPath = $PSCommandPath
-            workingSetBytes = $after.workingSetBytes
-            privateBytes = $after.privateBytes
-            cpuTimeSecondsBefore = $before.cpuSeconds
-            cpuTimeSecondsAfter = $after.cpuSeconds
-            cpuTimeDeltaSeconds = $delta.cpuTimeDeltaSeconds
-            averageCpuPercent = $delta.averageCpuPercent
-            processorCount = $delta.processorCount
-            handleCount = $after.handleCount
-            handleCountAvailable = $after.handleCountAvailable
-        }
+        residentProcess = $residentProcess
         budgetProfilePath = $budget.path
         budgetEvaluation = $budgetEvaluation
         state = [pscustomobject]@{
@@ -95,7 +115,7 @@ try {
             wroteState = $false
         }
         samples = @($samples.ToArray())
-        warnings = @()
+        warnings = $warnings
         errors = @()
         logs = @((New-RooIndustriesLog 'Backend footprint measurement completed without system changes.'))
     }
@@ -111,8 +131,9 @@ try {
         status = 'failed'
         sampleDurationSeconds = $SampleDurationSeconds
         pollIntervalMilliseconds = $PollIntervalMilliseconds
+        elapsedRuntimeSeconds = if ($watch) { [math]::Round($watch.Elapsed.TotalSeconds, 3) } else { $null }
         currentProcessCount = $null
-        backendScriptProcess = $null
+        residentProcess = $null
         budgetProfilePath = $BudgetProfilePath
         budgetEvaluation = $null
         state = $null
@@ -123,4 +144,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorResult $OutputPath
     exit 1
+} finally {
+    if ($process) { $process.Dispose() }
 }

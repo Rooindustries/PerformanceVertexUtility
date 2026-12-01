@@ -202,14 +202,14 @@
       "name": "backend footprint result",
       "definitionRef": "roo-industries-backend-contracts.schema.json#/$defs/backendFootprintResult",
       "workflow": "resident backend",
-      "summary": "Read-only backend process count, PowerShell host memory, CPU delta, handle count, elapsed time, and budget evaluation.",
+      "summary": "Read-only memory, CPU delta, handle count and budget evaluation of the running saved-rules governor (Optimizer.Host policy-run).",
       "status": "draft"
     },
     {
       "name": "lightweight governor budget",
       "definitionRef": "roo-industries-backend-contracts.schema.json#/$defs/lightweightGovernorBudgetProfile",
       "workflow": "resident backend",
-      "summary": "Acceptance budget for idle CPU, backend PowerShell memory, persistent UI absence, and bounded backend state.",
+      "summary": "Acceptance budget for the resident governor's idle CPU and memory, persistent UI absence, and bounded backend state.",
       "status": "draft"
     },
     {
