@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $entry = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'hardware-list.json') -Raw | ConvertFrom-Json).suites | Where-Object { $_.suite -eq $Suite.Replace('\', '/') })
 if (-not $entry) { throw "$Suite is not on tools\validation\SandboxVm\hardware-list.json, so it runs only inside the validation VM: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command <program>,<arguments>." }
-$null = Enter-HardwareRun -Join
+Enter-HardwareRun -Join
 
 $guard = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
 $hyperV = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue

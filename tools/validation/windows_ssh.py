@@ -198,7 +198,7 @@ def _invoke_host(host: str, machine: str, script: str, capture: bool = True, tim
     guarded = (
         "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n"
         f"if ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n"
-        + (COMMON + f"\n$null=Enter-HardwareRun -Name '{HARDWARE_JOB}'" + (' -Join' if HARDWARE_JOIN['holder'] else '') + "\n" + HARDWARE_STATE if HARDWARE else '')
+        + (COMMON + f"\nEnter-HardwareRun -Name '{HARDWARE_JOB}'" + (' -Join' if HARDWARE_JOIN['holder'] else '') + "\n" + HARDWARE_STATE if HARDWARE else '')
         + script
     )
     payload = guarded.encode('utf-8')

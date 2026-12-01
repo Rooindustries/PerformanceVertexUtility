@@ -359,7 +359,6 @@ function Enter-HardwareRun([ValidatePattern('^Global\\RooIndustriesHardwareRun-[
     $script:HardwareJob = [RooIndustriesHardwareJob]::Enter($Name, $Join)
     $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name
     $env:MSBUILDDISABLENODEREUSE = '1'
-    return $Name
 }
 
 function Join-HardwareRun([string]$Name) {
