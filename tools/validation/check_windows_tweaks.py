@@ -11,32 +11,63 @@ NEVER_IN_FPS_PRESET = {'windows.6ae403065279ea14'}
 WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
 
 
+def without_releases(spans, windows):
+    for low, high in windows:
+        spans = [piece for start, end in spans for piece in ((start, min(end, low - 1)), (max(start, high + 1), end)) if piece[0] <= piece[1]]
+    return spans
+
+
+def spans_cover(spans, start, end):
+    for first, last in sorted(spans):
+        if first > start:
+            return False
+        if last >= end:
+            return True
+        start = max(start, last + 1)
+    return False
+
+
 def excluded_windows_failures(root, catalog, coverage):
     sys.path.insert(0, str(root / 'tools/catalogs'))
-    from compile_windows_tweaks import excluded_windows, source_inputs
-    names = {}
-    for _, source in source_inputs(root):
-        for index, record in enumerate(source['records']):
-            names[(source['product'], record['id'], index)] = excluded_windows(record)
-    chosen, rows = {}, {}
-    for record in coverage['records'] + coverage.get('additionalSettings', []):
-        excluded = names.get((record['product'], record['sourceId'], record['variant']), set())
-        for selection in (item for option in record['options'] for item in option.get('selections', [])):
-            for key, table in (((selection['settingId'], selection['optionId']), chosen), (selection['settingId'], rows)):
-                table[key] = table.get(key, excluded) & excluded
+    from compile_windows_tweaks import source_inputs
     top = float('inf')
     failures = []
+    sources = {}
+    for _, source in source_inputs(root):
+        for index, record in enumerate(source['records']):
+            fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
+            names = {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
+            unknown = sorted(names - set(WINDOWS_RELEASES))
+            if unknown:
+                failures.append('Unknown excluded Windows release ' + ', '.join(unknown) + ': ' + record['id'])
+                names -= set(unknown)
+            windows = {name: (low, high or top) for name, (low, high) in WINDOWS_RELEASES.items() if name in names}
+            spans = without_releases([(gate['minimumBuild'], gate['maximumBuild'] or top) for gate in record['availability']], windows.values())
+            sources[(source['product'], record['id'], index)] = (windows, spans)
+    chosen, rows = {}, {}
+    for record in coverage['records'] + coverage.get('additionalSettings', []):
+        contributor = sources.get((record['product'], record['sourceId'], record['variant']))
+        if contributor is None:
+            failures.append('A covered record has no source record: ' + record['sourceId'])
+            continue
+        for selection in (item for option in record['options'] for item in option.get('selections', [])):
+            chosen.setdefault((selection['settingId'], selection['optionId']), []).append(contributor)
+            rows.setdefault(selection['settingId'], []).append(contributor)
     for setting in catalog['settings']:
+        by_id = {option['id']: option for option in setting['options']}
         for option in setting['options']:
-            where = setting['id'] + '/' + option['id']
-            for name in sorted(chosen.get((setting['id'], option['id']), set()) | rows.get(setting['id'], set())):
-                if name not in WINDOWS_RELEASES:
-                    failures.append('Unknown excluded Windows release ' + name + ': ' + where)
-                    continue
-                low, high = WINDOWS_RELEASES[name]
-                reached = [gate for gate in option.get('availability', [setting]) if gate['minimumBuild'] <= (high or top)]
-                if any(low <= (gate['maximumBuild'] or top) for gate in reached):
-                    failures.append('A choice its sources leave out of ' + name + ' is offered on it: ' + where)
+            linked, seen = option, set()
+            while (setting['id'], linked['id']) not in chosen and (linked.get('replaces') or linked.get('sameAs')) in by_id and linked['id'] not in seen:
+                seen.add(linked['id'])
+                linked = by_id[linked.get('replaces') or linked.get('sameAs')]
+            plan = chosen.get((setting['id'], linked['id']), rows.get(setting['id'], []))
+            windows = {name: span for names, _ in plan for name, span in names.items()}
+            spans = [span for _, spans in plan for span in spans]
+            for name, (low, high) in sorted(windows.items()):
+                for gate in option.get('availability', [setting]):
+                    start, end = max(gate['minimumBuild'], low), min(gate['maximumBuild'] or top, high)
+                    if start <= end and not spans_cover(spans, start, end):
+                        failures.append('A choice its sources leave out of ' + name + ' is offered on it: ' + setting['id'] + '/' + option['id'])
     return failures
 
 

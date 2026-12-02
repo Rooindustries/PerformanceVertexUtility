@@ -54,32 +54,63 @@ def source_inputs(root):
     return [(file, json.loads(file.read_text(encoding='utf-8'))) for file in files] + extra_windows_tweaks.sources(root)
 
 
+def merged(spans):
+    result = []
+    for start, end in sorted(spans, key=lambda span: span[0]):
+        if result and (result[-1][1] is None or start <= result[-1][1] + 1):
+            result[-1] = (result[-1][0], None if None in (end, result[-1][1]) else max(end, result[-1][1]))
+        else:
+            result.append((start, end))
+    return result
+
+
+def within(gates, names, spans):
+    kept = outside(gates, names)
+    for low, high in (WINDOWS_RELEASES[name] for name in sorted(names)):
+        for gate in gates:
+            for start, end in spans:
+                ends = [build for build in (gate['maximumBuild'], high, end) if build is not None]
+                piece = dict(gate, minimumBuild=max(gate['minimumBuild'], low, start), maximumBuild=min(ends) if ends else None)
+                if reachable(piece):
+                    kept.append(piece)
+    joined = []
+    for gate in sorted(kept, key=lambda item: (encoded(dict(item, minimumBuild=0, maximumBuild=0)), item['minimumBuild'])):
+        last = joined[-1] if joined else None
+        same = last is not None and dict(last, minimumBuild=0, maximumBuild=0) == dict(gate, minimumBuild=0, maximumBuild=0)
+        if same and last['maximumBuild'] is not None and gate['minimumBuild'] <= last['maximumBuild'] + 1:
+            last['maximumBuild'] = ceiling(last['maximumBuild'], gate['maximumBuild'])
+        elif not (same and last['maximumBuild'] is None):
+            joined.append(dict(gate))
+    return joined
+
+
 def keep_out_of_excluded_windows(settings, covered_records):
     chosen, rows = {}, {}
-    for covered, names in covered_records:
+    for covered, names, spans in covered_records:
         for selection in (item for option in covered['options'] for item in option['selections']):
             for key, table in (((selection['settingId'], selection['optionId']), chosen), (selection['settingId'], rows)):
-                table[key] = table.get(key, names) & names
+                table.setdefault(key, []).append((names, spans))
     for setting in settings:
         by_id = {option['id']: option for option in setting['options']}
 
-        def names(option):
+        def contributors(option):
             linked = option.get('replaces') or option.get('sameAs')
             if (setting['id'], option['id']) in chosen:
                 return chosen[(setting['id'], option['id'])]
-            return names(by_id[linked]) if linked in by_id else rows.get(setting['id'], set())
-        excluded = {option['id']: names(option) for option in setting['options']}
-        if not any(excluded.values()):
+            return contributors(by_id[linked]) if linked in by_id else rows.get(setting['id'], [])
+        plans = {option['id']: contributors(option) for option in setting['options']}
+        if not any(names for plan in plans.values() for names, _ in plan):
             continue
         whole = {'minimumBuild': setting['minimumBuild'], 'maximumBuild': setting['maximumBuild'], 'editions': setting['editions']}
         for option in setting['options']:
-            option['availability'] = outside(option.get('availability', [copy.deepcopy(whole)]), excluded[option['id']])
+            names = set().union(*(names for names, _ in plans[option['id']]))
+            spans = merged([span for _, spans in plans[option['id']] for span in spans])
+            option['availability'] = within(option.get('availability', [copy.deepcopy(whole)]), names, spans)
             if not option['availability']:
                 raise ValueError('Excluded Windows releases leave no build for ' + setting['id'] + '/' + option['id'])
         gates = [gate for option in setting['options'] for gate in option['availability']]
         setting['minimumBuild'] = min(gate['minimumBuild'] for gate in gates)
         setting['maximumBuild'] = ceiling(*(gate['maximumBuild'] for gate in gates))
-
 
 def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()[:16]
@@ -828,7 +859,8 @@ def compile_catalog():
                         option['status'] = 'guided-action-with-settings' if option['selections'] else 'guided-action'
                         option['scope'] = 'Use the named app or Windows flow; the listed source side effects are not silently applied by a settings profile.'
             (extra_coverage if record.get('auxiliary') else coverage).append(covered)
-            exclusions.append((covered, excluded_windows(record)))
+            spans = [(gate['minimumBuild'], gate['maximumBuild']) for gate in gates]
+            exclusions.append((covered, excluded_windows(record), spans))
     features = extra_windows_tweaks.feature_coverage(ROOT, coverage, extra_coverage, catalog)
     for setting in settings:
         for option in setting['options']:
