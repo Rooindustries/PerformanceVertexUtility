@@ -256,7 +256,7 @@ try{
     $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
     $script:pairRows=@($pair|ForEach-Object {$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.Id);[pscustomobject]@{ProcessId=$_.Id;Name='Optimizer.Host.exe';ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$cim.CreationDate}})
     $script:listings=0;$global:RooIndustriesKillTimes=@()
-    function Get-Process([string]$Name,$ErrorAction){$pair}
+    function Get-Process([string]$Name,$ErrorAction){$pair|ForEach-Object {[Diagnostics.Process]::GetProcessById($_.Id)}}
     function Get-CimInstance{$script:listings++;if($script:listings -eq 1){return $script:pairRows};@($script:pairRows|Where-Object {-not [Diagnostics.Process]::GetProcessById($_.ProcessId).HasExited})}
     $stopType='RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]
     $timed=$stopType -and $stopType.GetField('SlowExitForTests')
