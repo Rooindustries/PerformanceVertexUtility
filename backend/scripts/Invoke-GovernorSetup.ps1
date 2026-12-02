@@ -503,10 +503,34 @@ function Get-Workers {
     })
 }
 
-function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
+function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds,[switch]$MatchPath){
+    $clock=[Diagnostics.Stopwatch]::StartNew()
     foreach($outcome in @(Stop-RooIndustriesProcesses $Targets $TimeoutMilliseconds)){
+        if($outcome.exception -and -not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+            Stop-GovernorProcess $outcome.target ([int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds)) $outcome.exception $MatchPath
+            continue
+        }
         [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.exception){$outcome.exception}elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
     }
+}
+
+function Stop-GovernorProcess($Target,[int]$TimeoutMilliseconds,$LoadError,[bool]$MatchPath){
+    $process=$null
+    try {
+        $process=[Diagnostics.Process]::GetProcessById([int]$Target.processId)
+        [void]$process.Handle
+        $created=ConvertTo-RooIndustriesFileTime $Target.created
+        $start=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $precision=[long]$Target.precision
+        if($created -le 0){return [pscustomobject]@{result='Unverified';failure=$LoadError}}
+        if(($start-($start%$precision)) -ne ($created-($created%$precision))){return [pscustomobject]@{result='Gone';failure=$null}}
+        if($MatchPath -and $process.Path -ine [string]$Target.image){return [pscustomobject]@{result='Different';failure=$LoadError}}
+        $process.Kill()
+        if($process.WaitForExit($TimeoutMilliseconds)){return [pscustomobject]@{result='Stopped';failure=$null}}
+        [pscustomobject]@{result='Error';failure=$LoadError}
+    } catch [ArgumentException] {[pscustomobject]@{result='Gone';failure=$null}}
+    catch {[pscustomobject]@{result='Error';failure=$_}}
+    finally {if($process){$process.Dispose()}}
 }
 
 function Stop-Leftovers($Tasks){
@@ -518,7 +542,7 @@ function Stop-Leftovers($Tasks){
         return
     }
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
+    $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000 -MatchPath)
     $failed=@()
     for($index=0;$index -lt $workers.Count;$index++){
         $worker=$workers[$index];$attempt=$attempts[$index]

@@ -268,8 +268,16 @@ function Stop-RooIndustriesProcess([int]$ProcessId,$Created,[long]$Precision,[st
     $outcome.result
 }
 
+function ConvertTo-RooIndustriesFileTime($Created) {
+    $known=0L
+    if($Created -is [datetime]){return $Created.ToUniversalTime().ToFileTimeUtc()}
+    if([long]::TryParse([string]$Created,[ref]$known)){return $known}
+    -1L
+}
+
 function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
     if(@($Targets).Count -eq 0){return}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
     $loadError=$null
     if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
         try {
@@ -282,8 +290,7 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
         if(-not $loadError){
             try {
-                $known=0L
-                if($target.created -is [datetime]){$known=$target.created.ToUniversalTime().ToFileTimeUtc()}elseif(-not [long]::TryParse([string]$target.created,[ref]$known)){$known=-1}
+                $known=ConvertTo-RooIndustriesFileTime $target.created
                 $handle=$null;$code=0
                 $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code)
                 $outcome.handle=$handle
@@ -293,7 +300,6 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         }
         $outcome
     })
-    $clock=[Diagnostics.Stopwatch]::StartNew()
     foreach($outcome in $outcomes){
         try {
             if($outcome.result -eq 'Running'){
