@@ -196,10 +196,11 @@ foreach ($test in $testScripts) {
             if (Test-Path -LiteralPath $textRecord) {
                 $bytes = [IO.File]::ReadAllBytes($textRecord)
                 $text = [Text.Encoding]::UTF8.GetString($bytes)
-                $trailer = $text.LastIndexOf('Record length: ')
+                $marker = 'Record length ' + $signalName + ': '
+                $trailer = $text.LastIndexOf($marker, [StringComparison]::Ordinal)
                 $length = -1
-                $ending = if ($trailer -ge 0) { $text.Substring($trailer) } else { '' }
-                if ($ending -match '^Record length: (\d+)\r?\n\z') { $length = [long]$Matches[1] }
+                $ending = if ($trailer -ge 0) { $text.Substring($trailer + $marker.Length) } else { '' }
+                if ($ending -match '^(\d+)\r?\n\z') { $length = [long]$Matches[1] }
                 $body = if ($trailer -ge 0) { [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $trailer)) } else { -2 }
                 if ($length -eq $body) {
                     $shown.Add($text)
@@ -220,6 +221,16 @@ foreach ($test in $testScripts) {
             }
             $shown.Add("$why. Raw record $rawRecord ($($bytes.Length) bytes), escaped:" + [Environment]::NewLine + $escaped)
         } catch { $shown.Add("$why. Raw record $rawRecord could not be read: $($_.Exception.Message)") }
+    }
+    $opening = 'Deadline record start ' + $signalName
+    $closing = 'Deadline record end ' + $signalName
+    $from = $errorOutput.IndexOf($opening, [StringComparison]::Ordinal)
+    while ($from -ge 0) {
+        $to = $errorOutput.IndexOf($closing, $from, [StringComparison]::Ordinal)
+        $stop = if ($to -ge 0) { $to + $closing.Length } else { $errorOutput.Length }
+        $block = $errorOutput.Substring($from, $stop - $from)
+        $shown.Add("From the test's stderr:" + [Environment]::NewLine + $block)
+        $from = if ($to -ge 0) { $errorOutput.IndexOf($opening, $to, [StringComparison]::Ordinal) } else { -1 }
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0

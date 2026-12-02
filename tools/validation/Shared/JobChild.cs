@@ -294,7 +294,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Write(record + ".raw", raw.ToArray());
         string text = heading + "Stdout (" + Named(output) + "): " + Decode(output) + Environment.NewLine;
         text += "Stderr (" + Named(error) + "): " + Decode(error) + Environment.NewLine;
-        text += "Record length: " + Encoding.UTF8.GetByteCount(text) + Environment.NewLine;
+        text += "Record length " + deadlineSignalName + ": " + Encoding.UTF8.GetByteCount(text) + Environment.NewLine;
         Write(record + ".txt", Encoding.UTF8.GetBytes(text));
     }
 
@@ -328,8 +328,11 @@ public sealed class RooIndustriesJobChild : IDisposable
                 {
                     Stream console = Console.OpenStandardError();
                     string failure = "The deadline record could not be written to " + path + ": " + problem.Message;
+                    Append(console, "Deadline record start " + deadlineSignalName + Environment.NewLine);
                     Append(console, failure + Environment.NewLine);
                     console.Write(bytes, 0, bytes.Length);
+                    Append(console, Environment.NewLine + "Deadline record end " + deadlineSignalName);
+                    Append(console, Environment.NewLine);
                     console.Flush();
                 }
                 catch (Exception) { }
