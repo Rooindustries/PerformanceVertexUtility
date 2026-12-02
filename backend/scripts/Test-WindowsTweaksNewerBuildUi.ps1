@@ -249,15 +249,15 @@ try {
         $excludedNames=Get-Win11ExcludedNames
         Check ($excludedNames.Count -gt 0) 'The catalog sources name settings they leave out on Windows 11'
         $search=(Find-Id 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-        $note='Not available on this Windows build or edition.'
         foreach($name in $excludedNames){
             $search.SetValue($name)
             $rowShown={(Find-Id 'WindowsTweaksList').FindFirst($TS::Descendants,(Has $A::NameProperty $name))}
             $row=Wait-Until $rowShown $name 20
             $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
             while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=$walker.GetParent($row)}
-            $noteShown={$row.FindFirst($TS::Descendants,(Has $A::NameProperty $note))}
-            $blocked=try{Wait-Until $noteShown $note 20}catch{$null}
+            $state=$name+': current value Not available here'
+            $stateShown={$row.FindFirst($TS::Descendants,(Has $A::NameProperty $state))}
+            $blocked=try{Wait-Until $stateShown $state 20}catch{$null}
             Check ($null -ne $blocked) ($name+', which its source leaves out on Windows 11, is not offered'+$on)
         }
         $search.SetValue('')
