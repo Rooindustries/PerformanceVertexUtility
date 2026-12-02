@@ -277,17 +277,22 @@ try{
     }
     $loadCheck=Join-Path $base 'stop-helper-load.ps1'
     Set-Content -LiteralPath $loadCheck -Encoding ASCII -Value @'
-param([string]$Setup,[string]$Common,[string]$Scenario,[string]$Worker,[string]$Hooks,[string]$Fixture)
+param([string]$Setup,[string]$Common,[string]$Scenario,[string]$Worker,[string]$Hooks,[string]$Fixture,[string]$Policy)
 $ErrorActionPreference='Stop'
 . $Common
 if($Scenario -eq 'refused'){Microsoft.PowerShell.Utility\Add-Type -Path $Fixture}
 $ast=[Management.Automation.Language.Parser]::ParseFile($Setup,[ref]$null,[ref]$null)
-foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments'},$true)){. ([scriptblock]::Create($node.Extent.Text))}
+foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments','Save-SetupFile','Save-SetupFileByMove'},$true)){
+    $text=$node.Extent.Text
+    if($Scenario -eq 'two-slow'){$text=$text.Replace('[Diagnostics.Process]::GetProcessById(','Get-FixtureProcess (')}
+    . ([scriptblock]::Create($text))
+}
 $forceStop=[scriptblock]::Create($ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-Alive $state.host $Task.userSid'},$true).Extent.Text)
 function Write-Log{}
 function Invoke-Schtasks{}
 $hostExe=$Worker
-$Task=[pscustomobject]@{userSid='S-1-5-21-1-1-1-1001'}
+$Task=[pscustomobject]@{userSid='S-1-5-21-1-1-1-1001';policyRoot=(Join-Path ([IO.Path]::GetDirectoryName($Worker)) 'policy')}
+[void][IO.Directory]::CreateDirectory($Task.policyRoot)
 function Start-Worker{
     $p=Start-Process -FilePath $Worker -ArgumentList 'wait' -WindowStyle Hidden -PassThru
     [void]$p.Handle
@@ -302,9 +307,9 @@ switch($Scenario){
         function Add-Type{throw 'The compiler could not write its output'}
         function Start-Sleep{}
         function Get-Process{}
-        $row=[pscustomobject]@{ProcessId=999999;Name='Optimizer.Host.exe';ExecutablePath=$Worker;CommandLine=('"'+$Worker+'" policy-run request');CreationDate=[datetime]::Now}
+        $script:goneRow=[pscustomobject]@{ProcessId=999999;Name='Optimizer.Host.exe';ExecutablePath=$Worker;CommandLine=('"'+$Worker+'" policy-run request');CreationDate=[datetime]::Now}
         $script:listings=0
-        function Get-CimInstance{$script:listings++;if($script:listings -eq 1){$row}}
+        function Get-CimInstance{$script:listings++;if($script:listings -eq 1){$script:goneRow}}
         $out.leftovers=try{Stop-Leftovers @();'completed after '+$script:listings+' listings'}catch{'threw '+$_.Exception.Message}
         $script:reads=0
         function Test-Alive{$script:reads++;$script:reads -eq 1}
@@ -325,13 +330,59 @@ switch($Scenario){
                 } else {
                     function Test-Alive{-not $script:fixtureProcess.HasExited}
                     $state=[pscustomobject]@{host=(Receipt $script:fixtureProcess)}
-                    $out[$path]=try{& $forceStop;'completed'}catch{'threw '+$_.Exception.Message}
+                    $out[$path]=try{Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') 'request';& $forceStop;'completed'}catch{'threw '+$_.Exception.Message}
                 }
             } finally {if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug)}}
             $script:fixtureProcess.Refresh();$out[$path+'Ended']=$script:fixtureProcess.HasExited
             if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
             $script:fixtureProcess.Dispose()
         }
+    }
+    'two-slow' {
+        function Add-Type{throw 'The compiler could not write its output'}
+        $script:clock=[Diagnostics.Stopwatch]::StartNew();$script:kills=@();$script:doubles=@{}
+        $now=[datetime]::Now.Ticks;$script:fixtureStart=[datetime]::new($now-($now%10000),[DateTimeKind]::Local);$script:fixturePath=$Worker
+        foreach($id in 910001,910002){
+            $double=[pscustomobject]@{Id=$id;ProcessName='Optimizer.Host';Path=$script:fixturePath;StartTime=$script:fixtureStart;Handle=[IntPtr]::new(1);KilledAt=$null}
+            Add-Member -InputObject $double -MemberType ScriptMethod -Name Kill -Value {$this.KilledAt=$script:clock.ElapsedMilliseconds;$script:kills+=@($script:clock.ElapsedMilliseconds)}
+            Add-Member -InputObject $double -MemberType ScriptMethod -Name WaitForExit -Value {param($ms)
+                if($null -eq $this.KilledAt){Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $ms;return $false}
+                $left=$this.KilledAt+5800-$script:clock.ElapsedMilliseconds
+                if($left -le 0){return $true}
+                if($left -gt $ms){Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $ms;return $false}
+                Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $left;$true}
+            Add-Member -InputObject $double -MemberType ScriptMethod -Name Dispose -Value {}
+            $script:doubles[$id]=$double
+        }
+        function Get-FixtureProcess([int]$Id){if(-not $script:doubles.ContainsKey($Id)){throw [ArgumentException]::new('No process')};$script:doubles[$Id]}
+        function Get-Process{$script:doubles.Values}
+        function Get-CimInstance{foreach($d in $script:doubles.Values){if($null -eq $d.KilledAt -or $script:clock.ElapsedMilliseconds-$d.KilledAt -lt 5800){[pscustomobject]@{ProcessId=$d.Id;Name='Optimizer.Host.exe';ExecutablePath=$script:fixturePath;CommandLine=('"'+$script:fixturePath+'" policy-run request');CreationDate=$script:fixtureStart}}}}
+        $script:clock.Restart()
+        $out.leftovers=try{Stop-Leftovers @();'completed'}catch{'threw '+$_.Exception.Message}
+        $out.elapsed=$script:clock.ElapsedMilliseconds
+        $out.kills=@($script:kills)
+    }
+    'policy' {
+        $policyAst=[Management.Automation.Language.Parser]::ParseFile($Policy,[ref]$null,[ref]$null)
+        foreach($node in $policyAst.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-Worker','Restore-Interrupted'},$true)){. ([scriptblock]::Create($node.Extent.Text))}
+        function Add-Type{throw 'The compiler could not write its output'}
+        $script:fixtureProcess=Start-Worker
+        $script:recovered=0
+        function Invoke-Core([string]$CoreAction,$Extra){
+            switch($CoreAction){
+                'policy-status' {
+                    if($script:fixtureProcess.HasExited){[pscustomobject]@{hostRunning=$false;state=[pscustomobject]@{status='running'}}}
+                    else{[pscustomobject]@{hostRunning=$true;state=[pscustomobject]@{status='running';host=(Receipt $script:fixtureProcess)}}}
+                }
+                'policy-summary' {[pscustomobject]@{secured=$true}}
+                'policy-run' {$script:recovered++;[pscustomobject]@{}}
+                default {[pscustomobject]@{}}
+            }
+        }
+        $out.policy=try{Stop-Worker;'completed'}catch{'threw '+$_.Exception.Message}
+        $script:fixtureProcess.Refresh();$out.ended=$script:fixtureProcess.HasExited;$out.recovered=$script:recovered
+        if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
+        $script:fixtureProcess.Dispose()
     }
     'slow' {
         $global:RooIndustriesHooks=$Hooks
@@ -353,16 +404,22 @@ $out|ConvertTo-Json -Compress
     $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $loadWorker=Join-Path $base 'load-host\Optimizer.Host.exe';[void][IO.Directory]::CreateDirectory((Split-Path $loadWorker));Copy-Item -LiteralPath $standIn -Destination $loadWorker
     function Invoke-LoadCheck([string]$Scenario){
-        $text=(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $loadCheck -Setup (Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1') -Common (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Scenario $Scenario -Worker $loadWorker -Hooks $stopHooks -Fixture $fixture) -join ''
+        $text=(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $loadCheck -Setup (Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1') -Common (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Scenario $Scenario -Worker $loadWorker -Hooks $stopHooks -Fixture $fixture -Policy (Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1')) -join ''
         try{$text|ConvertFrom-Json}catch{[pscustomobject]@{leftovers=$text;crossUser=$text}}
     }
     $gone=Invoke-LoadCheck 'gone'
     Expect ([string]$gone.leftovers -like 'completed*') ('Leftover cleanup whose stop helper cannot load still decides from the next listing: '+$gone.leftovers)
     Expect ([string]$gone.crossUser -like 'completed*') ('The other-user force-stop whose stop helper cannot load still rechecks the worker: '+$gone.crossUser)
     $verified=Invoke-LoadCheck 'verified'
-    Expect ([string]$verified.leftovers -eq 'completed' -and $verified.leftoversEnded -and [string]$verified.crossUser -eq 'completed' -and $verified.crossUserEnded) ('A verified governor is still ended when the stop helper cannot load: leftovers '+$verified.leftovers+' (ended '+$verified.leftoversEnded+'), other user '+$verified.crossUser+' (ended '+$verified.crossUserEnded+')')
+    Expect ([string]$verified.leftovers -eq 'completed' -and $verified.leftoversEnded) ('Leftover cleanup still ends a verified governor when the stop helper cannot load: '+$verified.leftovers+' (ended '+$verified.leftoversEnded+')')
+    Expect ([string]$verified.crossUser -eq 'threw The compiler could not write its output' -and -not $verified.crossUserEnded) ('The other-user stop fails at the same compile as the stop request write: '+$verified.crossUser+' (ended '+$verified.crossUserEnded+')')
     $refused=Invoke-LoadCheck 'refused'
     Expect ([string]$refused.leftovers -like 'threw*' -and -not $refused.leftoversEnded -and [string]$refused.crossUser -like 'threw*' -and -not $refused.crossUserEnded) ('A governor that refuses to end while the stop helper cannot load is reported and left running: leftovers '+$refused.leftovers+', other user '+$refused.crossUser)
+    $twoSlow=Invoke-LoadCheck 'two-slow'
+    $killSpread=if(@($twoSlow.kills).Count -eq 2){[int]($twoSlow.kills[1]-$twoSlow.kills[0])}else{-1}
+    Expect ([string]$twoSlow.leftovers -eq 'completed' -and $twoSlow.elapsed -lt 7500 -and $killSpread -ge 0 -and $killSpread -lt 500) ('Without the stop helper, leftover cleanup asks both governors to end before it waits (each takes 5.8 s): second kill after '+$killSpread+' ms, done in '+$twoSlow.elapsed+' ms: '+$twoSlow.leftovers)
+    $policy=Invoke-LoadCheck 'policy'
+    Expect ([string]$policy.policy -eq 'completed' -and $policy.ended -and $policy.recovered -eq 1) ('Without the stop helper, the policy worker still ends its governor and restores settings: '+$policy.policy+' (ended '+$policy.ended+', recovery runs '+$policy.recovered+')')
     $slow=Invoke-LoadCheck 'slow'
     Expect ([string]$slow.leftovers -like 'threw*' -and $slow.elapsed -ge 9000 -and $slow.elapsed -lt 11100) ('Leftover cleanup counts the stop helper load inside its one ten-second wait (load takes 1.6 s, worker listed 25 s): gave up after '+$slow.elapsed+' ms: '+$slow.leftovers)
 }
