@@ -312,6 +312,22 @@ static partial class DataFolderChecks
             }
             finally { if (!ending.HasExited) ending.Kill(); H.Delete(goneControl); }
         }
+        var timeout = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("TimeoutForTest", flags);
+        var exitOperations = Path.Combine(H.Local, H.Name("timeoutexit"));
+        var exitTimer = Path.Combine(exitOperations, OperationsFolder.TimerFolder);
+        Directory.CreateDirectory(exitTimer);
+        using var exiting = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        try
+        {
+            File.WriteAllText(Path.Combine(exitTimer, "session.json"), WorkerState(PolicyRootSecurity.Normalize(exitTimer), exiting.Id, exiting.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            timeout?.SetValue(null, exiting.Id);
+            Exception? failure = null;
+            var ended = false;
+            try { ended = TimerControl.EndLegacyWorker(exitOperations, null); } catch (Exception error) { failure = error; }
+            finally { timeout?.SetValue(null, 0); }
+            check(failure is null && ended && exiting.HasExited, "A legacy timer worker that exits after its stop wait times out still counts as ended: " + failure?.Message);
+        }
+        finally { if (!exiting.HasExited) exiting.Kill(); H.Delete(exitOperations); }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
         foreach (var live in new[] { true, false })
         {
@@ -421,9 +437,9 @@ static partial class DataFolderChecks
         var task = prefix + suffix;
         var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
         var state = Path.Combine(H.Local, H.Name("unwindstate"));
-        var stop = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("TimeoutForTest", flags);
         var started = typeof(TimerControl).GetProperty("WorkerStartedForTest", flags);
         using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        int? debug = null;
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", prefix);
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", "1");
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", state);
@@ -433,18 +449,20 @@ static partial class DataFolderChecks
             Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"), (@"operations\windows-timer\session.json", session));
             File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
             check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
-            stop?.SetValue(null, worker.Id);
+            RooIndustriesProcessFixture.Allow(worker.Handle, 0x101000);
+            debug = RooIndustriesProcessFixture.SetDebug(false);
             started?.SetValue(null, (Func<Microsoft.Win32.SafeHandles.SafeProcessHandle, int, int>)((_, _) => throw new InvalidOperationException("The timer restart was attempted.")));
             Exception? failure = null;
             try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
-            finally { stop?.SetValue(null, 0); started?.SetValue(null, null); }
-            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 1460 }, "A data folder move whose timer worker was told to end but did not confirm it in time stops with that error: " + failure?.Message);
+            finally { RooIndustriesProcessFixture.RestoreDebug(debug.Value); debug = null; started?.SetValue(null, null); }
+            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } && !worker.HasExited, "A data folder move whose timer worker cannot be ended stops with that error: " + failure?.Message);
             check(Enabled(task), "The governor task that move disabled is turned back on");
             var record = typeof(DataFolder).GetMethod("Load", flags)!.Invoke(null, [PolicyRootSecurity.MarkerName(root)]);
             check(record?.GetType().GetProperty("Timer")?.GetValue(record) is true, "That move keeps a record to start the timer again, because the worker it ended stops later");
         }
         finally
         {
+            if (debug is { } attributes) RooIndustriesProcessFixture.RestoreDebug(attributes);
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);

@@ -118,13 +118,13 @@ try{
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
     $workerKill=[scriptblock]::Create($workerKill.Extent.Text)
     $same={param($Live) $Live.hostRunning -eq $true}
-    function Invoke-Core([string]$CoreAction){@{hostRunning=-not ($script:workerGone -or $script:worker.HasExited)}}
+    function Invoke-Core([string]$CoreAction){@{hostRunning=$script:stillListed -or -not ($script:workerGone -or $script:worker.HasExited)}}
     $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
     $ping32=Join-Path $env:SystemRoot 'SysWOW64\PING.EXE'
     $treeSource=Join-Path (Split-Path $PSScriptRoot -Parent) 'native\ProcessOutput\RooIndustriesProcessTree.cs'
     if(-not ('RooIndustries.Optimization.ProcessOutput.Launch' -as [type])){Add-Type -Path $treeSource}
-    foreach($order in 'gone','at open','at kill','not confirmed','different process','refused','32-bit','still starting'){
-        $script:workerGone=$false;$launch=$null;$stranger=$null
+    foreach($order in 'gone','at open','at kill','not confirmed','not confirmed, still listed','different process','refused','32-bit','still starting'){
+        $script:workerGone=$false;$launch=$null;$stranger=$null;$script:stillListed=$order -eq 'not confirmed, still listed'
         if($order -eq 'still starting'){
             $launch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
             $script:worker=$launch
@@ -138,7 +138,7 @@ try{
             'gone' {End-Target $target.processId;Release $script:worker;$script:workerGone=$true;Wait-Gone $target.processId}
             'at open' {Set-StopHooks $target.processId 0 0}
             'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $target.processId 0}
-            'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $target.processId}
+            {$_ -like 'not confirmed*'} {$found=Add-NeverExits $found;Set-StopHooks 0 0 $target.processId}
             'different process' {
                 $stranger=Start-Held $helper @('wait')
                 $found=Microsoft.PowerShell.Management\Get-Process -Id $stranger.Id
@@ -155,9 +155,10 @@ try{
             Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
+        $script:stillListed=$false
         $label='The governor fallback stop ('+$order+'): '+$thrown.Message
         switch($order){
-            'not confirmed' {Expect (Win32 $thrown 1460) $label}
+            'not confirmed, still listed' {Expect ($null -ne $thrown) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $script:worker.HasExited) $label}
             'different process' {Expect ($null -eq $thrown -and -not $stranger.HasExited) $label}
             default {Expect ($null -eq $thrown -and ($script:workerGone -or $script:worker.HasExited)) $label}
@@ -362,11 +363,15 @@ switch($Scenario){
         $out.elapsed=$script:clock.ElapsedMilliseconds
         $out.kills=@($script:kills)
     }
-    'policy' {
+    {$_ -in 'policy','policy-timeout'} {
         $policyAst=[Management.Automation.Language.Parser]::ParseFile($Policy,[ref]$null,[ref]$null)
         foreach($node in $policyAst.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-Worker','Restore-Interrupted'},$true)){. ([scriptblock]::Create($node.Extent.Text))}
-        function Add-Type{throw 'The compiler could not write its output'}
         $script:fixtureProcess=Start-Worker
+        if($Scenario -eq 'policy'){function Add-Type{throw 'The compiler could not write its output'}}
+        else {
+            $global:RooIndustriesHooks=$Hooks;$global:RooIndustriesTimeoutWorker=$script:fixtureProcess.Id
+            function Add-Type([string[]]$Path){Microsoft.PowerShell.Utility\Add-Type -Path (@($Path)+$global:RooIndustriesHooks);[RooIndustries.Optimization.ProcessOutput.ProcessStop]::TimeoutForTests=$global:RooIndustriesTimeoutWorker}
+        }
         $script:recovered=0
         function Invoke-Core([string]$CoreAction,$Extra){
             switch($CoreAction){
@@ -420,6 +425,8 @@ $out|ConvertTo-Json -Compress
     Expect ([string]$twoSlow.leftovers -eq 'completed' -and $twoSlow.elapsed -lt 7500 -and $killSpread -ge 0 -and $killSpread -lt 500) ('Without the stop helper, leftover cleanup asks both governors to end before it waits (each takes 5.8 s): second kill after '+$killSpread+' ms, done in '+$twoSlow.elapsed+' ms: '+$twoSlow.leftovers)
     $policy=Invoke-LoadCheck 'policy'
     Expect ([string]$policy.policy -eq 'completed' -and $policy.ended -and $policy.recovered -eq 1) ('Without the stop helper, the policy worker still ends its governor and restores settings: '+$policy.policy+' (ended '+$policy.ended+', recovery runs '+$policy.recovered+')')
+    $policyTimeout=Invoke-LoadCheck 'policy-timeout'
+    Expect ([string]$policyTimeout.policy -eq 'completed' -and $policyTimeout.ended -and $policyTimeout.recovered -eq 1) ('A governor that exits just after the force-stop wait times out still gets its settings restored once: '+$policyTimeout.policy+' (ended '+$policyTimeout.ended+', recovery runs '+$policyTimeout.recovered+')')
     $slow=Invoke-LoadCheck 'slow'
     Expect ([string]$slow.leftovers -like 'threw*' -and $slow.elapsed -ge 9000 -and $slow.elapsed -lt 11100) ('Leftover cleanup counts the stop helper load inside its one ten-second wait (load takes 1.6 s, worker listed 25 s): gave up after '+$slow.elapsed+' ms: '+$slow.leftovers)
 }
