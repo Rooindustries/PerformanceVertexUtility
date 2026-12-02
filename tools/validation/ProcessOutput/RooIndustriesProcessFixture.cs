@@ -93,11 +93,12 @@ public static class RooIndustriesProcessFixture
         private readonly System.Threading.ManualResetEvent exiting = new System.Threading.ManualResetEvent(false);
         private readonly System.Threading.ManualResetEvent release = new System.Threading.ManualResetEvent(false);
         private readonly System.Threading.Thread thread;
-        private System.Threading.Timer timer;
+        private readonly System.Threading.Timer timer;
         private int failure;
 
         public ExitHold(int processId)
         {
+            timer = new System.Threading.Timer(state => release.Set(), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
             thread = new System.Threading.Thread(() => Run(processId)) { IsBackground = true };
             thread.Start();
             attached.WaitOne();
@@ -108,14 +109,14 @@ public static class RooIndustriesProcessFixture
 
         public void ReleaseAfter(int milliseconds)
         {
-            timer = new System.Threading.Timer(state => release.Set(), null, milliseconds, System.Threading.Timeout.Infinite);
+            timer.Change(milliseconds, System.Threading.Timeout.Infinite);
         }
 
         public void Dispose()
         {
             release.Set();
             thread.Join();
-            if (timer != null) timer.Dispose();
+            timer.Dispose();
         }
 
         private void Run(int processId)
