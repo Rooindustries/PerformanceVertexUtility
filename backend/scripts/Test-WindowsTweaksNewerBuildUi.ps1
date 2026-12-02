@@ -169,6 +169,23 @@ function Remove-FixtureMarkers{
         }
     }finally{$key.Dispose()}
 }
+function Get-Win11ExcludedNames{
+    $coveragePath=Join-Path $root 'backend\catalogs\windows-tweak-coverage.json'
+    $coverage=Get-Content -LiteralPath $coveragePath -Raw|ConvertFrom-Json
+    $names=foreach($file in Get-ChildItem -LiteralPath (Join-Path $root 'backend\catalogs\sources') -Filter '*.json'){
+        $source=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
+        $records=@($source.records)
+        for($index=0;$index -lt $records.Count;$index++){
+            $record=$records[$index]
+            $excluded=@($record.sourceAvailability.excludedWindows)+@($record.sourceConstraints.excludedWindows)
+            if($excluded -notcontains 'Win11'){continue}
+            $covered=@($coverage.records|Where-Object {$_.product -eq $source.product -and $_.variant -eq $index})
+            $ids=@($covered.options.selections.settingId)
+            @($catalog.settings|Where-Object {$_.id -in $ids}).name
+        }
+    }
+    @($names|Sort-Object -Unique)
+}
 function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
 function Invoke-Step([string]$Name,[scriptblock]$Body){
     try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
@@ -228,6 +245,23 @@ try {
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Wait-Enabled 'WindowsImportChoices' 'the tools'|Out-Null
+    Invoke-Step 'The Windows 11 exclusions' {
+        $excludedNames=Get-Win11ExcludedNames
+        Check ($excludedNames.Count -gt 0) 'The catalog sources name settings they leave out on Windows 11'
+        $search=(Find-Id 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        $note='Not available on this Windows build or edition.'
+        foreach($name in $excludedNames){
+            $search.SetValue($name)
+            $rowShown={(Find-Id 'WindowsTweaksList').FindFirst($TS::Descendants,(Has $A::NameProperty $name))}
+            $row=Wait-Until $rowShown $name 20
+            $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
+            while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=$walker.GetParent($row)}
+            $noteShown={$row.FindFirst($TS::Descendants,(Has $A::NameProperty $note))}
+            $blocked=try{Wait-Until $noteShown $note 20}catch{$null}
+            Check ($null -ne $blocked) ($name+', which its source leaves out on Windows 11, is not offered'+$on)
+        }
+        $search.SetValue('')
+    }
     Invoke-Step 'The preset round trip' {
         $preset='Gaming toggles'+$dot+'Fullscreen Optimizations'+$dot+'disabled'
         Choose-Preset 'Fullscreen Optimizations' $preset|Out-Null
