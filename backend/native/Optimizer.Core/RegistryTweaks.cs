@@ -87,6 +87,27 @@ public sealed class RegistryTweakStore : ITweakStore
         if (address.KeyPath.Contains("{office-major-version}", StringComparison.Ordinal)) address = address with { KeyPath = address.KeyPath.Replace("{office-major-version}", OfficeMajor().ToString(), StringComparison.Ordinal) };
         return RegistryNative.ReadTweak(address);
     }
+    public bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes)
+    {
+        var answers = new bool[changes.Length];
+        using var transaction = RegistryTransaction.Begin();
+        for (var index = 0; index < changes.Length; index++)
+        {
+            var (target, values) = changes[index];
+            try
+            {
+                var created = new List<TweakCreatedKey>();
+                foreach (var value in values) created.AddRange(RegistryNative.SetTweak(target.Address, target.NativeKey, value, transaction, createKeys: !target.KeyExists));
+                if (values[^1] is null)
+                    foreach (var key in created.OrderByDescending(key => key.NativeKey.Length))
+                        if (!RegistryNative.RemoveTweakKey(key, transaction)) throw new InvalidDataException("A created registry key could not be removed.");
+                answers[index] = true;
+            }
+            catch (Exception) { }
+        }
+        transaction.Rollback();
+        return answers;
+    }
     private RegistryAddress PendingAddress => _stateAddress with { ValueName = "Pending" };
     public TweakState? ReadState()
     {
@@ -111,7 +132,7 @@ public sealed class RegistryTweakStore : ITweakStore
         using var transaction = RegistryTransaction.Begin();
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
         var bytes = journal is null ? null : JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
-        if (bytes?.Length > 8 * 1024 * 1024) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
+        if (bytes?.Length > TweakEngine.RecoveryBytes) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
         RegistryNative.SetTweak(PendingAddress, before.NativeKey, bytes is null ? null : new("Pending", 3, bytes), transaction);
         transaction.Commit();
     }
@@ -203,6 +224,7 @@ public sealed class RegistryTweakStore : ITweakStore
         }
         finally { guard.ReleaseMutex(); }
     }
+    public const string KeptKeyNotice = "Kept registry key with other data or changed permissions: ";
     public const string FeaturesUndone = "Windows undid these feature changes when it restarted, so they're back to how they were: ";
     public const string FeaturesRemoved = "Windows no longer lists these features after the restart, so there's nothing to undo: ";
     public const string RestartNotice = "Restart Windows (choose Restart, not Shut down) to finish the feature changes, then check restart completion in Windows settings.";
@@ -295,7 +317,7 @@ public sealed class RegistryTweakStore : ITweakStore
             bool removed;
             try { removed = RegistryNative.RemoveTweakKey(key, transaction); }
             catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { removed = false; }
-            if (!removed) notices.Add("Kept registry key with other data or changed permissions: " + key.Address.KeyPath);
+            if (!removed) notices.Add(KeptKeyNotice + key.Address.KeyPath);
             created.Remove(key);
         }
         if (restartPending) notices.Add(RestartNotice);
@@ -369,7 +391,7 @@ public static partial class RegistryNative
         }
         finally { current?.Dispose(); }
     }
-    internal static TweakCreatedKey[] SetTweak(RegistryAddress address, string nativeName, RegistryValueData? value, RegistryTransaction transaction)
+    internal static TweakCreatedKey[] SetTweak(RegistryAddress address, string nativeName, RegistryValueData? value, RegistryTransaction transaction, bool createKeys = true)
     {
         TweakRead.ValidateSyntax(address);
         if (address.Kind != "value" || value is not null && (!value.Recoverable || !string.Equals(value.Name, address.ValueName, StringComparison.OrdinalIgnoreCase)))
@@ -388,6 +410,7 @@ public static partial class RegistryNative
                 var next = OpenChild(parent, parts[index], Change, address.View, transaction);
                 if (next is null && value is not null)
                 {
+                    if (!createKeys) throw new FileNotFoundException("The registry key no longer exists.");
                     Check(RegCreateKeyTransacted(parent, parts[index], 0, null, 0, Change | ViewFlag(address.View), IntPtr.Zero,
                         out next, out var disposition, transaction, IntPtr.Zero), "RegCreateKeyTransacted(tweak)");
                     VerifyName(next, expected);
