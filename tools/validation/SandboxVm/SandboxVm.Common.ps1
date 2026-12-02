@@ -458,7 +458,8 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 public static class RooIndustriesHardwareJob {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
+    [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes { public int Length; public IntPtr Descriptor; public bool Inherit; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(ref SecurityAttributes security, string name);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
@@ -466,8 +467,16 @@ public static class RooIndustriesHardwareJob {
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     public static IntPtr Enter(string name, bool join) {
-        IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
-        int code = Marshal.GetLastWin32Error();
+        var owners = new System.Security.AccessControl.RawSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+        byte[] descriptor = new byte[owners.BinaryLength];
+        owners.GetBinaryForm(descriptor, 0);
+        GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+        IntPtr job; int code;
+        try {
+            var security = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = pinned.AddrOfPinnedObject() };
+            job = CreateJobObjectW(ref security, name);
+            code = Marshal.GetLastWin32Error();
+        } finally { pinned.Free(); }
         if (job == IntPtr.Zero) throw new Win32Exception(code);
         if (code == 183) { CloseHandle(job); throw new InvalidOperationException("Another object already has the hardware run's name."); }
         byte[] limits = new byte[IntPtr.Size == 8 ? 144 : 112];
@@ -506,16 +515,14 @@ function Assert-HardwareReady {
         }
         throw ("A validation VM is running, so this PC is not as its users have it. " + ($how -join '; '))
     }
-    $building = Join-Path $env:ProgramData 'RooIndustriesValidationVm\build.lock'
-    if ([IO.File]::Exists($building)) { try { [IO.File]::Open($building, 'Open', 'Read', 'ReadWrite').Dispose() } catch [IO.IOException] { throw 'The validation base image is being built, so this PC is not as its users have it. Let the build finish and run this again.' } }
+    Exit-BuildLock (Enter-BuildLock)
 }
 
 function Enter-HardwareRun([ValidatePattern('^Global\\RooIndustriesHardwareRun-[0-9a-f]{32}$')][string]$Name = ('Global\RooIndustriesHardwareRun-' + [Guid]::NewGuid().ToString('N')), [switch]$Join) {
     Assert-HardwareReady
     Add-HardwareJobType
     $script:HardwareJob = [RooIndustriesHardwareJob]::Enter($Name, $Join)
-    $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name
-    $env:MSBUILDDISABLENODEREUSE = '1'
+    if ($Join) { $env:ROO_INDUSTRIES_HARDWARE_JOB = $Name; $env:MSBUILDDISABLENODEREUSE = '1' }
 }
 
 function Join-HardwareRun([string]$Name) {

@@ -92,8 +92,14 @@ jobs:
         shell: powershell
         run: |
           $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-Baseline.ps1 -TestName Test-LegacyModuleRollback.ps1 -VmCacheRoot D:\vm -ResultsRoot artifacts\vm-results\baseline | Tee-Object -Variable passed
+          $existing = 'artifacts\vm-results\baseline'
+          New-Item -ItemType Directory -Force -Path $existing | Out-Null
+          Set-Content -LiteralPath "$existing\kept.txt" -Value 'kept'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-Baseline.ps1 -TestName Test-LegacyModuleRollback.ps1 -VmCacheRoot D:\vm -ResultsRoot $existing -DotNetPath (Get-Command dotnet.exe).Source | Tee-Object -Variable passed
           if ($LASTEXITCODE -ne 0 -or -not ($passed -match 'Validation VM exit code: 0')) { throw "Test-Baseline did not route a passing suite into the VM (exit $LASTEXITCODE)" }
+          if (-not (Test-Path -LiteralPath "$existing\summary.json") -or -not (Test-Path -LiteralPath "$existing\Test-LegacyModuleRollback.stdout.log") -or -not (Test-Path -LiteralPath "$existing\kept.txt")) { throw "Test-Baseline did not put its results in the existing -ResultsRoot as a direct run does: $(Get-ChildItem -LiteralPath $existing -Recurse -Force | ForEach-Object FullName)" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& .\tools\scripts\Test-Baseline.ps1 -TestName @() -ParseOnly -VmCacheRoot D:\vm; exit `$LASTEXITCODE" | Tee-Object -Variable parsed
+          if ($LASTEXITCODE -ne 0 -or -not ($parsed -match 'PowerShell parser validation passed')) { throw "Test-Baseline did not take an empty -TestName and -ParseOnly as a direct run does (exit $LASTEXITCODE)" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-Baseline.ps1 -TestName Test-NoSuchSuite.ps1 -VmCacheRoot D:\vm | Tee-Object -Variable failed
           if ($LASTEXITCODE -eq 0 -or -not ($failed -match "Validation VM exit code: $LASTEXITCODE")) { throw "Test-Baseline did not return the VM's failing exit code (exit $LASTEXITCODE)" }
           exit 0

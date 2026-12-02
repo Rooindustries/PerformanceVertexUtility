@@ -15,16 +15,25 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\validation\SandboxVm\SandboxVm.Common.ps1')
 if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWindows)) {
-    $forward = foreach ($parameter in $PSBoundParameters.GetEnumerator()) {
+    $quote = { "'" + ([string]$args[0]).Replace("'", "''") + "'" }
+    $forward = @(foreach ($parameter in $PSBoundParameters.GetEnumerator()) {
         if ($parameter.Key -in 'ResultsRoot', 'DotNetPath', 'VmCacheRoot') { continue }
-        if ($parameter.Value -is [Management.Automation.SwitchParameter]) { '-' + $parameter.Key + ':$' + [bool]$parameter.Value; continue }
-        '-' + $parameter.Key + ' ' + ((@($parameter.Value) | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',')
-    }
-    $run = @{ Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + ($forward -join ' ') + '; exit $LASTEXITCODE')) }
-    if ($ResultsRoot) { $run.OutRoot = $ResultsRoot }
+        $value = $parameter.Value
+        '-' + $parameter.Key + ':' + $(if ($value -is [Management.Automation.SwitchParameter]) { '$' + [bool]$value } elseif ($value -is [array]) { '@(' + (@($value | ForEach-Object { & $quote $_ }) -join ',') + ')' } else { & $quote $value })
+    })
+    if ($DotNetPath) { $forward += '-DotNetPath:' + $(if ($DotNetPath.StartsWith($env:USERPROFILE + '\', [StringComparison]::OrdinalIgnoreCase)) { '(Join-Path $env:USERPROFILE ' + (& $quote $DotNetPath.Substring($env:USERPROFILE.Length + 1)) + ')' } else { & $quote $DotNetPath }) }
+    if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
+    New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
+    $out = Join-Path $ResultsRoot ('vm-' + [Guid]::NewGuid().ToString('N'))
+    $run = @{ OutRoot = $out; Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + (($forward + "-ResultsRoot:'C:\repo\artifacts'") -join ' ') + '; exit $LASTEXITCODE')) }
     if ($VmCacheRoot) { $run.CacheRoot = $VmCacheRoot }
     & (Join-Path $PSScriptRoot '..\validation\SandboxVm\Invoke-IsolatedValidation.ps1') @run
-    exit $LASTEXITCODE
+    $code = $LASTEXITCODE
+    if (Test-Path -LiteralPath $out) {
+        Get-ChildItem -LiteralPath $out -File -Force | Move-Item -Destination $ResultsRoot -Force
+        if (-not @(Get-ChildItem -LiteralPath $out -Force).Count) { [IO.Directory]::Delete($out) }
+    }
+    exit $code
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')

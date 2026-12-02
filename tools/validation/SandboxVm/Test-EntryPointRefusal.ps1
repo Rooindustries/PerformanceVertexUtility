@@ -121,6 +121,35 @@ try {
             $inside = Complete-Check (Start-Check $probe $true $job $true)
             if (-not $inside.Refused -and $inside.Code -eq 0) { Write-Host "PASS $probe runs as one of the hardware run's own processes" } else { $failures.Add($probe + ' in its hardware run'); Write-Host "FAIL $probe refused inside its own hardware run: exit $($inside.Code) $($inside.Text.Trim())" }
         }
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class RooIndustriesJobSecurity { [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetKernelObjectSecurity(IntPtr handle, uint information, byte[] descriptor, uint length, out uint needed); public static string Sddl(IntPtr handle) { uint needed; GetKernelObjectSecurity(handle, 4, null, 0, out needed); byte[] descriptor = new byte[needed]; if (!GetKernelObjectSecurity(handle, 4, descriptor, needed, out needed)) throw new System.ComponentModel.Win32Exception(); return new System.Security.AccessControl.RawSecurityDescriptor(descriptor, 0).GetSddlForm(System.Security.AccessControl.AccessControlSections.Access); } }'
+        $sddl = [RooIndustriesJobSecurity]::Sddl($held)
+        if ($sddl -cmatch '^D:P\(A;;[^;]+;;;SY\)\(A;;[^;]+;;;BA\)$') { Write-Host "PASS the hardware run's job lets only SYSTEM and Administrators open it: $sddl" } else { $failures.Add('hardware job access'); Write-Host "FAIL the hardware run's job grants more than SYSTEM and Administrators: $sddl" }
     } finally { [void][RooIndustriesHardwareJob]::Close($held) }
+
+    $runner = Join-Path $PSScriptRoot 'Invoke-HardwareSuite.ps1'
+    $building = Enter-BuildLock
+    try { $during = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') 2>&1 | Out-String); $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
+    if ($duringCode -ne 0 -and ($during -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and -not (Test-Path -LiteralPath (Join-Path $out 'during-build'))) { Write-Host 'PASS a hardware run refuses while an image build holds the machine-wide build lock, whatever cache it builds in' } else { $failures.Add('hardware run during an image build'); Write-Host "FAIL a hardware run started while an image build held the lock: exit $duringCode $during" }
+    $exe = @($built.Values | Select-Object -First 1)[0]
+    $shell = @"
+`$ErrorActionPreference = 'Continue'
+& '$runner' -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot '$out\hardware' -Arguments '-OutputPath', '$out\hardware\gpu.json', '-Blocks', '1', '-Seconds', '3' 2>&1 | ForEach-Object { 'SUITE ' + `$_ }
+'JOB ' + [string]`$env:ROO_INDUSTRIES_HARDWARE_JOB
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$root\tools\validation\BugReportE2E\phases\Contract.Common.ps1' 2>&1 | ForEach-Object { 'PS ' + `$_ }; 'PS EXIT ' + `$LASTEXITCODE
+& python.exe '$root\tools\validation\vm_guard.py' 2>&1 | ForEach-Object { 'PY ' + `$_ }; 'PY EXIT ' + `$LASTEXITCODE
+& dotnet.exe build '$root\tools\validation\OptimizerCore\OptimizerCore.csproj' -nologo -o '$out\after-hardware' 2>&1 | ForEach-Object { 'MSBUILD ' + `$_ }; 'MSBUILD EXIT ' + `$LASTEXITCODE
+& '$exe' 2>&1 | ForEach-Object { 'EXE ' + `$_ }; 'EXE EXIT ' + `$LASTEXITCODE
+"@
+    $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
+    try { $after = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($shell))) 2>&1 | ForEach-Object { [string]$_ }) }
+    finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
+    $after | ForEach-Object { Write-Host "  $_" }
+    $suiteRan = @($after -like 'SUITE *').Count -and -not @($after -like 'SUITE *' | Where-Object { $_.Contains($marker) }).Count
+    if ($suiteRan) { Write-Host 'PASS the listed hardware suite runs inside its own hardware run' } else { $failures.Add('hardware suite in its run'); Write-Host 'FAIL the listed hardware suite was refused inside its own hardware run' }
+    if (@($after -ceq 'JOB ').Count) { Write-Host 'PASS the shell that started the hardware run keeps no hardware job afterwards' } else { $failures.Add('hardware job left in the shell'); Write-Host "FAIL the shell that started the hardware run still names a job: $(@($after -like 'JOB *'))" }
+    foreach ($kind in 'PS', 'PY', 'MSBUILD', 'EXE') {
+        $refused = @($after -like "$kind EXIT *" | Where-Object { $_ -notmatch ' 0$' }).Count -and @($after -like "$kind *" | Where-Object { $_.Contains($marker) }).Count
+        if ($refused) { Write-Host "PASS after a hardware run, $kind validation code started from the same shell still refuses" } else { $failures.Add("$kind after a hardware run"); Write-Host "FAIL after a hardware run, $kind validation code started from the same shell ran on a PC" }
+    }
 } finally { Remove-OwnedTree $out }
 if ($failures.Count) { exit 1 }

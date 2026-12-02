@@ -202,8 +202,8 @@ def _invoke_host(host: str, machine: str, script: str, capture: bool = True, tim
         + script
     )
     payload = guarded.encode('utf-8')
-    if len(payload) > 65536:
-        raise ValueError('Inline Windows SSH scripts are limited to 65536 UTF-8 bytes; transfer bulk data to a protected file and invoke its verified path.')
+    if len(payload) > 131072:
+        raise ValueError('The script and what windows_ssh.py adds around it exceed the 131072-byte SSH payload limit.')
     bootstrap = (
         "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{"
         "$a=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('S'),1);$b=$a.DefineDynamicModule('S').DefineType('RooIndustriesSshLifetime',385);$ready=$b.DefineField('Ready',[bool],22);"
@@ -219,8 +219,8 @@ def _invoke_host(host: str, machine: str, script: str, capture: bool = True, tim
         "if([IO.Path]::GetFileName($parent.MainModule.FileName) -in 'sshd.exe','sshd-session.exe'){$ssh=$parent;break};$child=$parent}}finally{$z::FreeHGlobal($buf)};"
         "if(-not$ssh){throw 'SSH session ancestor missing'};$watch=[Threading.Thread]::new([Delegate]::CreateDelegate([Threading.ThreadStart],$ssh,$native.GetMethod('Watch')));$watch.IsBackground=$true;$watch.Start();"
         "$inputStream=[IO.BufferedStream]::new([Console]::OpenStandardInput(),4096);$line=[Text.StringBuilder]::new();"
-        "while($true){$c=$inputStream.ReadByte();if($c -lt 0){throw 'SSH payload ended before newline'};if($c -eq 10){break};if($c -eq 13){continue};if($line.Length -ge 87384){throw 'SSH payload exceeds 65536 bytes'};[void]$line.Append([char]$c)};"
-        "$native.GetField('Ready').SetValue($null,$true);$bytes=[Convert]::FromBase64String($line.ToString());if($bytes.Length -gt 65536){throw 'SSH payload exceeds 65536 bytes'};$s=[Text.Encoding]::UTF8.GetString($bytes);& ([scriptblock]::Create($s));if(-not$?){exit 1};exit 0"
+        "while($true){$c=$inputStream.ReadByte();if($c -lt 0){throw 'SSH payload ended before newline'};if($c -eq 10){break};if($c -eq 13){continue};if($line.Length -ge 174764){throw 'SSH payload exceeds 131072 bytes'};[void]$line.Append([char]$c)};"
+        "$native.GetField('Ready').SetValue($null,$true);$bytes=[Convert]::FromBase64String($line.ToString());if($bytes.Length -gt 131072){throw 'SSH payload exceeds 131072 bytes'};$s=[Text.Encoding]::UTF8.GetString($bytes);& ([scriptblock]::Create($s));if(-not$?){exit 1};exit 0"
         "}catch{[Console]::Error.WriteLine($_.Exception.Message.Substring(0,[Math]::Min(2048,$_.Exception.Message.Length)));exit 1}"
     )
     powershell = 'powershell.exe -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand '

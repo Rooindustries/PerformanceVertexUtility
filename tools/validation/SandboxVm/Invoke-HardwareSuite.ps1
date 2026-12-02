@@ -8,7 +8,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $entry = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'hardware-list.json') -Raw | ConvertFrom-Json).suites | Where-Object { $_.suite -eq $Suite.Replace('\', '/') })
 if (-not $entry) { throw "$Suite is not on tools\validation\SandboxVm\hardware-list.json, so it runs only inside the validation VM: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command <program>,<arguments>." }
-Enter-HardwareRun -Join
+$job = 'Global\RooIndustriesHardwareRun-' + [Guid]::NewGuid().ToString('N')
+Enter-HardwareRun -Name $job
 
 $guard = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
 $hyperV = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue
@@ -21,15 +22,19 @@ $code = $null
 try {
     Write-Host "Hardware run of $Suite, which needs: $($entry[0].hardware)"
     $path = Join-Path $root $entry[0].suite
-    $ErrorActionPreference = 'Continue'
-    switch ([IO.Path]::GetExtension($path)) {
-        '.ps1' { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $path @Arguments }
-        '.py' { & python.exe $path @Arguments }
-        '.csproj' { & dotnet.exe run --project $path --configuration Release -- @Arguments }
+    $run = switch ([IO.Path]::GetExtension($path)) {
+        '.ps1' { 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $path }
+        '.py' { 'python.exe', $path }
+        '.csproj' { 'dotnet.exe', 'run', '--project', $path, '--configuration', 'Release', '--' }
         default { throw "Unknown suite type: $path" }
     }
+    $literal = @(@((Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $job) + @($run) + $Arguments | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+    $child = '. ' + $literal[0] + '; Join-HardwareRun ' + $literal[1] + '; & ' + ($literal[2..($literal.Count - 1)] -join ' ') + '; exit $LASTEXITCODE'
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child)))
     $code = $LASTEXITCODE
 } finally {
+    [void][RooIndustriesHardwareJob]::Close($script:HardwareJob)
     $state.exitCode = $code
     $state.finishedUtc = [DateTime]::UtcNow.ToString('o')
     [void](New-Item -ItemType Directory -Force -Path $OutRoot)
