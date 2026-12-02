@@ -58,9 +58,8 @@ finally {
     foreach($p in $owned){try{Stop-OwnedProcess $p;$p.process.Dispose()}catch{$result.error+='; exact process cleanup: '+$_.Exception.Message;$result.passed=$false;$failure=$_}}
     foreach($copy in $copies){try{$held=Open-OwnedProbe $copy;Remove-OwnedProbe $held}catch{$result.error+='; exact probe cleanup: '+$_.Exception.Message;$result.passed=$false;$failure=$_}}
     try {
-        $unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.Name -notin 'compiled-probe.exe','probe-report.json','probe-report.json.tmp','probe-error.txt'})
+        $unknown=@(Get-HarnessTree $fixture -FilesOnly|Where-Object {[IO.Path]::GetFileName($_.FullName) -notin 'compiled-probe.exe','probe-report.json','probe-report.json.tmp','probe-error.txt'})
         if($unknown.Count){throw 'Unknown fixture files retained'}
-        $null=@(Get-HarnessTree $fixture)
         Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)
     }catch{$result.error+='; fixture cleanup: '+$_.Exception.Message;$result.passed=$false;$failure=$_}
     $key.Dispose();Save-Result

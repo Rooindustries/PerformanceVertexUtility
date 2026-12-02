@@ -388,7 +388,7 @@ finally {
     foreach($lease in $readLeases){$lease.Dispose()}
     foreach($identity in $copies){try{$copy=Open-OwnedProbe $identity;try{Remove-OwnedProbe $copy}finally{$copy.Dispose()}}catch{$clean=$false;$result.error+='; exact file cleanup: '+$_.Exception.Message}}
     $filesDeadline=[DateTime]::UtcNow.AddSeconds(5);while([DateTime]::UtcNow -lt $filesDeadline -and @($copies|Where-Object {Test-Path -LiteralPath $_.path}).Count){Start-Sleep -Milliseconds 100}
-    try{$null=@(Get-HarnessTree $fixture);$unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.Name -notin 'compiled-launcher.exe','probe-report.json','probe-report.json.tmp','setup-started.json','setup-started.json.tmp','setup-error.json','probe-error.txt'});if($unknown.Count){throw 'Unknown fixture entries retained'};Remove-Item -LiteralPath $fixture -Recurse -Force}catch{$clean=$false;$result.error+='; fixture cleanup: '+$_.Exception.Message}
+    try{$unknown=@(Get-HarnessTree $fixture -FilesOnly|Where-Object {[IO.Path]::GetFileName($_.FullName) -notin 'compiled-launcher.exe','probe-report.json','probe-report.json.tmp','setup-started.json','setup-started.json.tmp','setup-error.json','probe-error.txt'});if($unknown.Count){throw 'Unknown fixture entries retained'};Remove-Item -LiteralPath $fixture -Recurse -Force}catch{$clean=$false;$result.error+='; fixture cleanup: '+$_.Exception.Message}
     $result.cleanupPassed=$clean;$result.passed=$result.passed -and $clean;Save-Result
 }
 if($failure){Write-Output ('FAIL interactive README check: '+$result.error);throw $failure}
