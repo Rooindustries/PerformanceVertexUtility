@@ -131,7 +131,7 @@ function Get-Process{
         if($found.Id -ne $Target){$found;continue}
         $found=[psobject]$found
         if($Order -like '*while setup reads its window'){
-            $read={End-Target $this.Id;$this.psobject.BaseObject.MainWindowHandle}
+            $read={End-Target $this.Id;[IntPtr]::Zero}
             Add-Member -InputObject $found -MemberType ScriptProperty -Name MainWindowHandle -Force -Value $read
         }
         if($Order -like '*ends after the check'){$found=Add-EndAtKill $found}
@@ -162,7 +162,7 @@ function Get-Process{
             $code=$LASTEXITCODE
             $wanted=$order -in 'closed','short name','substituted drive','short name, ends after the check','ends after the check','replaced after the check'
             $kept=switch($order){{$_ -in 'visible','outside','helper cannot load'}{$copy};'replaced after the check'{$other}}
-            $ended=-not $wanted -or $copy.WaitForExit(5000)
+            $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)
             $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$order+': exit '+$code+')'
             Expect (($code -eq 4097) -eq $wanted -and $ended -and (-not $kept -or -not $kept.HasExited)) $label
         }
