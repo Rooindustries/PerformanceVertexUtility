@@ -70,7 +70,7 @@ function Stop-Worker {
                     if($process -and $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){$process.Kill();$process.WaitForExit(10000)|Out-Null}
                 }
             }
-            $status=Invoke-Core 'policy-status'
+            try {$status=Invoke-Core 'policy-status'} catch {if($failure){throw $failure};throw}
             if($null -eq $status.hostRunning -or (& $same $status)){if($failure){throw $failure};throw 'The governor did not stop. Its recovery state was preserved.'}
         }
     }

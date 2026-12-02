@@ -250,7 +250,13 @@ public static class TimerControl
             catch (Win32Exception) when (WaitForWorker(worker, 0)) { return false; }
             if (!SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
             found?.Invoke();
-            if (ProcessStop.Terminate(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error && !WaitForWorker(worker, 0)) throw new Win32Exception(error);
+            if (ProcessStop.Terminate(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error)
+            {
+                bool ended;
+                try { ended = WaitForWorker(worker, 0); }
+                catch (Win32Exception) { ended = false; }
+                if (!ended) throw new Win32Exception(error);
+            }
             return true;
         }
     }
