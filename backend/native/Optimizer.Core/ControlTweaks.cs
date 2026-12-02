@@ -263,6 +263,7 @@ public static class ControlExecution
         ? change.After.EnumerateObject().Where(device => !change.Before.Value.TryGetProperty(device.Name, out var was) || !ControlValues.Equal(was, device.Value)).Select(device => device.Name).Order(StringComparer.Ordinal).ToArray()
         : null;
     public const string Unwritten = "RooIndustriesControlUnwritten";
+    public static ControlPlan Fullest(ControlPlan plan) => plan with { Changes = plan.Changes.Select(change => Devices(change) is { } devices ? change with { Fields = devices } : change).ToArray() };
     public static ControlPlan Intended(ControlPlan plan, int index, string[] devices) =>
         plan with { Changes = plan.Changes.Select((change, at) => at == index ? change with { Fields = devices } : change).ToArray() };
     public static bool Apply(ControlPlan plan, IControlStore store, Action<int> saveAttempt, Action<int, string[]>? saveIntent = null)

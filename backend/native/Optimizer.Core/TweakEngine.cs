@@ -314,7 +314,7 @@ public sealed class TweakEngine
         receipt.CreatedKeys = keys.Where(key => receipt.Held.Any(item => TweakRead.IsInside(item.Original.NativeKey, key.NativeKey))).ToArray();
         receipt.Notices = keys.Except(receipt.CreatedKeys).Select(key => RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath)
             .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
-        var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
+        var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan with { Controls = ControlExecution.Fullest(controls) }, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
         var stored = int.MaxValue;
         var undo = long.MaxValue;
         try

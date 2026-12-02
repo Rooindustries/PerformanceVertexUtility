@@ -38,6 +38,7 @@ sealed class MemoryStore(Devices controls, Func<TweakPlan, string, MemoryStore, 
     public TweakState? ReadState() => State is null ? null : OperationFiles.Deserialize<TweakState>(State);
     public TweakRead Read(RegistryAddress address) => throw new InvalidOperationException("The device row reads no registry values.");
     public TweakAssignment[] Resolve(TweakAssignment assignment) => [assignment];
+    public bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes) => changes.Select(_ => true).ToArray();
     public void CheckRequirement(string requirement) { }
     public TweakControlRead ReadControl(ControlAddress address) => controls.Read(address);
     public TweakState Commit(TweakPlan plan, string reviewHash) => (commit ?? throw new InvalidOperationException("Read only."))(plan, reviewHash, this);
