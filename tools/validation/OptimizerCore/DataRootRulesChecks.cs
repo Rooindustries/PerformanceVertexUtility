@@ -396,6 +396,10 @@ static partial class DataFolderChecks
             var linkedRoot = Refusal(() => require.Invoke(null, [root, ProtectedFolder.Rules]));
             check(linkedRoot is UnauthorizedAccessException && linkedRoot.Message == Linked(root), "A saved rules folder that is itself a link is refused as untrusted and named: " + linkedRoot?.GetType().Name + " " + linkedRoot?.Message);
             H.Delete(root);
+            TestFixtures.Symlink(root, @"\\192.0.2.139\Share", file: true);
+            var fileLinkRoot = Refusal(() => require.Invoke(null, [root, ProtectedFolder.Rules]));
+            check(fileLinkRoot is UnauthorizedAccessException && fileLinkRoot.Message == Linked(root), "A saved rules folder that is a file link is refused as untrusted and named, without opening what it points to: " + fileLinkRoot?.GetType().Name + " " + fileLinkRoot?.Message);
+            TestFixtures.Remove(root);
             Directory.CreateDirectory(root);
             var owner = new DirectorySecurity();
             owner.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
