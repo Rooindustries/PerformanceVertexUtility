@@ -399,7 +399,6 @@ public class RooIndustriesHostRemover {
         $requestHash=(Get-FileHash -LiteralPath $outsideRequest).Hash
         $requestLink=Join-Path $dataFolder 'linked-request.json'
         New-Item -ItemType SymbolicLink -Path $requestLink -Target $outsideRequest|Out-Null
-        $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
         try {$readReply=@(& $DotNetPath $hostDll 'cleanup-exclusions-status' $requestLink) -join "`n"}
         finally {[IO.File]::Delete($requestLink)}
         $readRefused=($readReply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
