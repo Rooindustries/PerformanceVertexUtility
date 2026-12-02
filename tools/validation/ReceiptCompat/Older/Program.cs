@@ -1,7 +1,7 @@
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
-var (repo, output, fresh, refused) = (args[0], args[1], args[2], args.Length > 3 ? args[3].Split(',') : []);
+var (repo, output, fresh, refused) = (args[0], args[1], args[2], args[3].Split(','));
 var catalog = Shapes.Catalog(repo);
 static byte[] Save(TweakState state, Dictionary<string, byte[]> stored) => TweakEngine.SerializeState(state);
 static TweakState Load(byte[] bytes, Dictionary<string, byte[]> stored)
