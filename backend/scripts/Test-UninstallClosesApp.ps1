@@ -14,8 +14,10 @@ $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=J
 # Each process is held open while the check runs, so its number can't go to another program before cleanup.
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
 try{
-    foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
+    foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'backend\native\ProcessOutput'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
     foreach($script in 'Invoke-ProtectedGameSession.ps1','BrandCompatibility.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
+    $stopSource='native\ProcessOutput\RooIndustriesProcessStop.cs'
+    Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) $stopSource) -Destination (Join-Path $install ('backend\'+$stopSource))
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO;
