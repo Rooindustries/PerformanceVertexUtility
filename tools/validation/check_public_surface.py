@@ -8,7 +8,7 @@ import subprocess
 local_tree = runpy.run_path(str(Path(__file__).with_name('local_tree.py')))['entries']
 
 FAKE_SIDS = {"S-1-5-21-111111111-222222222-333333333"}
-PLACEHOLDER_USERS = {"alice", "all users", "bob", "carol", "client", "default", "default user", "example", "fixture", "jos", "josé", "john smith", "jsmith", "public"}
+PLACEHOLDER_USERS = {"alice", "all users", "bob", "carol", "client", "default", "default user", "example", "fixture", "jos", "josé", "john smith", "jsmith", "public", "validationguest"}
 PLACEHOLDER_HOMES = {"example", "runner", "user"}
 EMAIL_DOMAINS = {"example.com", "example.net", "example.org", "rooindustries.com"}
 SID = re.compile(r"S-1-5-21-(\d+)-(\d+)-(\d+)-\d+")
