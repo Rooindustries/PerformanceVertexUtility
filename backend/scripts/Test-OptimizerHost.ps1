@@ -17,8 +17,50 @@ $apps=@();$reviews=@();$reviewPaths=@()
 $dataFolder=Join-Path $root 'data'
 $exclusionPath=Join-Path $dataFolder 'cleanup-exclusions.json'
 $reviewMaps=Join-Path $dataFolder 'cleanup-reviews'
+$storePattern='CN=RooIndustriesFixture-'+$caseId+'*'
+$storePublisher='CN=RooIndustriesFixture-'+$caseId+', OID.2.25.311729368913984317654407730594956997722=1'
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+function New-FixturePackage([string]$Name,[string]$Version,[switch]$Framework,[string[]]$Needs=@()){
+    $folder=[IO.Directory]::CreateDirectory((Join-Path $root ('store\'+$Name+'-'+$Version))).FullName
+    $logo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    [IO.File]::WriteAllBytes((Join-Path $folder 'logo.png'),[Convert]::FromBase64String($logo))
+    $xml='<?xml version="1.0" encoding="utf-8"?>'
+    $xml+='<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"'
+    $xml+=' xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"'
+    $xml+=' xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"'
+    $xml+=' IgnorableNamespaces="uap rescap"><Identity Name="'+$Name+'" Publisher="'+$storePublisher+'"'
+    $xml+=' Version="'+$Version+'"'
+    $xml+=' ProcessorArchitecture="x64"/><Properties>'+$(if($Framework){'<Framework>true</Framework>'})
+    $xml+='<DisplayName>'+$Name+'</DisplayName><PublisherDisplayName>Roo Fixture</PublisherDisplayName>'
+    $xml+='<Logo>logo.png</Logo>'
+    $xml+='</Properties><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0"'
+    $xml+=' MaxVersionTested="10.0.26100.0"/>'
+    foreach($need in $Needs){
+        $xml+='<PackageDependency Name="'+$need+'" Publisher="'+$storePublisher+'" MinVersion="1.0.0.0"/>'
+    }
+    $xml+='</Dependencies><Resources><Resource Language="en-us"/></Resources>'
+    if(-not $Framework){
+        Copy-Item (Join-Path $env:SystemRoot 'System32\whoami.exe') (Join-Path $folder 'fixture.exe')
+        $xml+='<Applications><Application Id="App" Executable="fixture.exe" EntryPoint="Windows.FullTrustApplication">'
+        $xml+='<uap:VisualElements DisplayName="'+$Name+'" Description="Fixture" BackgroundColor="transparent"'
+        $xml+=' Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications>'
+        $xml+='<Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>'
+    }
+    [IO.File]::WriteAllText((Join-Path $folder 'AppxManifest.xml'),$xml+'</Package>')
+    $kits=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    $tools=@(Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue|Sort-Object Name -Descending)
+    $makeappx=@($tools|ForEach-Object {Join-Path $_.FullName 'x64\makeappx.exe'}|Where-Object {Test-Path $_})
+    if(-not $makeappx.Count){throw 'The Store fixture packages need makeappx.exe from the Windows SDK.'}
+    $package=$folder+'.msix'
+    $null=& $makeappx[0] pack /d $folder /p $package /o
+    if($LASTEXITCODE -ne 0){throw ('makeappx could not build the fixture package '+$Name+'.')}
+    Add-AppxPackage -Path $package -AllowUnsigned
+}
+function Remove-FixturePackages {
+    $installed=@(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $storePattern|Sort-Object IsFramework)
+    foreach($package in $installed){Remove-AppxPackage -Package $package.PackageFullName}
+}
 function Get-HostHooks([string]$Directory){
     $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
         $bytes=[IO.File]::ReadAllBytes((Join-Path $Directory $name))
@@ -129,7 +171,8 @@ function Get-HelperEnvironment {
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 try {
     New-RooIndustriesFixtureFolder $root
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($registrationRoot,$dataRoot) -MachineKeys @($dataRoot) -Folders @($root,$unmarked)
+    $guarded=@{CurrentUserKeys=@($registrationRoot,$dataRoot);MachineKeys=@($dataRoot);Folders=@($root,$unmarked)}
+    Start-RooIndustriesFixtureGuard @guarded -Packages $storePattern
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot
     $rootSecurity=[Security.AccessControl.DirectorySecurity]::new()
@@ -273,6 +316,11 @@ public class RooIndustriesHostRemover {
         $key=$hive.OpenSubKey($apps[0].dataPath)
         try {Assert ([IO.File]::ReadAllText((Join-Path $apps[1].install 'preferences.txt')) -eq 'Two original preferences' -and $key.GetValue('SharedOwner') -eq $apps[1].install) 'Rejected cleanup preserves the unselected app''s file and registry evidence'}finally{$key.Dispose()}
     } else {
+        New-FixturePackage 'RooIndustries.FixtureNotes' '1.0.0.0'
+        $listed=@(((& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json).apps)
+        $store=@($listed|Where-Object {$_.sourceType -eq 'appx'})
+        $own=$store.Count -eq 1 -and $store[0].publisher -like $storePattern
+        Assert $own 'A fixture inventory lists only the Store packages this run installed'
         foreach($app in $apps){
             $authority=Core 'cleanup-authority' @{queueJournalPath=$queue;appId=$app.appId}
             Assert ($authority.providerQueryComplete -and -not $authority.registrationPresent -and -not $authority.removerRunning -and $authority.removalResolved) 'Native cleanup receives fresh authority from an actual completed remover journal'
@@ -314,8 +362,30 @@ public class RooIndustriesHostRemover {
         Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
         $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
-        $applied=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash;journalPath=$batchJournal;confirm=$true}
-        Assert ($applied.status -eq 'applied') 'The public batch endpoint completes both reviewed cleanup operations'
+        $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
+        $batchApply=@{previewPath=$batchPath;reviewHash=$batchHash;journalPath=$batchJournal;confirm=$true}
+        $lookalike='A Store app named like a framework but not one by its manifest'
+        $late=@(,@('RooIndustries.NET.Native.Framework.Lookalike',$lookalike))
+        $late+=,@('RooIndustries.FixtureTools','A new Store app')
+        foreach($case in $late){
+            New-FixturePackage $case[0] '1.0.0.0'
+            try {$stopped=Core 'cleanup-batch-apply' $batchApply}
+            finally {Get-AppxPackage -Name $case[0] -Publisher $storePattern|Remove-AppxPackage}
+            $refused=$stopped.status -eq 'needsReconciliation'
+            $refused=$refused -and $stopped.entries[0].error -like '*ownership changed after review*'
+            $intact=Test-Path -LiteralPath $apps[0].install
+            Assert ($refused -and $intact) ($case[1]+' registered after review stops the cleanup before any deletion')
+        }
+        $frameworks='RooIndustries.FixtureFramework.One','RooIndustries.FixtureFramework.Two'
+        foreach($name in $frameworks){New-FixturePackage $name '1.0.0.0' -Framework}
+        New-FixturePackage 'RooIndustries.FixtureNotes' '1.0.1.0' -Needs $frameworks
+        $notes=Get-AppxPackage -Name 'RooIndustries.FixtureNotes' -Publisher $storePattern
+        $needs=@($notes.Dependencies|ForEach-Object {$_.Name}|Sort-Object) -join ','
+        $message='The Store update registers two framework packages, then the app that now depends on them'
+        Assert ($needs -ceq ($frameworks -join ',')) $message
+        $applied=Core 'cleanup-batch-apply' $batchApply
+        $message='The public batch endpoint completes both reviewed cleanup operations after that Store update'
+        Assert ($applied.status -eq 'applied') $message
         foreach($review in $reviews){
             $registry=Get-Content -LiteralPath $review.preview.registry.previewPath -Raw|ConvertFrom-Json
             $key=$hive.OpenSubKey($registry.receipt.keyPath)
@@ -339,6 +409,7 @@ public class RooIndustriesHostRemover {
     $teardown=@(
         {$script:maps=@(foreach($path in $reviewPaths){if(Test-Path -LiteralPath $path){Join-Path $reviewMaps ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()+'.registrations.json')}})},
         {Restore-RooIndustriesEnvironment $savedEnvironment},
+        {Remove-FixturePackages},
         {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
         {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},

@@ -221,9 +221,10 @@ foreach ($hive in @(if ($FixtureUninstallKey) {'CurrentUser'} else {'LocalMachin
     }
 }
 
-if (-not $FixtureUninstallKey -and (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
+if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
     $appxErrors = @()
     $query=@{ErrorAction='SilentlyContinue';ErrorVariable='appxErrors';PackageTypeFilter=@('Main','Bundle','Framework')}
+    if($FixtureUninstallKey){$query.Publisher='CN=RooIndustriesFixture-'+($FixtureUninstallKey -replace '^.*-')+'*'}
     if($IncludeAllAppxUsers){$query.AllUsers=$true}
     $appxItems = @(Get-AppxPackage @query)
     foreach($errorRecord in $appxErrors){$sourceErrors.Add([string]$errorRecord)}
