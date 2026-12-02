@@ -27,6 +27,16 @@ public static class TweakReceipts
         return state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In) };
     }
 
+    public static TweakState? Settled(Func<RegistryValueData?> state, Func<RegistryValueData?, TweakState?> decode)
+    {
+        while (true)
+        {
+            var saved = state();
+            try { return decode(saved); }
+            catch (InvalidDataException) when (!TweakRead.SameValue(saved, state())) { }
+        }
+    }
+
     public static byte[] Journal(ControlJournal journal) => JsonSerializer.SerializeToUtf8Bytes(journal with
     {
         Plan = journal.Plan with { Expected = [], Changes = [], Held = [], Profiles = journal.Plan.Profiles.Select(profile => profile with { Claims = [] }).ToArray() },

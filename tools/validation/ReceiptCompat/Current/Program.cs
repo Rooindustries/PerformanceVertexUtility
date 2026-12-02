@@ -14,6 +14,30 @@ if (mode == "write")
     var shapes = Shapes.Write(catalog, () => new(Save, Load), TweakReceipts.Journal);
     Shapes.Write(folder, shapes);
     Console.WriteLine("Wrote " + string.Join(", ", shapes.Select(item => item.Key + " (" + item.Value.Expect + ")")));
+    var (first, second) = (shapes["held"], shapes["large"]);
+    var revisions = new[] { Load(first.State!, first.Stored).Revision, Load(second.State!, second.Stored).Revision };
+    Dictionary<string, byte[]> Registry(Saved saved) => new(saved.Stored) { ["State"] = saved.State! };
+    var orders = 0;
+    for (var at = 1; ; at++)
+    {
+        var registry = Registry(first); var step = 0;
+        byte[]? Read(string name) { if (++step == at) registry = Registry(second); return registry.GetValueOrDefault(name); }
+        TweakState? read;
+        try
+        {
+            read = TweakReceipts.Settled(() => Read("State") is { } bytes ? new("State", 3, bytes) : null, value =>
+            {
+                var state = TweakReceipts.Read(value!.Bytes, Read);
+                TweakEngine.ValidateState(state, MemoryStore.Fixture);
+                return state;
+            });
+        }
+        catch (Exception error) { Console.WriteLine("FAIL a commit before read " + at + " broke the reader: " + error.Message); return 1; }
+        if (!revisions.Contains(read?.Revision)) { Console.WriteLine("FAIL a commit before read " + at + " gave a receipt that was never saved"); return 1; }
+        if (step < at) break;
+        orders++;
+    }
+    Console.WriteLine("PASS a commit landing before any of the reader's " + orders + " reads leaves it reading the old or the new receipt whole");
     return 0;
 }
 var failures = 0;

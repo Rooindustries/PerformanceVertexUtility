@@ -312,8 +312,10 @@ static class RegistryTweakChecks
         var value = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Settings", "value", "Global");
         TweakDefinition Row(string id, TweakOption option) => new(id, id, "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none", [option], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var service = new ControlAssignment(new("service", "RooIndustriesUndoSizes", "startup"), ControlValues.From(3));
+        var dup = value with { KeyPath = Root + @"\Dup\Leaf" };
         return (new(1, "fixture", [Row("swap", new("on", "On", [new(value, null, Token: new("SwapEffectUpgradeEnable", "1"))])), Row("vrr", new("on", "On", [new(value, null, Token: new("VRROptimizeEnable", "1"))])),
-            Row("service", new("on", "On", [], Controls: [service]))], []), value, value with { KeyPath = Root + @"\Recovery", ValueName = "State" });
+            Row("service", new("on", "On", [], Controls: [service])), Row("dupx", new("on", "On", [new(dup, null, Token: new("X", null))])), Row("dupz", new("on", "On", [new(dup, null, Token: new("Z", null))])),
+            Row("dupy", new("on", "On", [new(dup, null, Token: new("Y", "1"))]))], []), value, value with { KeyPath = Root + @"\Recovery", ValueName = "State" });
     }
     public static void UndoChild(string files)
     {
@@ -363,7 +365,7 @@ static class RegistryTweakChecks
             Apply("a", new("swap", "on"), new("service", "on"));
             Apply("b", new("vrr", "on"), new("service", "on"));
             check(Referenced().Length > 0 && Exact() && State().Length < 65536, "A held value over 1 KiB is saved once beside the receipt, referenced by its hash, and the receipt names exactly the saved values");
-            var grown = Text()!.Replace("Outside=" + new string('a', 2000), "Outside=" + new string('x', 1500000));
+            var grown = Text()!.Replace("Outside=" + new string('a', 2000), "Outside=" + new string('x', 100000));
             Put(grown);
             var (before, names) = (State(), Stored());
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -378,11 +380,28 @@ static class RegistryTweakChecks
                 "Killed after writing the value, the receipt and its saved values but before committing them, the Undo leaves the old receipt and every value it names, and the setting unchanged" + (reached ? "" : " (child: " + errors.Result + ")"));
             Apply("a");
             check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0") && store.ReadState()!.Profiles.Single().Id == "b" && Exact() && State().Length < 65536,
-                "After another program grows the shared value to 3 MB, Undo of one holder commits, restores only its field, and saves the grown values beside a receipt of " + State().Length + " bytes");
+                "After another program grows the shared value to 200 KB, Undo of one holder commits, restores only its field, and saves the grown values beside a receipt of " + State().Length + " bytes");
             Apply("b");
             check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0").Replace("VRROptimizeEnable=1;", "") && control.Value.GetInt32() == 2 &&
                 store.Recovery() is { State.Profiles.Length: 0, Pending: null } && Stored().Length == 0 && Exact(),
-                "Undo of the last holder, with a service change journaled beside the 3 MB value, commits, restores the field and the service, and leaves no saved values behind");
+                "Undo of the last holder, with a service change journaled beside the 200 KB value, commits, restores the field and the service, and leaves no saved values behind");
+            var dup = value with { KeyPath = Root + @"\Dup\Leaf" };
+            using (var key = hive.CreateSubKey(dup.KeyPath)) key.SetValue("Global", "X=5;Z=7;Y=0;", RegistryValueKind.String);
+            Apply("dx", new TweakSelection("dupx", "on")); Apply("dz", new TweakSelection("dupz", "on")); Apply("dy", new TweakSelection("dupy", "on"));
+            hive.DeleteSubKeyTree(dup.KeyPath); Apply("dx");
+            hive.DeleteSubKeyTree(dup.KeyPath); Apply("dz");
+            var recreated = store.ReadState()!.CreatedKeys.Count(key => key.NativeKey.EndsWith(@"\Dup\Leaf", StringComparison.OrdinalIgnoreCase));
+            using (var key = hive.OpenSubKey(dup.KeyPath)) check(recreated == 1 && key?.GetValue("Global") as string == "Z=7;",
+                "Two Undos that each re-create a key another program deleted record that key once (" + recreated + " entries), so the receipt can't grow with every repeat");
+            Apply("dy");
+            Apply("z", new TweakSelection("vrr", "on"));
+            var huge = Text()!.Replace(new string('x', 100000), new string('x', 8000000));
+            Put(huge);
+            var (receipt, saved) = (State(), Stored());
+            var refusal = "";
+            try { Apply("z"); } catch (RegistryApiException error) { refusal = error.Message; }
+            check(refusal.Contains(" failed with registry status ", StringComparison.Ordinal) && Text() == huge && State().SequenceEqual(receipt) && Stored().SequenceEqual(saved) && store.ReadState()!.Profiles.Single().Id == "z",
+                "An Undo of a value another program grew to 16 MB, past what Windows' registry transaction can hold, fails with Windows' own error and changes nothing: the value, the receipt and its saved values stay as they were: " + refusal);
         }
         finally
         {

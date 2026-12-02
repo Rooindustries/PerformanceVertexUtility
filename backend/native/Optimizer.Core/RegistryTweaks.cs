@@ -257,15 +257,7 @@ public sealed class RegistryTweakStore : ITweakStore
         var now = current ?? CurrentBoot();
         return now is null || string.Equals(recorded, now, StringComparison.Ordinal);
     }
-    private TweakState? Saved()
-    {
-        while (true)
-        {
-            var saved = RegistryNative.ReadTweak(_stateAddress).Value;
-            try { return Decode(saved); }
-            catch (InvalidDataException) when (!TweakRead.SameValue(saved, RegistryNative.ReadTweak(_stateAddress).Value)) { }
-        }
-    }
+    private TweakState? Saved() => TweakReceipts.Settled(() => RegistryNative.ReadTweak(_stateAddress).Value, value => Decode(value));
     private TweakState? Decode(RegistryValueData? value, HashSet<string>? stored = null, RegistryTransaction? transaction = null)
     {
         if (value is null) return null;
