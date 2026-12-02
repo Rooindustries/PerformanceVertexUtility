@@ -53,6 +53,9 @@ public static class OperationsFolder
             var aside = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root)))!, Path.GetFileName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root))!) + ".untrusted-timer-" + Guid.NewGuid().ToString("N"));
             Directory.Move(folder, aside);
         }
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(folder);
+#endif
         if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);
         return folder;
     }

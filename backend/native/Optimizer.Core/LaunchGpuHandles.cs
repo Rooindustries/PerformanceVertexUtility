@@ -31,6 +31,9 @@ internal sealed class LaunchGpuHandles : IDisposable
     internal LaunchGpuHandles(string root, ProtectedSessionState state, RunningProcess watcher)
     {
         _root = Path.Combine(root, "gpu-handles"); _state = state; _watcher = watcher;
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(_root);
+#endif
         Directory.CreateDirectory(_root);
     }
 

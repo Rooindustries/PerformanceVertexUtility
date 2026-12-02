@@ -422,6 +422,9 @@ public static class PolicyRootSecurity
         try
         {
             var logs = Path.Combine(root, "logs");
+#if GOVERNOR_TEST_HOOKS
+            TestStorage.Data(Path.Combine(logs, "data-folder-migration.log"));
+#endif
             Directory.CreateDirectory(logs);
             var lines = new List<string> { "Data folder protected " + DateTime.UtcNow.ToString("o"), "Carried " + report.Files + " files (" + report.Bytes + " bytes), dropped " + report.Dropped + " temporary entries." };
             lines.AddRange(report.NotCarried.Select(item => "Not carried over: " + item));

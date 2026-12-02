@@ -74,7 +74,7 @@ public static class GovernorLog
             if (!Directory.Exists(policyRoot)) return;
             var path = Path.Combine(policyRoot, "logs", "governor.log");
 #if GOVERNOR_TEST_HOOKS
-            if (TestStorage.DataRoot is not null) TestStorage.Unlinked(path);
+            TestStorage.Data(path);
 #endif
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var file = new FileInfo(path);
@@ -727,6 +727,9 @@ public sealed partial class ProcessPolicyHost
     private void WriteHeartbeat(PolicyHeartbeat beat)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(beat, OperationFiles.Json);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(_store.HeartbeatPath);
+#endif
         using var file = new FileStream(_store.HeartbeatPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 0);
         var length = (int)Math.Max(json.Length, Math.Min(file.Length, 4096));
         var bytes = new byte[length];

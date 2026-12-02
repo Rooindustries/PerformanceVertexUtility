@@ -193,6 +193,9 @@ public sealed class FileLease : IDisposable
 
     public void Backup(string destination)
     {
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(destination);
+#endif
         using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         var bytes = new byte[65536];
         IntPtr context = IntPtr.Zero;

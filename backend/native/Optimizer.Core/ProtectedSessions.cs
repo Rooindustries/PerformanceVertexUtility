@@ -245,6 +245,7 @@ public sealed class ProtectedSessions
         var gatePauseFile = Path.Combine(root, "gate-pause.request");
         if (File.Exists(gatePauseFile) && int.TryParse(File.ReadAllText(gatePauseFile), out var gatePause) && gatePause > 0)
         {
+            TestStorage.Data(Path.Combine(root, "gate-paused"));
             File.WriteAllText(Path.Combine(root, "gate-paused"), "");
             Thread.Sleep(Math.Min(gatePause, 10000));
         }
@@ -260,6 +261,9 @@ public sealed class ProtectedSessions
             {
                 var reviewedBytes = OperationFiles.ReadAllBytes(previewPath);
                 if (!string.Equals(OperationFiles.Hash(reviewedBytes), reviewHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed preview changed before it could be retained.");
+#if GOVERNOR_TEST_HOOKS
+                TestStorage.Data(authority);
+#endif
                 using var retained = new FileStream(authority, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 retained.Write(reviewedBytes); retained.Flush(flushToDisk: true);
             }
