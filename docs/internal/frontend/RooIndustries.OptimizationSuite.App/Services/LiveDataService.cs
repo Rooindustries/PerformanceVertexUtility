@@ -1024,7 +1024,7 @@ public sealed partial class LiveDataService
                 File.Delete(ProcessApplyPath);
                 return (null, null);
             }
-            if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
+            if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes), journalLock))
                 return (null, "The process backup does not match its recovery reference.");
         }
         ProcessProfileRecovery recovery;

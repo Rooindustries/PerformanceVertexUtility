@@ -105,8 +105,10 @@ public static class OperationFiles
             .Where(file => shape.IsMatch(Path.GetFileName(file)));
     }
 
-    public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
+    public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept, FileStream lease)
     {
+        ArgumentNullException.ThrowIfNull(lease);
+        ObjectDisposedException.ThrowIf(!lease.CanWrite, lease);
         var full = Path.GetFullPath(path);
         if (File.Exists(full)) return false;
         foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
@@ -125,6 +127,22 @@ public static class OperationFiles
             if (complete && Rename(file, full, RenameInfo, 0)) return true;
         }
         return false;
+    }
+
+    private static string? Recoverable(string path, TimeSpan age, Func<byte[], bool> accept)
+    {
+        foreach (var candidate in Temporaries(path).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            try
+            {
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var bytes = new byte[checked((int)stream.Length)];
+                stream.ReadExactly(bytes);
+                if (accept(bytes)) return candidate;
+            }
+            catch { }
+        }
+        return null;
     }
 
     public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
@@ -289,11 +307,13 @@ public static class OperationFiles
 
     private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
     {
+        string? candidate = null;
         for (var attempt = 0; ; attempt++)
         {
-            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            try { return new FileStream(candidate ?? path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            catch (FileNotFoundException) when (candidate is not null) { candidate = null; }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
+            catch (FileNotFoundException) when (attempt < 41 && (File.Exists(path) || accept is not null && !WriteInProgress(path) && (candidate = Recoverable(path, TimeSpan.FromSeconds(5), accept)) is not null || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);
@@ -324,6 +344,8 @@ public static class OperationFiles
     {
         var full = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        return NativeFiles.OpenLock(full + ".lock");
+        var lease = NativeFiles.OpenLock(full + ".lock");
+        Recover(full, TimeSpan.FromSeconds(5), bytes => Accepts<JsonElement>(bytes, null), lease);
+        return lease;
     }
 }

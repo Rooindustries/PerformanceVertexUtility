@@ -177,11 +177,6 @@ public sealed partial class OptimizerService
         var path = File.ReadAllText(pointer);
         var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");
-        OperationFiles.Recover(path, TimeSpan.FromSeconds(5), bytes =>
-        {
-            using var saved = JsonDocument.Parse(bytes);
-            return true;
-        });
         return OperationFiles.WriteStarted<JsonElement>(path) ? path : null;
     }
 

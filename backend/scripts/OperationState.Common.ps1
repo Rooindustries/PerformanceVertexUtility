@@ -59,34 +59,28 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     return [IO.File]::Exists($full)
 }
 
-function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
+function Get-RooIndustriesOperationRecoverable([string]$Full, [string]$ExpectedSha256 = '') {
     $settled = [DateTime]::UtcNow.AddSeconds(-5)
-    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
-    foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
-        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
-        try {
-            [IO.File]::Move($candidate.FullName, $Full)
-            return $true
-        } catch {
-            if ([IO.File]::Exists($Full)) { return $true }
-        }
-    }
-    return $false
+    $started = @(Get-RooIndustriesOperationTemporaries $Full)
+    if (@($started | Where-Object { $_.LastWriteTimeUtc -gt $settled }).Count -gt 0) { return $null }
+    return @($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName $ExpectedSha256 } | Sort-Object LastWriteTimeUtc -Descending) | Select-Object -First 1
 }
 
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
     $full = [IO.Path]::GetFullPath($Path)
+    $source = $full
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
         try {
-            $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream = [IO.FileStream]::new($source, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             try { $buffer = [IO.MemoryStream]::new(); $stream.CopyTo($buffer); $bytes = $buffer.ToArray() } finally { $stream.Dispose() }
         }
         catch {
             $failure = $_.Exception
             if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
             if ($failure -is [IO.FileNotFoundException]) {
+                if ($source -ne $full) { $source = $full; continue }
                 $recent = [DateTime]::UtcNow.AddSeconds(-5)
                 $started = Get-RooIndustriesOperationTemporaries $full
                 $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
@@ -95,12 +89,9 @@ function Read-RooIndustriesOperationJson {
                     throw [IO.FileNotFoundException]::new($finishing, $full)
                 }
                 $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
-                $recovered = $settled -and $attempt -lt 40
-                if ($recovered) {
-                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
-                    $recovered = $recovered -or [IO.File]::Exists($full)
-                }
-                if ($settled -and -not $recovered) { throw }
+                $candidate = if ($settled -and $attempt -lt 40) { Get-RooIndustriesOperationRecoverable $full $ExpectedSha256 } else { $null }
+                if ($null -ne $candidate) { $source = $candidate.FullName; continue }
+                if ($settled -and -not [IO.File]::Exists($full)) { throw }
                 Start-Sleep -Milliseconds 5
             } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
                 Start-Sleep -Milliseconds 25
@@ -121,12 +112,18 @@ function Lock-RooIndustriesOperation {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     for ($attempt = 0; ; $attempt++) {
         try {
-            return [IO.FileStream]::new($full+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+            $lease = [IO.FileStream]::new($full+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+            break
         } catch [UnauthorizedAccessException] {
             if ($attempt -ge 40) { throw }
             Start-Sleep -Milliseconds 25
         }
     }
+    $candidate = if ([IO.File]::Exists($full)) { $null } else { Get-RooIndustriesOperationRecoverable $full }
+    if ($null -ne $candidate) {
+        try { [IO.File]::Move($candidate.FullName, $full) } catch { if (-not [IO.File]::Exists($full)) { $lease.Dispose(); throw } }
+    }
+    return $lease
 }
 
 function Get-RooIndustriesOperationOwner {
