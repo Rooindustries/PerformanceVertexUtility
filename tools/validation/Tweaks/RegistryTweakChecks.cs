@@ -24,7 +24,7 @@ static class RegistryTweakChecks
             var lowest = candidates.MinBy(id, StringComparer.Ordinal)!;
             return (lowest, candidates.First(address => address.KeyPath != lowest.KeyPath && address.ValueName == "First"));
         }
-        foreach (var sid in new[] { "S-1-5-21-1-2-3-1001", "S-1-5-21-4000000000-4000000000-4000000000-500", "S-1-5-18", "S-1-12-1-1234567890-1234567890-1234567890-1234567890" })
+        foreach (var sid in new[] { "S-1-5-21-1-2-3-1001", "S-1-5-21-111111111-222222222-333333333-500", "S-1-5-18", "S-1-12-1-1234567890-1234567890-1234567890-1234567890" })
         {
             string Simulated(RegistryAddress address) => new TweakRead { Address = address, NativeKey = @"\REGISTRY\USER\" + sid + @"\" + address.KeyPath, KeyExists = true, MissingKeys = [], Value = null }.Id;
             var (low, pair) = Roles(Simulated);
