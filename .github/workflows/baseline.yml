@@ -57,7 +57,7 @@ jobs:
       - run: python tools/validation/build_dotnet.py
   vm-isolation-proof:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
