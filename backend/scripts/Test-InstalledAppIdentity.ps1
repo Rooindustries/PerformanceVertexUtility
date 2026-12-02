@@ -51,10 +51,14 @@ try {
     $known=@($live.registrations|ForEach-Object {$_.registration})
     $listed=@($live.apps|Where-Object {$_.sourceType -in @('msi','registry','appx')}|Where-Object {
         $id=$_.sourceIdentity
-        $quiet=$_.sourceType -eq 'appx' -and $_.packageFacts.isFramework -and -not $_.externalLocation -and $_.installLocation -like '*\WindowsApps\*'
-        ($known -ccontains $(if($_.sourceType -eq 'appx'){'appx:'+$_.packageFamilyName+':'+$id.userSid}else{'registry:'+$id.hive+':'+$id.view+':'+($id.keyPath -replace '^.*\\')})) -eq $quiet
+        $quiet=$_.sourceType -eq 'appx' -and $_.packageFacts.isFramework -and -not $_.externalLocation
+        $quiet=$quiet -and $_.installLocation -like '*\WindowsApps\*'
+        $name='registry:'+$id.hive+':'+$id.view+':'+($id.keyPath -replace '^.*\\')
+        if($_.sourceType -eq 'appx'){$name='appx:'+$_.packageFamilyName+':'+$id.userSid}
+        ($known -ccontains $name) -eq $quiet
     }).Count -eq 0
-    Assert $listed 'Every live registry and Store record has a registration fingerprint, except framework packages kept only in WindowsApps'
+    $message='Every live registry and Store record has a fingerprint, except frameworks only in WindowsApps'
+    Assert $listed $message
     $missing=[pscustomobject]@{Name='RooIndustries.MissingFixture';Publisher='CN=RooIndustriesFixture';Version='1.0.0.0'
         PackageFullName='RooIndustries.MissingFixture_1.0.0.0_x64__fixture00000';PackageFamilyName='RooIndustries.MissingFixture_fixture00000'
         InstallLocation=$null;IsFramework=$false;IsResourcePackage=$false;IsBundle=$false;NonRemovable=$false;Dependencies=@()}
@@ -93,14 +97,19 @@ try {
         $framework=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.1.0_x64__8wekyb3d8bbwe')})
         $newer=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.2.0_x64__8wekyb3d8bbwe')})
         $sideloaded=[pscustomobject]($package+@{InstallLocation=(Join-Path $root 'Contoso Notes')})
-        $native=@('Microsoft.NET.Native.Framework.2.2_2.2.29512.0_x64__8wekyb3d8bbwe','Microsoft.NET.Native.Runtime.2.2_2.2.28604.0_x64__8wekyb3d8bbwe')
-        $needing=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.1.0_x64__8wekyb3d8bbwe')+$native})
-        $runtimeFacts=@{packageType='Framework';nonRemovable=$false;isFramework=$true;isResource=$false;dependencies=@()}
-        $runtimeFacts=[pscustomobject]$runtimeFacts
-        $runtime=@{Name='Microsoft.NET.Native.Runtime.2.2';Publisher='CN=Microsoft Corporation';PackageFamilyName='Microsoft.NET.Native.Runtime.2.2_8wekyb3d8bbwe'}
-        $packaged=[pscustomobject]($runtime+@{InstallLocation=(Join-Path $apps $native[1])})
+        $native=@('Microsoft.VCLibs.140.00_14.0.1.0_x64__8wekyb3d8bbwe')
+        $native+='Microsoft.NET.Native.Framework.2.2_2.2.29512.0_x64__8wekyb3d8bbwe'
+        $native+='Microsoft.NET.Native.Runtime.2.2_2.2.28604.0_x64__8wekyb3d8bbwe'
+        $needing=[pscustomobject]($facts+@{dependencies=$native})
+        $runtimeFacts=@{packageType='Framework';nonRemovable=$false;isFramework=$true;isResource=$false}
+        $runtimeFacts=[pscustomobject]($runtimeFacts+@{dependencies=@()})
+        $runtime=@{Name='Microsoft.NET.Native.Runtime.2.2';Publisher='CN=Microsoft Corporation'}
+        $runtime+=@{PackageFamilyName='Microsoft.NET.Native.Runtime.2.2_8wekyb3d8bbwe'}
+        $packaged=[pscustomobject]($runtime+@{InstallLocation=(Join-Path $apps $native[2])})
         $unpacked=[pscustomobject]($runtime+@{InstallLocation=(Join-Path $root 'NET Native Runtime')})
-        $lookalike=[pscustomobject]($runtime+@{Name='RooIndustries.NET.Native.Framework.2.2';InstallLocation=(Join-Path $apps 'RooIndustries.NET.Native.Framework.2.2_1.0.0.0_x64__fixture')})
+        $fake='RooIndustries.NET.Native.Framework.2.2'
+        $lookalike=@{Name=$fake;Publisher='CN=Roo Industries Fixture';PackageFamilyName=($fake+'_fixture')}
+        $lookalike=[pscustomobject]($lookalike+@{InstallLocation=(Join-Path $apps ($fake+'_1.0.0.0_x64__fixture'))})
         $sid='S-1-5-21-1'
         $reads=@()
         Add-Type -TypeDefinition @'
@@ -126,6 +135,12 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
             $prints.restored=Get-UninstallKeyFingerprint $key
             $key.DeleteValue('DisplayName');$prints.hidden=Get-UninstallKeyFingerprint $key
         } finally {$key.Dispose()}
+        $withoutNative=Get-AppxFingerprint $first $framework $sid $plain
+        $withNative=Get-AppxFingerprint $first $needing $sid $plain
+        $frameworkPrints=@(Get-AppxFingerprint $packaged $runtimeFacts $sid '')
+        $frameworkPrints+=Get-AppxFingerprint $unpacked $runtimeFacts $sid ''
+        $frameworkPrints+=Get-AppxFingerprint $packaged $runtimeFacts $sid $plain
+        $frameworkPrints+=Get-AppxFingerprint $lookalike $facts $sid ''
         $manager=[Windows.Management.Deployment.PackageManager]::new()
         $sample=@($manager.FindPackagesForUser(''))[0]
         $reflected=$null -ne $sample.GetType().GetProperty('EffectiveExternalPath')
@@ -140,9 +155,8 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
             store=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $plain))
             external=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $second $newer $sid $moved))
             sideloaded=@((Get-AppxFingerprint $sideloaded $framework $sid),(Get-AppxFingerprint $first $framework $sid))
-            dependencies=@((Get-AppxFingerprint $first $framework $sid $plain),(Get-AppxFingerprint $first $needing $sid $plain))
-            frameworks=@((Get-AppxFingerprint $packaged $runtimeFacts $sid ''),(Get-AppxFingerprint $unpacked $runtimeFacts $sid ''),
-                (Get-AppxFingerprint $packaged $runtimeFacts $sid $plain),(Get-AppxFingerprint $lookalike $facts $sid ''))
+            dependencies=@($withoutNative,$withNative)
+            frameworks=$frameworkPrints
         } | ConvertTo-Json -Depth 12
     })
     $records=@($result.records)
@@ -169,10 +183,11 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     $needs=$result.dependencies[0] -ceq $result.dependencies[1]
     Assert $needs 'A Store package whose dependency list gains two framework packages keeps its fingerprint'
     $packaged,$unpacked,$external,$lookalike=@($result.frameworks)
-    Assert ($null -eq $packaged) 'A package its manifest marks as a framework, kept only in WindowsApps, has no fingerprint'
-    Assert ($unpacked -match '^[0-9A-F]{64}$') 'A framework package with a folder outside WindowsApps keeps a fingerprint'
+    Assert ($null -eq $packaged) 'A package its manifest marks as a framework, only in WindowsApps, has no fingerprint'
+    Assert ($unpacked -match '^[0-9A-F]{64}$') 'A framework package with a folder outside WindowsApps has a fingerprint'
     Assert ($external -match '^[0-9A-F]{64}$') 'A framework package with an external location keeps a fingerprint'
-    Assert ($lookalike -match '^[0-9A-F]{64}$') 'A package named like a framework that its manifest does not mark as one keeps a fingerprint'
+    $message='A package named like a framework but not one by its manifest has a fingerprint'
+    Assert ($lookalike -match '^[0-9A-F]{64}$') $message
     $readable=(@($result.reads) -join '|') -ceq 'failed|failed|read:|failed'
     Assert $readable ('An external location read that throws, has no package or names an unknown package fails, and only an empty answer is absence: '+(@($result.reads) -join '|'))
     $build=[Environment]::OSVersion.Version.Build

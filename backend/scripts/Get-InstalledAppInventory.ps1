@@ -263,7 +263,9 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
         }) | Out-Null
         $fingerprint = Get-AppxFingerprint $pkg $facts $sid $external
-        if ($fingerprint) { $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = $fingerprint }) | Out-Null }
+        $registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid
+        $entry = [pscustomobject]@{ registration = $registration; fingerprint = $fingerprint }
+        if ($fingerprint) { $registrations.Add($entry) | Out-Null }
         }
     }
 } elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
