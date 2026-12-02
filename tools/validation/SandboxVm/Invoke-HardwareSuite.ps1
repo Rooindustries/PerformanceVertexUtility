@@ -23,16 +23,16 @@ try {
     Write-Host "Hardware run of $Suite, which needs: $($entry[0].hardware)"
     $path = Join-Path $root $entry[0].suite
     $run = switch ([IO.Path]::GetExtension($path)) {
-        '.ps1' { 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $path }
+        '.ps1' { $path }
         '.py' { 'python.exe', $path }
         '.csproj' { 'dotnet.exe', 'run', '--project', $path, '--configuration', 'Release', '--' }
         default { throw "Unknown suite type: $path" }
     }
-    $literal = @(@((Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $job) + @($run) + $Arguments | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+    $literal = @(@((Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $job) + @($run) + $Arguments | ForEach-Object { if ($_ -match '^-[A-Za-z][A-Za-z0-9]*$') { $_ } else { "'" + ([string]$_).Replace("'", "''") + "'" } })
     $child = '. ' + $literal[0] + '; Join-HardwareRun ' + $literal[1] + '; & ' + ($literal[2..($literal.Count - 1)] -join ' ') + '; exit $LASTEXITCODE'
-    $process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo 'powershell.exe', ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))) -Property @{ UseShellExecute = $false }))
-    $process.WaitForExit()
-    $code = $process.ExitCode
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child)))
+    $code = $LASTEXITCODE
 } finally {
     [void][RooIndustriesHardwareJob]::Close($script:HardwareJob)
     $state.exitCode = $code
