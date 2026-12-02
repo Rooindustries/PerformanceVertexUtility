@@ -34,7 +34,10 @@ def check(root):
             steps.append([*run, str(reader / 'Older/Older.csproj'), f'-p:Core={core}', '--', *older])
             steps.append([*run, current, '--', 'read', str(root), str(work / name / 'shapes')])
         for step in steps:
-            result = subprocess.run(step, cwd=root, capture_output=True, text=True)
+            try:
+                result = subprocess.run(step, cwd=root, capture_output=True, text=True)
+            except FileNotFoundError:
+                return ['Recovery receipt compatibility needs the .NET 8 SDK (dotnet).']
             if result.returncode != 0:
                 return [f'Recovery receipt compatibility failed: {(result.stdout + result.stderr).strip()[-4000:]}']
     return []

@@ -18,6 +18,7 @@ var failures = 0;
 foreach (var (name, saved) in Shapes.Read(fresh))
 {
     string outcome;
+    MemoryStore? store = null;
     try
     {
         if (saved.Journal is { } journal)
@@ -28,7 +29,7 @@ foreach (var (name, saved) in Shapes.Read(fresh))
         }
         else
         {
-            var store = saved.Open(Save, Load);
+            store = saved.Open(Save, Load);
             store.Undo(catalog);
             outcome = saved.Restored(store, value => value) ? "restore" : "wrong";
         }
@@ -37,7 +38,7 @@ foreach (var (name, saved) in Shapes.Read(fresh))
     }
     catch (Exception error)
     {
-        outcome = "refuse";
+        outcome = store is null || Unchanged(store, saved) ? "refuse" : "changed";
         Console.WriteLine("REFUSED " + name + ": " + error.GetType().Name + ": " + error.Message);
     }
     var expected = refused.Contains(name) ? "refuse" : saved.Expect;
@@ -47,3 +48,15 @@ foreach (var (name, saved) in Shapes.Read(fresh))
 }
 Console.WriteLine("The older build read this build's shapes with " + failures + " failures.");
 return failures == 0 ? 0 : 1;
+
+static bool Unchanged(MemoryStore store, Saved before)
+{
+    var receipt = (store.State ?? []).SequenceEqual(before.State ?? []);
+    var stored = store.Stored.Count == before.Stored.Count
+        && store.Stored.All(item => before.Stored.TryGetValue(item.Key, out var bytes) && bytes.SequenceEqual(item.Value));
+    var values = store.Values.Keys.Order().SequenceEqual(before.Values.Keys.Order())
+        && store.Values.All(item => RegistryNative.SameValue(item.Value, before.Values[item.Key]));
+    var controls = store.Controls.Keys.Order().SequenceEqual(before.Controls.Keys.Order())
+        && store.Controls.All(item => item.Value.Same(before.Controls[item.Key]));
+    return receipt && stored && values && controls;
+}
