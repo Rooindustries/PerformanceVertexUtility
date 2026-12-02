@@ -325,10 +325,16 @@ try {
         }
     }
 } finally {
-    Stop-App
-    Restore-RooIndustriesEnvironment $savedEnvironment
-    Remove-FixtureMarkers
-    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    try {
+        Stop-App
+    } finally {
+        Restore-RooIndustriesEnvironment $savedEnvironment
+        try {
+            Remove-FixtureMarkers
+            [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
+        } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 if($failures.Count){throw ('Newer build UI checks failed: '+($failures -join '; '))}
