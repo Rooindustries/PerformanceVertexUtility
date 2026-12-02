@@ -174,7 +174,7 @@ public sealed partial class OptimizerService
     {
         var pointer = Path.Combine(_storage, kind + "-active.txt");
         if (!File.Exists(pointer)) return null;
-        var path = File.ReadAllText(pointer);
+        var path = RooIndustries.Optimizer.OperationFiles.ReadAllText(pointer);
         var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");
         OperationFiles.Recover(path, TimeSpan.FromSeconds(5), bytes =>
@@ -216,7 +216,7 @@ public sealed partial class OptimizerService
     private static void WritePointer(string path, string value) =>
         RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));
-    private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+    private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
     private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
     private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
 

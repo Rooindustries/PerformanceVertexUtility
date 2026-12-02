@@ -233,7 +233,7 @@ if($Action -eq 'Start'){
         if($status.hostRunning -eq $false -and -not $status.state -and (Test-Path -LiteralPath $cancelPath)){throw 'Session start was cancelled before it changed anything.'}
         # Not running with nothing saved means the start ended: its worker gave up, with or without saying why, and can't run again.
         if($status.hostRunning -eq $false){
-            $failure=if(Test-Path -LiteralPath $failurePath){Get-Content -Raw -LiteralPath $failurePath|ConvertFrom-Json}else{$null}
+            $failure=if(Test-Path -LiteralPath $failurePath){Read-RooIndustriesSharedText $failurePath|ConvertFrom-Json}else{$null}
             if(-not $status.state){
                 $wait=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}

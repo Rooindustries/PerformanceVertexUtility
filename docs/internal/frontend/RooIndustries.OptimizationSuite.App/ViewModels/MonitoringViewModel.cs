@@ -243,7 +243,7 @@ public partial class MonitoringViewModel : PageViewModelBase
         if (string.IsNullOrWhiteSpace(path)) return false;
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            using var document = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(path));
             var root = document.RootElement;
             return ExtractString(root, "actionId") == "performance.stutterOptimization.restoreShaderCacheFixture"
                 && ExtractString(root, "optimizationId") == "shader-cache-cleanup"
