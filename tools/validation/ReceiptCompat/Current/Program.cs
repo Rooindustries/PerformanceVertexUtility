@@ -14,6 +14,12 @@ if (mode == "write")
     var shapes = Shapes.Write(catalog, () => new(Save, Load), TweakReceipts.Journal);
     Shapes.Write(folder, shapes);
     Console.WriteLine("Wrote " + string.Join(", ", shapes.Select(item => item.Key + " (" + item.Value.Expect + ")")));
+    var held = shapes["held"].Open(Save, Load);
+    var undo = new TweakEngine(catalog, held).Preview("profile-b", []);
+    var slim = TweakReceipts.Journal(new(undo, new string('0', 64), 0)).Length;
+    var full = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(undo, new string('0', 64), 0), OperationFiles.Json).Length;
+    if (slim > 65536 || full <= TweakEngine.RecoveryBytes) { Console.WriteLine("FAIL the control journal for an Undo of a 7 MB value is " + slim + " bytes (full plan " + full + ")"); return 1; }
+    Console.WriteLine("PASS the control journal for an Undo of a 7 MB value is " + slim + " bytes, where the full plan would be " + full);
     var (first, second) = (shapes["held"], shapes["large"]);
     var revisions = new[] { Load(first.State!, first.Stored).Revision, Load(second.State!, second.Stored).Revision };
     Dictionary<string, byte[]> Registry(Saved saved) => new(saved.Stored) { ["State"] = saved.State! };
