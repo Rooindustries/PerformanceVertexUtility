@@ -261,6 +261,58 @@ function Get-RooIndustriesDevelopmentDotNet {
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
+function Stop-RooIndustriesProcess([int]$ProcessId,$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {
+    $outcome=@(Stop-RooIndustriesProcesses @([pscustomobject]@{processId=$ProcessId;created=$Created;precision=$Precision;image=$Image}) $TimeoutMilliseconds)[0]
+    if($outcome.exception){throw $outcome.exception}
+    if($outcome.result -eq 'Error'){throw [ComponentModel.Win32Exception]::new($outcome.code)}
+    $outcome.result
+}
+
+function ConvertTo-RooIndustriesFileTime($Created) {
+    $known=0L
+    if($Created -is [datetime]){return $Created.ToUniversalTime().ToFileTimeUtc()}
+    if([long]::TryParse([string]$Created,[ref]$known)){return $known}
+    -1L
+}
+
+function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
+    if(@($Targets).Count -eq 0){return}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $loadError=$null
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+        try {
+            $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+            if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+            Add-Type -Path $source
+        } catch {$loadError=$_}
+    }
+    $outcomes=@(foreach($target in @($Targets)){
+        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
+        if(-not $loadError){
+            try {
+                $known=ConvertTo-RooIndustriesFileTime $target.created
+                $handle=$null;$code=0
+                $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code)
+                $outcome.handle=$handle
+                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,[ref]$code)}
+                $outcome.result=[string]$result;$outcome.code=$code
+            } catch {$outcome.result='Error';$outcome.exception=$_}
+        }
+        $outcome
+    })
+    foreach($outcome in $outcomes){
+        try {
+            if($outcome.result -eq 'Running'){
+                $code=0
+                $outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds),[ref]$code)
+                $outcome.code=$code
+            }
+        } catch {$outcome.result='Error';$outcome.exception=$_}
+        finally {if($outcome.handle){$outcome.handle.Dispose()}}
+    }
+    $outcomes
+}
+
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }
