@@ -181,6 +181,13 @@ $request.before=$powerBefore+@{value=[ordered]@{'USB\D1_0'=$false;'USB\D2_0'=$tr
 $providers=PowerFixture 9
 $early=(Run-Helper $source)|ConvertFrom-Json
 if($early.unwritten -ne $true){throw ('A refusal before the setter must say nothing was written: '+($early|ConvertTo-Json -Compress))}
+$request.before=$powerBefore+@{value=$before}
+$providers=$pnp,'function Set-CimInstance {param($InputObject,$Property) $InputObject.Enable=$Property.Enable;throw ''setter failed after the change''}',
+ $cim,'$script:last=9',$counted -join [Environment]::NewLine
+$inside=(Run-Helper $source)|ConvertFrom-Json
+if([string]$inside.error -cne 'setter failed after the change' -or $inside.unwritten){
+ throw ('A failure inside the setter must not say nothing was written: '+($inside|ConvertTo-Json -Compress))
+}
 Write-Host 'PASS the helper says nothing was written only when it stopped before the setter'
 $request=@{action='read';address=$power}
 $providers=$pnp,'function Get-CimInstance {param($Namespace,$ClassName) @()}' -join [Environment]::NewLine

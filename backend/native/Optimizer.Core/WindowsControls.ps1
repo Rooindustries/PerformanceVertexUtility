@@ -372,8 +372,8 @@ try {
         $expected=[ordered]@{address=$request.before.address;identity=$request.before.identity;binding=$request.before.binding;value=$request.before.value}
         $observed=[ordered]@{address=$current.address;identity=$current.identity;binding=$current.binding;value=$current.value}
         if(($observed|ConvertTo-Json -Compress -Depth 30) -cne ($expected|ConvertTo-Json -Compress -Depth 30)){throw 'The Windows control changed after review.'}
-        $null=Write-Control $request.address $request.after
         $script:Unwritten=$false
+        $null=Write-Control $request.address $request.after
         $current=Read-Control $request.address
     } elseif($request.action -ne 'read'){throw 'Unknown Windows control action.'}
     [Console]::Out.Write(($current|ConvertTo-Json -Compress -Depth 30))

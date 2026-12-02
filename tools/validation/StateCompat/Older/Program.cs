@@ -12,7 +12,7 @@ foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "m
     var name = item.GetProperty("file").GetString()!;
     var older = item.GetProperty("older").GetString()!;
     var devices = item.GetProperty("devices").Deserialize<Dictionary<string, bool>>()!;
-    var expected = item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
+    var expected = args.Length > 2 && !name.EndsWith(".state", StringComparison.Ordinal) ? null : item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
     var bytes = File.ReadAllBytes(Path.Combine(folder, name));
     var store = new MemoryStore(new(devices));
     string? refused = null;

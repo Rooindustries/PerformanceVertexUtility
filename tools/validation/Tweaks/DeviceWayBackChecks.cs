@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
@@ -11,29 +13,47 @@ static class DeviceWayBackChecks
         var catalog = full with { Settings = [row], Presets = [], Incompatible = null };
         var off = new TweakSelection(row.Id, row.Options.Single(option => option.Name == "Disabled").Id);
         var on = new TweakSelection(row.Id, row.Options.Single(option => option.Name == "Enabled").Id);
+        var flag = new ControlAddress("scheduled-task", @"\RooIndustriesWayBackFixture", "enabled");
+        var flagged = catalog with { Settings = [row, row with { Id = "flag", Name = "flag", Options = [new("off", "Off", [], Controls: [new(flag, ControlValues.From(false))])] }] };
+        var lso = full.Settings.Single(item => item.Id == "windows.7f3f80851197aecc");
+        var offloads = full with { Settings = [lso], Presets = [], Incompatible = null };
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         bool parentExisted;
         using (var parent = hive.OpenSubKey(Parent)) parentExisted = parent is not null;
         var roots = new List<string>(); var failures = new List<string>();
-        void Scenario(string name, Dictionary<string, bool> devices, Action<Devices, RegistryTweakStore, Func<string, TweakSelection[], TweakPlan>> body)
+        void Scenario(string name, Dictionary<string, bool> devices, Action<Devices, RegistryTweakStore, Func<string, TweakSelection[], TweakPlan>> body) =>
+            Fixture(name, new Devices(devices), flagged, (store, apply) => body((Devices)store.Controls, store.Store, apply));
+        void Fixture(string name, IControlStore controls, TweakCatalog rows, Action<(RegistryTweakStore Store, IControlStore Controls, string Root), Func<string, TweakSelection[], TweakPlan>> body)
         {
             var root = Parent + @"\" + Guid.NewGuid().ToString("N"); roots.Add(root);
             using (var existing = hive.OpenSubKey(root)) if (existing is not null) throw new InvalidDataException("The device fixture already exists; it will not be reused.");
-            var controls = new Devices(devices);
             var store = new RegistryTweakStore(new("CurrentUser", "Registry64", root + @"\Recovery", "value", "State"), controls);
-            var engine = new TweakEngine(catalog, store);
+            var engine = new TweakEngine(rows, store);
             TweakPlan Apply(string profile, TweakSelection[] picks)
             {
                 var plan = engine.Preview(profile, picks); var path = Path.Combine(files, plan.OperationId + ".json");
                 OperationFiles.Write(path, plan); engine.Apply(path, OperationFiles.HashFile(path)); return plan;
             }
-            try { body(controls, store, Apply); }
+            try { body((store, controls, root), Apply); }
             catch (Exception error) { failures.Add(name + ": " + error.Message); Console.WriteLine("FAIL " + name + ": " + error.Message); }
         }
         string Refusal(Action action)
         {
             try { action(); } catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException) { return error.Message; }
             return "";
+        }
+        var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
+        string Lock(RegistryTweakStore _)
+        {
+            var path = roots[^1] + @"\Recovery";
+            using var key = hive.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+            var security = key.GetAccessControl(); security.AddAccessRule(deny); key.SetAccessControl(security);
+            return path;
+        }
+        void Unlock(string path)
+        {
+            using var key = hive.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+            var security = key.GetAccessControl(); security.RemoveAccessRule(deny); key.SetAccessControl(security);
         }
         string Held(RegistryTweakStore store) => string.Join(";", (store.ReadState()?.Controls ?? []).Select(item => JsonSerializer.Serialize(item.Original.Value) + ">" + JsonSerializer.Serialize(item.Applied)));
         string Claims(RegistryTweakStore store) => string.Join(";", (store.ReadState()?.Profiles ?? []).Select(profile => profile.Id + ":" + string.Join(",", (profile.Controls ?? []).Select(claim => JsonSerializer.Serialize(claim.Desired)))));
@@ -135,6 +155,63 @@ static class DeviceWayBackChecks
                 apply("q", []); devices.Plug("D2"); apply("p", []);
                 check(devices.Show() == "D1=True,D2=True" && store.ReadState()!.Profiles.Length == 0, "Undoing both profiles restores every device (" + devices.Show() + ")");
             });
+            Scenario("A failed intent save", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
+            {
+                var pending = "";
+                devices.After("D1", live => { live.Live["D2"] = false; pending = Lock(store); });
+                Refusal(() => apply("p", [off]));
+                Unlock(pending);
+                check(devices.Show() == "D1=True,D2=False,D3=True", "When saving the next intent fails, rollback follows the saved record and keeps another program's value (" + devices.Show() + ")");
+                var recovery = store.Recovery();
+                check(recovery.Pending is null || store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=False,D3=True", "Recovery from the saved record keeps that value too (" + devices.Show() + ")");
+            });
+            Scenario("Undo with one device gone and another rebound", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
+            {
+                apply("p", [off]); devices.Unplug("D2"); devices.Versions["D1"] = "replaced";
+                apply("p", []);
+                check(!devices.Live["D1"] && Claims(store) == "p:{\"D1\":false,\"D2\":false}", "Undo leaves a device whose identity changed and keeps its claim: " + devices.Show() + " " + Claims(store));
+                devices.Versions.Remove("D1"); devices.Plug("D2"); apply("p", []);
+                check(devices.Show() == "D1=True,D2=True" && store.ReadState()!.Profiles.Length == 0, "Undo restores both once the same devices are back (" + devices.Show() + ")");
+            });
+            Scenario("An owed device that comes back rebound", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
+            {
+                devices.Refuse("D2", live => live.Unplug("D1")); Refusal(() => apply("p", [off]));
+                devices.Plug("D1"); devices.Versions["D1"] = "replaced"; apply("p", []);
+                check(!devices.Live["D1"] && Claims(store) == "p:{\"D1\":false}", "Undo does not write an owed device whose identity changed: " + devices.Show() + " " + Claims(store));
+                devices.Versions.Remove("D1"); apply("p", []);
+                check(devices.Show() == "D1=True,D2=True" && store.ReadState()!.Profiles.Length == 0, "Undo restores it once the same device is back (" + devices.Show() + ")");
+            });
+            Scenario("Rollback with one rebound device among several", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
+            {
+                devices.Refuse("D3", live => live.Versions["D1"] = "replaced"); Refusal(() => apply("p", [off]));
+                check(devices.Show() == "D1=False,D2=True,D3=True" && store.Recovery().Pending is not null, "Rollback restores the device with the same identity and keeps the rebound one pending (" + devices.Show() + ")");
+                devices.Versions.Remove("D1"); var recovery = store.Recovery();
+                check(store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=True,D3=True", "Recovery finishes once the same device is back (" + devices.Show() + ")");
+            });
+            Scenario("A failed reapply after another program changed a device", new() { ["D1"] = false, ["D2"] = false, ["D3"] = false }, (devices, store, apply) =>
+            {
+                apply("p", [off]); devices.Live["D1"] = true; devices.Live["D2"] = true;
+                devices.Refuse("D2", live => live.Unplug("D1")); Refusal(() => apply("p", [off]));
+                devices.Plug("D1"); apply("p", []);
+                check(devices.Live["D1"] && store.ReadState()!.Profiles.Length == 0, "Undo puts back the value the device had just before the failed write (" + devices.Show() + ")");
+            });
+            Scenario("Editing a profile while its only device is gone", new() { ["D1"] = true }, (devices, store, apply) =>
+            {
+                apply("p", [off]); devices.Unplug("D1"); devices.Gone = true; apply("p", []);
+                var task = new TweakSelection("flag", "off");
+                var edited = Refusal(() => apply("p", [task]));
+                var again = Refusal(() => apply("p", [off, task]));
+                check(edited == "" && again == "" && devices.Flags.Values.All(value => !value) && Claims(store).Contains("{\"D1\":false}"), "Other settings in the profile can be reviewed and the gone device keeps its record: " + edited + again + " " + Claims(store));
+                devices.Gone = false; devices.Plug("D1"); apply("p", []);
+                check(devices.Show() == "D1=True" && devices.Flags.Values.All(value => value) && store.ReadState()!.Profiles.Length == 0, "Undo restores the device and the other setting (" + devices.Show() + ")");
+            });
+            Fixture("A partial offload write", new Offload(), offloads, (fixture, apply) =>
+            {
+                var failed = Refusal(() => apply("p", [new(lso.Id, lso.Options.Single(option => option.Name.Contains("False")).Id)]));
+                var adapter = ((Offload)fixture.Controls).Value;
+                check(failed != "" && fixture.Store.Recovery().Pending is null && adapter == "{\"ipv4v1\":true,\"ipv4\":true,\"ipv6\":true}",
+                    "Rollback restores the protocol a partial offload write changed (" + adapter + ", " + failed + ")");
+            });
             Scenario("Recovery after an interrupted apply", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {
                 devices.Refuse("D2", live => live.Blocked = true);
@@ -169,6 +246,10 @@ static class DeviceWayBackChecks
         private readonly Dictionary<string, bool> _away = [];
         private string? _refuse;
         private bool _late;
+        private readonly Dictionary<string, Action<Devices>> _after = [];
+        public Dictionary<string, bool> Flags { get; } = [];
+        public bool Gone { get; set; }
+        public void After(string device, Action<Devices> action) => _after[device] = action;
         private Action<Devices>? _during;
         public Dictionary<string, string> Versions { get; } = [];
         public Dictionary<string, bool> Live { get; } = live;
@@ -177,23 +258,42 @@ static class DeviceWayBackChecks
         public void Plug(string device) { Live[device] = _away[device]; _away.Remove(device); }
         public void Refuse(string device, Action<Devices> during, bool late = false) { _refuse = device; _during = during; _late = late; }
         public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
-        public TweakControlRead Read(ControlAddress address) => new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal).Select(name => Versions.TryGetValue(name, out var version) ? name + ":" + version : name)),
+        public TweakControlRead Read(ControlAddress address) => address.Kind != "device-power" ? new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true)))
+            : Gone ? throw new TweakResourceChangedException("No devices expose the supported power-management property.") : new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal).Select(name => Versions.TryGetValue(name, out var version) ? name + ":" + version : name)),
             ControlValues.From(Live.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value)));
         public void Write(TweakControlRead before, JsonElement after)
         {
             if (!Read(before.Address).Same(before)) throw Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
             if (Blocked) throw Unwritten(new IOException("Controlled write block"));
+            if (before.Address.Kind != "device-power") { Flags[before.Address.Key] = after.GetBoolean(); return; }
             foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
             {
                 if (device.Name == _refuse && !_late) { _refuse = null; _during?.Invoke(this); throw Unwritten(new IOException("Controlled refusal at " + device.Name)); }
                 if (Live.ContainsKey(device.Name)) Live[device.Name] = device.Value.GetBoolean();
                 if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled failure after writing " + device.Name); }
+                if (_after.Remove(device.Name, out var action)) action(this);
             }
         }
-        private static Exception Unwritten(Exception error)
+        internal static Exception Unwritten(Exception error)
         {
             error.Data[ControlExecution.Unwritten] = true;
             return error;
+        }
+    }
+    sealed class Offload : IControlStore
+    {
+        private const string Adapter = "{11111111-1111-1111-1111-111111111111}";
+        private Dictionary<string, bool> _fields = new() { ["ipv4v1"] = true, ["ipv4"] = true, ["ipv6"] = true };
+        private bool _partial = true;
+        public string Value => JsonSerializer.Serialize(_fields);
+        public TweakControlRead Read(ControlAddress address) => new(address with { Target = "interfaces:" + Adapter[1..^1] }, "network-adapter:interfaces:" + Adapter[1..^1] + ":lso",
+            "network-adapter:" + Adapter + ":PCI\\FIXTURE:1:Fixture adapter", ControlValues.From(new Dictionary<string, Dictionary<string, bool>> { [Adapter] = new(_fields) }));
+        public void Write(TweakControlRead before, JsonElement after)
+        {
+            if (!Read(before.Address).Same(before)) throw Devices.Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
+            var wanted = after.GetProperty(Adapter).Deserialize<Dictionary<string, bool>>()!;
+            if (_partial) { _partial = false; _fields["ipv4v1"] = wanted["ipv4v1"]; return; }
+            _fields = wanted;
         }
     }
 }

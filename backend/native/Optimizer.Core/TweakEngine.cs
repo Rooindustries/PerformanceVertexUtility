@@ -217,7 +217,14 @@ public sealed class TweakEngine
                 var (definition, option) = _catalog.Resolve(selection);
                 if (!Supported(definition) || !Supported(option)) throw new InvalidDataException(definition.Name + " is not supported on this Windows build or edition.");
                 foreach (var requirement in definition.Requirements ?? []) _store.CheckRequirement(requirement);
-                foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); controlClaims.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); }
+                var found = new List<ControlClaim>();
+                try { foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); found.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); } }
+                catch (TweakResourceChangedException) when (prior?.Selections.Contains(selection) == true && option.Changes.Length == 0 && (option.Controls ?? []).All(control => control.Address.PerDevice))
+                {
+                    controlClaims.AddRange((prior.Controls ?? []).Where(claim => claim.SettingId == selection.SettingId));
+                    continue;
+                }
+                controlClaims.AddRange(found);
                 foreach (var change in option.Changes.SelectMany(_store.Resolve)) claims.Add(new(definition.Id, option.Id, Capture(change.Address), Desired(change), change.Token, change.Bits));
             }
             var reserved = (prior?.Claims ?? []).Where(claim => keep.Contains(claim.SettingId)).Select(claim => claim.Target.Id).ToHashSet(StringComparer.Ordinal);

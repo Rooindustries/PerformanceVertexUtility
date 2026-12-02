@@ -317,9 +317,10 @@ public sealed class RegistryTweakStore : ITweakStore
             WritePending(journal);
             try
             {
-                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => { journal = journal with { Attempted = attempted }; WritePending(journal); },
-                    (index, devices) => { journal = journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }; WritePending(journal); });
-                if (pending) { journal = journal with { Phase = "awaiting-restart", Boot = boot }; WritePending(journal); }
+                void Save(ControlJournal next) { WritePending(next); journal = next; }
+                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => Save(journal with { Attempted = attempted }),
+                    (index, devices) => Save(journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }));
+                if (pending) Save(journal with { Phase = "awaiting-restart", Boot = boot });
                 return CommitRegistry(plan, reviewHash, pending);
             }
             catch (Exception failure)

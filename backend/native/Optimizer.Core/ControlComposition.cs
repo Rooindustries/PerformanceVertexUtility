@@ -48,8 +48,7 @@ public static class ControlComposition
         Check(after);
         var lostOwner = current.Address.Kind is "timer" or "timer-startup" or "download-blocker" && current.LostLease && current.Value.ValueKind == JsonValueKind.False;
         var mapKind = current.Address.PerDevice;
-        bool Moved() => mapKind ? current.Value.ValueKind == JsonValueKind.Object && current.Value.EnumerateObject().Any(device => held!.Original.Value.TryGetProperty(device.Name, out _) &&
-            ControlValues.Segment(held.Original.Binding, device.Name) != ControlValues.Segment(current.Binding, device.Name)) : held!.Original.Binding != current.Binding;
+        bool Moved() => mapKind ? ControlValues.Moved(held!.Original, current).Length > 0 : held!.Original.Binding != current.Binding;
         if (held is not null && Moved() && after.Any(claim => !before.Any(old => ReferenceEquals(old, claim))))
             throw new InvalidDataException("A Windows control was replaced outside this profile. Undo the profile that owns it, then choose it again: " + current.Address.Target);
         var baseline = held?.RestoreValue ?? held?.Original.Value ?? current.Value;

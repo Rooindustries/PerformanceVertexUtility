@@ -56,6 +56,21 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
     Save("rollback-owed.state", store.State!, new() { ["D1"] = false, ["D2"] = true, ["D3"] = true }, All(true, "D1", "D2", "D3"), "restores the device once it is back");
 }
 {
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Controls.Versions["D1"] = "v1"; store.Controls.Versions["D2"] = "v1";
+    store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
+    Attempt(() => store.Commit(engine.Preview("p", [off]), "apply"));
+    Save("owed-identity.state", store.State!, new() { ["D1"] = false, ["D2"] = true }, null, "refuses an owed device that carries an identity, so it can't write a rebound device");
+}
+{
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Controls.Versions["D1"] = "v1"; store.Controls.Versions["D2"] = "v1";
+    store.Commit(engine.Preview("p", [off]), "apply");
+    store.Controls.Live.Remove("D2");
+    store.Commit(engine.Preview("p", []), "undo");
+    Save("kept-identity.state", store.State!, new() { ["D1"] = true, ["D2"] = false }, null, "refuses a kept device that carries an identity, so it can't write a rebound device");
+}
+{
     var (store, engine) = Fixture(All(false, "D1", "D2", "D3"));
     store.Commit(engine.Preview("p", [off]), "apply");
     store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
