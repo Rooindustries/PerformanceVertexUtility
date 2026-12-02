@@ -394,6 +394,18 @@ public class RooIndustriesHostRemover {
         $refused=$linkedJournal -like '*marked test fixture folder*'
         $untouched=(Get-FileHash -LiteralPath $outsideMap).Hash -eq $outsideHash
         Assert ($refused -and $untouched) 'A linked operation journal in the test data folder is refused'
+        $outsideRequest=Join-Path $root 'outside-request.json'
+        [IO.File]::WriteAllText($outsideRequest,(@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress))
+        $requestHash=(Get-FileHash -LiteralPath $outsideRequest).Hash
+        $requestLink=Join-Path $dataFolder 'linked-request.json'
+        New-Item -ItemType SymbolicLink -Path $requestLink -Target $outsideRequest|Out-Null
+        $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+        try {$readReply=@(& $DotNetPath $hostDll 'cleanup-exclusions-status' $requestLink) -join "`n"}
+        finally {[IO.File]::Delete($requestLink)}
+        $readRefused=($readReply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideRequest).Hash -eq $requestHash
+        Assert ($readRefused -and $untouched) 'A linked file the Host reads whole from the test data folder is refused'
+        [IO.File]::Delete($outsideRequest)
         [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
