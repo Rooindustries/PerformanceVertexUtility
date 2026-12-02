@@ -54,9 +54,9 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         $rawRecord = $record + '.raw'
         $notes = New-Object System.Collections.Generic.List[string]
         $texts = New-Object System.Collections.Generic.List[object]
+        if ($null -ne $records[$name]['text']) { $texts.Add($records[$name]['text']) }
         try { if (Test-Path -LiteralPath $textRecord) { $texts.Add([IO.File]::ReadAllBytes($textRecord)) } }
         catch { $notes.Add("Text record $textRecord could not be read: $($_.Exception.Message)") }
-        if ($null -ne $records[$name]['text']) { $texts.Add($records[$name]['text']) }
         $complete = $null
         foreach ($bytes in $texts) { if ($null -eq $complete) { $complete = Get-RooIndustriesCompleteText $bytes $Token } }
         if ($null -ne $complete) {
@@ -66,10 +66,9 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         foreach ($bytes in $texts) { $notes.Add("Text record $textRecord is partial ($($bytes.Length) bytes)") }
         if ($notes.Count -eq 0) { $notes.Add("Text record $textRecord is missing") }
         $why = $notes.ToArray() -join '. '
-        $raw = $null
-        try { if (Test-Path -LiteralPath $rawRecord) { $raw = [IO.File]::ReadAllBytes($rawRecord) } }
+        $raw = $records[$name]['raw']
+        try { if ($null -eq $raw -and (Test-Path -LiteralPath $rawRecord)) { $raw = [IO.File]::ReadAllBytes($rawRecord) } }
         catch { $why += ". Raw record $rawRecord could not be read: $($_.Exception.Message)" }
-        if ($null -eq $raw) { $raw = $records[$name]['raw'] }
         if ($null -eq $raw) {
             $shown.Add("$why. Raw record $rawRecord is missing")
             continue

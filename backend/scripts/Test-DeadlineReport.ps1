@@ -94,6 +94,19 @@ try {
         $cutView = Get-Shown $denied $block.Substring(0, $block.Length - 20)
         Check $cutView.Contains('could not be read (the block is cut)') "A cut stderr copy is reported, not dropped $label"
     }
+    $partial = Join-Path $root 'partial'
+    [IO.Directory]::CreateDirectory($partial) | Out-Null
+    $rawLine = @($lines | Where-Object { $_.StartsWith('Deadline record start') -and $_.Contains(' raw ') })[0]
+    $textLine = @($lines | Where-Object { $_.StartsWith('Deadline record start') -and $_.Contains(' text ') })[0]
+    $name = $rawLine.Split(' ')[4]
+    $fullRaw = [Convert]::FromBase64String($rawLine.Split(' ')[6])
+    $fullText = [Convert]::FromBase64String($textLine.Split(' ')[6])
+    [IO.File]::WriteAllBytes((Join-Path $partial ($name + '.raw')), [byte[]]$fullRaw[0..([int]($fullRaw.Length / 3))])
+    [IO.File]::WriteAllBytes((Join-Path $partial ($name + '.txt')), [byte[]]$fullText[0..([int]($fullText.Length / 3))])
+    $partialView = Get-Shown $partial $rawLine
+    $bothStreams = 'Stdout bytes: caf\x82-before\rafter\n', 'Stderr bytes: caf\xC3\xA9-stderr\n'
+    $shownBoth = $partialView.Contains($bothStreams[0]) -and $partialView.Contains($bothStreams[1])
+    Check $shownBoth 'A complete stderr copy wins over partial record files'
 } finally {
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         $acl = Get-Acl -LiteralPath $folder.FullName
