@@ -393,15 +393,19 @@ static CleanupContext CleanupContextFor(HostRequest request)
     }
     else fixtureFolderOnly = plan.TryGetProperty("fixtureRoot", out var fixtureRoot) && fixtureRoot.GetString() is { Length: > 0 };
 #endif
+    var empty = "{\"complete\":true,\"apps\":[],\"registrations\":[],\"firstVersionRegistrations\":[],\"locationErrors\":[]}";
     var inventory = fixtureFolderOnly
-        ? JsonDocument.Parse("{\"complete\":true,\"apps\":[],\"registrations\":[],\"locationErrors\":[]}").RootElement
+        ? JsonDocument.Parse(empty).RootElement
         : RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", inventoryArguments, inventorySwitches);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
     var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
+    (string, string)[] Listed(string name) => inventory.GetProperty(name).EnumerateArray()
+        .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!))
+        .ToArray();
     return new(source, authority, Application(app), peers, complete)
     {
-        Fingerprints = inventory.GetProperty("registrations").EnumerateArray()
-            .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!)).ToArray(),
+        Fingerprints = Listed("registrations"),
+        FirstVersionFingerprints = Listed("firstVersionRegistrations"),
         LocationsComplete = inventory.GetProperty("locationErrors").GetArrayLength() == 0,
     };
 }

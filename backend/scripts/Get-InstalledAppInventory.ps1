@@ -133,11 +133,11 @@ function Get-AppxExternalLocation {
 }
 
 function Get-AppxFingerprint {
-    param([object]$Package, [object]$Facts, [string]$Sid, [string]$External)
+    param([object]$Package, [object]$Facts, [string]$Sid, [string]$External, [int]$Version = 2)
     $location = [string]$Package.InstallLocation
     $owned = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
-    if ($Facts.isFramework -and -not $owned -and -not $External) { return $null }
-    $evidence = [pscustomobject]@{
+    if ($Version -ge 2 -and $Facts.isFramework -and -not $owned -and -not $External) { return $null }
+    $evidence = [ordered]@{
         name = [string]$Package.Name
         publisher = [string]$Package.Publisher
         family = [string]$Package.PackageFamilyName
@@ -147,9 +147,16 @@ function Get-AppxFingerprint {
         isResource = $Facts.isResource
         location = $owned
         external = if ($External) { $External } else { $null }
-        user = $Sid
     }
-    return Get-RegistrationFingerprint (ConvertTo-Json -InputObject $evidence -Depth 4 -Compress)
+    if ($Version -eq 1) {
+        $families = foreach ($dependency in @($Facts.dependencies)) {
+            $parts = ([string]$dependency) -split '_'
+            $parts[0] + '_' + $parts[-1]
+        }
+        $evidence.dependencies = @($families | Sort-Object -Unique)
+    }
+    $evidence.user = $Sid
+    return Get-RegistrationFingerprint (ConvertTo-Json -InputObject ([pscustomobject]$evidence) -Depth 4 -Compress)
 }
 
 function New-AppRecord {
@@ -183,6 +190,7 @@ $apps = New-Object System.Collections.Generic.List[object]
 $sources = New-Object System.Collections.Generic.List[string]
 $sourceErrors = New-Object System.Collections.Generic.List[string]
 $registrations = New-Object System.Collections.Generic.List[object]
+$firstVersionRegistrations = New-Object System.Collections.Generic.List[object]
 $locationErrors = New-Object System.Collections.Generic.List[string]
 
 $registryPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -207,7 +215,11 @@ foreach ($hive in @(if ($FixtureUninstallKey) {'CurrentUser'} else {'LocalMachin
                         if ($value -is [string] -and $key.GetValueKind($valueName) -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) { $value = Expand-RooIndustriesUserVariables $value }
                         $record[$valueName] = $value
                     }
-                    $registrations.Add([pscustomobject]@{ registration = 'registry:' + $hive + ':' + $view + ':' + $keyName; fingerprint = Get-UninstallKeyFingerprint $key }) | Out-Null
+                    $registration = 'registry:' + $hive + ':' + $view + ':' + $keyName
+                    $fingerprint = Get-UninstallKeyFingerprint $key
+                    $entry = [pscustomobject]@{ registration = $registration; fingerprint = $fingerprint }
+                    $registrations.Add($entry) | Out-Null
+                    $firstVersionRegistrations.Add($entry) | Out-Null
                     if ([string]::IsNullOrWhiteSpace([string]$record.DisplayName)) { continue }
                     $identity = New-RooIndustriesRegistryAppIdentity $hive $view $keyName $currentUserSid $path
                     $apps.Add((New-AppRecord ([pscustomobject]$record) 'registry' $identity)) | Out-Null
@@ -266,6 +278,9 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
         $registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid
         $entry = [pscustomobject]@{ registration = $registration; fingerprint = $fingerprint }
         if ($fingerprint) { $registrations.Add($entry) | Out-Null }
+        $firstPrint = Get-AppxFingerprint $pkg $facts $sid $external 1
+        $first = [pscustomobject]@{ registration = $registration; fingerprint = $firstPrint }
+        $firstVersionRegistrations.Add($first) | Out-Null
         }
     }
 } elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
@@ -341,4 +356,5 @@ $summary = [pscustomobject]@{
     locationErrors = @($locationErrors.ToArray())
     apps = $appArray
     registrations = @($registrations.ToArray())
+    firstVersionRegistrations = @($firstVersionRegistrations.ToArray())
 } | ConvertTo-Json -Depth 8
