@@ -37,14 +37,34 @@ function Publish-RooIndustriesValidationHost {
     $BuildRoot=$paths.GetUnresolvedProviderPathFromPSPath($BuildRoot)
     $Output=$paths.GetUnresolvedProviderPathFromPSPath($Output)
     $copy=Join-Path $BuildRoot 'source'
-    $inputs=@('backend/native/Optimizer.Host','backend/native/Optimizer.Core','backend/native/CpuSets','global.json')
-    $inputs+=@('backend/catalogs/adobe-hosts.txt','tools/release/update-keys.json','NuGet.config')
     $refuseLinks={
         param($relative)
         $path=[IO.Path]::GetFullPath((Join-Path $RepoRoot $relative))
         for(;$path.Length -gt $RepoRoot.Length;$path=Split-Path $path -Parent){
             $item=Get-Item -LiteralPath $path -Force
             if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('A build input passes through a link: '+$relative)}
+        }
+    }
+    $inputs=@('global.json','NuGet.config')
+    $base=$RepoRoot.TrimEnd('\')+'\'
+    $projects=New-Object Collections.Generic.Queue[string]
+    $projects.Enqueue('backend/native/Optimizer.Host/Optimizer.Host.csproj')
+    while($projects.Count){
+        $project=$projects.Dequeue()
+        $folder=$project.Substring(0,$project.LastIndexOf('/'))
+        if($folder -in $inputs){continue}
+        $inputs+=$folder
+        & $refuseLinks $project
+        $xml=[xml][IO.File]::ReadAllText((Join-Path $RepoRoot $project))
+        $kinds=@('Compile','EmbeddedResource','None','Content','ProjectReference')
+        foreach($item in @($xml.SelectNodes('//*[@Include]')|Where-Object {$_.LocalName -in $kinds})){
+            if($item.Include -match '[*?$%@;]'){throw ('A build input of '+$project+' is not a plain path: '+$item.Include)}
+            $full=[IO.Path]::GetFullPath((Join-Path (Join-Path $RepoRoot $folder) $item.Include))
+            $inside=$full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)
+            if(-not $inside){throw ('A build input of '+$project+' is outside the repository: '+$item.Include)}
+            $relative=$full.Substring($base.Length).Replace('\','/')
+            if($item.LocalName -eq 'ProjectReference'){$projects.Enqueue($relative)}
+            elseif(-not $relative.StartsWith($folder+'/',[StringComparison]::OrdinalIgnoreCase)){$inputs+=$relative}
         }
     }
     $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
