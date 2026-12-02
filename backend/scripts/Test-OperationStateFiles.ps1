@@ -10,25 +10,55 @@ try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
     Write-RooIndustriesOperationJson @{value=0} $path
-    $ready=Join-Path $root 'writer.ready'
-    $writer=Start-Job -ArgumentList (Join-Path $PSScriptRoot 'OperationState.Common.ps1'),$path,$ready -ScriptBlock {
-        param($Common,$Target,$Ready)
-        . $Common
-        [IO.File]::WriteAllText($Ready,'ready')
-        $end=(Get-Date).AddSeconds(4);$count=0
-        while((Get-Date) -lt $end){$count++;Write-RooIndustriesOperationJson @{value=$count} $Target}
-        $count
+    $readers=@('Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile')
+    $readers+='Read-RooIndustriesUninstallJsonFile','Read-SetupJson'
+    $operations=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
+    $setupPath=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
+    $setup=[Management.Automation.Language.Parser]::ParseFile($setupPath,[ref]$null,[ref]$null)
+    $functions='Read-SetupJson','Read-SetupCopy'
+    $named={param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in $functions}
+    $constrained=Join-Path $root 'constrained-reader.ps1'
+    $catch='catch{$failures++;$failure=$_.Exception.Message}'
+    $loop='while((Get-Date) -lt $end){try{$null=Read-SetupJson $args[0];$reads++}'+$catch+'}'
+    $lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")
+    $lines+=@($setup.FindAll($named,$true)|ForEach-Object {$_.Extent.Text})
+    $lines+='$end=(Get-Date).AddSeconds(3);$reads=0;$failures=0;$failure=''''',$loop
+    $lines+='[string]$ExecutionContext.SessionState.LanguageMode,$reads,$failures,$failure -join ''|'''
+    [IO.File]::WriteAllLines($constrained,$lines)
+    $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    foreach($reader in $readers){
+        $ready=Join-Path $root ($reader+'.ready')
+        $writer=Start-Job -ArgumentList $operations,$path,$ready -ScriptBlock {
+            param($Common,$Target,$Ready)
+            . $Common
+            [IO.File]::WriteAllText($Ready,'ready')
+            $end=(Get-Date).AddSeconds(4);$count=0;$refused=0;$why=''
+            while((Get-Date) -lt $end){
+                $count++
+                try{Write-RooIndustriesOperationJson @{value=$count} $Target}catch{$refused++;$why=$_.Exception.Message}
+            }
+            [pscustomobject]@{writes=$count;refused=$refused;why=$why}
+        }
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
+        Assert (Test-Path -LiteralPath $ready) "The concurrent writer started for $reader"
+        $reads=0;$failures=0;$failure=''
+        if($reader -eq 'Read-SetupJson'){
+            $language,$reads,$failures,$failure=(& $shell -NoProfile -File $constrained $path) -split '\|',4
+            Assert ($language -eq 'ConstrainedLanguage') 'The setup reader runs in Constrained Language Mode'
+            $reads=[int]$reads;$failures=[int]$failures
+        }
+        while($reader -ne 'Read-SetupJson' -and $writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
+            try{$null=& $reader $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
+        }
+        $written=Receive-Job -Job $writer -Wait
+        Remove-Job -Job $writer -Force
+        $writer=$null
+        $counts='writes='+$written.writes+' refused='+$written.refused+' reads='+$reads+' failures='+$failures
+        Write-Output ("Operation-state race, ${reader}: $counts $failure $($written.why)")
+        $steady=$written.writes -gt 50 -and $written.refused -eq 0 -and $reads -gt 50 -and $failures -eq 0
+        Assert $steady "$reader never fails or blocks a writer atomically replacing the same file"
     }
-    $clock=[Diagnostics.Stopwatch]::StartNew()
-    while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
-    Assert (Test-Path -LiteralPath $ready) 'The concurrent writer started'
-    $reads=0;$failures=0;$failure=''
-    while($writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
-        try{$null=Read-RooIndustriesOperationJson $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
-    }
-    $writes=[int](Receive-Job -Job $writer -Wait)
-    Write-Output ('Operation-state race: writes='+$writes+' reads='+$reads+' failures='+$failures+' '+$failure)
-    Assert ($writes -gt 50 -and $reads -gt 50 -and $failures -eq 0) 'PowerShell readers never fail while a writer atomically replaces the same file'
     $killed=Join-Path $root 'killed.json'
     Write-RooIndustriesOperationJson @{generation=0;check=0} $killed
     $common=(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")

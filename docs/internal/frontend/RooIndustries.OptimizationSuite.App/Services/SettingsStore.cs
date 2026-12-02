@@ -48,7 +48,7 @@ public sealed class SettingsStore
         error = null;
         try
         {
-            values = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path))
+            values = JsonSerializer.Deserialize<Dictionary<string, string>>(RooIndustries.Optimizer.OperationFiles.ReadAllText(path))
                 ?? throw new JsonException("The settings file is empty.");
             return true;
         }

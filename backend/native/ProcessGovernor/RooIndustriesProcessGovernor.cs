@@ -296,7 +296,7 @@ public sealed class RooIndustriesProcessGovernor
     private static Dictionary<string, object> RunPolicy(string policyPath, MeasurementStart measurement)
     {
         JavaScriptSerializer serializer = NewSerializer();
-        GovernorPolicy policy = serializer.Deserialize<GovernorPolicy>(File.ReadAllText(policyPath));
+        GovernorPolicy policy = serializer.Deserialize<GovernorPolicy>(ReadShared(policyPath));
         if (policy == null)
         {
             throw new InvalidOperationException("Policy JSON did not deserialize.");
@@ -1865,9 +1865,18 @@ public sealed class RooIndustriesProcessGovernor
         return full;
     }
 
+    private static string ReadShared(string path)
+    {
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(stream, System.Text.Encoding.UTF8))
+        {
+            return reader.ReadToEnd();
+        }
+    }
+
     private static Dictionary<string, object> ReadJsonDictionary(string path)
     {
-        object value = NewSerializer().DeserializeObject(File.ReadAllText(Path.GetFullPath(path)));
+        object value = NewSerializer().DeserializeObject(ReadShared(Path.GetFullPath(path)));
         Dictionary<string, object> dict = AsDictionary(value);
         if (dict == null)
         {

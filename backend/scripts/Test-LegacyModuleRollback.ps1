@@ -1352,17 +1352,18 @@ function Wait-DependentBarrier {
     }
     $script:fakeServices=Import-Clixml -LiteralPath $State
 }
-function Get-Content {
-    [CmdletBinding()]param($LiteralPath,[switch]$Raw)
-    if ($LiteralPath -ceq $script:processBackup) {
+$read=${function:Read-RooIndustriesSharedText}
+function Read-RooIndustriesSharedText {
+    param($Path)
+    if ($Path -ceq $script:processBackup) {
         $script:backupReads++
         $selectedRead=if ($Latest) {2} else {1}
         if ($script:backupReads -eq $selectedRead -and $Barrier -eq 'BeforeRead') { Wait-DependentBarrier }
-        $bytes=Microsoft.PowerShell.Management\Get-Content -LiteralPath $LiteralPath -Raw:$Raw
+        $text=& $read $Path
         if ($script:backupReads -eq $selectedRead -and $Barrier -eq 'AfterRead') { Wait-DependentBarrier }
-        return $bytes
+        return $text
     }
-    Microsoft.PowerShell.Management\Get-Content -LiteralPath $LiteralPath -Raw:$Raw
+    & $read $Path
 }
 $write=${function:Write-JsonFile}
 function Write-JsonFile {
@@ -1538,10 +1539,11 @@ if (-not $restored.success) { exit 1 }
             $calls=$script:serviceCalls.Count
             $ConfirmApply=$true
             & {
-                function Get-Content {
-                    [CmdletBinding()]param($LiteralPath,[switch]$Raw)
-                    if ($LiteralPath -ceq $BackupPath) { throw 'Fixture backup read failure' }
-                    Microsoft.PowerShell.Management\Get-Content -LiteralPath $LiteralPath -Raw:$Raw
+                $read=${function:Read-RooIndustriesSharedText}
+                function Read-RooIndustriesSharedText {
+                    param($Path)
+                    if ($Path -ceq $BackupPath) { throw 'Fixture backup read failure' }
+                    & $read $Path
                 }
                 $refused=$false
                 try { Invoke-RollbackModule|Out-Null } catch { $refused=$_.Exception.Message -ceq 'Fixture backup read failure' }

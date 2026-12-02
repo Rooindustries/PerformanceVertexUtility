@@ -976,7 +976,7 @@ public sealed partial class LiveDataService
                 || NvidiaBool(root, "summary", "exportAttempted") is not { } exportAttempted
                 || !root.TryGetProperty("errors", out var errors) || errors.ValueKind != JsonValueKind.Array) return false;
             if (!File.Exists(rollbackManifestPath)) return !exportAttempted;
-            using var manifestDocument = JsonDocument.Parse(File.ReadAllText(rollbackManifestPath));
+            using var manifestDocument = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(rollbackManifestPath));
             var manifest = manifestDocument.RootElement;
             return NvidiaString(manifest, "actionId") == "drivers.nvidiaNip.rollbackManifest"
                 && NvidiaString(manifest, "restoreActionId") == "drivers.nvidiaNip.restoreProfile"
@@ -1085,7 +1085,7 @@ public sealed partial class LiveDataService
             || !File.Exists(recovery.RollbackManifestPath) || !File.Exists(recovery.ExportPath)) return false;
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(recovery.RollbackManifestPath));
+            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(recovery.RollbackManifestPath));
             var manifest = doc.RootElement;
             return NvidiaString(manifest, "actionId") == "drivers.nvidiaNip.rollbackManifest"
                 && NvidiaString(manifest, "restoreActionId") == "drivers.nvidiaNip.restoreProfile"
@@ -1212,7 +1212,7 @@ public sealed partial class LiveDataService
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(cleanupManifestPath));
+            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(cleanupManifestPath));
             if (!doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
             {
                 return Array.Empty<string>();
@@ -1242,7 +1242,7 @@ public sealed partial class LiveDataService
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(officialPreviewPath));
+            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(officialPreviewPath));
             if (!doc.RootElement.TryGetProperty("commands", out var commands) || commands.ValueKind != JsonValueKind.Array)
             {
                 return null;

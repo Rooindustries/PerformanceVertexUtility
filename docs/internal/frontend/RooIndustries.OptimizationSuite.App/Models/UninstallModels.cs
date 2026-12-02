@@ -401,7 +401,7 @@ public static class CleanupRecoveries
             if (System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(manifest)!, RestoredMarker))) continue;
             try
             {
-                using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(manifest));
+                using var document = System.Text.Json.JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(manifest));
                 var root = document.RootElement;
                 if (root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty("appId", out var id)
                     && id.ValueKind == System.Text.Json.JsonValueKind.String && id.GetString() is { Length: > 0 } appId
