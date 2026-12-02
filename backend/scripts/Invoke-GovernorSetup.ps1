@@ -503,34 +503,10 @@ function Get-Workers {
     })
 }
 
-function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds,[switch]$MatchPath){
-    $clock=[Diagnostics.Stopwatch]::StartNew()
+function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
     foreach($outcome in @(Stop-RooIndustriesProcesses $Targets $TimeoutMilliseconds)){
-        if($outcome.exception -and -not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-            Stop-GovernorProcess $outcome.target ([int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds)) $outcome.exception $MatchPath
-            continue
-        }
         [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.exception){$outcome.exception}elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
     }
-}
-
-function Stop-GovernorProcess($Target,[int]$TimeoutMilliseconds,$LoadError,[bool]$MatchPath){
-    $process=$null
-    try {
-        $process=[Diagnostics.Process]::GetProcessById([int]$Target.processId)
-        [void]$process.Handle
-        $created=ConvertTo-RooIndustriesFileTime $Target.created
-        $start=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
-        $precision=[long]$Target.precision
-        if($created -le 0){return [pscustomobject]@{result='Unverified';failure=$LoadError}}
-        if(($start-($start%$precision)) -ne ($created-($created%$precision))){return [pscustomobject]@{result='Gone';failure=$null}}
-        if($MatchPath -and $process.Path -ine [string]$Target.image){return [pscustomobject]@{result='Different';failure=$LoadError}}
-        $process.Kill()
-        if($process.WaitForExit($TimeoutMilliseconds)){return [pscustomobject]@{result='Stopped';failure=$null}}
-        [pscustomobject]@{result='Error';failure=$LoadError}
-    } catch [ArgumentException] {[pscustomobject]@{result='Gone';failure=$null}}
-    catch {[pscustomobject]@{result='Error';failure=$_}}
-    finally {if($process){$process.Dispose()}}
 }
 
 function Stop-Leftovers($Tasks){
@@ -542,12 +518,29 @@ function Stop-Leftovers($Tasks){
         return
     }
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000 -MatchPath)
+    $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
     $failed=@()
-    for($index=0;$index -lt $workers.Count;$index++){
-        $worker=$workers[$index];$attempt=$attempts[$index]
-        if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)}
-        elseif($attempt.result -ne 'Gone'){$failed+=$attempt}
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
+        foreach($worker in $workers){
+            try {
+                $process=[Diagnostics.Process]::GetProcessById([int]$worker.ProcessId)
+                try {
+                    [void]$process.Handle
+                    $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
+                    if($worker.CreationDate -and $process.Path -ieq $hostExe -and ($created-($created%10)) -eq $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){
+                        $process.Kill()
+                        Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
+                    }
+                } finally {$process.Dispose()}
+            } catch {}
+        }
+    }
+    else {
+        for($index=0;$index -lt $workers.Count;$index++){
+            $worker=$workers[$index];$attempt=$attempts[$index]
+            if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)}
+            elseif($attempt.result -ne 'Gone'){$failed+=$attempt}
+        }
     }
     while(@(Get-Workers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200}
     $left=@(Get-Workers)

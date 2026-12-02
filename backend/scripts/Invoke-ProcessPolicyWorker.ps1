@@ -61,7 +61,12 @@ function Stop-Worker {
             if($null -eq $status.hostRunning){throw ('Governor shutdown could not be verified: '+$status.error)}
         } while((& $same $status) -and $clock.Elapsed.TotalSeconds -lt 30)
         if(& $same $status){
-            [void](Stop-RooIndustriesProcess $target.processId $target.creationTimeFileTimeUtc 1 $target.executablePath 10000)
+            try {[void](Stop-RooIndustriesProcess $target.processId $target.creationTimeFileTimeUtc 1 $target.executablePath 10000)}
+            catch {
+                if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){throw}
+                $process=Get-Process -Id $target.processId -ErrorAction SilentlyContinue
+                if($process -and $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){$process.Kill();$process.WaitForExit(10000)|Out-Null}
+            }
             $status=Invoke-Core 'policy-status'
             if($null -eq $status.hostRunning -or (& $same $status)){throw 'The governor did not stop. Its recovery state was preserved.'}
         }
