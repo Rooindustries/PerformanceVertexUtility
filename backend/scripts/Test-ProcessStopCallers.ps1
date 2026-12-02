@@ -118,13 +118,13 @@ try{
     $workerKill=(Read-Function 'Invoke-ProcessPolicyWorker.ps1' 'Stop-Worker').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '& $same $status'},$true)
     $workerKill=[scriptblock]::Create($workerKill.Extent.Text)
     $same={param($Live) $Live.hostRunning -eq $true}
-    function Invoke-Core([string]$CoreAction){@{hostRunning=$script:stillListed -or -not ($script:workerGone -or $script:worker.HasExited)}}
+    function Invoke-Core([string]$CoreAction){if($script:statusFails){throw 'The governor helper returned a failed response.'};@{hostRunning=$script:stillListed -or -not ($script:workerGone -or $script:worker.HasExited)}}
     $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
     $ping32=Join-Path $env:SystemRoot 'SysWOW64\PING.EXE'
     $treeSource=Join-Path (Split-Path $PSScriptRoot -Parent) 'native\ProcessOutput\RooIndustriesProcessTree.cs'
     if(-not ('RooIndustries.Optimization.ProcessOutput.Launch' -as [type])){Add-Type -Path $treeSource}
-    foreach($order in 'gone','at open','at kill','not confirmed','not confirmed, still listed','different process','refused','32-bit','still starting'){
-        $script:workerGone=$false;$launch=$null;$stranger=$null;$script:stillListed=$order -eq 'not confirmed, still listed'
+    foreach($order in 'gone','at open','at kill','not confirmed','not confirmed, still listed','not confirmed, status fails','different process','refused','32-bit','still starting'){
+        $script:workerGone=$false;$launch=$null;$stranger=$null;$script:stillListed=$order -eq 'not confirmed, still listed';$script:statusFails=$order -eq 'not confirmed, status fails'
         if($order -eq 'still starting'){
             $launch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
             $script:worker=$launch
@@ -155,10 +155,10 @@ try{
             Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
-        $script:stillListed=$false
+        $script:stillListed=$false;$script:statusFails=$false
         $label='The governor fallback stop ('+$order+'): '+$thrown.Message
         switch($order){
-            'not confirmed, still listed' {Expect ($null -ne $thrown) $label}
+            {$_ -in 'not confirmed, still listed','not confirmed, status fails'} {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $script:worker.HasExited) $label}
             'different process' {Expect ($null -eq $thrown -and -not $stranger.HasExited) $label}
             default {Expect ($null -eq $thrown -and ($script:workerGone -or $script:worker.HasExited)) $label}
