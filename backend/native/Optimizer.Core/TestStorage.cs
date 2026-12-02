@@ -32,7 +32,6 @@ public static class TestStorage
     {
         Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "TestStorageRefusal", message = Refusal } }));
         Console.Out.Flush();
-        Console.Error.WriteLine(Refusal);
         Environment.Exit(1);
         return new InvalidOperationException(Refusal);
     }
