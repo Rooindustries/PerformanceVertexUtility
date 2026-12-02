@@ -258,7 +258,7 @@ public sealed class ProtectedSessions
             var authority = Path.Combine(root, "reviewed-preview.json");
             if (!string.Equals(previewPath, authority, StringComparison.OrdinalIgnoreCase))
             {
-                var reviewedBytes = File.ReadAllBytes(previewPath);
+                var reviewedBytes = OperationFiles.ReadAllBytes(previewPath);
                 if (!string.Equals(OperationFiles.Hash(reviewedBytes), reviewHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed preview changed before it could be retained.");
                 using var retained = new FileStream(authority, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 retained.Write(reviewedBytes); retained.Flush(flushToDisk: true);

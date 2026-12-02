@@ -185,7 +185,7 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
             foreach($name in @('.migrating','.migrated')){
                 $file=Get-Item -LiteralPath (Join-Path $folder.FullName $name) -Force -ErrorAction SilentlyContinue
                 if(-not $file -or $file.PSIsContainer -or ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device)) -or $file.Length -gt 65536){continue}
-                $stream=[IO.File]::Open($file.FullName,'Open','Read','Read')
+                $stream=Open-RooIndustriesSharedRead $file.FullName
                 try {
                     if($stream.Length -gt 65536){continue}
                     $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true))
@@ -384,4 +384,16 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         if ($file) { return $file }
     }
     throw ('Every temporary name next to ' + $full + ' is taken.')
+}
+
+function Open-RooIndustriesSharedRead([string]$Path) {
+    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    return [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+}
+
+function Read-RooIndustriesSharedText([string]$Path) {
+    if (Test-Path -LiteralPath $Path -PathType Container) { return Get-Content -LiteralPath $Path -Raw }
+    $stream = Open-RooIndustriesSharedRead (Convert-Path -LiteralPath $Path)
+    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }

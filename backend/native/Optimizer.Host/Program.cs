@@ -16,7 +16,7 @@ try
     if (!fromInput && RuntimeEnvironment.Release && action is not ("policy-run" or "protected-session-run" or "protected-session-watch"))
         throw new InvalidDataException("Requests must be passed on standard input.");
     using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
-    var requestBytes = fromInput ? ReadInput() : File.ReadAllBytes(args[1]);
+    var requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]);
     var request = OperationFiles.Deserialize<HostRequest>(requestBytes);
     if (!fromInput && (action is "rule-save" or "rule-delete" or "policy-pause" or "policy-secure" or "policy-adopt" or "policy-stop" or "operations-secure" or "data-secure" || action == "policy-run" && request.DurationSeconds is not null))
         throw new InvalidDataException("Governor and recovery-folder requests must be passed on standard input.");
@@ -217,7 +217,7 @@ try
                 if (resident) ProcessPolicyAdoption.Adopt(policyRoot);
                 data = new ProcessPolicyHost(new(policyRoot), Excluded).Run(cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
-                    () => { if (resident && !File.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
+                    () => { if (resident && !OperationFiles.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
             }
             break;
         case "policy-stop":
@@ -393,15 +393,19 @@ static CleanupContext CleanupContextFor(HostRequest request)
     }
     else fixtureFolderOnly = plan.TryGetProperty("fixtureRoot", out var fixtureRoot) && fixtureRoot.GetString() is { Length: > 0 };
 #endif
+    var empty = "{\"complete\":true,\"apps\":[],\"registrations\":[],\"firstVersionRegistrations\":[],\"locationErrors\":[]}";
     var inventory = fixtureFolderOnly
-        ? JsonDocument.Parse("{\"complete\":true,\"apps\":[],\"registrations\":[],\"locationErrors\":[]}").RootElement
+        ? JsonDocument.Parse(empty).RootElement
         : RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", inventoryArguments, inventorySwitches);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
     var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
+    (string, string)[] Listed(string name) => inventory.GetProperty(name).EnumerateArray()
+        .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!))
+        .ToArray();
     return new(source, authority, Application(app), peers, complete)
     {
-        Fingerprints = inventory.GetProperty("registrations").EnumerateArray()
-            .Select(entry => (entry.GetProperty("registration").GetString()!, entry.GetProperty("fingerprint").GetString()!)).ToArray(),
+        Fingerprints = Listed("registrations"),
+        FirstVersionFingerprints = Listed("firstVersionRegistrations"),
         LocationsComplete = inventory.GetProperty("locationErrors").GetArrayLength() == 0,
     };
 }
