@@ -1,10 +1,129 @@
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 
 static class RegistryTweakChecks
 {
     public const string Root = @"Software\RooIndustriesTweakTests\ec3d917cb672498785218eb3d0aa790f";
+    [DllImport("advapi32.dll")] static extern int RegQueryInfoKey(SafeRegistryHandle key, IntPtr className, IntPtr classLength, IntPtr reserved, IntPtr subKeys,
+        IntPtr maxSubKey, IntPtr maxClass, IntPtr values, IntPtr maxValueName, IntPtr maxValue, IntPtr security, out long written);
+    public static void WayBack(string files, Action<bool, string> check, Action<Action, string> reject)
+    {
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using (var existing = hive.OpenSubKey(Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
+        var parentExisted = false;
+        using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        var store = new RegistryTweakStore(new("CurrentUser", "Registry64", Root + @"\Recovery", "value", "State"));
+        var candidates = new[] { "PairA", "PairB" }.SelectMany(key => new[] { "First", "Second" }.Select(name => new RegistryAddress("CurrentUser", "Registry64", Root + @"\" + key, "value", name))).ToArray();
+        (RegistryAddress Locked, RegistryAddress First) Roles(Func<RegistryAddress, string> id)
+        {
+            var lowest = candidates.MinBy(id, StringComparer.Ordinal)!;
+            return (lowest, candidates.First(address => address.KeyPath != lowest.KeyPath && address.ValueName == "First"));
+        }
+        foreach (var sid in new[] { "S-1-5-21-1-2-3-1001", "S-1-5-21-111111111-222222222-333333333-500", "S-1-5-18", "S-1-12-1-1234567890-1234567890-1234567890-1234567890" })
+        {
+            string Simulated(RegistryAddress address) => new TweakRead { Address = address, NativeKey = @"\REGISTRY\USER\" + sid + @"\" + address.KeyPath, KeyExists = true, MissingKeys = [], Value = null }.Id;
+            var (low, pair) = Roles(Simulated);
+            check(string.CompareOrdinal(Simulated(low), Simulated(pair)) < 0 && string.CompareOrdinal(Simulated(low), Simulated(pair with { ValueName = "Second" })) < 0,
+                "The refused fixture value sorts before both values it is checked against, for account " + sid);
+        }
+        var (locked, first) = Roles(address => store.Read(address).Id);
+        var second = first with { ValueName = "Second" };
+        var parentKey = Root + @"\Parent";
+        var child = locked with { KeyPath = parentKey + @"\Missing", ValueName = "Child" };
+        TweakDefinition On(string id, RegistryAddress target) => new(id, id, "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
+            [new("on", "On", [new(target, 1)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
+        var setting = new TweakDefinition("locked", "locked", "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none",
+            [new("zero", "Zero", [new(locked, 0)]), new("remove", "Remove this override", [new(locked, null)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
+        var preset = new TweakPreset("way-back", "Way back", [new("locked", "remove"), new("first", "on"), new("second", "on")]);
+        var engine = new TweakEngine(new TweakCatalog(1, "fixture", [setting, On("first", first), On("second", second), On("child", child)], [preset]), store);
+        (string?, RegistryValueKind, long) Locked()
+        {
+            using var key = hive.OpenSubKey(locked.KeyPath)!;
+            if (RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) != 0) throw new InvalidDataException("The fixture key time is unreadable.");
+            return (key.GetValue(locked.ValueName)?.ToString(), key.GetValueKind(locked.ValueName), written);
+        }
+        object? Open(string name) { using var key = hive.OpenSubKey(first.KeyPath); return key?.GetValue(name); }
+        string[] Offered() => engine.Detect().Settings.Single(status => status.Id == "locked").AvailableChoices ?? [];
+        var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
+        void Deny(bool add)
+        {
+            using var key = hive.OpenSubKey(locked.KeyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+            var security = key.GetAccessControl();
+            if (add) security.AddAccessRule(deny); else security.RemoveAccessRule(deny);
+            key.SetAccessControl(security);
+        }
+        try
+        {
+            using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue(locked.ValueName, 1, RegistryValueKind.DWord);
+            var writable = Locked();
+            check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1 && Locked() == writable,
+                "Review of a delete Windows allows both ways passes, and its way-back check leaves the data, type and key write time unchanged");
+            Deny(true);
+            try
+            {
+                var refused = Locked();
+                check(Offered() is ["zero", "remove"], "The page still shows both choices for a value Windows won't write");
+                reject(() => engine.Preview("locked", [new("locked", "remove")]), "Review refuses a delete whose undo Windows would refuse");
+                reject(() => engine.Preview("locked", [new("locked", "zero")]), "Review refuses a write Windows would refuse");
+                var plan = engine.PreviewPreset("preset", "way-back");
+                check(plan.Skipped is ["locked"] && plan.Changes.Length == 2 && plan.Selections.Length == 2,
+                    "A preset skips the refused choice and still checks the two values after it in the same key: " + string.Join(", ", plan.Skipped ?? []));
+                check(Locked() == refused && Open("First") is null && Open("Second") is null, "Refused reviews and the preset review leave every value, type and key write time unchanged");
+                var path = Path.Combine(files, plan.OperationId + ".json"); OperationFiles.Write(path, plan);
+                engine.Apply(path, OperationFiles.HashFile(path));
+                check(Equals(Open("First"), 1) && Equals(Open("Second"), 1) && Locked() == refused, "Applying that preset writes the two allowed values and leaves the refused one alone");
+                var undo = engine.Preview("preset", []); path = Path.Combine(files, undo.OperationId + ".json"); OperationFiles.Write(path, undo);
+                engine.Apply(path, OperationFiles.HashFile(path));
+                check(Open("First") is null && Open("Second") is null, "Undo of the preset removes both values");
+            }
+            finally { Deny(false); }
+            check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1, "Review passes again once Windows allows the write");
+
+            hive.CreateSubKey(parentKey).Dispose();
+            using (var key = hive.OpenSubKey(parentKey)) check(engine.Preview("child", [new("child", "on")]).Changes is [{ Before.KeyExists: false }] && key!.SubKeyCount == 0,
+                "A write into a missing key is checked by creating, writing and removing the key in a rolled-back transaction, and leaves no key behind");
+            var user = WindowsIdentity.GetCurrent().User!;
+            foreach (var (rule, what) in new[]
+            {
+                (new RegistryAccessRule(user, RegistryRights.CreateSubKey, AccessControlType.Deny), "whose parent refuses creating it"),
+                (new RegistryAccessRule(user, RegistryRights.Delete, InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly, AccessControlType.Deny), "whose created key couldn't be removed again"),
+            })
+            {
+                void Rule(bool add)
+                {
+                    using var key = hive.OpenSubKey(parentKey, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+                    var security = key.GetAccessControl();
+                    if (add) security.AddAccessRule(rule); else security.RemoveAccessRule(rule);
+                    key.SetAccessControl(security);
+                }
+                Rule(true);
+                try
+                {
+                    var refusal = "";
+                    try { engine.Preview("child", [new("child", "on")]); } catch (InvalidDataException error) { refusal = error.Message; }
+                    using var key = hive.OpenSubKey(parentKey);
+                    check(refusal == "child is not supported on this Windows build or edition." && key!.SubKeyCount == 0, "A write into a missing key " + what + " is refused at review and leaves no key behind: " + refusal);
+                }
+                finally { Rule(false); }
+            }
+
+            var gone = locked with { KeyPath = Root + @"\Gone", ValueName = "Gone" };
+            using (var key = hive.CreateSubKey(gone.KeyPath)) key.SetValue("Gone", 1, RegistryValueKind.DWord);
+            var stale = store.Read(gone);
+            hive.DeleteSubKeyTree(gone.KeyPath);
+            long RootTime() { using var key = hive.OpenSubKey(Root)!; return RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) == 0 ? written : -1; }
+            var rootBefore = RootTime();
+            var answers = store.Writable([(stale, [null, stale.Value])]);
+            using (var key = hive.OpenSubKey(gone.KeyPath)) check(answers is [false] && key is null && RootTime() == rootBefore,
+                "A key deleted after it was read makes the way-back check refuse, without creating the key or touching its parent");
+        }
+        finally { Remove(hive, parentExisted, check); }
+    }
     public static void Run(string files, Action<bool, string> check, Action<Action, string> reject)
     {
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);

@@ -106,7 +106,7 @@ try
             RequireConfirmation(request);
             var tweakPreview = Require(request.PreviewPath, "preview path");
             var tweakHash = Require(request.ReviewHash, "review hash");
-            if (action == "tweak-restore" && OperationFiles.Read<TweakPlan>(tweakPreview, tweakHash).Selections.Length != 0)
+            if (action == "tweak-restore" && !OperationFiles.Read<TweakPlan>(tweakPreview, tweakHash).Restore)
                 throw new InvalidDataException("Restore requires a reviewed empty selection for the profile.");
             if (action == "tweak-restore") RequireEarlierReceipts();
             var tweakApplied = Tweaks(request).Apply(tweakPreview, tweakHash, request.AcceptDataLoss == true);
