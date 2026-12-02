@@ -10,7 +10,8 @@ static TweakState Load(byte[] bytes, Dictionary<string, byte[]> stored)
     TweakEngine.ValidateState(state, MemoryStore.Fixture);
     return state;
 }
-var shapes = Shapes.Write(catalog, () => new(Save, Load), journal => JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json));
+static byte[] Journal(ControlJournal journal) => JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+var shapes = Shapes.Write(catalog, () => new(Save, Load), Journal);
 Shapes.Write(output, shapes);
 Console.WriteLine("Wrote " + string.Join(", ", shapes.Keys));
 var failures = 0;
@@ -22,7 +23,8 @@ foreach (var (name, saved) in Shapes.Read(fresh))
         if (saved.Journal is { } journal)
         {
             var read = OperationFiles.Deserialize<ControlJournal>(journal);
-            outcome = read.Plan.Context.Owner == MemoryStore.Fixture.Owner && read.Plan.Controls is { Changes.Length: 1 } ? "restore" : "wrong";
+            var whole = read.Plan.Context.Owner == MemoryStore.Fixture.Owner && read.Plan.Controls is { Changes.Length: 1 };
+            outcome = whole ? "restore" : "wrong";
         }
         else
         {
@@ -30,11 +32,18 @@ foreach (var (name, saved) in Shapes.Read(fresh))
             store.Undo(catalog);
             outcome = saved.Restored(store, value => value) ? "restore" : "wrong";
         }
-        Console.WriteLine("READ " + name + ": " + (outcome == "restore" ? "reads it and Undo restores every value" : "reads it but Undo does not restore"));
+        var said = outcome == "restore" ? "reads it and Undo restores every value" : "reads it but Undo does not restore";
+        Console.WriteLine("READ " + name + ": " + said);
     }
-    catch (Exception error) { outcome = "refuse"; Console.WriteLine("REFUSED " + name + ": " + error.GetType().Name + ": " + error.Message); }
+    catch (Exception error)
+    {
+        outcome = "refuse";
+        Console.WriteLine("REFUSED " + name + ": " + error.GetType().Name + ": " + error.Message);
+    }
     var expected = refused.Contains(name) ? "refuse" : saved.Expect;
-    if (outcome != expected) { failures++; Console.WriteLine("FAIL " + name + ": expected " + expected + ", got " + outcome); }
+    if (outcome == expected) continue;
+    failures++;
+    Console.WriteLine("FAIL " + name + ": expected " + expected + ", got " + outcome);
 }
 Console.WriteLine("The older build read this build's shapes with " + failures + " failures.");
 return failures == 0 ? 0 : 1;

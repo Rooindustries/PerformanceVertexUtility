@@ -6,7 +6,11 @@ using RooIndustries.Optimizer;
 if (args is ["--service-probe"]) { ServiceProbe.Start(); return; }
 if (args is ["--service-probe-slow-start", var probeName, var probeDelay]) { ServiceProbe.Start(probeName, int.Parse(probeDelay)); return; }
 if (args is ["--kill-apply-child", var killFiles]) { KillApplyChecks.Child(killFiles); return; }
-if (args is ["--undo-kill-child", var undoFiles]) { RegistryTweakChecks.UndoChild(undoFiles); return; }
+if (args is ["--undo-kill-child", var undoFiles])
+{
+    RegistryTweakChecks.UndoChild(undoFiles);
+    return;
+}
 if (args is ["--timer-worker", var timerLaunch]) { TimerStartupChecks.Worker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--timer-detached-start", var detachedRoot]) { TimerChecks.DetachedStart(detachedRoot); return; }
@@ -116,7 +120,13 @@ try
     if (args is [_, "--feature-checks"]) { FeatureChecks.Run(root, catalog, Check); Console.WriteLine($"Completed {count} feature checks."); return; }
     if (args is [_, "--seed-feature-restart", var seedKey, var seedStates]) { FeatureRestartChecks.Seed(catalog, root, seedKey, seedStates); return; }
     if (args is [_, "--feature-restart-fixture"]) { FeatureRestartChecks.Run(root, Check); Console.WriteLine($"Completed {count} feature restart checks."); return; }
-    if (args is [_, "--way-back-fixture"]) { RegistryTweakChecks.WayBack(root, Check, Reject); RegistryTweakChecks.UndoSizes(root, Check); Console.WriteLine($"Completed {count} way-back checks."); return; }
+    if (args is [_, "--way-back-fixture"])
+    {
+        RegistryTweakChecks.WayBack(root, Check, Reject);
+        RegistryTweakChecks.UndoSizes(root, Check);
+        Console.WriteLine($"Completed {count} way-back checks.");
+        return;
+    }
     if (args is [_, "--registry-fixture"]) { RegistryTweakChecks.Run(root, Check, Reject); Console.WriteLine($"Completed {count} native registry checks."); return; }
     if (args is [_, "--windows-default-fixture"]) { RegistryTweakChecks.WindowsDefaults(root, repo, catalog, Check, Reject); Console.WriteLine($"Completed {count} Windows default checks."); return; }
     catalog.Validate();

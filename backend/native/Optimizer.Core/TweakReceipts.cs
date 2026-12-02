@@ -6,12 +6,18 @@ namespace RooIndustries.Optimizer;
 public static class TweakReceipts
 {
     public const int InlineBytes = 1024;
-    private const string Incomplete = "The saved tweak state is incomplete or belongs to another Windows user, machine, or store.";
+    private const string Incomplete =
+        "The saved tweak state is incomplete or belongs to another Windows user, machine, or store.";
 
     public static byte[] Store(TweakState state, Dictionary<string, byte[]> values)
     {
-        state.History = state.History.Select(entry => entry with { Changes = Changes(entry.Changes, Out(null)) }).ToArray();
-        return TweakEngine.Fit(state, item => { values.Clear(); return Serialize(item, values); });
+        state.History = state.History
+            .Select(entry => entry with { Changes = Changes(entry.Changes, Out(null)) }).ToArray();
+        return TweakEngine.Fit(state, item =>
+        {
+            values.Clear();
+            return Serialize(item, values);
+        });
     }
 
     public static TweakState Read(byte[] bytes, Func<string, byte[]?> stored)
@@ -21,7 +27,8 @@ public static class TweakReceipts
         {
             if (value?.Sha256 is not { } hash) return value;
             var data = stored(hash);
-            if (data is null || value.Bytes.Length != 0 || OperationFiles.Hash(data) != hash) throw new InvalidDataException(Incomplete);
+            if (data is null || value.Bytes.Length != 0 || OperationFiles.Hash(data) != hash)
+                throw new InvalidDataException(Incomplete);
             return value with { Bytes = data, Sha256 = null };
         }
         return state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In) };
@@ -37,10 +44,12 @@ public static class TweakReceipts
         }
     }
 
-    public static byte[] Journal(ControlJournal journal) => JsonSerializer.SerializeToUtf8Bytes(journal with
+    public static byte[] Journal(ControlJournal journal)
     {
-        Plan = journal.Plan with { Expected = [], Changes = [], Held = [], Profiles = journal.Plan.Profiles.Select(profile => profile with { Claims = [] }).ToArray() },
-    }, OperationFiles.Json);
+        var profiles = journal.Plan.Profiles.Select(profile => profile with { Claims = [] }).ToArray();
+        var plan = journal.Plan with { Expected = [], Changes = [], Held = [], Profiles = profiles };
+        return JsonSerializer.SerializeToUtf8Bytes(journal with { Plan = plan }, OperationFiles.Json);
+    }
 
     public static long UndoBytes(TweakState state)
     {
@@ -53,21 +62,35 @@ public static class TweakReceipts
             var address = claims[held.Original.Id].Select(claim => claim.Target.Address).Append(held.Original.Address)
                 .MaxBy(item => JsonSerializer.SerializeToUtf8Bytes(item, OperationFiles.Json).Length)!;
             var parts = held.Original.NativeKey.Split('\\');
-            var natives = Enumerable.Range(4, Math.Max(0, parts.Length - 3)).Select(count => string.Join('\\', parts.Take(count))).ToArray();
+            var natives = Enumerable.Range(4, Math.Max(0, parts.Length - 3))
+                .Select(count => string.Join('\\', parts.Take(count))).ToArray();
             var paths = natives.Select(native => string.Join('\\', native.Split('\\').Skip(3))).ToArray();
             for (var index = 0; index < natives.Length; index++)
-                keys.TryAdd(natives[index], new(address with { Hive = "LocalMachine", KeyPath = paths[index], Kind = "key", ValueName = null }, natives[index], zero));
-            return new(held.Original with { Address = address, KeyExists = false, Value = Most(address), MissingKeys = paths }, Most(address));
+            {
+                var key = address with
+                {
+                    Hive = "LocalMachine", KeyPath = paths[index], Kind = "key", ValueName = null,
+                };
+                keys.TryAdd(natives[index], new(key, natives[index], zero));
+            }
+            var before = held.Original with
+            {
+                Address = address, KeyExists = false, Value = Most(address), MissingKeys = paths,
+            };
+            return new(before, Most(address));
         }
         var changes = state.Held.Select(Worst).ToArray();
         var profile = state.Profiles.Select(item => item.Id).Append("").MaxBy(id => id.Length)!;
-        var entry = new TweakHistory(zero[..32], zero, profile, DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc), changes,
-            state.Controls?.Select(held => new ControlMutation(held.Original, held.Applied)).ToArray());
-        return Serialize(state with
+        var controls = state.Controls?.Select(held => new ControlMutation(held.Original, held.Applied)).ToArray();
+        var latest = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
+        var entry = new TweakHistory(zero[..32], zero, profile, latest, changes, controls);
+        var worst = state.Held.Select(held => held with
         {
-            Held = state.Held.Select(held => held with { Applied = Most(held.Original.Address), RestoreValue = Most(held.Original.Address), Composed = false }).ToArray(),
-            CreatedKeys = [.. keys.Values], History = [entry], Notices = [RegistryTweakStore.RestartNotice],
-        }, null).LongLength;
+            Applied = Most(held.Original.Address), RestoreValue = Most(held.Original.Address), Composed = false,
+        }).ToArray();
+        var notices = new[] { RegistryTweakStore.RestartNotice };
+        var undone = state with { Held = worst, CreatedKeys = [.. keys.Values], History = [entry], Notices = notices };
+        return Serialize(undone, null).LongLength;
     }
 
     private static Func<RegistryValueData?, RegistryValueData?> Out(Dictionary<string, byte[]>? values) => value =>
@@ -77,15 +100,31 @@ public static class TweakReceipts
         values?.TryAdd(hash, value.Bytes);
         return value with { Bytes = [], Sha256 = hash };
     };
-    private static byte[] Serialize(TweakState state, Dictionary<string, byte[]>? values) =>
-        JsonSerializer.SerializeToUtf8Bytes(state with { Profiles = Profiles(state.Profiles, Out(values)), Held = Held(state.Held, Out(values)) }, OperationFiles.Json);
-    private static TweakRead Value(TweakRead read, Func<RegistryValueData?, RegistryValueData?> map) => read with { Value = map(read.Value) };
+    private static byte[] Serialize(TweakState state, Dictionary<string, byte[]>? values)
+    {
+        var saved = state with
+        {
+            Profiles = Profiles(state.Profiles, Out(values)), Held = Held(state.Held, Out(values)),
+        };
+        return JsonSerializer.SerializeToUtf8Bytes(saved, OperationFiles.Json);
+    }
+    private static TweakRead Value(TweakRead read, Func<RegistryValueData?, RegistryValueData?> map) =>
+        read with { Value = map(read.Value) };
     private static TweakMutation[] Changes(TweakMutation[] changes, Func<RegistryValueData?, RegistryValueData?> map) =>
         changes.Select(change => new TweakMutation(Value(change.Before, map), map(change.After))).ToArray();
     private static TweakHeldValue[] Held(TweakHeldValue[] held, Func<RegistryValueData?, RegistryValueData?> map) =>
-        held?.Select(item => item with { Original = Value(item.Original, map), Applied = map(item.Applied), RestoreValue = map(item.RestoreValue) }).ToArray()!;
-    private static TweakProfile[] Profiles(TweakProfile[] profiles, Func<RegistryValueData?, RegistryValueData?> map) => profiles?.Select(profile => profile is null ? profile! : profile with
-    {
-        Claims = profile.Claims?.Select(claim => claim with { Target = Value(claim.Target, map), Desired = map(claim.Desired) }).ToArray()!,
-    }).ToArray()!;
+        held?.Select(item => item with
+        {
+            Original = Value(item.Original, map),
+            Applied = map(item.Applied),
+            RestoreValue = map(item.RestoreValue),
+        }).ToArray()!;
+    private static TweakProfile[] Profiles(TweakProfile[] profiles, Func<RegistryValueData?, RegistryValueData?> map) =>
+        profiles?.Select(profile => profile is null ? profile! : profile with
+        {
+            Claims = profile.Claims?.Select(claim => claim with
+            {
+                Target = Value(claim.Target, map), Desired = map(claim.Desired),
+            }).ToArray()!,
+        }).ToArray()!;
 }

@@ -146,7 +146,9 @@ public sealed class RegistryTweakStore : ITweakStore
     public TweakRecovery Recovery()
     {
         var pending = ReadPending();
-        return new(Saved(), pending, pending is null ? null : OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(pending, OperationFiles.Json)));
+        var bytes = pending is null ? null : JsonSerializer.SerializeToUtf8Bytes(pending, OperationFiles.Json);
+        var hash = bytes is null ? null : OperationFiles.Hash(bytes);
+        return new(Saved(), pending, hash);
     }
     public bool Recover(string reviewHash)
     {
@@ -257,15 +259,18 @@ public sealed class RegistryTweakStore : ITweakStore
         var now = current ?? CurrentBoot();
         return now is null || string.Equals(recorded, now, StringComparison.Ordinal);
     }
-    private TweakState? Saved() => TweakReceipts.Settled(() => RegistryNative.ReadTweak(_stateAddress).Value, value => Decode(value));
-    private TweakState? Decode(RegistryValueData? value, HashSet<string>? stored = null, RegistryTransaction? transaction = null)
+    private TweakState? Saved() =>
+        TweakReceipts.Settled(() => RegistryNative.ReadTweak(_stateAddress).Value, value => Decode(value));
+    private TweakState? Decode(RegistryValueData? value, HashSet<string>? stored = null,
+        RegistryTransaction? transaction = null)
     {
         if (value is null) return null;
         if (value.Type != 3) throw new InvalidDataException("The tweak recovery store has an unexpected registry type.");
         var result = TweakReceipts.Read(value.Bytes, hash =>
         {
             stored?.Add(hash);
-            return RegistryNative.ReadTweak(_stateAddress with { ValueName = hash }, transaction).Value is { Type: 3 } data ? data.Bytes : null;
+            var data = RegistryNative.ReadTweak(_stateAddress with { ValueName = hash }, transaction).Value;
+            return data is { Type: 3 } ? data.Bytes : null;
         });
         TweakEngine.ValidateState(result, Context);
         return result;
@@ -273,13 +278,17 @@ public sealed class RegistryTweakStore : ITweakStore
     private void Save(TweakState state, string native, HashSet<string> stored, RegistryTransaction transaction)
     {
         var values = new Dictionary<string, byte[]>();
-        RegistryNative.SetTweak(_stateAddress, native, new("State", 3, TweakReceipts.Store(state, values)), transaction);
+        var receipt = TweakReceipts.Store(state, values);
+        RegistryNative.SetTweak(_stateAddress, native, new("State", 3, receipt), transaction);
         foreach (var (hash, bytes) in values)
         {
             var address = _stateAddress with { ValueName = hash };
-            if (!TweakRead.SameValue(RegistryNative.ReadTweak(address, transaction).Value, new(hash, 3, bytes))) RegistryNative.SetTweak(address, native, new(hash, 3, bytes), transaction);
+            var value = new RegistryValueData(hash, 3, bytes);
+            if (!TweakRead.SameValue(RegistryNative.ReadTweak(address, transaction).Value, value))
+                RegistryNative.SetTweak(address, native, value, transaction);
         }
-        foreach (var hash in stored.Except(values.Keys)) RegistryNative.SetTweak(_stateAddress with { ValueName = hash }, native, null, transaction);
+        foreach (var hash in stored.Except(values.Keys))
+            RegistryNative.SetTweak(_stateAddress with { ValueName = hash }, native, null, transaction);
     }
     public TweakState Commit(TweakPlan plan, string reviewHash)
     {
@@ -326,8 +335,14 @@ public sealed class RegistryTweakStore : ITweakStore
         var next = TweakEngine.NextState(plan, reviewHash, previous);
         var created = next.CreatedKeys.ToList();
         foreach (var change in plan.Changes)
-            foreach (var key in RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction))
-                { created.RemoveAll(item => item.NativeKey.Equals(key.NativeKey, StringComparison.OrdinalIgnoreCase)); created.Add(key); }
+        {
+            var keys = RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction);
+            foreach (var key in keys)
+            {
+                created.RemoveAll(item => item.NativeKey.Equals(key.NativeKey, StringComparison.OrdinalIgnoreCase));
+                created.Add(key);
+            }
+        }
         var notices = new List<string>();
         foreach (var key in created.OrderByDescending(item => item.NativeKey.Length).ToArray())
         {

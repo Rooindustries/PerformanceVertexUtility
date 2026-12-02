@@ -21,14 +21,17 @@ def check(root):
         work = Path(work)
         steps = [[*run, current, '--', 'write', str(root), str(work / 'new')]]
         for name, (commit, refused) in OLDER.items():
-            if subprocess.run(['git', 'cat-file', '-e', commit + '^{commit}'], cwd=root, capture_output=True).returncode != 0:
+            known = subprocess.run(['git', 'cat-file', '-e', commit + '^{commit}'], cwd=root, capture_output=True)
+            if known.returncode != 0:
                 subprocess.run(['git', 'fetch', '--quiet', '--depth', '1', 'origin', commit], cwd=root, check=True)
             archive = subprocess.run(['git', 'archive', commit, *SOURCES], cwd=root, capture_output=True, check=True).stdout
             with tarfile.open(fileobj=io.BytesIO(archive)) as files:
                 files.extractall(work / name, filter='data')
-            shutil.copytree(root / 'tools/validation/ReceiptCompat', work / name / 'reader', ignore=shutil.ignore_patterns('bin', 'obj'))
+            reader = work / name / 'reader'
+            shutil.copytree(root / 'tools/validation/ReceiptCompat', reader, ignore=shutil.ignore_patterns('bin', 'obj'))
             core = work / name / 'backend/native/Optimizer.Core/Optimizer.Core.csproj'
-            steps.append([*run, str(work / name / 'reader/Older/Older.csproj'), f'-p:Core={core}', '--', str(work / name), str(work / name / 'shapes'), str(work / 'new'), refused])
+            older = [str(work / name), str(work / name / 'shapes'), str(work / 'new'), refused]
+            steps.append([*run, str(reader / 'Older/Older.csproj'), f'-p:Core={core}', '--', *older])
             steps.append([*run, current, '--', 'read', str(root), str(work / name / 'shapes')])
         for step in steps:
             result = subprocess.run(step, cwd=root, capture_output=True, text=True)
