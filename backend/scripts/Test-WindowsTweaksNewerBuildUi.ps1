@@ -7,7 +7,8 @@ if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
 }
-$catalog=Get-Content -LiteralPath (Join-Path $root 'backend\catalogs\windows-tweaks.json') -Raw|ConvertFrom-Json
+$catalogPath=Join-Path $root 'backend\catalogs\windows-tweaks.json'
+$catalog=Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8|ConvertFrom-Json
 $checked=[int]$catalog.checkedThroughBuild
 if($Build -eq 0){$Build=$checked+100}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-newer-build-ui-'+[guid]::NewGuid().ToString('N'))
@@ -72,7 +73,7 @@ function Invoke-Host([string]$Command,[hashtable]$Request){
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
 }
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
-    $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
+    $document=Get-Content -LiteralPath $fixture -Raw -Encoding UTF8|ConvertFrom-Json
     foreach($key in $document.keys.PSObject.Properties){
         if(-not $key.Value.nativeKey.EndsWith($KeySuffix,[StringComparison]::OrdinalIgnoreCase)){continue}
         $value=$key.Value.values.PSObject.Properties[$Name.ToUpperInvariant()]
@@ -132,7 +133,7 @@ function Get-SectionRows{
     $counts
 }
 function Start-App([int]$AppBuild){
-    $document=Get-Content -LiteralPath $fixture -Raw|ConvertFrom-Json
+    $document=Get-Content -LiteralPath $fixture -Raw -Encoding UTF8|ConvertFrom-Json
     $document.context.windowsBuild=$AppBuild
     [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),$utf8)
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
@@ -171,9 +172,9 @@ function Remove-FixtureMarkers{
 }
 function Get-Win11ExcludedNames{
     $coveragePath=Join-Path $root 'backend\catalogs\windows-tweak-coverage.json'
-    $coverage=Get-Content -LiteralPath $coveragePath -Raw|ConvertFrom-Json
+    $coverage=Get-Content -LiteralPath $coveragePath -Raw -Encoding UTF8|ConvertFrom-Json
     $names=foreach($file in Get-ChildItem -LiteralPath (Join-Path $root 'backend\catalogs\sources') -Filter '*.json'){
-        $source=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
+        $source=Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8|ConvertFrom-Json
         $records=@($source.records)
         for($index=0;$index -lt $records.Count;$index++){
             $record=$records[$index]
