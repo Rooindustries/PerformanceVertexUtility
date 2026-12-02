@@ -25,6 +25,30 @@ def reachable(gate):
     return gate['maximumBuild'] is None or gate['minimumBuild'] <= gate['maximumBuild']
 
 
+WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
+
+
+def excluded_windows(record):
+    fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
+    return {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
+
+
+def outside(gates, record):
+    for name in sorted(excluded_windows(record)):
+        if name not in WINDOWS_RELEASES:
+            raise ValueError('Unknown excluded Windows release: ' + record['id'] + ' ' + name)
+        low, high = WINDOWS_RELEASES[name]
+        kept = []
+        for gate in gates:
+            if gate['minimumBuild'] < low:
+                end = low - 1 if gate['maximumBuild'] is None else min(low - 1, gate['maximumBuild'])
+                kept.append(dict(gate, maximumBuild=end))
+            if high is not None and (gate['maximumBuild'] is None or gate['maximumBuild'] > high):
+                kept.append(dict(gate, minimumBuild=max(gate['minimumBuild'], high + 1)))
+        gates = kept
+    return gates
+
+
 def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()[:16]
 
@@ -630,7 +654,7 @@ def compile_catalog():
     inputs = [(file, json.loads(file.read_text())) for file in sorted(SOURCE.glob('*.json')) if file.name != 'verified-settings.json'] + extra_windows_tweaks.sources(ROOT)
     for file, source in inputs:
         for record_index, record in enumerate(source['records']):
-            gates = [gate for gate in record['availability'] if reachable(gate)]
+            gates = [gate for gate in outside(record['availability'], record) if reachable(gate)]
             covered = {'product': source['product'], 'version': source['version'], 'sourceId': record['id'], 'name': record['name'], 'variant': record_index, 'options': []}
             if record.get('feature'): covered['feature'] = record['feature']
             for direction, effects in record['effects'].items():

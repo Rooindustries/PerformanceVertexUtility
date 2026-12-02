@@ -7,6 +7,35 @@ from jsonschema import Draft202012Validator
 
 
 NEVER_IN_FPS_PRESET = {'windows.6ae403065279ea14'}
+WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
+
+
+def excluded_windows_failures(root, catalog, coverage):
+    excluded = {}
+    for file in sorted((root / 'backend/catalogs/sources').glob('*.json')):
+        source = json.loads(file.read_text())
+        for index, record in enumerate(source.get('records', [])):
+            fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
+            names = {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
+            if names:
+                excluded[(source['product'], record['id'], index)] = names
+    settings = {setting['id']: setting for setting in catalog['settings']}
+    top = float('inf')
+    failures = []
+    for record in coverage['records']:
+        for name in sorted(excluded.get((record['product'], record['sourceId'], record['variant']), set())):
+            if name not in WINDOWS_RELEASES:
+                failures.append('Unknown excluded Windows release ' + name + ': ' + record['sourceId'])
+                continue
+            low, high = WINDOWS_RELEASES[name]
+            for selection in (item for option in record['options'] for item in option.get('selections', [])):
+                setting = settings[selection['settingId']]
+                option = next(item for item in setting['options'] if item['id'] == selection['optionId'])
+                gates = option.get('availability', [setting])
+                reached = [gate for gate in gates if gate['minimumBuild'] <= (high or top)]
+                if any(low <= (gate['maximumBuild'] or top) for gate in reached):
+                    failures.append('A record that excludes ' + name + ' is offered on it: ' + record['sourceId'])
+    return failures
 
 
 def edition_overlap_failures(catalog, exceptions):
@@ -378,6 +407,14 @@ def check(root):
         if validator.is_valid(invalid):
             failures.append('Catalog negative control accepted ' + name)
     coverage = json.loads((root / 'backend/catalogs/windows-tweak-coverage.json').read_text())
+    failures.extend(excluded_windows_failures(root, catalog, coverage))
+    unbounded = copy.deepcopy(catalog)
+    for setting in unbounded['settings']:
+        setting['maximumBuild'] = None
+        for gate in (gate for option in setting['options'] for gate in option.get('availability', [])):
+            gate['maximumBuild'] = None
+    if not excluded_windows_failures(root, unbounded, coverage):
+        failures.append('Excluded Windows check must reject a Windows 11 excluded record with no build limit.')
     expected = {'O&O ShutUp10': 376, 'WPD': 110, 'Gaming toggles': 79, 'Chris Titus Tech WinUtil': 67}
     actual = {product: sum(record['product'] == product for record in coverage['records']) for product in expected}
     if actual != expected:

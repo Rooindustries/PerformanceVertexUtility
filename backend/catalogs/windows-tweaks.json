@@ -38815,7 +38815,7 @@
       "category": "Privacy",
       "description": "Value meanings have not been verified. Review the exact target and value before applying.",
       "minimumBuild": 10240,
-      "maximumBuild": null,
+      "maximumBuild": 21999,
       "editions": [
         "*"
       ],
@@ -38839,7 +38839,7 @@
           "availability": [
             {
               "minimumBuild": 10240,
-              "maximumBuild": null,
+              "maximumBuild": 21999,
               "editions": [
                 "*"
               ]
@@ -38864,7 +38864,7 @@
           "availability": [
             {
               "minimumBuild": 10240,
-              "maximumBuild": null,
+              "maximumBuild": 21999,
               "editions": [
                 "*"
               ]
