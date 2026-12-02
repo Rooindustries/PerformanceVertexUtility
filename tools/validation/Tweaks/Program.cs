@@ -115,6 +115,7 @@ try
     if (args is [_, "--feature-checks"]) { FeatureChecks.Run(root, catalog, Check); Console.WriteLine($"Completed {count} feature checks."); return; }
     if (args is [_, "--seed-feature-restart", var seedKey, var seedStates]) { FeatureRestartChecks.Seed(catalog, root, seedKey, seedStates); return; }
     if (args is [_, "--feature-restart-fixture"]) { FeatureRestartChecks.Run(root, Check); Console.WriteLine($"Completed {count} feature restart checks."); return; }
+    if (args is [_, "--way-back-fixture"]) { RegistryTweakChecks.WayBack(root, Check, Reject); Console.WriteLine($"Completed {count} way-back checks."); return; }
     if (args is [_, "--registry-fixture"]) { RegistryTweakChecks.Run(root, Check, Reject); Console.WriteLine($"Completed {count} native registry checks."); return; }
     if (args is [_, "--windows-default-fixture"]) { RegistryTweakChecks.WindowsDefaults(root, repo, catalog, Check, Reject); Console.WriteLine($"Completed {count} Windows default checks."); return; }
     catalog.Validate();
@@ -395,8 +396,11 @@ try
     var invalidRead = bounded.Expected[0] with { KeyExists = false, MissingKeys = [extension.KeyPath] };
     if (invalidRead.Value is null) invalidRead = invalidRead with { Value = new("HideFileExt", 4, BitConverter.GetBytes(0u)) };
     Reject(invalidRead.Validate, "A favorable value cannot override a missing-key signal");
-    var oversized = bounded.Expected[0] with { KeyExists = true, MissingKeys = [], Value = new("HideFileExt", 3, new byte[65537]) };
-    Reject(oversized.Validate, "Oversized originals cannot make the recovery receipt unreadable");
+    var large = true;
+    try { (bounded.Expected[0] with { KeyExists = true, MissingKeys = [], Value = new("HideFileExt", 3, new byte[65537]) }).Validate(); } catch (InvalidDataException) { large = false; }
+    Check(large, "An original over 64 KiB that Windows returned and PVU can write back is accepted");
+    var oversized = bounded.Expected[0] with { KeyExists = true, MissingKeys = [], Value = new("HideFileExt", 3, new byte[64 * 1024 * 1024 + 1]) };
+    Reject(oversized.Validate, "Originals larger than PVU reads or writes cannot make the recovery receipt unreadable");
     var duplicate = Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"schemaVersion\":1}");
     Reject(() => OperationFiles.Deserialize<TweakState>(duplicate), "Duplicate properties are rejected in registry-backed recovery data");
     CompositionChecks.Run(root, Check, Reject);

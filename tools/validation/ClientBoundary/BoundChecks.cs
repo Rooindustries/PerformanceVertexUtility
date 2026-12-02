@@ -554,6 +554,14 @@ static class BoundChecks
                 if (!finished) KillTree(Path.Combine(state, "host-pids.txt"));
                 return finished && TimedOut(error) && gone && !DataGeneration.Changing;
             });
+            await Scenario("Windows settings partial edit with kept claims and no remaining selections is applied as an edit, not routed to restore", async () =>
+            {
+                var state = NewState("apply-kept-edit");
+                var review = Review(state, Plan("bounds") with { Selections = [], Kept = ["setting"] });
+                var (error, _, finished) = await Call(() => Service(state).ApplyWindowsTweaksAsync(review));
+                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                return finished && error is null && calls.Length == 1 && calls[0].EndsWith(" tweak-apply", StringComparison.Ordinal);
+            });
             await Scenario("Applying Windows features is not stopped by the apply bound because killing the feature servicing is not proven recoverable", async () =>
             {
                 var state = NewState("apply-features-unbounded");
