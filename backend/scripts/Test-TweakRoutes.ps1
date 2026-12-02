@@ -1,6 +1,8 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+& (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
+if($LASTEXITCODE -ne 0){throw 'The optimizer helper did not build.'}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($work)|Out-Null
 $wrapper=Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1'
