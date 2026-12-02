@@ -159,3 +159,4 @@ Step EXE { & '$exe' }
     }
 } finally { Remove-OwnedTree $out }
 if ($failures.Count) { exit 1 }
+exit 0
