@@ -1024,7 +1024,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path)) return false;
         try
         {
-            using var doc = JsonDocument.Parse(System.IO.File.ReadAllText(path));
+            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(path));
             var root = doc.RootElement;
             return string.Equals(ExtractString(root, "appId"), appId, StringComparison.Ordinal)
                 && ExtractBool(root, "executionStarted")

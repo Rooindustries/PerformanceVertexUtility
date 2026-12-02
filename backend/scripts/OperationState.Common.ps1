@@ -23,14 +23,6 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
-function Read-RooIndustriesSharedText([string]$Path) {
-    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-    $full = Convert-Path -LiteralPath $Path
-    $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
-    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
-    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
-}
-
 function Get-RooIndustriesOperationTemporaries([string]$Full) {
     $directory = [IO.Path]::GetDirectoryName($Full)
     if (-not [IO.Directory]::Exists($directory)) { return @() }

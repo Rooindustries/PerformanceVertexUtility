@@ -66,7 +66,8 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
 }
 
 function Read-SetupJson([string]$Path){
-    $text=Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $text=if($script:SetupCommonLoaded){Read-RooIndustriesSharedText $Path}
+    else{Get-Content -LiteralPath $Path -Raw -Encoding UTF8}
     if(-not "$text".Trim()){throw ('The saved setup file is empty: '+$Path)}
     return ,($text|ConvertFrom-Json)
 }

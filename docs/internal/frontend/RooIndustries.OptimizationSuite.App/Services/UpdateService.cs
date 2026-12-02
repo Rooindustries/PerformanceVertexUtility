@@ -232,7 +232,7 @@ public sealed class UpdateService
             {
                 var path = Path.Combine(candidate.Folder, "manifest.json");
                 if (!File.Exists(path) || new FileInfo(path).Length > UpdateFeed.MaximumBodyBytes) continue;
-                var bytes = await File.ReadAllBytesAsync(path, _stop.Token);
+                var bytes = OperationFiles.ReadAllBytes(path);
                 var result = UpdateFeed.Verify(bytes, 200, _feed, CurrentVersion);
                 LogFeed(Describe(result), "Cached feed");
                 if (result.Kind != UpdateFeedKind.Available || result.Release is not { } release || release.Version != candidate.Name) continue;

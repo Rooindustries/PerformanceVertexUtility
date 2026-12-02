@@ -62,6 +62,20 @@ public static class OperationFiles
         return bytes;
     }
 
+    public static byte[] ReadAllBytes(string path)
+    {
+        using var file = OpenShared(path);
+        var bytes = new byte[checked((int)file.Length)];
+        file.ReadExactly(bytes);
+        return bytes;
+    }
+
+    public static string ReadAllText(string path)
+    {
+        using var reader = new StreamReader(OpenShared(path), Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
     public static T Deserialize<T>(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);

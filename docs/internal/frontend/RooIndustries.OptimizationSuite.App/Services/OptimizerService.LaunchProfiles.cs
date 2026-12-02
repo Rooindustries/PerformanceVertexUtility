@@ -91,7 +91,7 @@ public sealed partial class OptimizerService
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
             RequireNoLaunchProfile(review.Plan);
-            var bytes = await File.ReadAllBytesAsync(review.PreviewPath).ConfigureAwait(false);
+            var bytes = OperationFiles.ReadAllBytes(review.PreviewPath);
             if (!string.Equals(OperationFiles.Hash(bytes), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Preview them again.");
             // Saved settings also turn on after a restart: the app starts at sign-in, without a window, to watch for the launcher.
             await SetSignInStartAsync(true).ConfigureAwait(false);
