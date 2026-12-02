@@ -117,14 +117,17 @@ function Remove-DeadRuns([string]$CacheRoot) {
     $runs = Join-Path $CacheRoot 'runs'
     foreach ($old in @(if (Test-Path -LiteralPath $runs) { Get-ChildItem -LiteralPath $runs -Directory -Force })) {
         $mark = Join-Path $old.FullName 'mark.json'
-        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Test-FileHeld (Join-Path $old.FullName 'lock'))) { continue }
-        $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
-        foreach ($vm in Get-MarkedVm $old.FullName $token) {
-            Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
-            Stop-VM -VM $vm -TurnOff -Force
-            Remove-VM -VM $vm -Force
-        }
-        if ((Get-MarkedVm $old.FullName $token).Count) { throw "A VM an earlier run left behind could not be removed, so its folder is kept: $($old.FullName)" }
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { continue }
+        try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
+        try {
+            $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
+            foreach ($vm in Get-MarkedVm $old.FullName $token) {
+                Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
+                Stop-VM -VM $vm -TurnOff -Force
+                Remove-VM -VM $vm -Force
+            }
+            if ((Get-MarkedVm $old.FullName $token).Count) { throw "A VM an earlier run left behind could not be removed, so its folder is kept: $($old.FullName)" }
+        } finally { $held.Dispose() }
         Remove-OwnedTree $old.FullName
     }
 }
