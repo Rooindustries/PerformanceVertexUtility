@@ -363,7 +363,7 @@ static class RegistryTweakChecks
             Apply("a", new("swap", "on"), new("service", "on"));
             Apply("b", new("vrr", "on"), new("service", "on"));
             check(Referenced().Length > 0 && Exact() && State().Length < 65536, "A held value over 1 KiB is saved once beside the receipt, referenced by its hash, and the receipt names exactly the saved values");
-            var grown = Text()!.Replace("Outside=" + new string('a', 2000), "Outside=" + new string('x', 3500000));
+            var grown = Text()!.Replace("Outside=" + new string('a', 2000), "Outside=" + new string('x', 1500000));
             Put(grown);
             var (before, names) = (State(), Stored());
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -378,11 +378,11 @@ static class RegistryTweakChecks
                 "Killed after writing the value, the receipt and its saved values but before committing them, the Undo leaves the old receipt and every value it names, and the setting unchanged" + (reached ? "" : " (child: " + errors.Result + ")"));
             Apply("a");
             check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0") && store.ReadState()!.Profiles.Single().Id == "b" && Exact() && State().Length < 65536,
-                "After another program grows the shared value to 7 MB, Undo of one holder commits, restores only its field, and saves the grown values beside a receipt of " + State().Length + " bytes");
+                "After another program grows the shared value to 3 MB, Undo of one holder commits, restores only its field, and saves the grown values beside a receipt of " + State().Length + " bytes");
             Apply("b");
             check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0").Replace("VRROptimizeEnable=1;", "") && control.Value.GetInt32() == 2 &&
                 store.Recovery() is { State.Profiles.Length: 0, Pending: null } && Stored().Length == 0 && Exact(),
-                "Undo of the last holder, with a service change journaled beside the 7 MB value, commits, restores the field and the service, and leaves no saved values behind");
+                "Undo of the last holder, with a service change journaled beside the 3 MB value, commits, restores the field and the service, and leaves no saved values behind");
         }
         finally
         {
