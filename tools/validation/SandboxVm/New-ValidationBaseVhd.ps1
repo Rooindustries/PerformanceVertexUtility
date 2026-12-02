@@ -370,6 +370,11 @@ try {
         & robocopy.exe $ffmpegFile.DirectoryName (Join-Path $v 'Program Files\ffmpeg') ffmpeg.exe ffprobe.exe ffplay.exe 'av*.dll' 'sw*.dll' 'postproc*.dll' /XJ /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy ffmpeg: $LASTEXITCODE" }
     }
+    $sdks = [ordered]@{}
+    if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')) { $sdks[(Join-Path $env:ProgramFiles 'dotnet')] = 'C:\Program Files\dotnet' }
+    $sdks[$dotnet] = 'C:\Program Files\dotnet'
+    if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { $sdks[$userSdk] = 'C:\Users\ValidationGuest\.dotnet' }
+    ConvertTo-Json $sdks | Set-Content -LiteralPath (Join-Path $target 'dotnet.json')
     $listing.Add(('Tools from this PC: user .NET SDK {0}, ffmpeg {1}' -f $(if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { 'copied' } else { 'absent' }), $(if ($ffmpeg) { 'copied' } else { 'absent' })))
     $windowsSigned = @{}
     function Test-WindowsFile([string]$Path) {
