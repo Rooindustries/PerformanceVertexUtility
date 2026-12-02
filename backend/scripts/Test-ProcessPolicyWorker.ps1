@@ -114,15 +114,16 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
     return $clock.Elapsed.TotalSeconds
 }
-function Wait-Rule([Diagnostics.Process]$Process,[Diagnostics.Process]$Governor){
+function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Process]$Governor){
     $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
-    while([RooIndustriesGovernorOracle]::Memory($Process.Handle) -ne $memory){
-        $Governor.Refresh();$cpu=($Governor.TotalProcessorTime-$start).TotalSeconds
-        $wall=$clock.Elapsed.TotalSeconds
-        if($cpu -ge 1 -or $wall -ge 30){throw ('A short-lived process did not get its rule after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($cpu,2)+' s of governor processor time.')}
+    while($true){
+        $met=$false;try {$met=[bool](& $Condition)} catch {}
+        $Governor.Refresh();$used=($Governor.TotalProcessorTime-$start).TotalSeconds;$wall=$clock.Elapsed.TotalSeconds
+        $limit=if($used -ge 1){'its 1 s governor processor-time budget'}elseif($wall -ge 30){'its 30 s wall-clock cap'}
+        if($limit){throw ($Missed+' after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($used,2)+' s of governor processor time, past '+$limit+'.')}
+        if($met){return $wall}
         Start-Sleep -Milliseconds 50
     }
-    return $clock.Elapsed.TotalSeconds
 }
 function Test-Closed([string]$Path){
     try {[IO.File]::Open($Path,'Open','Read','None').Dispose();return $true} catch {return $false}
@@ -368,10 +369,10 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $governor=Get-Process -Id (Get-WorkerIdentity).processId
     $pause=Join-Path $policyRoot 'tick-pause.request'
     [IO.File]::WriteAllText($pause,'8000')
-    if($null -eq (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5)){throw 'The governor did not take the pause request.'}
+    $null=Wait-Governor 'The governor did not take the pause request' {-not (Test-Path -LiteralPath $pause)} $governor
     for($index=0;$index -lt 55;$index++){
         $short=Start-Probe
-        $seconds=Wait-Rule $short $governor
+        $seconds=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($short.Handle) -eq $memory} $governor
         if($index -eq 0){$heldSeconds=$seconds}
         $short.Kill();$short.WaitForExit()
     }
@@ -385,11 +386,11 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     [IO.File]::Copy((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),(Join-Path $probeDirectory 'RooIndustriesGovernorOther.exe'))
     $other=Start-Probe 'RooIndustriesGovernorOther.exe'
     $missedClock=[Diagnostics.Stopwatch]::StartNew();$missed=$null
-    try {Wait-Rule $other $governor} catch {$missed=$_.Exception.Message}
+    try {$null=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($other.Handle) -eq $memory} $governor} catch {$missed=$_.Exception.Message}
     $missedSeconds=$missedClock.Elapsed.TotalSeconds
     $other.Kill();$other.WaitForExit()
     Note 'neverAppliedWait' ([ordered]@{seconds=[Math]::Round($missedSeconds,1);message=$missed})
-    Assert ($missed -like 'A short-lived process did not get its rule after * s of wall clock and * s of governor processor time.' -and $missedSeconds -lt 35) 'A process the governor never gives its rule fails the wait at its 30 s wall-clock cap, naming the governor processor time it used'
+    Assert ($missed -like 'A short-lived process did not get its rule after * s of wall clock and * s of governor processor time, past its 30 s wall-clock cap.' -and $missedSeconds -ge 30 -and $missedSeconds -lt 35) 'A process the governor never gives its rule fails the wait at its 30 s wall-clock cap, naming the governor processor time it used'
 
     # (e) deleting the last rule stops the governor, removes the task and restores values
     Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null
@@ -399,7 +400,7 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     # anti-cheat style denial: a process that denies set and query access to its own user
     $deniedExe=Join-Path $probeDirectory 'RooIndustriesGovernorDenied.exe'
     Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading;
+using System; using System.IO; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading;
 public static class RooIndustriesGovernorDenied {
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Trustee { public IntPtr Multiple; public int Operation; public int Form; public int Type; public IntPtr Name; }
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Access { public uint Permissions; public int Mode; public uint Inheritance; public Trustee Trustee; }
@@ -408,7 +409,7 @@ public static class RooIndustriesGovernorDenied {
     [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(IntPtr handle, int type, int info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     public static void Main(string[] args) {
-        Thread.Sleep(TimeSpan.FromSeconds(int.Parse(args[0])));
+        while (!File.Exists(args[0])) Thread.Sleep(50);
         var sid = WindowsIdentity.GetCurrent().User; var bytes = new byte[sid.BinaryLength]; sid.GetBinaryForm(bytes, 0);
         var pointer = Marshal.AllocHGlobal(bytes.Length); Marshal.Copy(bytes, 0, pointer, bytes.Length);
         IntPtr dacl, descriptor, updated;
@@ -421,7 +422,9 @@ public static class RooIndustriesGovernorDenied {
 '@ -OutputAssembly $deniedExe -OutputType ConsoleApplication
     [Diagnostics.Process]::EnterDebugMode()
     $deniedRule=$rule.Clone();$deniedRule.ruleId=[Guid]::NewGuid().ToString('N');$deniedRule.name='Denied fixture';$deniedRule.executablePath=$deniedExe
-    $deniedStart=[Diagnostics.ProcessStartInfo]::new($deniedExe,'0 180');$deniedStart.UseShellExecute=$false;$deniedStart.CreateNoWindow=$true
+    $denyAtStart=Join-Path $probeDirectory 'deny-at-start';$denyLater=Join-Path $probeDirectory 'deny-later'
+    [IO.File]::WriteAllText($denyAtStart,'')
+    $deniedStart=[Diagnostics.ProcessStartInfo]::new($deniedExe,('"'+$denyAtStart+'" 180'));$deniedStart.UseShellExecute=$false;$deniedStart.CreateNoWindow=$true
     $deniedNow=[Diagnostics.Process]::Start($deniedStart);$probes.Add($deniedNow)
     Start-Sleep -Seconds 2
     $deniedBaseline=$null;$null=Wait-Until {$script:deniedBaseline=Read-Controls $deniedNow;$true} 5
@@ -438,8 +441,9 @@ public static class RooIndustriesGovernorDenied {
     Note 'deniedAtStart' ([ordered]@{cpuPercentOfOneCoreWhileDenied=$deniedCpu;issues=@($deniedIssues|ForEach-Object {$_.message});instances=$deniedInstances.Count;controls=(Read-Controls $deniedNow)})
     Assert ($deniedInstances.Count -eq 0 -and $deniedIssues.Count -eq 1 -and $deniedIssues[0].message -like '*Win32 5*' -and $deniedIssues[0].kind -eq 'denied' -and (Same (Read-Controls $deniedNow) $deniedBaseline)) 'A process that denies access at start is shown unavailable and never applied'
     Assert ($deniedCpu -lt 5) ('Denied access does not cause a retry storm ('+$deniedCpu+'% of one core over 30 s)')
-    $deniedLater=[Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$deniedExe;Arguments='5 120';UseShellExecute=$false;CreateNoWindow=$true});$probes.Add($deniedLater)
-    Assert ($null -ne (Wait-Until {Same (Read-Controls $deniedLater) $wanted} 4)) 'A process that denies access later first gets its rules'
+    $deniedLater=[Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$deniedExe;Arguments=('"'+$denyLater+'" 120');UseShellExecute=$false;CreateNoWindow=$true});$probes.Add($deniedLater)
+    Assert ((Wait-Governor 'A process that denies access later did not get its rules' {Same (Read-Controls $deniedLater) $wanted} $governor) -ge 0) 'A process that denies access later first gets its rules'
+    [IO.File]::WriteAllText($denyLater,'')
     $stepped=Wait-Until {$records=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $deniedLater.Id -and $_.status -notin @('restored','expired')});$records.Count -eq 8 -and @($records|Where-Object {$_.errorKind -eq 'denied' -and $_.error -like '*Win32 5*'}).Count -eq 8} 15 500
     Assert ($null -ne $stepped) 'After the process denies access its record steps back with the access error, shown as unavailable'
     $deniedPaused=Worker 'Pause'
