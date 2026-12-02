@@ -128,7 +128,7 @@ try {
 
     $runner = Join-Path $PSScriptRoot 'Invoke-HardwareSuite.ps1'
     $building = Enter-BuildLock
-    try { $during = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') 2>&1 | Out-String); $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
+    try { $during = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') -Arguments '-OutputPath', (Join-Path $out 'during-build\gpu.json'), '-Blocks', '1', '-Seconds', '3' 2>&1 | Out-String }; $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
     if ($duringCode -ne 0 -and ($during -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and -not (Test-Path -LiteralPath (Join-Path $out 'during-build'))) { Write-Host 'PASS a hardware run refuses while an image build holds the machine-wide build lock, whatever cache it builds in' } else { $failures.Add('hardware run during an image build'); Write-Host "FAIL a hardware run started while an image build held the lock: exit $duringCode $during" }
     $exe = @($built.Values | Select-Object -First 1)[0]
     $shell = @"
@@ -141,7 +141,7 @@ try {
 & '$exe' 2>&1 | ForEach-Object { 'EXE ' + `$_ }; 'EXE EXIT ' + `$LASTEXITCODE
 "@
     $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
-    try { $after = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($shell))) 2>&1 | ForEach-Object { [string]$_ }) }
+    try { $after = @(& { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($shell))) 2>&1 | ForEach-Object { [string]$_ } }) }
     finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
     $after | ForEach-Object { Write-Host "  $_" }
     $suiteRan = @($after -like 'SUITE *').Count -and -not @($after -like 'SUITE *' | Where-Object { $_.Contains($marker) }).Count
