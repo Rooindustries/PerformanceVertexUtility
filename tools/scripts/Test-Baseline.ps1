@@ -182,56 +182,7 @@ foreach ($test in $testScripts) {
         $outputReaderFailure = $true
         Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
     }
-    $shown = New-Object System.Collections.Generic.List[string]
-    $records = @()
-    try {
-        $files = @(Get-ChildItem -LiteralPath $ResultsRoot -File | Where-Object { $_.Name.StartsWith($recordName + '.') })
-        $records = @($files | ForEach-Object { $_.FullName.Substring(0, $_.FullName.Length - $_.Extension.Length) } | Sort-Object -Unique)
-    } catch { $shown.Add('The deadline records could not be listed: ' + $_.Exception.Message) }
-    foreach ($record in $records) {
-        $textRecord = $record + '.txt'
-        $rawRecord = $record + '.raw'
-        $why = "Text record $textRecord is missing"
-        try {
-            if (Test-Path -LiteralPath $textRecord) {
-                $bytes = [IO.File]::ReadAllBytes($textRecord)
-                $text = [Text.Encoding]::UTF8.GetString($bytes)
-                $marker = 'Record length ' + $signalName + ': '
-                $trailer = $text.LastIndexOf($marker, [StringComparison]::Ordinal)
-                $length = -1
-                $ending = if ($trailer -ge 0) { $text.Substring($trailer + $marker.Length) } else { '' }
-                if ($ending -match '^(\d+)\r?\n\z') { $length = [long]$Matches[1] }
-                $body = if ($trailer -ge 0) { [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $trailer)) } else { -2 }
-                if ($length -eq $body) {
-                    $shown.Add($text)
-                    continue
-                }
-                $why = "Text record $textRecord is partial ($($bytes.Length) bytes)"
-            }
-        } catch { $why = "Text record $textRecord could not be read: $($_.Exception.Message)" }
-        try {
-            $bytes = [IO.File]::ReadAllBytes($rawRecord)
-            $escaped = New-Object Text.StringBuilder
-            foreach ($byte in $bytes) {
-                if ($byte -eq 92) { [void]$escaped.Append('\\') }
-                elseif ($byte -eq 10) { [void]$escaped.Append('\n') }
-                elseif ($byte -eq 13) { [void]$escaped.Append('\r') }
-                elseif ($byte -ge 32 -and $byte -lt 127) { [void]$escaped.Append([char]$byte) }
-                else { [void]$escaped.Append(('\x{0:X2}' -f $byte)) }
-            }
-            $shown.Add("$why. Raw record $rawRecord ($($bytes.Length) bytes), escaped:" + [Environment]::NewLine + $escaped)
-        } catch { $shown.Add("$why. Raw record $rawRecord could not be read: $($_.Exception.Message)") }
-    }
-    $opening = 'Deadline record start ' + $signalName
-    $closing = 'Deadline record end ' + $signalName
-    $from = $errorOutput.IndexOf($opening, [StringComparison]::Ordinal)
-    while ($from -ge 0) {
-        $to = $errorOutput.IndexOf($closing, $from, [StringComparison]::Ordinal)
-        $stop = if ($to -ge 0) { $to + $closing.Length } else { $errorOutput.Length }
-        $block = $errorOutput.Substring($from, $stop - $from)
-        $shown.Add("From the test's stderr:" + [Environment]::NewLine + $block)
-        $from = if ($to -ge 0) { $errorOutput.IndexOf($opening, $to, [StringComparison]::Ordinal) } else { -1 }
-    }
+    $shown = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }

@@ -328,11 +328,11 @@ public sealed class RooIndustriesJobChild : IDisposable
                 {
                     Stream console = Console.OpenStandardError();
                     string failure = "The deadline record could not be written to " + path + ": " + problem.Message;
-                    Append(console, "Deadline record start " + deadlineSignalName + Environment.NewLine);
-                    Append(console, failure + Environment.NewLine);
-                    console.Write(bytes, 0, bytes.Length);
-                    Append(console, Environment.NewLine + "Deadline record end " + deadlineSignalName);
-                    Append(console, Environment.NewLine);
+                    string kind = path.EndsWith(".raw", StringComparison.Ordinal) ? "raw" : "text";
+                    string block = "Deadline record start " + deadlineSignalName + " ";
+                    block += Path.GetFileNameWithoutExtension(path) + " " + kind + " " + Convert.ToBase64String(bytes);
+                    block += " Deadline record end " + deadlineSignalName;
+                    Append(console, failure + Environment.NewLine + block + Environment.NewLine);
                     console.Flush();
                 }
                 catch (Exception) { }
