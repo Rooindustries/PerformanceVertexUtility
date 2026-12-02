@@ -168,7 +168,8 @@ public static class ControlPlanning
                 keeping.AddRange(residual);
                 left.AddRange(before.Where(claim => claims?.Any(kept => ReferenceEquals(kept, claim)) != true && residual.All(item => item.SettingId != claim.SettingId)).Select(claim => claim.SettingId));
                 var gone = residual.SelectMany(claim => claim.Desired.EnumerateObject()).Select(device => device.Name);
-                if (claims is not null || residual.Length > 0) next.Add(original with { Applied = ControlValues.Mark(original.Applied, original.Original.Binding, gone) });
+                if (residual.Length > 0) next.Add(original with { Applied = ControlValues.Mark(original.Applied, original.Original.Binding, gone) });
+                else if (claims is not null) next.Add(original);
                 continue;
             }
             if (observed.RestartPending) throw new InvalidDataException("Restart Windows before changing or restoring pending Windows features.");
