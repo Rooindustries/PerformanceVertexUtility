@@ -779,7 +779,7 @@ function Assert-ModulePreview {
     param([object]$Module, [object[]]$Plan, [string]$PlanHash)
     $next = "Nothing was changed. Preview $($Module.id) without -ConfirmApply, review it, then pass its previewPath with -PreviewPath."
     if ([string]::IsNullOrWhiteSpace($PreviewPath)) { throw "A confirmed apply needs the preview you reviewed. $next" }
-    try { $preview = Get-Content -LiteralPath $PreviewPath -Raw -ErrorAction Stop | ConvertFrom-Json } catch { throw "Cannot read the preview $PreviewPath. $next" }
+    try { $preview = Read-RooIndustriesSharedText $PreviewPath | ConvertFrom-Json } catch { throw "Cannot read the preview $PreviewPath. $next" }
     if ($null -eq $preview -or $preview.dryRun -isnot [bool] -or -not $preview.dryRun) { throw "$PreviewPath is not a preview. $next" }
     if (-not [string]::Equals([string]$preview.moduleId, [string]$Module.id, [StringComparison]::Ordinal)) { throw "The preview $PreviewPath is for module '$($preview.moduleId)', not '$($Module.id)'. $next" }
     if ($preview.previewHash -isnot [string] -or $preview.previewHash -cnotmatch '^[0-9a-f]{64}$') { throw "The preview $PreviewPath has no plan hash, so it was made by an earlier version or edited. $next" }
@@ -853,7 +853,7 @@ function Assert-LastApplyFinished {
     $newest = @(foreach ($directory in Get-ChildItem -LiteralPath $backupRoot -Directory) {
         $candidatePath = Join-Path $directory.FullName 'backup.json'
         if (-not (Test-Path -LiteralPath $candidatePath)) { continue }
-        $candidate = Get-Content -LiteralPath $candidatePath -Raw | ConvertFrom-Json
+        $candidate = Read-RooIndustriesSharedText $candidatePath | ConvertFrom-Json
         if ($candidate.moduleId -eq $Module.id) { [pscustomobject]@{ path = $candidatePath; timestamp = [datetime]$candidate.timestamp; backup = $candidate } }
     }) | Sort-Object timestamp -Descending | Select-Object -First 1
     if ($newest.backup.applyCompleted -is [bool] -and -not $newest.backup.applyCompleted -and $newest.backup.undoCompleted -ne $true) {
@@ -933,7 +933,7 @@ function Invoke-RollbackModule {
             $runRoot = Join-Path $DataRoot 'runs'
             if (Test-Path -LiteralPath $runRoot) {
                 foreach ($runFile in Get-ChildItem -LiteralPath $runRoot -Filter 'apply-*.json' -File) {
-                    $run = Get-Content -LiteralPath $runFile.FullName -Raw | ConvertFrom-Json
+                    $run = Read-RooIndustriesSharedText $runFile.FullName | ConvertFrom-Json
                     if ($run.moduleId -eq $ModuleId -and $run.dryRun -eq $false -and $run.backupPath) {
                         $appliedPaths[[System.IO.Path]::GetFullPath($run.backupPath)] = $true
                     }
@@ -942,7 +942,7 @@ function Invoke-RollbackModule {
             $eligible = @(foreach ($directory in Get-ChildItem -LiteralPath $backupRoot -Directory) {
                 $candidatePath = Join-Path $directory.FullName 'backup.json'
                 if (-not (Test-Path -LiteralPath $candidatePath)) { continue }
-                $candidate = Get-Content -LiteralPath $candidatePath -Raw | ConvertFrom-Json
+                $candidate = Read-RooIndustriesSharedText $candidatePath | ConvertFrom-Json
                 if ($candidate.moduleId -eq $ModuleId -and ($candidate.applyRequested -eq $true -or $appliedPaths.ContainsKey([System.IO.Path]::GetFullPath($candidatePath)))) {
                     [pscustomobject]@{ path = $candidatePath; timestamp = [datetime]$candidate.timestamp }
                 }
@@ -952,7 +952,7 @@ function Invoke-RollbackModule {
             $backupPath = $latest.path
         }
         $backupPath = Resolve-BackupFile $backupPath
-        $backup = Get-Content -LiteralPath $backupPath -Raw | ConvertFrom-Json
+        $backup = Read-RooIndustriesSharedText $backupPath | ConvertFrom-Json
         if ($backup.moduleId -ne $ModuleId) { throw 'The selected backup belongs to a different module.' }
         $actions = New-Object System.Collections.Generic.List[object]
         $leftAsChanged = New-Object System.Collections.Generic.List[object]
@@ -1187,7 +1187,7 @@ function New-Report {
     $baselineDir = Join-Path $DataRoot 'baselines'
     if (Test-Path -LiteralPath $baselineDir) {
         foreach ($file in Get-ChildItem -LiteralPath $baselineDir -Filter '*.json' -ErrorAction SilentlyContinue) {
-            $snapshots += Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            $snapshots += Read-RooIndustriesSharedText $file.FullName | ConvertFrom-Json
         }
     }
     $latest = $snapshots | Sort-Object timestamp | Select-Object -Last 1

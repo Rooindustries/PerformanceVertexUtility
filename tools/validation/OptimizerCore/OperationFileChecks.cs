@@ -42,6 +42,13 @@ static class OperationFileChecks
             }
             OperationFiles.Write(path, replacement);
             check(OperationFiles.Read<Snapshot>(path).Generation == 2, "A failed replacement can be retried after the reader closes");
+            var large = Path.Combine(root, "large.json");
+            using (var file = File.Create(large)) file.SetLength(Array.MaxLength + 1L);
+            var shared = Failure(() => OperationFiles.ReadAllBytes(large));
+            var plain = Failure(() => File.ReadAllBytes(large));
+            check(shared is IOException && shared.GetType() == plain?.GetType() && shared.Message == plain.Message,
+                "An oversized file fails the shared byte read as it fails File.ReadAllBytes, got " + shared?.GetType().Name);
+            File.Delete(large);
             var deniedPath = Path.Combine(root, "denied");
             File.WriteAllBytes(deniedPath + ".lock", []);
             var denied = new FileInfo(deniedPath + ".lock").GetAccessControl();
@@ -62,6 +69,11 @@ static class OperationFileChecks
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
+    }
+    private static Exception? Failure(Action action)
+    {
+        try { action(); return null; }
+        catch (Exception error) { return error; }
     }
     private static Exception? LockFailure(string path)
     {

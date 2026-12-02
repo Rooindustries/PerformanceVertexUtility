@@ -125,7 +125,10 @@ function Remove-ApplyPackageTarget {
 
 function Read-ApprovalInput {
     param([string]$Path)
-    $bytes = [System.IO.File]::ReadAllBytes((Resolve-RooIndustriesUninstallPath $Path $Path))
+    $stream = Open-RooIndustriesSharedRead (Resolve-RooIndustriesUninstallPath $Path $Path)
+    $buffer = [IO.MemoryStream]::new()
+    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+    $bytes = $buffer.ToArray()
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $hash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
     finally { $sha.Dispose() }
