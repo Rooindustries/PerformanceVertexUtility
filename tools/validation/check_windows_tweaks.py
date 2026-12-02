@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+import sys
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -11,30 +12,31 @@ WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
 
 
 def excluded_windows_failures(root, catalog, coverage):
-    excluded = {}
-    for file in sorted((root / 'backend/catalogs/sources').glob('*.json')):
-        source = json.loads(file.read_text(encoding='utf-8'))
-        for index, record in enumerate(source.get('records', [])):
-            fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
-            names = {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
-            if names:
-                excluded[(source['product'], record['id'], index)] = names
-    settings = {setting['id']: setting for setting in catalog['settings']}
+    sys.path.insert(0, str(root / 'tools/catalogs'))
+    from compile_windows_tweaks import excluded_windows, source_inputs
+    names = {}
+    for _, source in source_inputs(root):
+        for index, record in enumerate(source['records']):
+            names[(source['product'], record['id'], index)] = excluded_windows(record)
+    chosen, rows = {}, {}
+    for record in coverage['records'] + coverage.get('additionalSettings', []):
+        excluded = names.get((record['product'], record['sourceId'], record['variant']), set())
+        for selection in (item for option in record['options'] for item in option.get('selections', [])):
+            for key, table in (((selection['settingId'], selection['optionId']), chosen), (selection['settingId'], rows)):
+                table[key] = table.get(key, excluded) & excluded
     top = float('inf')
     failures = []
-    for record in coverage['records']:
-        for name in sorted(excluded.get((record['product'], record['sourceId'], record['variant']), set())):
-            if name not in WINDOWS_RELEASES:
-                failures.append('Unknown excluded Windows release ' + name + ': ' + record['sourceId'])
-                continue
-            low, high = WINDOWS_RELEASES[name]
-            for selection in (item for option in record['options'] for item in option.get('selections', [])):
-                setting = settings[selection['settingId']]
-                option = next(item for item in setting['options'] if item['id'] == selection['optionId'])
-                gates = option.get('availability', [setting])
-                reached = [gate for gate in gates if gate['minimumBuild'] <= (high or top)]
+    for setting in catalog['settings']:
+        for option in setting['options']:
+            where = setting['id'] + '/' + option['id']
+            for name in sorted(chosen.get((setting['id'], option['id']), set()) | rows.get(setting['id'], set())):
+                if name not in WINDOWS_RELEASES:
+                    failures.append('Unknown excluded Windows release ' + name + ': ' + where)
+                    continue
+                low, high = WINDOWS_RELEASES[name]
+                reached = [gate for gate in option.get('availability', [setting]) if gate['minimumBuild'] <= (high or top)]
                 if any(low <= (gate['maximumBuild'] or top) for gate in reached):
-                    failures.append('A record that excludes ' + name + ' is offered on it: ' + record['sourceId'])
+                    failures.append('A choice its sources leave out of ' + name + ' is offered on it: ' + where)
     return failures
 
 

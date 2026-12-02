@@ -33,10 +33,10 @@ def excluded_windows(record):
     return {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
 
 
-def outside(gates, record):
-    for name in sorted(excluded_windows(record)):
+def outside(gates, names):
+    for name in sorted(names):
         if name not in WINDOWS_RELEASES:
-            raise ValueError('Unknown excluded Windows release: ' + record['id'] + ' ' + name)
+            raise ValueError('Unknown excluded Windows release: ' + name)
         low, high = WINDOWS_RELEASES[name]
         kept = []
         for gate in gates:
@@ -46,7 +46,39 @@ def outside(gates, record):
             if high is not None and (gate['maximumBuild'] is None or gate['maximumBuild'] > high):
                 kept.append(dict(gate, minimumBuild=max(gate['minimumBuild'], high + 1)))
         gates = kept
-    return gates
+    return [gate for gate in gates if reachable(gate)]
+
+
+def source_inputs(root):
+    files = [file for file in sorted((root / 'backend/catalogs/sources').glob('*.json')) if file.name != 'verified-settings.json']
+    return [(file, json.loads(file.read_text(encoding='utf-8'))) for file in files] + extra_windows_tweaks.sources(root)
+
+
+def keep_out_of_excluded_windows(settings, covered_records):
+    chosen, rows = {}, {}
+    for covered, names in covered_records:
+        for selection in (item for option in covered['options'] for item in option['selections']):
+            for key, table in (((selection['settingId'], selection['optionId']), chosen), (selection['settingId'], rows)):
+                table[key] = table.get(key, names) & names
+    for setting in settings:
+        by_id = {option['id']: option for option in setting['options']}
+
+        def names(option):
+            linked = option.get('replaces') or option.get('sameAs')
+            if (setting['id'], option['id']) in chosen:
+                return chosen[(setting['id'], option['id'])]
+            return names(by_id[linked]) if linked in by_id else rows.get(setting['id'], set())
+        excluded = {option['id']: names(option) for option in setting['options']}
+        if not any(excluded.values()):
+            continue
+        whole = {'minimumBuild': setting['minimumBuild'], 'maximumBuild': setting['maximumBuild'], 'editions': setting['editions']}
+        for option in setting['options']:
+            option['availability'] = outside(option.get('availability', [copy.deepcopy(whole)]), excluded[option['id']])
+            if not option['availability']:
+                raise ValueError('Excluded Windows releases leave no build for ' + setting['id'] + '/' + option['id'])
+        gates = [gate for option in setting['options'] for gate in option['availability']]
+        setting['minimumBuild'] = min(gate['minimumBuild'] for gate in gates)
+        setting['maximumBuild'] = ceiling(*(gate['maximumBuild'] for gate in gates))
 
 
 def digest(value):
@@ -651,10 +683,10 @@ def compile_catalog():
     coverage, extra_coverage = [], []
     actions = json.loads((ROOT / 'backend/catalogs/windows-tweak-actions.json').read_text())['actions']
     auxiliary = json.loads((ROOT / 'backend/catalogs/windows-source-features.json').read_text())
-    inputs = [(file, json.loads(file.read_text())) for file in sorted(SOURCE.glob('*.json')) if file.name != 'verified-settings.json'] + extra_windows_tweaks.sources(ROOT)
-    for file, source in inputs:
+    exclusions = []
+    for file, source in source_inputs(ROOT):
         for record_index, record in enumerate(source['records']):
-            gates = [gate for gate in outside(record['availability'], record) if reachable(gate)]
+            gates = [gate for gate in outside(record['availability'], excluded_windows(record)) if reachable(gate)]
             covered = {'product': source['product'], 'version': source['version'], 'sourceId': record['id'], 'name': record['name'], 'variant': record_index, 'options': []}
             if record.get('feature'): covered['feature'] = record['feature']
             for direction, effects in record['effects'].items():
@@ -796,6 +828,7 @@ def compile_catalog():
                         option['status'] = 'guided-action-with-settings' if option['selections'] else 'guided-action'
                         option['scope'] = 'Use the named app or Windows flow; the listed source side effects are not silently applied by a settings profile.'
             (extra_coverage if record.get('auxiliary') else coverage).append(covered)
+            exclusions.append((covered, excluded_windows(record)))
     features = extra_windows_tweaks.feature_coverage(ROOT, coverage, extra_coverage, catalog)
     for setting in settings:
         for option in setting['options']:
@@ -856,6 +889,7 @@ def compile_catalog():
             raise ValueError('The FPS preset combines settings that cannot be used together')
         catalog['presets'].append({'id': 'fps-boost', 'name': source['name'], 'selections': selections, 'availableOnly': True})
     apply_policy_editions(catalog)
+    keep_out_of_excluded_windows(settings, exclusions)
     return catalog, {'schemaVersion': 1, 'version': catalog['version'], 'records': coverage, 'additionalSettings': extra_coverage, 'features': features}
 
 
