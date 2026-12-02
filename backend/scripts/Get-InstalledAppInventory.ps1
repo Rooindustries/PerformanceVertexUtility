@@ -135,10 +135,8 @@ function Get-AppxExternalLocation {
 function Get-AppxFingerprint {
     param([object]$Package, [object]$Facts, [string]$Sid, [string]$External)
     $location = [string]$Package.InstallLocation
-    $families = foreach ($dependency in @($Facts.dependencies)) {
-        $parts = ([string]$dependency) -split '_'
-        $parts[0] + '_' + $parts[-1]
-    }
+    $owned = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
+    if ($Facts.isFramework -and -not $owned -and -not $External) { return $null }
     $evidence = [pscustomobject]@{
         name = [string]$Package.Name
         publisher = [string]$Package.Publisher
@@ -147,9 +145,8 @@ function Get-AppxFingerprint {
         nonRemovable = $Facts.nonRemovable
         isFramework = $Facts.isFramework
         isResource = $Facts.isResource
-        location = if ($location -and -not (Test-WindowsAppsLocation $location)) { $location } else { $null }
+        location = $owned
         external = if ($External) { $External } else { $null }
-        dependencies = @($families | Sort-Object -Unique)
         user = $Sid
     }
     return Get-RegistrationFingerprint (ConvertTo-Json -InputObject $evidence -Depth 4 -Compress)
@@ -265,7 +262,8 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             protectionReasons = @(if($facts.nonRemovable){'Windows marks this package as non-removable'}elseif($facts.isFramework -or $facts.isResource){'Shared package dependency'}elseif ($reviewRequired) { 'Appx package requires dependency review before removal' })
             startupImpact = Get-StartupImpact $pkg.Name $pkg.Publisher
         }) | Out-Null
-        $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = Get-AppxFingerprint $pkg $facts $sid $external }) | Out-Null
+        $fingerprint = Get-AppxFingerprint $pkg $facts $sid $external
+        if ($fingerprint) { $registrations.Add([pscustomobject]@{ registration = 'appx:' + [string]$pkg.PackageFamilyName + ':' + $sid; fingerprint = $fingerprint }) | Out-Null }
         }
     }
 } elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
