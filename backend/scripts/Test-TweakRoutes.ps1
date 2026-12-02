@@ -132,9 +132,10 @@ try {
     Assert ($sourceAfter -ceq $sourceBefore) 'The run leaves the source build files untouched'
 } finally {
     foreach($link in $links){
-        $gone=-not(Test-Path -LiteralPath $link[1])
-        if(-not $gone -and $link[0] -eq 'folder'){[IO.Directory]::Delete($link[1])}
-        elseif(-not $gone){[IO.File]::Delete($link[1])}
+        $item=Get-Item -LiteralPath $link[1] -Force -ErrorAction SilentlyContinue
+        $isLink=$item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        if($isLink -and $link[0] -eq 'folder'){[IO.Directory]::Delete($link[1])}
+        elseif($isLink){[IO.File]::Delete($link[1])}
     }
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
     if(Test-Path -LiteralPath $unmarked){Remove-Item -LiteralPath $unmarked -Recurse -Force}
