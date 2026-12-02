@@ -13,7 +13,30 @@ internal static class TestStorage
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
         : null;
 
-    internal static string Data(string path) => DataRoot is null ? path : Folder(path);
+    public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
+
+    internal static string Data(string path)
+    {
+        if (DataRoot is not { } root) return path;
+        var full = Path.GetFullPath(path);
+        var inside = full.Equals(root, StringComparison.OrdinalIgnoreCase) || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return inside ? Folder(full) : path;
+    }
+
+    private static string Tree(string root)
+    {
+        var pending = new Stack<DirectoryInfo>([new DirectoryInfo(root)]);
+        while (pending.TryPop(out var folder))
+        {
+            if (!folder.Exists) continue;
+            foreach (var item in folder.EnumerateFileSystemInfos())
+            {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) Folder(item.FullName);
+                if (item is DirectoryInfo child) pending.Push(child);
+            }
+        }
+        return root;
+    }
 
     internal static string Folder(string path)
     {

@@ -367,6 +367,34 @@ public class RooIndustriesHostRemover {
             $map=Join-Path $reviewMaps ($reviews[-1].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
             Assert (Test-Path -LiteralPath $map) ('The '+$app.label+' cleanup review fingerprints are saved in the test data folder')
         }
+        $map=Join-Path $reviewMaps ($reviews[0].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
+        $mapBytes=[IO.File]::ReadAllBytes($map)
+        $outsideMap=Join-Path $root 'outside-map.json'
+        [IO.File]::WriteAllBytes($outsideMap,$mapBytes)
+        $outsideHash=(Get-FileHash -LiteralPath $outsideMap).Hash
+        [IO.File]::Delete($map)
+        New-Item -ItemType SymbolicLink -Path $map -Target $outsideMap|Out-Null
+        $apply=@{confirm=$true}+$reviews[0].operation
+        try {$linkedMap=try {Core 'cleanup-apply' $apply;'applied'} catch {$_.Exception.Message}}
+        finally {[IO.File]::Delete($map);[IO.File]::WriteAllBytes($map,$mapBytes)}
+        $refused=$linkedMap -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideMap).Hash -eq $outsideHash
+        Assert ($refused -and $untouched) 'A linked cleanup review map is refused before the Host opens it'
+        $dataOperations=Join-Path $dataFolder 'operations'
+        $hadOperations=Test-Path -LiteralPath $dataOperations
+        $probeOperation=[IO.Directory]::CreateDirectory((Join-Path $dataOperations 'link-probe')).FullName
+        $journalLink=Join-Path $probeOperation 'journal.json'
+        New-Item -ItemType SymbolicLink -Path $journalLink -Target $outsideMap|Out-Null
+        try {$linkedJournal=try {Core 'cleanup-exclusions-status' @{};'read'} catch {$_.Exception.Message}}
+        finally {
+            [IO.File]::Delete($journalLink)
+            [IO.Directory]::Delete($probeOperation)
+            if(-not $hadOperations){[IO.Directory]::Delete($dataOperations)}
+        }
+        $refused=$linkedJournal -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideMap).Hash -eq $outsideHash
+        Assert ($refused -and $untouched) 'A linked operation journal in the test data folder is refused'
+        [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'

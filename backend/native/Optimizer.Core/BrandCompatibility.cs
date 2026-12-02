@@ -18,7 +18,7 @@ public static class BrandCompatibility
 
     private static readonly Lazy<string> Local = new(() =>
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.DataRoot ??
+        TestStorage.DataTree ??
 #endif
         DefaultDataRoot(RuntimeEnvironment.LocalAppData));
     public static string LocalDataRoot => Local.Value;
