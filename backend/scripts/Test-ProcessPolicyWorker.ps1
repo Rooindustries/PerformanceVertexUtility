@@ -97,8 +97,8 @@ function Test-LaunchEnded($Launch){
     $possible=@($rows|Where-Object {$_.Name -in @('conhost.exe','powershell.exe') -and (-not $_.CommandLine -or $_.CommandLine.Contains($Launch.command))})
     return $possible.Count -eq 0
 }
-function Start-Probe {
-    $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),'3600')
+function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
+    $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory $Name),'3600')
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true
     $process=[Diagnostics.Process]::Start($info)
     $probes.Add($process)
@@ -111,6 +111,16 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
         if($met){break}
         if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null}
         Start-Sleep -Milliseconds $PollMilliseconds
+    }
+    return $clock.Elapsed.TotalSeconds
+}
+function Wait-Rule([Diagnostics.Process]$Process,[Diagnostics.Process]$Governor){
+    $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
+    while([RooIndustriesGovernorOracle]::Memory($Process.Handle) -ne $memory){
+        $Governor.Refresh();$cpu=($Governor.TotalProcessorTime-$start).TotalSeconds
+        $wall=$clock.Elapsed.TotalSeconds
+        if($cpu -ge 1 -or $wall -ge 30){throw ('A short-lived process did not get its rule after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($cpu,2)+' s of governor processor time.')}
+        Start-Sleep -Milliseconds 50
     }
     return $clock.Elapsed.TotalSeconds
 }
@@ -355,16 +365,31 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     Assert ($directError -like 'Managed by the governor*' -and [RooIndustriesGovernorOracle]::Memory($first.Handle) -eq $memory) 'Apply once refuses a process field that the governor owns'
 
     # bounded history: many short-lived processes leave at most 50 finished records and no orphan folders
+    $governor=Get-Process -Id (Get-WorkerIdentity).processId
+    $pause=Join-Path $policyRoot 'tick-pause.request'
+    [IO.File]::WriteAllText($pause,'8000')
+    if($null -eq (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5)){throw 'The governor did not take the pause request.'}
     for($index=0;$index -lt 55;$index++){
         $short=Start-Probe
-        if($null -eq (Wait-Until {[RooIndustriesGovernorOracle]::Memory($short.Handle) -eq $memory} 5)){throw 'A short-lived process did not get its rule.'}
+        $seconds=Wait-Rule $short $governor
+        if($index -eq 0){$heldSeconds=$seconds}
         $short.Kill();$short.WaitForExit()
     }
+    Note 'heldGovernorSeconds' $heldSeconds
+    Assert ($heldSeconds -ge 5) 'A short-lived process started while the governor is held for 8 s still gets its rule once the governor goes on'
     $bounded=Wait-Until {$instances=@((Core 'policy-status').state.instances);@($instances|Where-Object {$_.status -notin @('restored','expired')}).Count -le 24 -and @($instances|Where-Object {$_.status -in @('restored','expired')}).Count -eq 50} 20 500
     $instances=@((Core 'policy-status').state.instances)
     $folders=@(Get-ChildItem -LiteralPath (Join-Path $policyRoot 'operations') -Directory)
     Note 'historyAfter55ShortProcesses' ([ordered]@{instances=$instances.Count;finished=@($instances|Where-Object {$_.status -in @('restored','expired')}).Count;operationFolders=$folders.Count})
     Assert ($null -ne $bounded -and $folders.Count -eq $instances.Count) 'After 55 short-lived processes the governor keeps exactly 50 finished records and deletes the pruned operation folders'
+    [IO.File]::Copy((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),(Join-Path $probeDirectory 'RooIndustriesGovernorOther.exe'))
+    $other=Start-Probe 'RooIndustriesGovernorOther.exe'
+    $missedClock=[Diagnostics.Stopwatch]::StartNew();$missed=$null
+    try {Wait-Rule $other $governor} catch {$missed=$_.Exception.Message}
+    $missedSeconds=$missedClock.Elapsed.TotalSeconds
+    $other.Kill();$other.WaitForExit()
+    Note 'neverAppliedWait' ([ordered]@{seconds=[Math]::Round($missedSeconds,1);message=$missed})
+    Assert ($missed -like 'A short-lived process did not get its rule after * s of wall clock and * s of governor processor time.' -and $missedSeconds -lt 35) 'A process the governor never gives its rule fails the wait at its 30 s wall-clock cap, naming the governor processor time it used'
 
     # (e) deleting the last rule stops the governor, removes the task and restores values
     Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null
