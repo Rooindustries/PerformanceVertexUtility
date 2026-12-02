@@ -136,6 +136,8 @@ static class FixtureWalkChecks
                 (Path.Combine(up, "escape"), @"..\" + Path.GetFileName(lookalike), false),
                 (Path.Combine(up, "climb"), @"..\..\" + temp + @"\" + Path.GetFileName(lookalike), false),
                 (Path.Combine(root, "via-lookalike"), Path.Combine(lookalike, "mount"), true),
+                (Path.Combine(root, "dots-junction"), Path.Combine(root, @"gone\..\..\" + Path.GetFileName(lookalike)), true),
+                (Path.Combine(root, "dots-link"), @"gone\..\..\" + Path.GetFileName(lookalike) + @"\later", false),
             ];
             var kept = refused.Where(item =>
             {
@@ -148,7 +150,11 @@ static class FixtureWalkChecks
                 return Path.Exists(item.Link);
             }).Select(item => item.Link).ToArray();
             check(kept.Length == 0, "A link to a volume this run did not make, a folder it did not make by path, device path, loopback share or as a parent, "
-                + "out of the fixture through a junction, or through a folder only named like a fixture is refused: " + string.Join(", ", kept));
+                + "out of the fixture through a junction, through a folder only named like a fixture, or up through a folder that does not exist yet is refused: " + string.Join(", ", kept));
+            string? mapped = null;
+            try { mapped = TestFixtures.Map(Path.Combine(root, @"gone\..\..\" + Path.GetFileName(lookalike))); }
+            catch (InvalidOperationException) { }
+            check(mapped is null, "A drive mapping whose target steps up out of the fixture through a folder that does not exist yet is refused before it is made: " + mapped);
             var via = Path.Combine(root, "via-link");
             Directory.CreateSymbolicLink(via, lookalike);
             var shared = Path.Combine(root, "shared.txt");
