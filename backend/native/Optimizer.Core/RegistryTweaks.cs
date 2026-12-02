@@ -313,12 +313,12 @@ public sealed class RegistryTweakStore : ITweakStore
             foreach (var expected in plan.Expected)
                 if (!Read(expected.Address).Same(expected)) throw new InvalidDataException("A registry setting changed after review.");
             var boot = CurrentBoot();
-            var journal = new ControlJournal(plan with { Controls = ControlExecution.Track(plan.Controls) }, reviewHash, 0);
+            var journal = new ControlJournal(plan, reviewHash, 0);
             WritePending(journal);
             try
             {
                 var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => { journal = journal with { Attempted = attempted }; WritePending(journal); },
-                    (index, device) => { journal = journal with { Plan = journal.Plan with { Controls = ControlExecution.Written(journal.Plan.Controls!, index, device) } }; WritePending(journal); });
+                    (index, devices) => { journal = journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }; WritePending(journal); });
                 if (pending) { journal = journal with { Phase = "awaiting-restart", Boot = boot }; WritePending(journal); }
                 return CommitRegistry(plan, reviewHash, pending);
             }

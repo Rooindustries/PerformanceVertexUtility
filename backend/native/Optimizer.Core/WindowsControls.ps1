@@ -9,6 +9,7 @@ function Stop-ChangedControl([string]$message){
 function Get-ControlError($failure){
     $result=@{error=$failure.Exception.Message}
     if($failure.Exception.Data['RooIndustriesControlChanged'] -eq $true){$result.resourceChanged=$true}
+    if($script:Unwritten){$result.unwritten=$true}
     return ($result|ConvertTo-Json -Compress)
 }
 $script:Commands=@{
@@ -52,7 +53,7 @@ function Get-Adapters([string]$target='primary') {
         $ids=@($target.Substring(11).Split(';')|ForEach-Object {([guid]$_).ToString('D')})
         if($ids.Count -eq 0 -or $ids.Count -gt 64){throw 'Invalid captured adapter selection.'}
         $adapters=@(Get-NetAdapter -IncludeHidden|Where-Object {([guid]$_.InterfaceGuid).ToString('D') -in $ids}|Sort-Object InterfaceGuid)
-        if($adapters.Count -ne $ids.Count){Stop-ChangedControl 'A captured network adapter is missing.'}
+        if($adapters.Count -eq 0){Stop-ChangedControl 'A captured network adapter is missing.'}
         return $adapters
     }
     if($target -ne 'primary'){throw 'Unknown adapter selection.'}
@@ -93,7 +94,7 @@ function Get-PowerDevices {
         $id=($_.InstanceName -replace '_\d+$','').ToUpperInvariant()
         $classes.ContainsKey($id) -and $classes[$id] -notmatch '4d36e972'
     }|Sort-Object InstanceName)
-    if($devices.Count -eq 0){throw 'No devices expose the supported power-management property.'}
+    if($devices.Count -eq 0){Stop-ChangedControl 'No devices expose the supported power-management property.'}
     return $devices
 }
 function Get-MitigationFields {
@@ -222,7 +223,7 @@ function Read-Control($address){
         }
         'network-adapter' {
             $adapters=@(Get-Adapters $address.target);$values=[ordered]@{}
-            $address.target='interfaces:'+(($adapters|ForEach-Object {([guid]$_.InterfaceGuid).ToString('D')}) -join ';')
+            if(-not $address.target.StartsWith('interfaces:')){$address.target='interfaces:'+(($adapters|ForEach-Object {([guid]$_.InterfaceGuid).ToString('D')}) -join ';')}
             foreach($adapter in $adapters){
                 $id=([string]$adapter.InterfaceGuid).ToUpperInvariant()
                 switch($address.property){
@@ -365,12 +366,14 @@ try {
         })
         [Console]::Out.Write((ConvertTo-Json -InputObject $points -Compress -Depth 5));exit 0
     }
+    $script:Unwritten=$request.action -eq 'write'
     $current=Read-Control $request.address
     if($request.action -eq 'write'){
         $expected=[ordered]@{address=$request.before.address;identity=$request.before.identity;binding=$request.before.binding;value=$request.before.value}
         $observed=[ordered]@{address=$current.address;identity=$current.identity;binding=$current.binding;value=$current.value}
         if(($observed|ConvertTo-Json -Compress -Depth 30) -cne ($expected|ConvertTo-Json -Compress -Depth 30)){throw 'The Windows control changed after review.'}
         $null=Write-Control $request.address $request.after
+        $script:Unwritten=$false
         $current=Read-Control $request.address
     } elseif($request.action -ne 'read'){throw 'Unknown Windows control action.'}
     [Console]::Out.Write(($current|ConvertTo-Json -Compress -Depth 30))

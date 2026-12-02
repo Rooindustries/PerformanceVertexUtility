@@ -785,7 +785,6 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!CheckingRestart) foreach (var change in pending.Plan.Controls!.Changes.Take(pending.Attempted))
         {
             var written = change.Before.Address.PerDevice && change.Before.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? change.Fields : null;
-            if (written is { Length: 0 }) continue;
             var shown = written is null ? change : new ControlMutation(change.Before with { Value = ControlValues.Pick(change.Before.Value, written.Contains) }, ControlValues.Pick(change.After, written.Contains));
             AddNativeChange(new(shown.Before with { Value = shown.After }, shown.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
         }

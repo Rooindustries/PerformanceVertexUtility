@@ -4,23 +4,30 @@ using RooIndustries.Optimizer;
 sealed class Devices(Dictionary<string, bool> live) : IControlStore
 {
     private string? _refuse;
+    private bool _late;
     private Action<Devices>? _during;
     public Dictionary<string, bool> Live { get; } = live;
+    public Dictionary<string, bool> Flags { get; } = [];
+    public Dictionary<string, string> Versions { get; } = [];
     public bool Blocked { get; set; }
-    public void Refuse(string device, Action<Devices> during) { _refuse = device; _during = during; }
+    public void Refuse(string device, Action<Devices> during, bool late = false) { _refuse = device; _during = during; _late = late; }
     public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
-    public TweakControlRead Read(ControlAddress address) => new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal)),
+    public TweakControlRead Read(ControlAddress address) => address.Kind != "device-power" ? new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true))) : new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal).Select(name => Versions.TryGetValue(name, out var version) ? name + ":" + version : name)),
         ControlValues.From(Live.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value)));
     public void Write(TweakControlRead before, JsonElement after)
     {
-        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Windows control changed before execution: " + before.Address.Target);
-        if (Blocked) throw new IOException("Controlled write block");
+        if (!Read(before.Address).Same(before)) throw Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
+        if (Blocked) throw Unwritten(new IOException("Controlled write block"));
+        if (before.Address.Kind != "device-power") { Flags[before.Address.Key] = after.GetBoolean(); return; }
         foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
         {
-            if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled refusal at " + device.Name); }
+            if (device.Name == _refuse && !_late) { _refuse = null; _during?.Invoke(this); throw Unwritten(new IOException("Controlled refusal at " + device.Name)); }
             if (Live.ContainsKey(device.Name)) Live[device.Name] = device.Value.GetBoolean();
+            if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled failure after writing " + device.Name); }
         }
     }
+
+    private static Exception Unwritten(Exception error) { error.Data["RooIndustriesControlUnwritten"] = true; return error; }
 }
 
 sealed class MemoryStore(Devices controls, Func<TweakPlan, string, MemoryStore, TweakState>? commit = null) : ITweakStore

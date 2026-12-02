@@ -290,10 +290,8 @@ public sealed class TweakEngine
         bool[] answers = probed.Count == 0 ? [] : _store.Writable(probed.Select(item => item.Writes).ToArray());
         var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Concat(refusedTargets).Distinct(StringComparer.Ordinal).ToArray();
         if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
-        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
+        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl, out var kept);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
-        var kept = controls.Held.Where(item => profiles.All(profile => (profile.Controls ?? []).All(claim => claim.Target.Id != item.Original.Id))).SelectMany(item =>
-            state!.Profiles.Single(profile => profile.Id == profileId).Controls!.Where(claim => claim.Target.Id == item.Original.Id).Select(claim => claim with { Desired = item.Applied })).ToArray();
         if (kept.Length > 0)
         {
             var owner = profiles.SingleOrDefault(profile => profile.Id == profileId) ?? state!.Profiles.Single(profile => profile.Id == profileId) with { Selections = [], Claims = [], Controls = [], DataLoss = null };
