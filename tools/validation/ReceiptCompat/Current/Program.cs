@@ -70,11 +70,12 @@ foreach (var (name, saved) in Shapes.Read(folder))
             continue;
         }
         var store = saved.Open(Save, Load);
-        Shapes.GrowOutside(store, catalog);
+        Shapes.GrowOutside(store, catalog, saved.Outside);
         store.Undo(catalog);
-        if (!saved.Restored(store, Shapes.Grow)) throw new InvalidDataException("Undo did not restore every value.");
-        Console.WriteLine("PASS " + name + ": after a 7 MB outside edit, every Undo commits, restores PVU's values"
-            + " and keeps the outside edit (receipt " + store.State!.Length + " bytes)");
+        if (!saved.Restored(store, value => Shapes.Grow(value, saved.Outside)))
+            throw new InvalidDataException("Undo did not restore every value.");
+        Console.WriteLine("PASS " + name + ": after a " + saved.Outside * 2 + "-byte outside edit, every Undo commits,"
+            + " restores PVU's values and keeps the outside edit (receipt " + store.State!.Length + " bytes)");
     }
     catch (Exception error)
     {

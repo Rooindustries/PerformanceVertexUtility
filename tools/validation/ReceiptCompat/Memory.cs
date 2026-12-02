@@ -38,9 +38,13 @@ sealed class MemoryStore(SaveState save, LoadState load) : ITweakStore
         foreach (var change in plan.Changes) Put(change.Before.Address, change.After);
         foreach (var change in plan.Controls?.Changes ?? [])
             Controls[change.Before.Address.Key] = change.Before with { Value = change.After };
-        Stored = [];
-        State = save(next, Stored);
+        Keep(next);
         return next;
+    }
+    public void Keep(TweakState state)
+    {
+        Stored = [];
+        State = save(state, Stored);
     }
     public TweakState Apply(TweakCatalog catalog, string id, params TweakSelection[] picks) =>
         Commit(new TweakEngine(catalog, this).Preview(id, picks), "review-" + id);
@@ -49,17 +53,17 @@ sealed class MemoryStore(SaveState save, LoadState load) : ITweakStore
         foreach (var id in ReadState()?.Profiles.Select(profile => profile.Id).ToArray() ?? []) Apply(catalog, id);
     }
     public Saved Save(string original, Dictionary<string, RegistryValueData> before,
-        Dictionary<string, TweakControlRead> controls, byte[]? journal)
+        Dictionary<string, TweakControlRead> controls, byte[]? journal, int outside)
     {
         var expect = Stored.Count == 0 ? "restore" : "refuse";
-        return new(original, State, Stored, Values, Controls, before, controls, expect, journal);
+        return new(original, State, Stored, Values, Controls, before, controls, expect, journal, outside);
     }
 }
 
 sealed record Saved(string Original, byte[]? State, Dictionary<string, byte[]> Stored,
     Dictionary<string, RegistryValueData> Values, Dictionary<string, TweakControlRead> Controls,
     Dictionary<string, RegistryValueData> Before,
-    Dictionary<string, TweakControlRead> BeforeControls, string Expect, byte[]? Journal)
+    Dictionary<string, TweakControlRead> BeforeControls, string Expect, byte[]? Journal, int Outside)
 {
     public MemoryStore Open(SaveState save, LoadState load) =>
         new(save, load) { State = State, Stored = new(Stored), Values = new(Values), Controls = new(Controls) };
@@ -93,17 +97,17 @@ static class Shapes
         new(address.ValueName!, 1, Encoding.Unicode.GetBytes(text + "\0"));
     public static string? Text(RegistryValueData? value) =>
         value is { Type: 1 } ? Encoding.Unicode.GetString(value.Bytes)[..^1] : null;
-    public static RegistryValueData Grow(RegistryValueData value)
+    public static RegistryValueData Grow(RegistryValueData value, int outside)
     {
         if (Text(value) is not { } text || !text.Contains("Outside=")) return value;
         var pieces = text.Split(';').Select(piece =>
-            piece.StartsWith("Outside=", StringComparison.Ordinal) ? "Outside=" + new string('x', 3500000) : piece);
+            piece.StartsWith("Outside=", StringComparison.Ordinal) ? "Outside=" + new string('x', outside) : piece);
         return new(value.Name, 1, Encoding.Unicode.GetBytes(string.Join(';', pieces) + "\0"));
     }
-    public static void GrowOutside(MemoryStore store, TweakCatalog catalog)
+    public static void GrowOutside(MemoryStore store, TweakCatalog catalog, int outside)
     {
         var dx = Dx(catalog);
-        store.Put(dx, Grow(store.Read(dx).Value!));
+        store.Put(dx, Grow(store.Read(dx).Value!, outside));
     }
     public static Dictionary<string, Saved> Write(TweakCatalog catalog, Func<MemoryStore> make,
         Func<ControlJournal, byte[]> journal)
@@ -115,7 +119,8 @@ static class Shapes
         var off = Pick(catalog, News, "Off (0)");
         var manual = Pick(catalog, Bits, "Manual");
         var shapes = new Dictionary<string, Saved>();
-        void Shape(string name, string original, Action<MemoryStore> run, Func<MemoryStore, byte[]?>? record = null)
+        void Shape(string name, string original, Action<MemoryStore> run, Func<MemoryStore, byte[]?>? record = null,
+            int outside = 3500000)
         {
             var store = make();
             store.Put(dx, Text(dx, original));
@@ -129,7 +134,7 @@ static class Shapes
                 Console.WriteLine("SKIP " + name + ": " + error.Message);
                 return;
             }
-            shapes[name] = store.Save(original, before, controls, record?.Invoke(store));
+            shapes[name] = store.Save(original, before, controls, record?.Invoke(store), outside);
         }
         const string small = "SwapEffectUpgradeEnable=0;Outside=a;";
         Shape("single", small, store => store.Apply(catalog, "profile-a", on, off));
@@ -151,9 +156,24 @@ static class Shapes
         {
             store.Apply(catalog, "profile-a", on);
             store.Apply(catalog, "profile-b", vrr);
-            GrowOutside(store, catalog);
+            GrowOutside(store, catalog, 3500000);
             store.Apply(catalog, "profile-a");
         });
+        Shape("duplicates", small, store =>
+        {
+            store.Apply(catalog, "profile-a", on);
+            store.Apply(catalog, "profile-b", vrr);
+            var state = store.ReadState()!;
+            state = state with { History = [state.History[^1]] };
+            var parent = dx with { Kind = "key", ValueName = null };
+            var key = new TweakCreatedKey(parent, store.Read(dx).NativeKey, new string('0', 64));
+            TweakState Repeated(int count) => state with { CreatedKeys = [.. Enumerable.Repeat(key, count)] };
+            long Size(int count) => JsonSerializer.SerializeToUtf8Bytes(Repeated(count), OperationFiles.Json).Length;
+            var each = (Size(1001) - Size(1)) / 1000;
+            var count = (int)((8 * 1024 * 1024 - Size(0)) / each);
+            while (Size(count) > 8 * 1024 * 1024) count--;
+            store.Keep(Repeated(count));
+        }, outside: 400);
         Shape("journal", small, _ => { },
             store => journal(new(new TweakEngine(catalog, store).Preview("profile-j", [on, manual]), "review-j", 1)));
         return shapes;

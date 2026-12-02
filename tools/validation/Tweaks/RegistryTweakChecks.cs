@@ -454,8 +454,9 @@ static class RegistryTweakChecks
             Apply("dx");
             hive.DeleteSubKeyTree(dup.KeyPath);
             Apply("dz");
-            var recreated = store.ReadState()!.CreatedKeys
-                .Count(key => key.NativeKey.EndsWith(@"\Dup\Leaf", StringComparison.OrdinalIgnoreCase));
+            using var written = JsonDocument.Parse(State());
+            var recreated = written.RootElement.GetProperty("createdKeys").EnumerateArray()
+                .Count(key => key.GetProperty("nativeKey").GetString()!.EndsWith(@"\Dup\Leaf", StringComparison.OrdinalIgnoreCase));
             check(recreated == 1 && Read(dup) == "Z=7;",
                 "Two Undos that each re-create a key another program deleted record that key once"
                 + " (" + recreated + " entries), so the receipt can't grow with every repeat");

@@ -335,14 +335,7 @@ public sealed class RegistryTweakStore : ITweakStore
         var next = TweakEngine.NextState(plan, reviewHash, previous);
         var created = next.CreatedKeys.ToList();
         foreach (var change in plan.Changes)
-        {
-            var keys = RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction);
-            foreach (var key in keys)
-            {
-                created.RemoveAll(item => item.NativeKey.Equals(key.NativeKey, StringComparison.OrdinalIgnoreCase));
-                created.Add(key);
-            }
-        }
+            created.AddRange(RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction));
         var notices = new List<string>();
         foreach (var key in created.OrderByDescending(item => item.NativeKey.Length).ToArray())
         {

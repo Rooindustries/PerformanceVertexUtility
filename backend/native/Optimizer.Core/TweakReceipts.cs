@@ -13,6 +13,7 @@ public static class TweakReceipts
     {
         state.History = state.History
             .Select(entry => entry with { Changes = Changes(entry.Changes, Out(null)) }).ToArray();
+        state.CreatedKeys = Distinct(state.CreatedKeys);
         return TweakEngine.Fit(state, item =>
         {
             values.Clear();
@@ -31,7 +32,8 @@ public static class TweakReceipts
                 throw new InvalidDataException(Incomplete);
             return value with { Bytes = data, Sha256 = null };
         }
-        return state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In) };
+        var keys = state.CreatedKeys is null ? null! : Distinct(state.CreatedKeys);
+        return state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In), CreatedKeys = keys };
     }
 
     public static TweakState? Settled(Func<RegistryValueData?> state, Func<RegistryValueData?, TweakState?> decode)
@@ -89,10 +91,13 @@ public static class TweakReceipts
             Applied = Most(held.Original.Address), RestoreValue = Most(held.Original.Address), Composed = false,
         }).ToArray();
         var notices = new[] { RegistryTweakStore.RestartNotice };
-        var undone = state with { Held = worst, CreatedKeys = [.. keys.Values], History = [entry], Notices = notices };
+        TweakCreatedKey[] created = [.. Distinct(state.CreatedKeys), .. keys.Values];
+        var undone = state with { Held = worst, CreatedKeys = created, History = [entry], Notices = notices };
         return Serialize(undone, null).LongLength;
     }
 
+    private static TweakCreatedKey[] Distinct(TweakCreatedKey[] keys) =>
+        keys.GroupBy(key => key.NativeKey, StringComparer.OrdinalIgnoreCase).Select(group => group.Last()).ToArray();
     private static Func<RegistryValueData?, RegistryValueData?> Out(Dictionary<string, byte[]>? values) => value =>
     {
         if (value is null || value.Bytes.Length <= InlineBytes) return value;
