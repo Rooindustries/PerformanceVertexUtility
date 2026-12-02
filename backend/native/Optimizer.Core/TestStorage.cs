@@ -1,5 +1,6 @@
 #nullable enable
 #if GOVERNOR_TEST_HOOKS
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
@@ -21,11 +22,20 @@ public static class TestStorage
     {
         var full = Path.GetFullPath(path);
         for (var item = new DirectoryInfo(full); item is not null; item = item.Parent)
-            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new TestStorageRefusal(Refusal);
+            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
         return full;
     }
 
     public static string UnlinkedTree(string path) => Tree(Unlinked(path));
+
+    private static Exception Refuse()
+    {
+        Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "TestStorageRefusal", message = Refusal } }));
+        Console.Out.Flush();
+        Console.Error.WriteLine(Refusal);
+        Environment.Exit(1);
+        return new InvalidOperationException(Refusal);
+    }
 
     internal static string Data(string path)
     {
@@ -43,7 +53,7 @@ public static class TestStorage
             if (!folder.Exists) continue;
             foreach (var item in folder.EnumerateFileSystemInfos())
             {
-                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new TestStorageRefusal(Refusal);
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
                 if (item is DirectoryInfo child) pending.Push(child);
             }
         }
@@ -59,9 +69,7 @@ public static class TestStorage
             .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
             .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
                 && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
-        return inside ? Unlinked(full) : throw new TestStorageRefusal(Refusal);
+        return inside ? Unlinked(full) : throw Refuse();
     }
 }
-
-public sealed class TestStorageRefusal(string message) : Exception(message);
 #endif

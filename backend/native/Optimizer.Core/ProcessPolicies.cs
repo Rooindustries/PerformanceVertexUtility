@@ -73,6 +73,9 @@ public static class GovernorLog
         {
             if (!Directory.Exists(policyRoot)) return;
             var path = Path.Combine(policyRoot, "logs", "governor.log");
+#if GOVERNOR_TEST_HOOKS
+            if (TestStorage.DataRoot is not null) TestStorage.Unlinked(path);
+#endif
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var file = new FileInfo(path);
             if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
