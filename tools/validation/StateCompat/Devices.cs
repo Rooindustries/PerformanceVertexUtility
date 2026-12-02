@@ -9,20 +9,28 @@ sealed class Devices(Dictionary<string, bool> live) : IControlStore
     public Dictionary<string, bool> Live { get; } = live;
     public Dictionary<string, bool> Flags { get; } = [];
     public Dictionary<string, string> Versions { get; } = [];
+    public HashSet<string> Seen { get; } = [];
+    public HashSet<string> Written { get; } = [];
     public bool Blocked { get; set; }
     public void Refuse(string device, Action<Devices> during, bool late = false) { _refuse = device; _during = during; _late = late; }
     public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
-    public TweakControlRead Read(ControlAddress address) => address.Kind != "device-power" ? new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true))) : new(address, "device-power:non-network:enabled", "device-power:non-network:" + string.Join('|', Live.Keys.Order(StringComparer.Ordinal).Select(name => Versions.TryGetValue(name, out var version) ? name + ":" + version : name)),
-        ControlValues.From(Live.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value)));
+    public TweakControlRead Read(ControlAddress address)
+    {
+        if (address.Kind is not ("device-power" or "network-adapter")) return new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true)));
+        Seen.UnionWith(Live.Keys);
+        var prefix = address.Kind + ":" + address.Target + ":";
+        return new(address, prefix + address.Property, prefix + string.Join('|', Live.Keys.Order(StringComparer.Ordinal).Select(name => Versions.TryGetValue(name, out var version) ? name + ":" + version : name)),
+            ControlValues.From(Live.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value)));
+    }
     public void Write(TweakControlRead before, JsonElement after)
     {
         if (!Read(before.Address).Same(before)) throw Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
         if (Blocked) throw Unwritten(new IOException("Controlled write block"));
-        if (before.Address.Kind != "device-power") { Flags[before.Address.Key] = after.GetBoolean(); return; }
+        if (before.Address.Kind is not ("device-power" or "network-adapter")) { Flags[before.Address.Key] = after.GetBoolean(); return; }
         foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
         {
             if (device.Name == _refuse && !_late) { _refuse = null; _during?.Invoke(this); throw Unwritten(new IOException("Controlled refusal at " + device.Name)); }
-            if (Live.ContainsKey(device.Name)) Live[device.Name] = device.Value.GetBoolean();
+            if (Live.ContainsKey(device.Name)) { Live[device.Name] = device.Value.GetBoolean(); Written.Add(device.Name); }
             if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled failure after writing " + device.Name); }
         }
     }
@@ -50,6 +58,8 @@ static class Row
     {
         var full = OperationFiles.Read<TweakCatalog>(Path.Combine(repo, "backend/catalogs/windows-tweaks.json"));
         var row = full.Settings.Single(item => item.Id == "windows.16775bf1b44a5304");
-        return (full with { Settings = [row], Presets = [], Incompatible = null }, new(row.Id, row.Options.Single(option => option.Name == "Disabled").Id));
+        var adapter = full.Settings.Single(item => item.Id == "windows.150b88b3d0534e99");
+        return (full with { Settings = [row, adapter], Presets = [], Incompatible = null }, new(row.Id, row.Options.Single(option => option.Name == "Disabled").Id));
     }
+    public static TweakSelection Adapter(TweakCatalog catalog) => new("windows.150b88b3d0534e99", catalog.Settings.Single(item => item.Id == "windows.150b88b3d0534e99").Options.Single(option => option.Name == "Disabled").Id);
 }

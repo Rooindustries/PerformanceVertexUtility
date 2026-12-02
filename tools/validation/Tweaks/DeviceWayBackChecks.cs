@@ -212,6 +212,18 @@ static class DeviceWayBackChecks
                 check(failed != "" && fixture.Store.Recovery().Pending is null && adapter == "{\"ipv4v1\":true,\"ipv4\":true,\"ipv6\":true}",
                     "Rollback restores the protocol a partial offload write changed (" + adapter + ", " + failed + ")");
             });
+            Scenario("Undoing another profile while a kept device is gone", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
+            {
+                devices.Versions["D1"] = "v1"; devices.Versions["D2"] = "v1";
+                apply("p", [off]); devices.Unplug("D2"); apply("p", []);
+                apply("q", [off]); apply("q", []);
+                var row = JsonSerializer.Serialize(store.ReadState()!.Controls![0].Applied);
+                check(row.Contains("\"D2:v1\"", StringComparison.Ordinal) && Claims(store) == "p:{\"D2\":false}", "The kept device keeps its identity mark after another profile is undone: " + row);
+                devices.Plug("D2"); devices.Versions["D2"] = "rebound"; apply("p", []);
+                check(!devices.Live["D2"] && Claims(store) == "p:{\"D2\":false}", "Undo still does not write a rebound device (" + devices.Show() + ")");
+                devices.Versions["D2"] = "v1"; apply("p", []);
+                check(devices.Show() == "D1=True,D2=True" && store.ReadState()!.Profiles.Length == 0, "Undo restores it once the same device is back (" + devices.Show() + ")");
+            });
             Scenario("Recovery after an interrupted apply", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {
                 devices.Refuse("D2", live => live.Blocked = true);

@@ -15,6 +15,9 @@ foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "m
     var expected = args.Length > 2 && !name.EndsWith(".state", StringComparison.Ordinal) ? null : item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
     var bytes = File.ReadAllBytes(Path.Combine(folder, name));
     var store = new MemoryStore(new(devices));
+    foreach (var (device, version) in item.TryGetProperty("versions", out var versions) ? versions.Deserialize<Dictionary<string, string>>()! : []) store.Controls.Versions[device] = version;
+    var untouched = item.TryGetProperty("untouched", out var gone) ? gone.Deserialize<string[]>()! : [];
+    var step = item.TryGetProperty("step", out _);
     string? refused = null;
     try
     {
@@ -42,9 +45,15 @@ foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "m
             if (journal.Phase == "applying") ControlExecution.Rollback(journal.Plan.Controls, journal.Attempted, store.Controls);
         }
     }
-    catch (Exception error) when (expected is null) { refused = error.Message; }
+    catch (Exception error) when (expected is null || step) { refused = error.Message; }
     catch (Exception error) { failures.Add(name + " (" + older + "): " + error.Message); Console.WriteLine("FAIL " + name + ": " + error.Message); continue; }
     var now = store.Controls.Live;
+    if (untouched.Any(store.Controls.Written.Contains))
+    {
+        failures.Add(name + " (" + older + "): wrote a rebound device " + store.Controls.Show());
+        Console.WriteLine("FAIL " + name + " " + older + ": wrote a rebound device " + store.Controls.Show());
+        continue;
+    }
     if (expected is null ? refused is null : expected.Count > 0 && !expected.OrderBy(pair => pair.Key).SequenceEqual(now.OrderBy(pair => pair.Key)))
     {
         failures.Add(name + " (" + older + "): devices ended as " + store.Controls.Show() + (refused is null ? "" : ", refused: " + refused));

@@ -34,7 +34,23 @@ TweakState Commit(TweakPlan plan, string reviewHash, MemoryStore store)
     journal = journal with { Phase = "awaiting-restart", Boot = "boot:" + Guid.Empty.ToString("N") }; Write();
     return Keep(store, TweakEngine.NextState(plan, reviewHash, previous));
 }
-static TweakState Keep(MemoryStore store, TweakState? state) { store.State = state is null ? null : TweakEngine.SerializeState(state); return state!; }
+var step = 0;
+TweakState Keep(MemoryStore store, TweakState? state)
+{
+    store.State = state is null ? null : TweakReceipts.Store(state, []);
+    if (state is null) return state!;
+    var gone = store.Controls.Seen.Except(store.Controls.Live.Keys).Order(StringComparer.Ordinal).ToArray();
+    var identity = store.Controls.Versions.Count > 0;
+    var devices = store.Controls.Live.Concat(gone.Select(device => KeyValuePair.Create(device, false))).ToDictionary();
+    var versions = new Dictionary<string, string>(store.Controls.Versions);
+    foreach (var device in identity ? gone : []) versions[device] = "rebound";
+    var kept = identity && state.Profiles.SelectMany(profile => profile.Controls ?? []).Any(claim => gone.Any(device => claim.Desired.TryGetProperty(device, out _)));
+    var name = "step-" + ++step + ".state";
+    File.WriteAllBytes(Path.Combine(output, name), store.State!);
+    manifest.Add(new { file = name, devices, expected = kept ? null : new Dictionary<string, bool>(), older = kept ? "refuses a saved state that keeps a gone device with an identity" : "never writes a rebound device",
+        versions, untouched = identity ? gone : [], step = true });
+    return state;
+}
 (MemoryStore Store, TweakEngine Engine) Fixture(Dictionary<string, bool> devices) { var store = new MemoryStore(new(devices), Commit); return (store, new(catalog, store)); }
 void Attempt(Action action) { try { action(); } catch (IOException) { } catch (InvalidOperationException) { } }
 Dictionary<string, bool> All(bool value, params string[] names) => names.ToDictionary(name => name, _ => value);
@@ -54,6 +70,18 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
     store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
     Attempt(() => store.Commit(engine.Preview("p", [off]), "apply"));
     Save("rollback-owed.state", store.State!, new() { ["D1"] = false, ["D2"] = true, ["D3"] = true }, All(true, "D1", "D2", "D3"), "restores the device once it is back");
+}
+{
+    var adapter = Row.Adapter(catalog);
+    var (store, engine) = Fixture(All(true, "{11111111-1111-1111-1111-111111111111}", "{22222222-2222-2222-2222-222222222222}"));
+    foreach (var device in store.Controls.Live.Keys) store.Controls.Versions[device] = "PCI\\FIXTURE:v1:Fixture adapter";
+    store.Commit(engine.Preview("p", [adapter]), "apply");
+    store.Controls.Live.Remove("{22222222-2222-2222-2222-222222222222}");
+    store.Commit(engine.Preview("p", []), "undo");
+    store.Commit(engine.Preview("q", [adapter]), "other");
+    store.Commit(engine.Preview("q", []), "undo other");
+    Save("kept-adapter-after-other-undo.state", store.State!, new() { ["{11111111-1111-1111-1111-111111111111}"] = true, ["{22222222-2222-2222-2222-222222222222}"] = false }, null,
+        "refuses a kept adapter after another profile is undone");
 }
 {
     var (store, engine) = Fixture(All(true, "D1", "D2"));
