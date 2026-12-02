@@ -30,9 +30,9 @@ try {
     }
     $literal = @(@((Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $job) + @($run) + $Arguments | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
     $child = '. ' + $literal[0] + '; Join-HardwareRun ' + $literal[1] + '; & ' + ($literal[2..($literal.Count - 1)] -join ' ') + '; exit $LASTEXITCODE'
-    $ErrorActionPreference = 'Continue'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child)))
-    $code = $LASTEXITCODE
+    $process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo 'powershell.exe', ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))) -Property @{ UseShellExecute = $false }))
+    $process.WaitForExit()
+    $code = $process.ExitCode
 } finally {
     [void][RooIndustriesHardwareJob]::Close($script:HardwareJob)
     $state.exitCode = $code
