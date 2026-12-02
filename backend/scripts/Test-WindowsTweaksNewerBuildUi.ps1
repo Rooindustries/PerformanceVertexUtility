@@ -173,6 +173,10 @@ function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of 
 function Invoke-Step([string]$Name,[scriptblock]$Body){
     try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
 }
+$setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
+$setNames+=@('ROO_INDUSTRIES_TEST_RESTORE_POINTS','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
+$savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
     New-RooIndustriesFixtureFolder $work
@@ -287,6 +291,7 @@ try {
     }
 } finally {
     Stop-App
+    Restore-RooIndustriesEnvironment $savedEnvironment
     Remove-FixtureMarkers
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
