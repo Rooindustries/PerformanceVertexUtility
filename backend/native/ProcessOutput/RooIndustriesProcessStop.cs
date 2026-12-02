@@ -40,7 +40,9 @@ namespace RooIndustries.Optimization.ProcessOutput
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
-                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, out error);
+                if (terminate.IsInvalid) return Failed(process, out error);
+                int status = NtTerminateProcess(terminate, 1);
+                if (status < 0 && status != unchecked((int)0xC000010A)) return Failed(process, RtlNtStatusToDosError(status), out error);
             }
             error = 0;
             return ProcessStopResult.Running;
@@ -85,7 +87,12 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         private static ProcessStopResult Failed(SafeProcessHandle process, out int error)
         {
-            error = Marshal.GetLastWin32Error();
+            return Failed(process, Marshal.GetLastWin32Error(), out error);
+        }
+
+        private static ProcessStopResult Failed(SafeProcessHandle process, int code, out int error)
+        {
+            error = code;
             if (!Exited(process)) return ProcessStopResult.Error;
             error = 0;
             return ProcessStopResult.Gone;
@@ -138,7 +145,8 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+        [DllImport("ntdll.dll")] private static extern int NtTerminateProcess(SafeProcessHandle process, int exitStatus);
+        [DllImport("ntdll.dll")] private static extern int RtlNtStatusToDosError(int status);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
