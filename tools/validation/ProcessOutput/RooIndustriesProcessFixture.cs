@@ -80,4 +80,78 @@ public static class RooIndustriesProcessFixture
 
     public static int SetDebug(bool enabled) { return Adjust(enabled ? 2 : 0); }
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugActiveProcess(int processId);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugActiveProcessStop(int processId);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugSetProcessKillOnExit(bool kill);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WaitForDebugEvent(IntPtr debugEvent, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
+
+    public sealed class ExitHold : IDisposable
+    {
+        private readonly System.Threading.ManualResetEvent attached = new System.Threading.ManualResetEvent(false);
+        private readonly System.Threading.ManualResetEvent exiting = new System.Threading.ManualResetEvent(false);
+        private readonly System.Threading.ManualResetEvent release = new System.Threading.ManualResetEvent(false);
+        private readonly System.Threading.Thread thread;
+        private System.Threading.Timer timer;
+        private int failure;
+
+        public ExitHold(int processId)
+        {
+            thread = new System.Threading.Thread(() => Run(processId)) { IsBackground = true };
+            thread.Start();
+            attached.WaitOne();
+            if (failure != 0) throw new Win32Exception(failure);
+        }
+
+        public bool Exiting(int milliseconds) { return exiting.WaitOne(milliseconds); }
+
+        public void ReleaseAfter(int milliseconds)
+        {
+            timer = new System.Threading.Timer(state => release.Set(), null, milliseconds, System.Threading.Timeout.Infinite);
+        }
+
+        public void Dispose()
+        {
+            release.Set();
+            thread.Join();
+            if (timer != null) timer.Dispose();
+        }
+
+        private void Run(int processId)
+        {
+            if (!DebugActiveProcess(processId) || !DebugSetProcessKillOnExit(false))
+            {
+                failure = Marshal.GetLastWin32Error();
+                attached.Set();
+                return;
+            }
+            attached.Set();
+            IntPtr debugEvent = Marshal.AllocHGlobal(512);
+            int union = IntPtr.Size == 8 ? 16 : 12;
+            try
+            {
+                while (WaitForDebugEvent(debugEvent, 0xFFFFFFFF))
+                {
+                    int code = Marshal.ReadInt32(debugEvent, 0), process = Marshal.ReadInt32(debugEvent, 4), threadId = Marshal.ReadInt32(debugEvent, 8);
+                    if (code == 3 || code == 6) CloseHandle(Marshal.ReadIntPtr(debugEvent, union));
+                    uint answer = code == 1 && Marshal.ReadInt32(debugEvent, union) != unchecked((int)0x80000003) ? 0x80010001 : 0x10002;
+                    if (code == 5)
+                    {
+                        exiting.Set();
+                        release.WaitOne();
+                        ContinueDebugEvent(process, threadId, 0x10002);
+                        break;
+                    }
+                    ContinueDebugEvent(process, threadId, answer);
+                }
+            }
+            finally
+            {
+                DebugActiveProcessStop(processId);
+                Marshal.FreeHGlobal(debugEvent);
+                exiting.Set();
+            }
+        }
+    }
 }

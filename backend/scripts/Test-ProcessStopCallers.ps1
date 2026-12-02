@@ -429,6 +429,23 @@ $out|ConvertTo-Json -Compress
     Expect ([string]$policyTimeout.policy -eq 'completed' -and $policyTimeout.ended -and $policyTimeout.recovered -eq 1) ('A governor that exits just after the force-stop wait times out still gets its settings restored once: '+$policyTimeout.policy+' (ended '+$policyTimeout.ended+', recovery runs '+$policyTimeout.recovered+')')
     $slow=Invoke-LoadCheck 'slow'
     Expect ([string]$slow.leftovers -like 'threw*' -and $slow.elapsed -ge 9000 -and $slow.elapsed -lt 11100) ('Leftover cleanup counts the stop helper load inside its one ten-second wait (load takes 1.6 s, worker listed 25 s): gave up after '+$slow.elapsed+' ms: '+$slow.leftovers)
+    foreach($order in 'exits during the stop','still exiting when the stop gives up'){
+        $target=Start-Held $ping @('-n','300','127.0.0.1')
+        $identity=Identity $target
+        $hold=[RooIndustriesProcessFixture+ExitHold]::new($target.Id)
+        try{
+            $target.Kill()
+            Check ($hold.Exiting(15000)) 'A process held in its exit is still open'
+            if($order -eq 'exits during the stop'){$hold.ReleaseAfter(500)}
+            $outcome=@(Stop-RooIndustriesProcesses @([pscustomobject]@{processId=$identity.processId;created=$identity.creationTimeFileTimeUtc;precision=1;image=$identity.executablePath}) 3000)[0]
+        }
+        finally{$hold.Dispose()}
+        $label='The shared stop asks a process that is already ending to end ('+$order+'): '+$outcome.result+' '+$outcome.code+' '+$outcome.exception
+        switch($order){
+            'exits during the stop' {Expect ($outcome.result -in 'Stopped','Gone') $label}
+            default {Expect ($outcome.result -eq 'Error' -and $outcome.code -eq 1460) $label}
+        }
+    }
     $cmd=Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
     function Start-Parent([string]$Marker){
         $parent=Start-Held $cmd @('/d','/c',('set m='+$Marker+'&"'+$standIn+'" wait'))
