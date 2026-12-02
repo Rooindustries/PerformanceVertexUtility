@@ -260,8 +260,17 @@ public class RooIndustriesBulkFixture {
     $again=Read-Result (& $runScript @a)
     Assert ($again.status -eq 'needs-reconciliation' -and @(Get-Content $case.counter).Count -eq 1) 'An uncertain earlier invocation is never retried automatically'
     Remove-Item -LiteralPath $case.markers[0]
+    $carried=New-RooIndustriesTemporaryPath $a.JournalPath
+    [IO.File]::Move($a.JournalPath,$carried);[IO.File]::SetLastWriteTimeUtc($carried,[DateTime]::UtcNow.AddSeconds(-30))
+    $carriedEntry=[pscustomobject]@{appId='carried-claim'}
+    $carriedClaim=Get-RooIndustriesBulkClaimPath $carriedEntry $root
+    Write-RooIndustriesOperationJson ([pscustomobject]@{queueId='carried-queue'}) $carriedClaim
+    $carriedClaimTemporary=New-RooIndustriesTemporaryPath $carriedClaim
+    [IO.File]::Move($carriedClaim,$carriedClaimTemporary);[IO.File]::SetLastWriteTimeUtc($carriedClaimTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    Remove-RooIndustriesBulkOwnedClaim $carriedEntry ([pscustomobject]@{queueId='carried-queue'}) $root
+    Assert (-not(Test-RooIndustriesOperationWriteStarted $carriedClaim)) 'A removal claim left under its temporary name is released by the list that owns it'
     $reconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
-    Assert ($reconciled.status -eq 'ready' -and $reconciled.data.entries[0].registrationAbsent -and $reconciled.data.entries[1].attemptCount -eq 0) 'Reconciliation uses observed registration absence without dispatching another command'
+    Assert ($reconciled.status -eq 'ready' -and $reconciled.data.entries[0].registrationAbsent -and $reconciled.data.entries[1].attemptCount -eq 0) 'Reconciliation of a list left under its temporary name uses observed registration absence without dispatching another command'
     $resumed=Read-Result (& $runScript @a)
     Assert ($resumed.status -eq 'cleanup-review-required' -and @(Get-Content $case.counter).Count -eq 2) 'Reconciled completion permits only previously untouched queue entries'
     $case=New-Case 'generic-msi-code' 'remove' 3010;$a=$case.args

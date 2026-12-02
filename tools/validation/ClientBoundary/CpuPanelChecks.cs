@@ -55,6 +55,9 @@ static class CpuPanelChecks
             var given = applied.RestoreAvailable && Assigned(probe).SequenceEqual([chosen]);
             Soft(given, "The CPU panel's backend gives the fixture one CPU, checked in Windows");
             if (!given) return;
+            bool Found() => string.Equals(operations.FindLastJournal("cpu"), review.JournalPath, StringComparison.OrdinalIgnoreCase);
+            using (OperationFiles.Lock(review.JournalPath))
+                Soft(Found(), "The CPU panel finds its last selection while the backend holds that selection's lock");
 
             var temporary = OperationFiles.TemporaryPath(review.JournalPath);
             File.Move(review.JournalPath, temporary);
@@ -68,6 +71,8 @@ static class CpuPanelChecks
             Soft(page.CanRestore && page.Detail == OperationFiles.Finishing && Assigned(probe).SequenceEqual([chosen]),
                 "Restore while that selection is still being saved says it is still finishing and changes nothing | got: " + page.Detail);
             File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+            Soft(Found() && !File.Exists(review.JournalPath) && File.Exists(temporary),
+                "Looking up a saved selection left under its temporary name never publishes it");
             await page.RestoreCommand.ExecuteAsync(null);
             var back = Assigned(probe);
             Soft(!page.CanRestore && back.SequenceEqual(original),

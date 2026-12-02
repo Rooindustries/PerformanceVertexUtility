@@ -108,6 +108,39 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $carried=Join-Path $root 'carried.json'
+    Write-RooIndustriesOperationJson @{status='saved'} $carried
+    $temporary=New-RooIndustriesTemporaryPath $carried
+    [IO.File]::Move($carried,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddSeconds(-30))
+    $read=(Read-RooIndustriesOperationJson $carried).data.status
+    Assert ($read -eq 'saved' -and -not [IO.File]::Exists($carried) -and [IO.File]::Exists($temporary)) 'A reader reads a record left under its temporary name where it lies and never publishes it'
+    $plain=(Read-RooIndustriesJsonFile $carried).status
+    Assert ($plain -eq 'saved' -and -not [IO.File]::Exists($carried)) 'The plain JSON reader reads that record where it lies too'
+    $lease=Lock-RooIndustriesOperation $carried
+    try{$published=[IO.File]::Exists($carried) -and -not [IO.File]::Exists($temporary)}finally{$lease.Dispose()}
+    Assert $published 'Taking the lock publishes the record left under its temporary name'
+    $fresh=Join-Path $root 'fresh.json'
+    Write-RooIndustriesOperationJson @{status='writing'} $fresh
+    $freshTemporary=New-RooIndustriesTemporaryPath $fresh
+    [IO.File]::Move($fresh,$freshTemporary)
+    $lease=Lock-RooIndustriesOperation $fresh
+    try{$left=-not [IO.File]::Exists($fresh) -and [IO.File]::Exists($freshTemporary)}finally{$lease.Dispose()}
+    Assert $left 'Taking the lock leaves a write that may still be finishing under its temporary name'
+    $output=Join-Path $root 'output.json'
+    Write-RooIndustriesOperationJson @{status='state'} $output
+    $lease=Lock-RooIndustriesOperation $output
+    $failure=$null
+    try{$null=Write-RooIndustriesJsonOutput @{status='result'} $output}catch{$failure=$_.Exception.Message}finally{$lease.Dispose()}
+    Assert ($failure -and (Read-RooIndustriesOperationJson $output).data.status -eq 'state') 'A result written over a state file never replaces it while its lock is held'
+    foreach($status in 'Get-ProcessGovernorSessionStatus.ps1','Get-GameTuneSessionStatus.ps1','Get-ProcessPolicySessionStatus.ps1'){
+        $session=Join-Path (Join-Path $root ([IO.Path]::GetFileNameWithoutExtension($status))) 'session.json'
+        Write-RooIndustriesOperationJson ([ordered]@{sessionId='carried';profileId='carried';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false}) $session
+        $sessionTemporary=New-RooIndustriesTemporaryPath $session
+        [IO.File]::Move($session,$sessionTemporary);[IO.File]::SetLastWriteTimeUtc($sessionTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $result=& (Join-Path $PSScriptRoot $status) -SessionPath $session|ConvertFrom-Json
+        Assert ($result.sessionId -eq 'carried' -and $result.status -eq 'completed' -and -not [IO.File]::Exists($session)) ($status+' reads a session left under its temporary name where it lies')
+    }
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

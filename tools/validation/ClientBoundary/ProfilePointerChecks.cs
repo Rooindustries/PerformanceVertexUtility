@@ -96,7 +96,7 @@ internal static class ProfilePointerChecks
                 return Task.FromResult((kept?.Path == folder.Backup && File.Exists(folder.Pointer), kept?.Path ?? "none"));
             });
 
-        await Case("A backup an earlier version left under its temporary name asks before Restore, then the real rollback reads it", async () =>
+        await Case("A backup an earlier version left under its temporary name asks before Restore, then the real rollback reads it where it lies", async () =>
         {
             var folder = Fresh();
             var rollback = Path.Combine(fixture, "backend", "scripts", "Restore-ProcessProfileBackup.ps1");
@@ -120,7 +120,7 @@ internal static class ProfilePointerChecks
                 var declined = await folder.Service.RestoreProcessProfileResultAsync(recovery);
                 var untouched = File.Exists(temporary) && !File.Exists(folder.Backup);
                 var confirmed = await folder.Service.RestoreProcessProfileResultAsync(recovery);
-                var ran = confirmed.Value?.Contains("performance.rollbackProfile", StringComparison.Ordinal) == true && !File.Exists(temporary);
+                var ran = confirmed.Value?.Contains("performance.rollbackProfile", StringComparison.Ordinal) == true && File.Exists(temporary) && !File.Exists(folder.Backup);
                 return (asked == 2 && declined.Error == EarlierVersion.Refusal && untouched && ran,
                     "asked " + asked + " | declined: " + declined.Error + " | confirmed: " + confirmed.Error + " " + confirmed.Value?.Length);
             }

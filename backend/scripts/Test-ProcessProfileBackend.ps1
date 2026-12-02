@@ -193,8 +193,8 @@ try {
     $rollback = Join-Path $PSScriptRoot 'Restore-ProcessProfileBackup.ps1'
     $rollbackPreview = & $rollback -BackupPath $strandedBackup | ConvertFrom-Json
     $previewed = $rollbackPreview.actionId -eq 'performance.rollbackProfile' -and $rollbackPreview.status -eq 'preview'
-    if ($previewed -and [IO.File]::Exists($strandedBackup)) {
-        Add-Pass "Rollback preview reads a backup left under its temporary name"
+    if ($previewed -and [IO.File]::Exists($stranded) -and -not [IO.File]::Exists($strandedBackup)) {
+        Add-Pass "Rollback preview reads a backup left under its temporary name where it lies"
     } else {
         Add-Failure "Rollback preview of a backup left under its temporary name returned an unexpected envelope"
     }
