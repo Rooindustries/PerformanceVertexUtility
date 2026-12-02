@@ -392,11 +392,11 @@ try {
     $case = Start-Case 'readonly' 12 -Candidates @('RooIndustriesGovernorQuietProbe.exe')
     [void](Wait-Case { Test-Priority $quietProbe 'BelowNormal' })
     $session = Complete-Case $case
-    $quietTemporary = New-RooIndustriesTemporaryPath $session.backupManifestPath
-    [IO.File]::Move($session.backupManifestPath, $quietTemporary)
-    [IO.File]::SetLastWriteTimeUtc($quietTemporary, [DateTime]::UtcNow.AddSeconds(-20))
     $lease = Lock-RooIndustriesOperation $session.backupManifestPath
     try {
+        $quietTemporary = New-RooIndustriesTemporaryPath $session.backupManifestPath
+        [IO.File]::Move($session.backupManifestPath, $quietTemporary)
+        [IO.File]::SetLastWriteTimeUtc($quietTemporary, [DateTime]::UtcNow.AddSeconds(-20))
         $quietStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
         $published = Test-Path -LiteralPath $session.backupManifestPath
     } finally { $lease.Dispose() }
