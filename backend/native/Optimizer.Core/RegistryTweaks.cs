@@ -111,7 +111,7 @@ public sealed class RegistryTweakStore : ITweakStore
     private RegistryAddress PendingAddress => _stateAddress with { ValueName = "Pending" };
     public TweakState? ReadState()
     {
-        var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value);
+        var state = Saved();
         var pending = ReadPending();
         if (pending is not null && (pending.Phase != "awaiting-restart" || state?.History.Any(item => item.OperationId == pending.Plan.OperationId) != true))
             throw new InvalidDataException("A Windows settings operation was interrupted. Recover the incomplete changes before continuing.");
@@ -131,7 +131,7 @@ public sealed class RegistryTweakStore : ITweakStore
     {
         using var transaction = RegistryTransaction.Begin();
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
-        var bytes = journal is null ? null : JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+        var bytes = journal is null ? null : TweakReceipts.Journal(journal);
         if (bytes?.Length > TweakEngine.RecoveryBytes) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
         RegistryNative.SetTweak(PendingAddress, before.NativeKey, bytes is null ? null : new("Pending", 3, bytes), transaction);
         transaction.Commit();
@@ -146,7 +146,7 @@ public sealed class RegistryTweakStore : ITweakStore
     public TweakRecovery Recovery()
     {
         var pending = ReadPending();
-        return new(Decode(RegistryNative.ReadTweak(_stateAddress).Value), pending, pending is null ? null : OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(pending, OperationFiles.Json)));
+        return new(Saved(), pending, pending is null ? null : OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(pending, OperationFiles.Json)));
     }
     public bool Recover(string reviewHash)
     {
@@ -156,7 +156,8 @@ public sealed class RegistryTweakStore : ITweakStore
             var journal = ReadPending();
             if (journal is null) return false;
             if (!string.Equals(reviewHash, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json)), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The interrupted operation changed after review.");
-            var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value);
+            var stored = new HashSet<string>();
+            var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value, stored);
             var notices = new List<string>();
             if (journal.Phase == "awaiting-restart" && state?.History.Any(item => item.OperationId == journal.Plan.OperationId) == true)
             {
@@ -215,8 +216,7 @@ public sealed class RegistryTweakStore : ITweakStore
             if (state is not null)
             {
                 state.Notices = state.Notices.Where(note => note != RestartNotice && note != "Restart Windows to finish the feature changes, then check restart completion in Windows settings.").Concat(notices).ToArray();
-                var saved = RegistryNative.ReadTweak(_stateAddress, transaction);
-                RegistryNative.SetTweak(_stateAddress, saved.NativeKey, new("State", 3, TweakEngine.SerializeState(state)), transaction);
+                Save(state, RegistryNative.ReadTweak(_stateAddress, transaction).NativeKey, stored, transaction);
             }
             var pendingRead = RegistryNative.ReadTweak(PendingAddress, transaction);
             RegistryNative.SetTweak(PendingAddress, pendingRead.NativeKey, null, transaction);
@@ -257,13 +257,37 @@ public sealed class RegistryTweakStore : ITweakStore
         var now = current ?? CurrentBoot();
         return now is null || string.Equals(recorded, now, StringComparison.Ordinal);
     }
-    private TweakState? Decode(RegistryValueData? value)
+    private TweakState? Saved()
+    {
+        while (true)
+        {
+            var saved = RegistryNative.ReadTweak(_stateAddress).Value;
+            try { return Decode(saved); }
+            catch (InvalidDataException) when (!TweakRead.SameValue(saved, RegistryNative.ReadTweak(_stateAddress).Value)) { }
+        }
+    }
+    private TweakState? Decode(RegistryValueData? value, HashSet<string>? stored = null, RegistryTransaction? transaction = null)
     {
         if (value is null) return null;
         if (value.Type != 3) throw new InvalidDataException("The tweak recovery store has an unexpected registry type.");
-        var result = OperationFiles.Deserialize<TweakState>(value.Bytes);
+        var result = TweakReceipts.Read(value.Bytes, hash =>
+        {
+            stored?.Add(hash);
+            return RegistryNative.ReadTweak(_stateAddress with { ValueName = hash }, transaction).Value is { Type: 3 } data ? data.Bytes : null;
+        });
         TweakEngine.ValidateState(result, Context);
         return result;
+    }
+    private void Save(TweakState state, string native, HashSet<string> stored, RegistryTransaction transaction)
+    {
+        var values = new Dictionary<string, byte[]>();
+        RegistryNative.SetTweak(_stateAddress, native, new("State", 3, TweakReceipts.Store(state, values)), transaction);
+        foreach (var (hash, bytes) in values)
+        {
+            var address = _stateAddress with { ValueName = hash };
+            if (!TweakRead.SameValue(RegistryNative.ReadTweak(address, transaction).Value, new(hash, 3, bytes))) RegistryNative.SetTweak(address, native, new(hash, 3, bytes), transaction);
+        }
+        foreach (var hash in stored.Except(values.Keys)) RegistryNative.SetTweak(_stateAddress with { ValueName = hash }, native, null, transaction);
     }
     public TweakState Commit(TweakPlan plan, string reviewHash)
     {
@@ -287,7 +311,7 @@ public sealed class RegistryTweakStore : ITweakStore
             }
             catch (Exception failure)
             {
-                var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value);
+                var state = Saved();
                 if (state?.History.Any(item => item.OperationId == plan.OperationId && item.ReviewHash == reviewHash) == true) return state;
                 try { ControlExecution.Rollback(plan.Controls, journal.Attempted, _controls); WritePending(null); }
                 catch (Exception recovery) { throw new InvalidOperationException(failure.Message + " Recovery remains pending: " + recovery.Message, failure); }
@@ -302,14 +326,16 @@ public sealed class RegistryTweakStore : ITweakStore
         if (plan.Context != Context) throw new InvalidDataException("The review belongs to another store.");
         using var transaction = RegistryTransaction.Begin();
         var saved = RegistryNative.ReadTweak(_stateAddress, transaction);
-        var previous = Decode(saved.Value);
+        var stored = new HashSet<string>();
+        var previous = Decode(saved.Value, stored, transaction);
         if (previous?.Revision != plan.BeforeRevision) throw new InvalidDataException("A newer profile change has already been saved.");
         foreach (var expected in plan.Expected)
             if (!RegistryNative.ReadTweak(expected.Address, transaction).Same(expected)) throw new InvalidDataException("A Windows setting changed after review.");
         var next = TweakEngine.NextState(plan, reviewHash, previous);
         var created = next.CreatedKeys.ToList();
         foreach (var change in plan.Changes)
-            created.AddRange(RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction));
+            foreach (var key in RegistryNative.SetTweak(change.Before.Address, change.Before.NativeKey, change.After, transaction))
+                { created.RemoveAll(item => item.NativeKey.Equals(key.NativeKey, StringComparison.OrdinalIgnoreCase)); created.Add(key); }
         var notices = new List<string>();
         foreach (var key in created.OrderByDescending(item => item.NativeKey.Length).ToArray())
         {
@@ -322,7 +348,7 @@ public sealed class RegistryTweakStore : ITweakStore
         }
         if (restartPending) notices.Add(RestartNotice);
         next.CreatedKeys = created.ToArray(); next.Notices = notices.ToArray();
-        RegistryNative.SetTweak(_stateAddress, saved.NativeKey, new("State", 3, TweakEngine.SerializeState(next)), transaction);
+        Save(next, saved.NativeKey, stored, transaction);
         foreach (var change in plan.Changes)
             if (!TweakRead.SameValue(RegistryNative.ReadTweak(change.Before.Address, transaction).Value, change.After)) throw new InvalidOperationException("Registry readback differs from the reviewed value.");
         foreach (var expected in plan.Controls?.Owned ?? [])

@@ -103,6 +103,7 @@ public class FileTweakStore : ITweakStore
             {
                 var native = Native(Context, address, path);
                 fixture.Keys.Add(native.ToUpperInvariant(), new(native, "inherited", []));
+                created.RemoveAll(item => item.NativeKey.Equals(native, StringComparison.OrdinalIgnoreCase));
                 created.Add(new(address with { Kind = "key", ValueName = null, KeyPath = path }, native, "inherited"));
             }
             fixture.Keys[before.NativeKey.ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = after;
@@ -154,7 +155,7 @@ public class FileTweakStore : ITweakStore
             created.Remove(key);
         }
         next.CreatedKeys = created.ToArray(); next.Notices = notices.ToArray(); fixture.State = next;
-        _ = TweakEngine.SerializeState(next);
+        _ = TweakReceipts.Store(next, []);
         BeforeCommit(fixture);
         OperationFiles.Write(_path, fixture);
         AfterCommit();

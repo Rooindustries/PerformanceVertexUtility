@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -293,6 +294,101 @@ static class RegistryTweakChecks
             }
         }
         finally { Remove(hive, parentExisted, check); }
+    }
+    sealed class HeldControl(JsonElement value) : IControlStore
+    {
+        public JsonElement Value { get; private set; } = value;
+        public int Reads { get; private set; }
+        public int PauseAt { get; set; }
+        public TweakControlRead Read(ControlAddress address)
+        {
+            if (++Reads == PauseAt) { Console.WriteLine("PAUSED"); Console.Out.Flush(); Thread.Sleep(Timeout.Infinite); }
+            return new(address, "service:fixture:undo-sizes", "fixture-binding", Value, "Fixture service");
+        }
+        public void Write(TweakControlRead before, JsonElement after) => Value = after;
+    }
+    static (TweakCatalog Catalog, RegistryAddress Value, RegistryAddress Recovery) UndoFixture()
+    {
+        var value = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Settings", "value", "Global");
+        TweakDefinition Row(string id, TweakOption option) => new(id, id, "Fixture", "Disposable registry setting", 10240, 99999, ["*"], "none", [option], [new("Roo Industries", "native fixture", "disposable registry execution")]);
+        var service = new ControlAssignment(new("service", "RooIndustriesUndoSizes", "startup"), ControlValues.From(3));
+        return (new(1, "fixture", [Row("swap", new("on", "On", [new(value, null, Token: new("SwapEffectUpgradeEnable", "1"))])), Row("vrr", new("on", "On", [new(value, null, Token: new("VRROptimizeEnable", "1"))])),
+            Row("service", new("on", "On", [], Controls: [service]))], []), value, value with { KeyPath = Root + @"\Recovery", ValueName = "State" });
+    }
+    public static void UndoChild(string files)
+    {
+        var (catalog, _, recovery) = UndoFixture();
+        var control = new HeldControl(ControlValues.From(3));
+        var engine = new TweakEngine(catalog, new RegistryTweakStore(recovery, control));
+        var plan = engine.Preview("a", []); var path = Path.Combine(files, plan.OperationId + ".json");
+        OperationFiles.Write(path, plan);
+        control.PauseAt = control.Reads * 2 + 1;
+        engine.Apply(path, OperationFiles.HashFile(path));
+        Console.WriteLine("APPLIED");
+    }
+    public static void UndoSizes(string files, Action<bool, string> check)
+    {
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using (var existing = hive.OpenSubKey(Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
+        var parentExisted = false;
+        using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        var (catalog, value, recovery) = UndoFixture();
+        var control = new HeldControl(ControlValues.From(2));
+        var store = new RegistryTweakStore(recovery, control); var engine = new TweakEngine(catalog, store);
+        void Apply(string id, params TweakSelection[] picks) { var plan = engine.Preview(id, picks); var path = Path.Combine(files, plan.OperationId + ".json"); OperationFiles.Write(path, plan); engine.Apply(path, OperationFiles.HashFile(path)); }
+        string? Text() { using var key = hive.OpenSubKey(value.KeyPath); return key?.GetValue("Global") as string; }
+        void Put(string text) { using var key = hive.CreateSubKey(value.KeyPath); key.SetValue("Global", text, RegistryValueKind.String); }
+        byte[] State() { using var key = hive.OpenSubKey(recovery.KeyPath)!; return (byte[])key.GetValue("State")!; }
+        string[] Stored()
+        {
+            using var key = hive.OpenSubKey(recovery.KeyPath)!;
+            return key.GetValueNames().Where(name => name.Length == 64).Where(name => key.GetValueKind(name) == RegistryValueKind.Binary && OperationFiles.Hash((byte[])key.GetValue(name)!) == name).Order().ToArray();
+        }
+        string[] Referenced()
+        {
+            using var document = JsonDocument.Parse(State());
+            IEnumerable<string> Find(JsonElement element) => element.ValueKind switch
+            {
+                JsonValueKind.Object => element.EnumerateObject().SelectMany(property => property.Name == "sha256" ? [property.Value.GetString()!] : Find(property.Value)),
+                JsonValueKind.Array => element.EnumerateArray().SelectMany(Find),
+                _ => [],
+            };
+            return Find(document.RootElement.GetProperty("profiles")).Concat(Find(document.RootElement.GetProperty("held"))).Distinct().Order().ToArray();
+        }
+        bool Exact() { var names = Stored(); using var key = hive.OpenSubKey(recovery.KeyPath)!; return names.SequenceEqual(Referenced()) && key.GetValueNames().Count(name => name.Length == 64) == names.Length; }
+        Process? child = null;
+        try
+        {
+            Put("SwapEffectUpgradeEnable=0;Outside=" + new string('a', 2000) + ";");
+            Apply("a", new("swap", "on"), new("service", "on"));
+            Apply("b", new("vrr", "on"), new("service", "on"));
+            check(Referenced().Length > 0 && Exact() && State().Length < 65536, "A held value over 1 KiB is saved once beside the receipt, referenced by its hash, and the receipt names exactly the saved values");
+            var grown = Text()!.Replace("Outside=" + new string('a', 2000), "Outside=" + new string('x', 3500000));
+            Put(grown);
+            var (before, names) = (State(), Stored());
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
+            start.ArgumentList.Add("--undo-kill-child"); start.ArgumentList.Add(files);
+            child = Process.Start(start)!;
+            var errors = child.StandardError.ReadToEndAsync();
+            var paused = child.StandardOutput.ReadLineAsync();
+            var reached = paused.Wait(TimeSpan.FromMinutes(3)) && paused.Result == "PAUSED";
+            child.Kill(entireProcessTree: true); child.WaitForExit();
+            check(reached && State().SequenceEqual(before) && Stored().SequenceEqual(names) && Exact() && Text() == grown && store.ReadState()!.Profiles.Length == 2,
+                "Killed after writing the value, the receipt and its saved values but before committing them, the Undo leaves the old receipt and every value it names, and the setting unchanged" + (reached ? "" : " (child: " + errors.Result + ")"));
+            Apply("a");
+            check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0") && store.ReadState()!.Profiles.Single().Id == "b" && Exact() && State().Length < 65536,
+                "After another program grows the shared value to 7 MB, Undo of one holder commits, restores only its field, and saves the grown values beside a receipt of " + State().Length + " bytes");
+            Apply("b");
+            check(Text() == grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0").Replace("VRROptimizeEnable=1;", "") && control.Value.GetInt32() == 2 &&
+                store.Recovery() is { State.Profiles.Length: 0, Pending: null } && Stored().Length == 0 && Exact(),
+                "Undo of the last holder, with a service change journaled beside the 7 MB value, commits, restores the field and the service, and leaves no saved values behind");
+        }
+        finally
+        {
+            if (child is { HasExited: false }) child.Kill(entireProcessTree: true);
+            Remove(hive, parentExisted, check);
+        }
     }
     internal static void Remove(RegistryKey hive, bool parentExisted, Action<bool, string> check)
     {

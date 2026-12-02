@@ -411,6 +411,43 @@ static class NoWayBackChecks
                     "Two profiles sharing a 65,520-byte value both undo: the first Undo leaves " + between + " bytes and the second still restores the exact original");
                 return Task.CompletedTask;
             }),
+            ("outside", async () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                RegistryValueData Text(string text) => new(dx.ValueName!, 1, Encoding.Unicode.GetBytes(text + "\0"));
+                string Grown(Fixture fixture) => Encoding.Unicode.GetString(Now(fixture, dx)!.Bytes)[..^1].Replace("Outside=a;", "Outside=" + new string('x', 3500000) + ";");
+                var page = Seed("outside-page", null);
+                PutRaw(page, dx, Text("SwapEffectUpgradeEnable=0;Outside=a;"));
+                App.Operations = page; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                var row = model.Rows.Single(item => item.Id == windowed.Id); row.Selected = row.Choices.Single(choice => choice.Id == windowed.Options.Single(option => option.Name == "On").Id);
+                await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                var grown = Grown(page);
+                PutRaw(page, dx, Text(grown));
+                await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                check(Now(page, dx)!.Bytes.Length > 7000000 && TweakRead.SameValue(Now(page, dx), Text(grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0"))) && page.Windows.ReadState()!.Profiles.Length == 0,
+                    "After another program grows Windowed game optimizations' value to 7 MB, Undo on the page commits, puts PVU's field back and keeps the outside field: " + model.Status);
+                var both = Seed("outside-shared", null);
+                PutRaw(both, dx, Text("SwapEffectUpgradeEnable=0;Outside=a;"));
+                Apply(both, both.Engine.Preview("profile-a", [new(windowed.Id, windowed.Options.Single(option => option.Name == "On").Id)]));
+                Apply(both, both.Engine.Preview("profile-b", [new(vrr.Id, vrr.Options.Single(option => option.Name == "On").Id)]));
+                grown = Grown(both);
+                PutRaw(both, dx, Text(grown));
+                Apply(both, both.Engine.Preview("profile-a", []));
+                var first = TweakRead.SameValue(Now(both, dx), Text(grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0"))) && both.Windows.ReadState()!.Profiles.Single().Id == "profile-b";
+                Apply(both, both.Engine.Preview("profile-b", []));
+                check(first && TweakRead.SameValue(Now(both, dx), Text(grown.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0").Replace("VRROptimizeEnable=1;", ""))) && both.Windows.ReadState()!.Profiles.Length == 0,
+                    "With two profiles holding that value and the same 7 MB outside edit, both Undos commit and each puts back only its own field");
+            }),
+            ("deep", () =>
+            {
+                var deep = address with { KeyPath = address.KeyPath + string.Concat(Enumerable.Repeat(@"\" + new string('k', 200), 200)), ValueName = "Deep" };
+                var store = Seed("deep", null);
+                Put(store, deep, 0);
+                var refused = Refusal(() => store.EngineFor(subset with { Settings = [.. subset.Settings, Row("custom.deep", deep, ("on", 1))] }).Preview("my-settings", [new("custom.deep", "on")]));
+                check(refused == "custom.deep is not supported on this Windows build or edition." && TweakRead.SameValue(Now(store, deep), Dword(0) with { Name = "Deep" }),
+                    "A choice whose later Undo could outgrow the receipt, here a value under 200 nested keys whose re-created path would need megabytes, is refused at review: " + refused);
+                return Task.CompletedTask;
+            }),
             ("companion", () =>
             {
                 foreach (var choice in new[] { "On (1)", "Off (0)" })
