@@ -21,18 +21,38 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWin
         $value = $parameter.Value
         '-' + $parameter.Key + ':' + $(if ($value -is [Management.Automation.SwitchParameter]) { '$' + [bool]$value } elseif ($value -is [array]) { '@(' + (@($value | ForEach-Object { & $quote $_ }) -join ',') + ')' } else { & $quote $value })
     })
-    if ($DotNetPath) { $forward += '-DotNetPath:' + $(if ($DotNetPath.StartsWith($env:USERPROFILE + '\', [StringComparison]::OrdinalIgnoreCase)) { '(Join-Path $env:USERPROFILE ' + (& $quote $DotNetPath.Substring($env:USERPROFILE.Length + 1)) + ')' } else { & $quote $DotNetPath }) }
-    if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
+    if ($DotNetPath) {
+        $sdk = (Get-Command -Name $DotNetPath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        $base = & (Join-Path $PSScriptRoot '..\validation\SandboxVm\New-ValidationBaseVhd.ps1') -CacheRoot $VmCacheRoot | Select-Object -Last 1
+        $carried = @((Get-Content -LiteralPath (Join-Path $base 'dotnet.json') -Raw | ConvertFrom-Json).PSObject.Properties)
+        $match = @($carried | Where-Object { $sdk -and $sdk.StartsWith($_.Name + '\', [StringComparison]::OrdinalIgnoreCase) } | Sort-Object { $_.Name.Length } -Descending)
+        if (-not $match.Count) { throw ("-DotNetPath names a .NET SDK the validation image does not carry, so no VM was started: $DotNetPath. The image carries: " + (($carried | ForEach-Object Name) -join ', ')) }
+        $forward += '-DotNetPath:' + (& $quote ($match[0].Value + $sdk.Substring($match[0].Name.Length)))
+    }
+    $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repo ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
     New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
-    $out = Join-Path $ResultsRoot ('vm-' + [Guid]::NewGuid().ToString('N'))
-    $run = @{ OutRoot = $out; Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + (($forward + "-ResultsRoot:'C:\repo\artifacts'") -join ' ') + '; exit $LASTEXITCODE')) }
+    $id = 'vm-' + [Guid]::NewGuid().ToString('N')
+    $out = Join-Path $ResultsRoot $id
+    $run = @{ OutRoot = $out; Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + (($forward + "-ResultsRoot:'C:\repo\artifacts\$id'") -join ' ') + '; exit $LASTEXITCODE')) }
     if ($VmCacheRoot) { $run.CacheRoot = $VmCacheRoot }
     & (Join-Path $PSScriptRoot '..\validation\SandboxVm\Invoke-IsolatedValidation.ps1') @run
     $code = $LASTEXITCODE
-    if (Test-Path -LiteralPath $out) {
-        Get-ChildItem -LiteralPath $out -File -Force | Move-Item -Destination $ResultsRoot -Force
-        if (-not @(Get-ChildItem -LiteralPath $out -Force).Count) { [IO.Directory]::Delete($out) }
+    function Move-Results([string]$From, [string]$To) {
+        $tree = Get-OwnedTree $From
+        if ($tree.Links.Count) { throw ('Refusing a link in the results: ' + ($tree.Links -join '; ')) }
+        $to = '\\?\' + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
+        if ($tree.Folders.Count) { [void][IO.Directory]::CreateDirectory($to) }
+        $kinds = [IO.FileAttributes]'Directory, ReparsePoint'
+        foreach ($entry in @(@($tree.Folders | Select-Object -Skip 1 | ForEach-Object { , @($_, [IO.FileAttributes]::Directory) }) + @($tree.Files | ForEach-Object { , @($_, [IO.FileAttributes]0) }))) {
+            $target = $to + $entry[0].Substring($tree.Root.Length)
+            if (([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) -and ([IO.File]::GetAttributes($target) -band $kinds) -ne $entry[1]) { throw "Refusing to put results onto a link, or a file where a folder is or the other way round: $target" }
+            if ($entry[1] -eq [IO.FileAttributes]::Directory) { [void][IO.Directory]::CreateDirectory($target) } else { if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }; [IO.File]::Move($entry[0], $target) }
+        }
+        Remove-OwnedTree $From
     }
+    Move-Results (Join-Path $out $id) $ResultsRoot
+    Move-Results $out (Join-Path $repo 'artifacts')
     exit $code
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
