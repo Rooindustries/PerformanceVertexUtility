@@ -128,21 +128,27 @@ try {
 
     $runner = Join-Path $PSScriptRoot 'Invoke-HardwareSuite.ps1'
     $building = Enter-BuildLock
-    try { $during = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') -Arguments '-OutputPath', (Join-Path $out 'during-build\gpu.json'), '-Blocks', '1', '-Seconds', '3' 2>&1 | Out-String }; $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
+    try { $during = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') 2>&1 | Out-String }; $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
     if ($duringCode -ne 0 -and ($during -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and -not (Test-Path -LiteralPath (Join-Path $out 'during-build'))) { Write-Host 'PASS a hardware run refuses while an image build holds the machine-wide build lock, whatever cache it builds in' } else { $failures.Add('hardware run during an image build'); Write-Host "FAIL a hardware run started while an image build held the lock: exit $duringCode $during" }
     $exe = @($built.Values | Select-Object -First 1)[0]
-    $shell = @"
+    $log = Join-Path $out 'after-hardware.log'
+    $shell = Join-Path $out 'after-hardware.ps1'
+    Set-Content -LiteralPath $shell -Encoding UTF8 -Value @"
 `$ErrorActionPreference = 'Continue'
-& '$runner' -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot '$out\hardware' -Arguments '-OutputPath', '$out\hardware\gpu.json', '-Blocks', '1', '-Seconds', '3' 2>&1 | ForEach-Object { 'SUITE ' + `$_ }
-'JOB ' + [string]`$env:ROO_INDUSTRIES_HARDWARE_JOB
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$root\tools\validation\BugReportE2E\phases\Contract.Common.ps1' 2>&1 | ForEach-Object { 'PS ' + `$_ }; 'PS EXIT ' + `$LASTEXITCODE
-& python.exe '$root\tools\validation\vm_guard.py' 2>&1 | ForEach-Object { 'PY ' + `$_ }; 'PY EXIT ' + `$LASTEXITCODE
-& dotnet.exe build '$root\tools\validation\OptimizerCore\OptimizerCore.csproj' -nologo -o '$out\after-hardware' 2>&1 | ForEach-Object { 'MSBUILD ' + `$_ }; 'MSBUILD EXIT ' + `$LASTEXITCODE
-& '$exe' 2>&1 | ForEach-Object { 'EXE ' + `$_ }; 'EXE EXIT ' + `$LASTEXITCODE
+function Step([string]`$Kind, [scriptblock]`$Run) { Write-Host "STEP `$Kind started"; `$lines = @(& `$Run 2>&1 | ForEach-Object { "`$Kind `$_" }); `$code = `$LASTEXITCODE; Add-Content -LiteralPath '$log' -Value (@("`$Kind EXIT `$code") + `$lines); Write-Host "STEP `$Kind finished (exit `$code)" }
+Step SUITE { & '$runner' -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot '$out\hardware' -Arguments '-OutputPath', '$out\hardware\gpu.json', '-Blocks', '1', '-Seconds', '3' }
+Add-Content -LiteralPath '$log' -Value ('JOB ' + [string]`$env:ROO_INDUSTRIES_HARDWARE_JOB)
+Step PS { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$root\tools\validation\BugReportE2E\phases\Contract.Common.ps1' }
+Step PY { & python.exe '$root\tools\validation\vm_guard.py' }
+Step MSBUILD { & dotnet.exe build '$root\tools\validation\OptimizerCore\OptimizerCore.csproj' -nologo -o '$out\after-hardware' }
+Step EXE { & '$exe' }
 "@
-    $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
-    try { $after = @(& { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($shell))) 2>&1 | ForEach-Object { [string]$_ } }) }
-    finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
+    $start = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $shell + '"')
+    $start.UseShellExecute = $false
+    $start.EnvironmentVariables['ROO_INDUSTRIES_VALIDATION_PRETEND_HOST'] = '1'
+    $process = [Diagnostics.Process]::Start($start)
+    if (-not $process.WaitForExit(1200000)) { & taskkill.exe /PID $process.Id /T /F | Out-Host; $failures.Add('hardware run from one shell finished'); Write-Host 'FAIL the shell that ran the hardware suite and then other entry points did not finish within 20 minutes' }
+    $after = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
     $after | ForEach-Object { Write-Host "  $_" }
     $suiteRan = @($after -like 'SUITE *').Count -and -not @($after -like 'SUITE *' | Where-Object { $_.Contains($marker) }).Count
     if ($suiteRan) { Write-Host 'PASS the listed hardware suite runs inside its own hardware run' } else { $failures.Add('hardware suite in its run'); Write-Host 'FAIL the listed hardware suite was refused inside its own hardware run' }
