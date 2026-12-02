@@ -405,6 +405,28 @@ public class RooIndustriesHostRemover {
         $untouched=(Get-FileHash -LiteralPath $outsideRequest).Hash -eq $requestHash
         Assert ($readRefused -and $untouched) 'A linked file the Host reads whole from the test data folder is refused'
         [IO.File]::Delete($outsideRequest)
+        $outsideLogs=[IO.Directory]::CreateDirectory((Join-Path $root 'outside-logs')).FullName
+        $linkedPolicy=Join-Path $root 'linked-policy'
+        [IO.Directory]::CreateDirectory((Join-Path $linkedPolicy 'rules'))|Out-Null
+        [IO.File]::WriteAllText((Join-Path $linkedPolicy 'rules\broken.json'),'not a rule')
+        $policyLogs=Join-Path $linkedPolicy 'logs'
+        New-Item -ItemType Junction -Path $policyLogs -Target $outsideLogs|Out-Null
+        try {$policyReply=try {Core 'rules-list' @{policyRoot=$linkedPolicy};'listed'} catch {$_.Exception.Message}}
+        finally {[IO.Directory]::Delete($policyLogs)}
+        $refused=$policyReply -like '*marked test fixture folder*'
+        $nothingOutside=@(Get-ChildItem -LiteralPath $outsideLogs -Force).Count -eq 0
+        $name='A request policy root with a linked logs folder is refused before the Host writes'
+        Assert ($refused -and $nothingOutside) $name
+        Remove-Item -LiteralPath $linkedPolicy -Recurse -Force
+        $cleanPolicy=[IO.Directory]::CreateDirectory((Join-Path $root 'clean-policy')).FullName
+        $dataLink=Join-Path $dataFolder 'linked-probe'
+        New-Item -ItemType Junction -Path $dataLink -Target $outsideLogs|Out-Null
+        try {$startReply=try {Core 'rules-list' @{policyRoot=$cleanPolicy};'listed'} catch {$_.Exception.Message}}
+        finally {[IO.Directory]::Delete($dataLink)}
+        $refused=$startReply -like '*marked test fixture folder*'
+        Assert $refused 'A link in the test data folder stops the Host before a request that never reads it'
+        [IO.Directory]::Delete($cleanPolicy)
+        [IO.Directory]::Delete($outsideLogs)
         [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null

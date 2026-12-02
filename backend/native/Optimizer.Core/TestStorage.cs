@@ -4,8 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
 
-internal static class TestStorage
+public static class TestStorage
 {
+    private const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
+
     public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
 
     public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
@@ -14,6 +16,16 @@ internal static class TestStorage
         : null;
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
+
+    public static string Unlinked(string path)
+    {
+        var full = Path.GetFullPath(path);
+        for (var item = new DirectoryInfo(full); item is not null; item = item.Parent)
+            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new TestStorageRefusal(Refusal);
+        return full;
+    }
+
+    public static string UnlinkedTree(string path) => Tree(Unlinked(path));
 
     internal static string Data(string path)
     {
@@ -31,7 +43,7 @@ internal static class TestStorage
             if (!folder.Exists) continue;
             foreach (var item in folder.EnumerateFileSystemInfos())
             {
-                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) Folder(item.FullName);
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new TestStorageRefusal(Refusal);
                 if (item is DirectoryInfo child) pending.Push(child);
             }
         }
@@ -47,10 +59,9 @@ internal static class TestStorage
             .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
             .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
                 && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
-        for (var item = new DirectoryInfo(full); inside && item is not null; item = item.Parent)
-            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
-        const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
-        return inside ? full : throw new InvalidDataException(Refusal);
+        return inside ? Unlinked(full) : throw new TestStorageRefusal(Refusal);
     }
 }
+
+public sealed class TestStorageRefusal(string message) : Exception(message);
 #endif
