@@ -9,8 +9,22 @@ try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
     Write-RooIndustriesOperationJson @{value=0} $path
-    $readers='Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile','Read-RooIndustriesUninstallJsonFile'
+    $readers=@('Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile')
+    $readers+='Read-RooIndustriesUninstallJsonFile','Read-SetupJson'
     $operations=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
+    $setupPath=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
+    $setup=[Management.Automation.Language.Parser]::ParseFile($setupPath,[ref]$null,[ref]$null)
+    $functions='Read-SetupJson','Read-SetupCopy'
+    $named={param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in $functions}
+    $constrained=Join-Path $root 'constrained-reader.ps1'
+    $catch='catch{$failures++;$failure=$_.Exception.Message}'
+    $loop='while((Get-Date) -lt $end){try{$null=Read-SetupJson $args[0];$reads++}'+$catch+'}'
+    $lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")
+    $lines+=@($setup.FindAll($named,$true)|ForEach-Object {$_.Extent.Text})
+    $lines+='$end=(Get-Date).AddSeconds(3);$reads=0;$failures=0;$failure=''''',$loop
+    $lines+='[string]$ExecutionContext.SessionState.LanguageMode,$reads,$failures,$failure -join ''|'''
+    [IO.File]::WriteAllLines($constrained,$lines)
+    $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     foreach($reader in $readers){
         $ready=Join-Path $root ($reader+'.ready')
         $writer=Start-Job -ArgumentList $operations,$path,$ready -ScriptBlock {
@@ -28,7 +42,12 @@ try {
         while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
         Assert (Test-Path -LiteralPath $ready) "The concurrent writer started for $reader"
         $reads=0;$failures=0;$failure=''
-        while($writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
+        if($reader -eq 'Read-SetupJson'){
+            $language,$reads,$failures,$failure=(& $shell -NoProfile -File $constrained $path) -split '\|',4
+            Assert ($language -eq 'ConstrainedLanguage') 'The setup reader runs in Constrained Language Mode'
+            $reads=[int]$reads;$failures=[int]$failures
+        }
+        while($reader -ne 'Read-SetupJson' -and $writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
             try{$null=& $reader $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
         }
         $written=Receive-Job -Job $writer -Wait

@@ -65,7 +65,9 @@ public static class OperationFiles
     public static byte[] ReadAllBytes(string path)
     {
         using var file = OpenShared(path);
-        var bytes = new byte[checked((int)file.Length)];
+        if (file.Length > Array.MaxLength)
+            throw new IOException("The file is too long. This operation is currently limited to supporting files less than 2 gigabytes in size.");
+        var bytes = new byte[file.Length];
         file.ReadExactly(bytes);
         return bytes;
     }

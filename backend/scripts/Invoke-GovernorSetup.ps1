@@ -65,9 +65,15 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     throw ('Setup could not save '+$Path+': '+($output -join ' '))
 }
 
+function Read-SetupCopy([string]$Path){
+    if(Test-Path -LiteralPath $Path -PathType Container){return Get-Content -LiteralPath $Path -Raw -Encoding UTF8}
+    $copy=Join-Path $env:TEMP ('roo-industries-setup-'+(New-Guid)+'.json')
+    try {Copy-Item -LiteralPath $Path -Destination $copy;Get-Content -LiteralPath $copy -Raw -Encoding UTF8}
+    finally {Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue}
+}
+
 function Read-SetupJson([string]$Path){
-    $text=if($script:SetupCommonLoaded){Read-RooIndustriesSharedText $Path}
-    else{Get-Content -LiteralPath $Path -Raw -Encoding UTF8}
+    $text=if($script:SetupCommonLoaded){Read-RooIndustriesSharedText $Path}else{Read-SetupCopy $Path}
     if(-not "$text".Trim()){throw ('The saved setup file is empty: '+$Path)}
     return ,($text|ConvertFrom-Json)
 }
