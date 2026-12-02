@@ -407,13 +407,15 @@ static class FixtureWalkChecks
             denied.SetAccessControl(deny);
             TestFixtures.Junction(Path.Combine(root, "denied-link"), denied.FullName);
             TestFixtures.Symlink(Path.Combine(root, "share-link"), @"\\192.0.2.139\Share");
-            foreach (var link in new[] { "dead-link", "denied-link", "share-link" })
+            TestFixtures.Symlink(Path.Combine(root, "dead-file-link"), "missing", file: true);
+            TestFixtures.Symlink(Path.Combine(root, "share-file-link"), @"\\192.0.2.139\Share", file: true);
+            foreach (var link in new[] { "dead-link", "denied-link", "share-link", "dead-file-link", "share-file-link", @"share-file-link\" })
             {
                 string? refusal = null;
                 try { LocalTree.Entries(Path.Combine(root, link)).ToList(); }
                 catch (Exception error) { refusal = error is IOException ? error.Message : error.GetType().Name + ": " + error.Message; }
                 check(refusal?.StartsWith("A walk does not start at a link", StringComparison.Ordinal) == true,
-                    "A walk that starts at a dangling, denied or offline link refuses before opening what it points to (" + link + "): " + refusal);
+                    "A walk that starts at a dangling, denied or offline link, a directory or a file link, refuses before opening what it points to (" + link + "): " + refusal);
             }
         }
         finally
