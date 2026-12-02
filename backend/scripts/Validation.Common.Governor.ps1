@@ -211,7 +211,7 @@ function Test-Held {
 function Test-Saved {
     param([string]$BackupPath, [int]$ProcessId)
     if (-not (Test-Path -LiteralPath $BackupPath)) { return $false }
-    return @(@((Get-Content -LiteralPath $BackupPath -Raw | ConvertFrom-Json).snapshots) | Where-Object { $null -ne $_ -and [int]$_.processId -eq $ProcessId }).Count -gt 0
+    return @(@(((Read-RooIndustriesOperationJson $BackupPath).data).snapshots) | Where-Object { $null -ne $_ -and [int]$_.processId -eq $ProcessId }).Count -gt 0
 }
 
 function Invoke-Undo {

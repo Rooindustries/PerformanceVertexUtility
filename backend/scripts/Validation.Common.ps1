@@ -214,7 +214,7 @@ function Get-RooIndustriesValidationSession {
     $file = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue) | Select-Object -First 1
     if ($null -eq $file) { return $null }
     while ($true) {
-        try { return Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 20 }
+        try { return (Read-RooIndustriesOperationJson $file.FullName).data } catch { Start-Sleep -Milliseconds 20 }
     }
 }
 

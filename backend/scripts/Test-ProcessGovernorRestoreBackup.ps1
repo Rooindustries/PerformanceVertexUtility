@@ -90,7 +90,7 @@ try {
     $case = Start-Case 'twice' 12 -Candidates @('RooIndustriesGovernorTwiceProbe.exe')
     [void](Wait-Case { Test-Priority $twiceProbe 'BelowNormal' })
     $session = Complete-Case $case
-    $twiceBackup = Get-Content -LiteralPath $session.backupManifestPath -Raw | ConvertFrom-Json
+    $twiceBackup = (Read-RooIndustriesOperationJson $session.backupManifestPath).data
     foreach ($snapshot in @($twiceBackup.snapshots)) {
         $record = @($snapshot.controlChanges | Where-Object { $_.control -eq 'priorityClass' })[0]
         $other = $record | ConvertTo-Json -Depth 6 | ConvertFrom-Json
@@ -400,7 +400,7 @@ try {
         $quietStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json
         $published = Test-Path -LiteralPath $session.backupManifestPath
     } finally { $lease.Dispose() }
-    $saved = Get-Content -LiteralPath $session.sessionPath -Raw | ConvertFrom-Json
+    $saved = (Read-RooIndustriesOperationJson $session.sessionPath).data
     $saved.restorable = 'false'
     [IO.File]::WriteAllText($session.sessionPath, ($saved | ConvertTo-Json -Depth 32))
     $textStatus = & (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1') -SessionPath $session.sessionPath | ConvertFrom-Json

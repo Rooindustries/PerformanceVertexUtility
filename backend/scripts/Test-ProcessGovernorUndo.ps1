@@ -123,7 +123,7 @@ try {
     $gpuFlag = Join-Path $case.faults "gpu-unreadable-$($gpuProbe.Id)"
     [IO.File]::WriteAllText($gpuFlag, '')
     [void](Wait-Case { (Test-Path -LiteralPath "$gpuFlag.reads") -and (Get-Item -LiteralPath "$gpuFlag.reads").Length -ge 3 })
-    $gpuBackup = Get-Content -LiteralPath (Get-RooIndustriesValidationSession $case.state).backupManifestPath -Raw | ConvertFrom-Json
+    $gpuBackup = (Read-RooIndustriesOperationJson (Get-RooIndustriesValidationSession $case.state).backupManifestPath).data
     $gpuKept = @(@($gpuBackup.snapshots) | Where-Object { $_.processId -eq $gpuProbe.Id } | ForEach-Object { @($_.controlChanges) } | Where-Object { $_.control -eq 'gpuPriority' }).Count -eq 1
     $gpuHeld = $gpuKept -and (Test-Held $case $gpuProbe.Id)
     Remove-Item -LiteralPath $gpuFlag
@@ -179,7 +179,7 @@ try {
     $mixedFlags = @($mixedKept, $mixedOwned | ForEach-Object { Join-Path $case.faults "gpu-unreadable-$($_.Id)" })
     foreach ($flag in $mixedFlags) { [IO.File]::WriteAllText($flag, '') }
     $mixedBackupPath = (Get-RooIndustriesValidationSession $case.state).backupManifestPath
-    $keptControls = { try { @(@((Get-Content -LiteralPath $mixedBackupPath -Raw | ConvertFrom-Json).snapshots) | Where-Object { $_.processId -eq $mixedKept.Id } | ForEach-Object { @($_.controlChanges) } | ForEach-Object { $_.control }) } catch { @('priorityClass') } }
+    $keptControls = { try { @(@(((Read-RooIndustriesOperationJson $mixedBackupPath).data).snapshots) | Where-Object { $_.processId -eq $mixedKept.Id } | ForEach-Object { @($_.controlChanges) } | ForEach-Object { $_.control }) } catch { @('priorityClass') } }
     $ownedReleased = Wait-Case { Test-Priority $mixedOwned $mixedOriginal }
     $keptRetired = Wait-Case { $controls = & $keptControls; $controls -notcontains 'priorityClass' -and $controls -contains 'gpuPriority' }
     $mixedKept.PriorityClass = 'BelowNormal'
