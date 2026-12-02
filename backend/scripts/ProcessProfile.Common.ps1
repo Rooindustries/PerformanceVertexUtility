@@ -1583,9 +1583,13 @@ function Invoke-RooIndustriesProcessControlChange {
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
-        if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
-        if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
-            $directionReason = Get-RooIndustriesPriorityDirectionReason $Change (Get-RooIndustriesProcessControlReadback $Process $control)
+        $expected = Get-RooIndustriesPropertyValue $Change 'currentValue' $null
+        $checked = $action -like 'restore*' -or -not [string]::IsNullOrWhiteSpace([string]$expected)
+        $directed = [string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise'
+        $before = if ($checked -or $directed) { Get-RooIndustriesProcessControlReadback $Process $control } else { $null }
+        if ($checked -and -not (Test-RooIndustriesControlValueEqual $control $before $expected)) { throw $script:RooIndustriesChangedExternally }
+        if ($directed) {
+            $directionReason = Get-RooIndustriesPriorityDirectionReason $Change $before
             if ($directionReason) { throw $directionReason }
         }
         switch ($control) {
@@ -1616,7 +1620,10 @@ function Invoke-RooIndustriesProcessControlChange {
             }
         }
         $actual = Get-RooIndustriesProcessControlReadback $Process $control
-        if (-not (Test-RooIndustriesControlValueEqual $control $actual $value)) { throw "Windows kept a different value for $control (requested $value, read back $actual)." }
+        if (-not (Test-RooIndustriesControlValueEqual $control $actual $value)) {
+            if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control $actual $before)) { throw $script:RooIndustriesChangedExternally }
+            throw "Windows kept a different value for $control (requested $value, read back $actual)."
+        }
         $Change.outcome = 'applied'
     } catch {
         $Change.outcome = 'failed'

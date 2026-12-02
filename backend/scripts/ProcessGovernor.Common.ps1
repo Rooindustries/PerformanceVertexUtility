@@ -26,10 +26,16 @@ function Get-RooIndustriesProcessGovernorSessionDirectory {
 function Write-RooIndustriesProcessGovernorJsonFile {
     param(
         [object]$Value,
-        [string]$Path
+        [string]$Path,
+        [Parameter(Mandatory=$true)][IDisposable]$Lease
     )
     Ensure-RooIndustriesDirectory (Split-Path $Path -Parent)
     Write-RooIndustriesOperationJson $Value $Path
+}
+
+function Read-RooIndustriesProcessGovernorJsonFile {
+    param([string]$Path)
+    return (Read-RooIndustriesOperationJson $Path).data
 }
 
 function Add-RooIndustriesProcessGovernorLogFileEntry {
@@ -55,11 +61,52 @@ function Get-RooIndustriesProcessGovernorSessionFileFromPath {
 function Get-RooIndustriesProcessGovernorLatestSessionFile {
     param([string]$ResolvedGovernorStateRoot)
     if (-not (Test-Path -LiteralPath $ResolvedGovernorStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Filter 'session.json' -Recurse -File |
+    $latest = @(Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Directory |
+        ForEach-Object { Get-RooIndustriesOperationSourceFile (Join-Path $_.FullName 'session.json') } |
+        Where-Object { $null -ne $_ }) |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }
-    return $latest.FullName
+    return Join-Path $latest.DirectoryName 'session.json'
+}
+
+function Test-RooIndustriesProcessGovernorRestorable {
+    param([string]$SessionPath)
+    try {
+        $session = Read-RooIndustriesProcessGovernorJsonFile $SessionPath
+        $backupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+        $sessionDryRun = Get-RooIndustriesPropertyValue $session 'dryRun' $null
+        $sessionRestorable = Get-RooIndustriesPropertyValue $session 'restorable' $null
+        if ([string]::IsNullOrWhiteSpace($backupPath) -or $sessionDryRun -isnot [bool] -or $sessionDryRun -or
+            $sessionRestorable -isnot [bool] -or -not $sessionRestorable) { return $false }
+        $backup = Read-RooIndustriesProcessGovernorJsonFile $backupPath
+        $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
+        return [string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -ceq 'performance.governor.startSession' -and
+            [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '') -ceq [string](Get-RooIndustriesPropertyValue $session 'sessionId' $null) -and
+            [string](Get-RooIndustriesPropertyValue $backup 'profileId' '') -ceq [string](Get-RooIndustriesPropertyValue $session 'profileId' $null) -and
+            -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $backup 'backupId' '')) -and
+            $backupDryRun -is [bool] -and -not $backupDryRun -and @(Get-RooIndustriesPropertyArray $backup 'snapshots').Count -gt 0
+    } catch { return $false }
+}
+
+function Read-RooIndustriesProcessGovernorBackup {
+    param([string]$Path, [object]$Template)
+    if (Test-RooIndustriesOperationWriteStarted $Path) { return Read-RooIndustriesProcessGovernorJsonFile $Path }
+    return $Template
+}
+
+function Find-RooIndustriesGovernorSnapshot {
+    param([object]$Backup, [int]$ProcessId)
+    return @(Get-RooIndustriesPropertyArray $Backup 'snapshots' | Where-Object {
+        [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) -eq $ProcessId -and @(Get-RooIndustriesPropertyArray $_ 'controlChanges').Count -gt 0
+    }) | Select-Object -First 1
+}
+
+function Get-RooIndustriesGovernorRestoredState {
+    param([object[]]$Restored)
+    $state = [ordered]@{ priorityClass = $null; affinityMask = $null; ioPriority = $null; memoryPriority = $null; gpuPriority = $null }
+    foreach ($change in @($Restored)) { $state[[string]$change.control] = $change.proposedValue }
+    return [pscustomobject]$state
 }
 
 function Resolve-RooIndustriesProcessGovernorSessionFile {
@@ -706,22 +753,102 @@ function Get-RooIndustriesProcessGovernorPreview {
     }
 }
 
-function Select-RooIndustriesGovernorOwnedRestoreChanges {
-    param($Snapshot,[object[]]$Changes)
-    $recorded=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){@(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls')}else{@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' })}
-    foreach($change in $Changes) {
-        $control=[string](Get-RooIndustriesPropertyValue $change 'control' '')
-        $owned=@($recorded|Where-Object {[string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control -and -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false)})
-        if($owned.Count -ne 1){continue}
-        if(-not(Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
-            $change.blocked=$true
-            $change.blockedReason='The control changed externally; its current value was preserved.'
-        } elseif(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits') {
+function Get-RooIndustriesGovernorRestorePlan {
+    param($Snapshot, $CurrentState)
+    if ($null -eq $Snapshot.PSObject.Properties['controlChanges'] -and $null -ne $Snapshot.PSObject.Properties['appliedControls']) {
+        $records = @(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls' | Where-Object { -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) -and [string](Get-RooIndustriesPropertyValue $_ 'state' 'applied') -notin 'pending', 'unchanged' } | ForEach-Object {
+            [pscustomobject]@{ control = Get-RooIndustriesPropertyValue $_ 'control' ''; proposedValue = Get-RooIndustriesPropertyValue $_ 'proposedValue' $null; outcome = 'applied' }
+        })
+        $Snapshot | Add-Member -NotePropertyName controlChanges -NotePropertyValue $records -Force
+    }
+    $changes = New-Object System.Collections.Generic.List[object]
+    $left = New-Object System.Collections.Generic.List[object]
+    $original = New-Object System.Collections.Generic.List[object]
+    $controls = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') } | Select-Object -Unique)
+    foreach ($control in $controls) {
+        $restore = switch ($control) {
+            'priorityClass' { @('originalPriorityClass', 'restorePriority', 'Restore original process priority after governor restraint.') }
+            'affinityMask' { @('originalAffinityMask', 'restoreAffinity', 'Restore original CPU affinity after governor restraint.') }
+            'ioPriority' { @('originalIoPriority', 'restoreIoPriority', 'Restore original I/O priority after governor restraint.') }
+            'memoryPriority' { @('originalMemoryPriority', 'restoreMemoryPriority', 'Restore original memory priority after governor restraint.') }
+            'gpuPriority' { @('originalGpuPriority', 'restoreGpuPriority', 'Restore original GPU scheduling priority after governor restraint.') }
+            default { $null }
+        }
+        if ($null -eq $restore) { continue }
+        $saved = Get-RooIndustriesPropertyValue $Snapshot $restore[0] $null
+        if ([string]::IsNullOrWhiteSpace([string]$saved)) { continue }
+        if ($control -eq 'affinityMask') { $saved = [int64]$saved }
+        $current = Get-RooIndustriesControlStateValue $CurrentState $control
+        $change = New-RooIndustriesControlChange $control $current $saved $restore[1] $restore[2]
+        $unreadable = Get-RooIndustriesControlChangeValidationReason $change $CurrentState
+        if (@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control }).Count -ne 1) { $unreadable = $script:RooIndustriesUnprovenWrite }
+        if ($unreadable) {
+            $change.blocked = $true
+            $change.blockedReason = $unreadable
+            $changes.Add($change) | Out-Null
             continue
         }
-        $change
+        if (Test-RooIndustriesControlValueEqual $control $current $saved) {
+            $original.Add([pscustomobject]@{ control = $control }) | Out-Null
+            continue
+        }
+        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $current
+        if (-not ($applied.known -and $applied.verified)) {
+            $change.blocked = $true
+            $change.blockedReason = $script:RooIndustriesUnprovenWrite
+        } elseif (-not (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
+            $left.Add([pscustomobject]@{ control = $control; currentValue = $current; appliedValue = $applied.value; originalValue = $saved; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }) | Out-Null
+            continue
+        } elseif (Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits') {
+            $original.Add([pscustomobject]@{ control = $control }) | Out-Null
+            continue
+        }
+        $changes.Add($change) | Out-Null
     }
+    return [pscustomobject]@{ changes = @($changes.ToArray()); leftAsSet = @($left.ToArray()); alreadyOriginal = @($original.ToArray()) }
 }
+
+function Complete-RooIndustriesGovernorRestoreControl {
+    param($Snapshot, [string]$Control)
+    $Snapshot.controlChanges = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -ne $Control })
+}
+
+function Invoke-RooIndustriesGovernorRestorePlan {
+    param($Snapshot, $Plan, [System.Diagnostics.Process]$Process, $Entry, [scriptblock]$Save)
+    $result = [pscustomobject]@{ restored = New-Object System.Collections.Generic.List[object]; kept = New-Object System.Collections.Generic.List[object]; failed = New-Object System.Collections.Generic.List[object]; unresolved = $false }
+    foreach ($left in @($Plan.leftAsSet)) {
+        $result.kept.Add((New-RooIndustriesLeftAsSetItem $Entry $left)) | Out-Null
+        Complete-RooIndustriesGovernorRestoreControl $Snapshot $left.control
+    }
+    foreach ($done in @($Plan.alreadyOriginal)) { Complete-RooIndustriesGovernorRestoreControl $Snapshot $done.control }
+    & $Save
+    foreach ($change in @($Plan.changes)) {
+        if ([bool]$change.blocked) {
+            $result.unresolved = $true
+            continue
+        }
+        try {
+            Invoke-RooIndustriesProcessControlChange $Process $change
+            $result.restored.Add($change) | Out-Null
+        } catch {
+            $message = $_.Exception.Message
+            $observed = $null
+            if ($message -ceq $script:RooIndustriesChangedExternally) { try { $observed = Get-RooIndustriesProcessControlReadback $Process $change.control } catch { } }
+            $owned = Get-RooIndustriesAppliedControlValue $Snapshot $change.control $observed
+            $readable = -not [string]::IsNullOrWhiteSpace([string]$observed)
+            $original = $readable -and (Test-RooIndustriesControlValueEqual $change.control $observed $change.proposedValue)
+            if (-not $original -and -not ($readable -and $owned.known -and $owned.verified -and -not (Test-RooIndustriesControlValueEqual $change.control $observed $owned.value))) {
+                $result.failed.Add([pscustomobject]@{ control = $change.control; message = $message }) | Out-Null
+                continue
+            }
+            if (-not $original) { $result.kept.Add((New-RooIndustriesLeftAsSetItem $Entry ([pscustomobject]@{ control = $change.control; currentValue = $observed; appliedValue = $owned.value; originalValue = $change.proposedValue }))) | Out-Null }
+        }
+        Complete-RooIndustriesGovernorRestoreControl $Snapshot $change.control
+        & $Save
+    }
+    return $result
+}
+
 
 function Get-RooIndustriesProcessGovernorLiveIdentity {
     param([object]$Entry)

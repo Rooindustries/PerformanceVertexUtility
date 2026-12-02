@@ -47,12 +47,12 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+    $session = Read-RooIndustriesProcessGovernorJsonFile $resolvedSessionPath
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'
     $isFailed = $rawStatus -eq 'failed'
-    $isRestorable = [bool](Get-RooIndustriesPropertyValue $session 'restorable' $false)
+    $isRestorable = Test-RooIndustriesProcessGovernorRestorable $resolvedSessionPath
     $status = if ($isRunning) { 'active' } elseif ($isFailed) { 'failed' } elseif ($isRestorable) { 'restorable' } else { 'completed' }
 
     $latestLogs = New-Object System.Collections.Generic.List[object]

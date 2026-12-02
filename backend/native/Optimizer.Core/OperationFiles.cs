@@ -64,7 +64,9 @@ public static class OperationFiles
 
     public static T Deserialize<T>(byte[] bytes)
     {
-        using var document = JsonDocument.Parse(bytes);
+        var start = 0;
+        while (bytes.AsSpan(start).StartsWith(Utf8Bom)) start += Utf8Bom.Length;
+        using var document = JsonDocument.Parse(bytes.AsMemory(start));
         CheckProperties(document.RootElement);
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
     }
@@ -321,6 +323,8 @@ public static class OperationFiles
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
         }
     }
+
+    private static ReadOnlySpan<byte> Utf8Bom => new byte[] { 0xEF, 0xBB, 0xBF };
 
     private static bool WriteInProgress(string path)
         => Temporaries(path).Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5));
