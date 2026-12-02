@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$CacheRoot, [ValidateSet('Plant', 'Verify')][string]$Phase = 'Plant')
+param([Parameter(Mandatory)][string]$CacheRoot, [ValidateSet('Plant', 'Verify', 'Rebuild')][string]$Phase = 'Plant')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
@@ -17,9 +17,27 @@ function New-ScratchVolume([string]$File, [string]$Mount) {
     [void][IO.Directory]::CreateDirectory($Mount)
     Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -AccessPath ($Mount.TrimEnd('\') + '\')
 }
-$planted = Join-Path $CacheRoot 'planted-canary.txt'
+$planted = Join-Path ([IO.Path]::GetTempPath()) 'RooIndustriesPlantedCanary.txt'
 $builder = Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1'
 $launcher = Join-Path $PSScriptRoot 'Invoke-IsolatedValidation.ps1'
+
+if ($Phase -eq 'Rebuild') {
+    $image = (Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Select-Object -First 1).FullName
+    Remove-Item -LiteralPath (Join-Path $image 'ready')
+    $kept = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }).ShadowID
+    $log = Join-Path ([IO.Path]::GetTempPath()) 'RooIndustriesRebuild.log'
+    $build = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $builder + '"'), '-CacheRoot', $CacheRoot -RedirectStandardOutput $log -RedirectStandardError ($log + '.err') -PassThru -NoNewWindow
+    $null = $build.Handle
+    $deadline = (Get-Date).AddMinutes(30)
+    while (-not $build.HasExited -and (Get-Date) -lt $deadline -and -not ((Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue) -match 'Capturing the operating system image')) { Start-Sleep -Seconds 5 }
+    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $kept } | Remove-CimInstance
+    $build.WaitForExit()
+    $text = (Get-Content -LiteralPath $log -Raw) + (Get-Content -LiteralPath ($log + '.err') -Raw)
+    Write-Host $text
+    Expect ($build.ExitCode -ne 0 -and ($text -replace '\s+', '').ToUpperInvariant().Contains($kept.ToUpperInvariant()) -and -not @(Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'ready') }).Count) "a rebuild during which a shadow copy is deleted fails, names it, and leaves its image unmarked: $kept"
+    if ($failures.Count) { exit 1 }
+    return
+}
 
 if ($Phase -eq 'Verify') {
     $root = Get-Content -LiteralPath $planted
@@ -31,8 +49,13 @@ if ($Phase -eq 'Verify') {
 
 $scratch = Join-Path $env:SystemDrive ('RooIndustriesHostCheck-' + [Guid]::NewGuid().ToString('N'))
 New-OwnedFolder $scratch
-$work = $null; $vm = $null; $shadowId = $null; $heldCopy = $null; $leftover = $null; $unmarked = $null; $later = $null; $sessions = @()
+$work = $null; $vm = $null; $shadowId = $null; $heldCopy = $null; $leftover = $null; $unmarked = $null; $later = $null; $sessions = @(); $spareShadow = $null; $spareToken = $null
 try {
+    Write-Host 'The image leaves out the files, scheduled tasks, services and program registrations of this machine that are not Windows'' own'
+    $listing = @(Get-Content -LiteralPath (Join-Path (Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Select-Object -First 1).FullName 'listing.txt'))
+    foreach ($name in 'public-folder', 'task-files', 'driver-packages', 'scheduled-tasks', 'services', 'program-registrations', 'program-starts') { Expect (@($listing -like "CHECK PASS $name *").Count -eq 1) "the image listing passes $name" }
+    Expect ((Test-Path -LiteralPath 'C:\Users\Public\RooIndustriesSeeded.txt') -and @($listing -like 'CHECK PASS scheduled-tasks *RooIndustriesSeededTask*').Count -and @($listing -like 'CHECK PASS services *RooIndustriesSeededService*').Count) 'the file, scheduled task and service planted on this runner before the build are not in the image'
+
     Write-Host 'Owned folders'
     $open = Join-Path $scratch 'open'
     [void][IO.Directory]::CreateDirectory($open)
@@ -67,14 +90,60 @@ try {
     Expect ($made -and -not (Test-Path -LiteralPath $spare) -and -not (@(& $entries) -like "RooIndustriesValidationVm $spare=*").Count) 'removing a cache removes its folder and its entry'
     $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $fresh -RemoveCache }
     Expect ($code -ne 0 -and (Test-Path -LiteralPath $fresh)) 'a folder that is not a cache the tool made is not removed'
+    $adopted = Join-Path $scratch 'adopted'
+    New-OwnedFolder $adopted
+    Set-Content -LiteralPath (Join-Path $adopted 'notes.txt') -Value 'kept'
+    Expect ((Refuses { New-ValidationCache $adopted }) -and (Test-Path -LiteralPath (Join-Path $adopted 'notes.txt')) -and -not (@(& $entries) -like "RooIndustriesValidationVm $adopted=*").Count) 'a folder that already holds files the tool did not make is not taken as a cache, and gets no entry'
+
+    Write-Host '-RemoveCache removes only what the tool can show is its own, through the paths the builder and launcher use'
+    $spare = Join-Path $scratch 'spare-killed'
+    New-ValidationCache $spare
+    $killed = Join-Path $spare ('work-' + [Guid]::NewGuid().ToString('N'))
+    New-OwnedFolder $killed
+    $spareToken = [Guid]::NewGuid().ToString('N')
+    $spareShadow = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $env:SystemDrive + '\'; Context = 'ClientAccessible' }).ShadowID
+    @{ token = $spareToken; shadows = @($spareShadow) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $killed 'build-mark.json')
+    [void][IO.Directory]::CreateDirectory((Join-Path $killed 'hives'))
+    & reg.exe save 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' (Join-Path $killed 'hives\SOFTWARE') /y | Out-Null
+    & reg.exe load "HKLM\RooIndustriesVm-$spareToken-SOFTWARE" (Join-Path $killed 'hives\SOFTWARE') | Out-Null
+    $leftOver = { ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains "RooIndustriesVm-$spareToken-SOFTWARE") -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $spareShadow }) -and (Test-Path -LiteralPath (Join-Path $killed 'build-mark.json')) }
+    Set-Content -LiteralPath (Join-Path $spare 'notes.txt') -Value 'not the tool''s'
+    $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $spare -RemoveCache }
+    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('notes.txt') -and (& $leftOver)) '-RemoveCache refuses a cache holding something the tool did not make, names it, and changes nothing'
+    Remove-OwnedTree (Join-Path $spare 'notes.txt')
+    $busyRun = Join-Path $spare ('runs\' + [Guid]::NewGuid().ToString('N'))
+    New-OwnedFolder (Join-Path $spare 'runs'); New-OwnedFolder $busyRun
+    '{}' | Set-Content -LiteralPath (Join-Path $busyRun 'mark.json')
+    $running = [IO.File]::Open((Join-Path $busyRun 'lock'), 'CreateNew', 'ReadWrite', 'None')
+    try { $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $spare -RemoveCache } } finally { $running.Dispose() }
+    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('isrunning') -and (& $leftOver) -and (Test-Path -LiteralPath (Join-Path $busyRun 'mark.json'))) '-RemoveCache refuses while a validation run uses the cache, and changes nothing'
+    $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $spare -RemoveCache }
+    Expect ($code -eq 0 -and -not (Test-Path -LiteralPath $spare) -and -not ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains "RooIndustriesVm-$spareToken-SOFTWARE") -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $spareShadow })) "-RemoveCache unloads a killed build's hive and deletes its recorded shadow copy before it removes the cache: $output"
+
+    Write-Host 'The remover undoes and checks every mount and disk before it deletes anything, and deletes marks last'
+    $pinned = Join-Path $scratch 'pinned'
+    New-OwnedFolder $pinned
+    '{}' | Set-Content -LiteralPath (Join-Path $pinned 'mark.json')
+    Set-Content -LiteralPath (Join-Path $pinned 'other.txt') -Value 'kept'
+    & cmd.exe /c mklink /J (Join-Path $pinned 'a-link') $fresh | Out-Null
+    $hold = [IO.File]::Open((Join-Path $pinned 'z-disk.vhdx'), 'CreateNew', 'ReadWrite', 'Read')
+    try { $refused = Refuses { Remove-OwnedTree $pinned } } finally { $hold.Dispose() }
+    Expect ($refused -and @('mark.json', 'other.txt', 'a-link', 'z-disk.vhdx' | Where-Object { Test-Path -LiteralPath (Join-Path $pinned $_) }).Count -eq 4) 'a disk the remover cannot show is detached and unused stops it before it deletes anything, links included'
+    Remove-OwnedTree $pinned
+    $nearToken = [Guid]::NewGuid().ToString('N')
+    $near = New-VM -Name ('RooIndustriesHostCheck-' + $nearToken) -Generation 2 -NoVHD -MemoryStartupBytes 512MB -Path (Join-Path $scratch 'run-10')
+    Set-VM -VM $near -Notes $nearToken
+    try { Expect (-not (Get-MarkedVm (Join-Path $scratch 'run-1') $nearToken).Count -and (Get-MarkedVm (Join-Path $scratch 'run-10') $nearToken).Count) 'a VM whose files are in run-10 is not taken for one in run-1' } finally { Remove-VM -VM $near -Force }
 
     Write-Host 'A run refuses before it deletes or rewrites cache files that shadow copies hold more of than their storage has room for'
     $drive = $cache.Substring(0, 2)
     $leftover = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
     $unmarked = Join-Path $CacheRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
     $later = Join-Path $CacheRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
-    $write = { param($Folder) New-OwnedFolder $Folder; $stream = [IO.File]::Create((Join-Path $Folder 'held.bin')); try { $buffer = New-Object byte[] 4MB; for ($index = 0; $index -lt 512; $index++) { $stream.Write($buffer, 0, $buffer.Length) } } finally { $stream.Dispose() } }
-    foreach ($folder in $leftover, $unmarked) { & $write $folder }
+    $write = { param($Folder, $Mark) New-OwnedFolder $Folder; '{}' | Set-Content -LiteralPath (Join-Path $Folder $Mark); $stream = [IO.File]::Create((Join-Path $Folder 'held.bin')); try { $buffer = New-Object byte[] 4MB; for ($index = 0; $index -lt 512; $index++) { $stream.Write($buffer, 0, $buffer.Length) } } finally { $stream.Dispose() } }
+    & $write $leftover 'build-mark.json'
+    & $write $unmarked 'mark.json'
+    [IO.File]::Create((Join-Path $unmarked 'lock')).Dispose()
     Set-CacheSnapshotExclusion $CacheRoot -Remove
     try { $heldCopy = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $drive + '\'; Context = 'ClientAccessible' }).ShadowID } finally { Set-CacheSnapshotExclusion $CacheRoot }
     $device = (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $heldCopy }).DeviceObject
@@ -83,7 +152,7 @@ try {
     & vssadmin.exe resize shadowstorage /For=$drive /On=$drive ('/MaxSize={0}MB' -f ([math]::Ceiling($allocated / 1MB) + 512)) | Out-Host
     & vssadmin.exe list shadowstorage /For=$drive | Out-Host
     Expect ((& $present) -and [IO.File]::Exists($device + $leftover.Substring(2) + '\held.bin') -and [IO.File]::Exists($device + $unmarked.Substring(2) + '\held.bin')) 'a shadow copy made before the cache had its entry holds the cache files'
-    & $write $later
+    & $write $later 'mark.json'
     Expect (-not (Refuses { Assert-ShadowRoom $CacheRoot @($later) 'A check' })) 'files written after the shadow copy do not count as held'
     Remove-OwnedTree $later
     $names = { param($Text) (($Text -replace '\s+', '').ToUpperInvariant()).Contains($heldCopy.ToUpperInvariant()) }
@@ -92,6 +161,8 @@ try {
     Remove-OwnedTree $leftover
     $refusal = try { & $launcher -CacheRoot $CacheRoot -Minutes 5 -Command 'cmd.exe', '/c', 'exit' | Out-Host; '' } catch { $_.Exception.Message }
     Expect ((& $present) -and $refusal.StartsWith('This validation run would delete or rewrite') -and (& $names $refusal) -and -not @(Get-VM -Name 'RooIndustriesValidation-*').Count -and (Test-Path -LiteralPath (Join-Path $unmarked 'held.bin'))) "the launcher refuses before it starts a VM: $refusal"
+    $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $CacheRoot -RemoveCache }
+    Expect ((& $present) -and $code -ne 0 -and ($output -replace '\s+', '').Contains('RemovingthevalidationVMcachewoulddeleteorrewrite') -and (& $names $output) -and (Test-Path -LiteralPath (Join-Path $unmarked 'held.bin'))) 'removing the cache refuses too, naming the shadow copy, before it deletes anything'
     $copies = @(Get-CimInstance Win32_ShadowCopy)
     Expect ((& $present) -and -not (Refuses { Assert-ShadowCopiesKept $copies 'the check ran' })) 'the after-build check passes while every shadow copy is still there'
     Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $heldCopy } | Remove-CimInstance
@@ -99,15 +170,22 @@ try {
     Expect (& $names $loss) "the after-build check fails loudly, naming the shadow copy that is gone: $loss"
     Remove-OwnedTree $unmarked
 
-    Write-Host 'The image builder takes its lock before it touches the cache'
+    Write-Host 'One image build at a time on this machine, whatever cache it uses, and the lock comes before the cache is touched'
     $decoy = Join-Path $CacheRoot 'base\0.0-decoy0000'
     New-OwnedFolder $decoy
     Set-Content -LiteralPath (Join-Path $decoy 'builder-mark') -Value '0.0-decoy0000'
     Set-Content -LiteralPath (Join-Path $decoy 'guest.key') -Value 'decoy'
     $workBefore = @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count
-    $held = [IO.File]::Open((Join-Path $CacheRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-    try { $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot } } finally { $held.Dispose() }
-    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Anothervalidationimagebuildisrunning') -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key')) -and @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count -eq $workBefore) 'a second build refuses while the first holds the lock, and leaves the cache as it was'
+    $other = Join-Path $scratch 'other-cache'
+    $held = Enter-BuildLock
+    try {
+        $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot }
+        $otherOutput, $otherCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $other }
+        $removal, $removalCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $CacheRoot -RemoveCache }
+    } finally { Exit-BuildLock $held }
+    Expect ($code -ne 0 -and ($output -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key')) -and @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*').Count -eq $workBefore) 'a second build refuses while the first holds the lock, and leaves the cache as it was'
+    Expect ($otherCode -ne 0 -and ($otherOutput -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and -not (Test-Path -LiteralPath $other) -and -not (@(& $entries) -like "RooIndustriesValidationVm $other=*").Count) 'a build in another cache refuses too, before it makes that cache or its entry'
+    Expect ($removalCode -ne 0 -and (Test-Path -LiteralPath (Join-Path $decoy 'guest.key'))) 'removing the cache refuses while an image build holds the lock'
     Remove-OwnedTree $decoy
 
     Write-Host 'Host tools started directly where they do not belong refuse before doing anything'
@@ -116,9 +194,19 @@ try {
         $guestInit, $guestInitCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'validation-guest-init.ps1') }
         $stray = Join-Path $scratch 'stray-root'
         $battery, $batteryCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $stray -FixtureKey 'RooIndustriesFixture-stray' -HostVolume 'none' -Report (Join-Path $stray 'report.txt') }
+        $marked = Join-Path $scratch 'marked-root'
+        New-OwnedFolder $marked
+        '{}' | Set-Content -LiteralPath (Join-Path $marked 'canary-mark.json')
+        $dVolume = (Get-CimInstance Win32_Volume -Filter "DriveLetter='D:'").DeviceID
+        $foreign, $foreignCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $marked -FixtureKey ('RooIndustriesFixture-' + [Guid]::NewGuid().ToString('N')) -HostVolume $dVolume -Report (Join-Path $marked 'report.txt') }
+        New-ScratchVolume (Join-Path $marked 'volume.vhdx') (Join-Path $marked 'volume')
+        $own = @(Get-DiskImage -ImagePath (Join-Path $marked 'volume.vhdx') | Get-Disk | Get-Partition | ForEach-Object AccessPaths) -like '\\?\Volume{*'
+        $outside, $outsideCode = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-AttackBattery.ps1') -Root $marked -FixtureKey ('RooIndustriesFixture-' + [Guid]::NewGuid().ToString('N')) -HostVolume $own[0] -Report (Join-Path $scratch 'outside-report.txt') }
     } finally { Remove-Item -LiteralPath Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST }
     Expect ($guestInitCode -ne 0 -and ($guestInit -replace '\s+', '').Contains('runsonlyinsidethevalidationimage')) 'the guest first-start script refuses outside the image'
     Expect ($batteryCode -ne 0 -and ($battery -replace '\s+', '').Contains('attacksonlyacanaryfolder') -and -not (Test-Path -LiteralPath $stray)) 'the attack battery refuses a folder the canary did not make, and writes nothing'
+    Expect ($foreignCode -ne 0 -and ($foreign -replace '\s+', '').Contains('mountsonlythethrowawaydisk') -and -not (Test-Path -LiteralPath 'D:\canary.txt')) 'the attack battery started by hand refuses to mount a volume that is not its own throwaway disk, and writes nothing on it'
+    Expect ($outsideCode -ne 0 -and ($outside -replace '\s+', '').Contains('writesitsreportonlyinside') -and -not (Test-Path -LiteralPath (Join-Path $scratch 'outside-report.txt'))) 'the attack battery started by hand refuses a report path outside its canary folder'
 
     Write-Host 'The next build removes what a killed build left: its VM, loaded hive, shadow copy and work folder'
     $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
@@ -132,10 +220,10 @@ try {
     Set-VM -VM $vm -Notes $token
     [void][IO.Directory]::CreateDirectory((Join-Path $work 'hives'))
     & reg.exe save 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' (Join-Path $work 'hives\SOFTWARE') /y | Out-Null
-    & reg.exe load 'HKLM\RooIndustriesVmSOFTWARE' (Join-Path $work 'hives\SOFTWARE') | Out-Null
-    $leftBefore = ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') -and [bool](Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })
+    & reg.exe load "HKLM\RooIndustriesVm-$token-SOFTWARE" (Join-Path $work 'hives\SOFTWARE') | Out-Null
+    $leftBefore = ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains "RooIndustriesVm-$token-SOFTWARE") -and [bool](Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and [bool](Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | ForEach-Object { Write-Host "  $_" }
-    Expect ($leftBefore -and $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $work) -and -not (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and -not ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })) 'the next build start removed the killed build''s VM, hive, shadow copy and work folder'
+    Expect ($leftBefore -and $LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $work) -and -not (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue) -and -not ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains "RooIndustriesVm-$token-SOFTWARE") -and -not (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $shadowId })) 'the next build start removed the killed build''s VM, hive, shadow copy and work folder'
 
     Write-Host 'A session no command has used for an hour is removed by the next run start'
     $base = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -CacheRoot $CacheRoot | Select-Object -Last 1
@@ -158,6 +246,8 @@ try {
     New-ScratchVolume (Join-Path $scratch 'small.vhdx') (Join-Path $scratch 'small')
     Expect (Refuses { Assert-RoomForVm (Join-Path $scratch 'small') $base }) 'a VM does not start where its disk cannot grow to full size'
     Expect (-not (Refuses { Assert-RoomForVm $CacheRoot $base })) 'a VM starts where its disk has room'
+    $imageFiles = @(Get-ChildItem -LiteralPath $base -Force | ForEach-Object Name)
+    Expect ((Refuses { Remove-OwnedTree $base }) -and @(Get-ChildItem -LiteralPath $base -Force).Count -eq $imageFiles.Count) "an image folder whose disk a running VM uses is left whole, its marks and key included: $($imageFiles -join ', ')"
 
     Write-Host 'A killed canary run leaves a mounted volume in its folder for the next canary start to remove'
     $root = Join-Path $env:SystemDrive ('RooIndustriesCanary-' + [Guid]::NewGuid().ToString('N'))
@@ -170,8 +260,8 @@ try {
 } finally {
     foreach ($name in $sessions) { Stop-ValidationSession $CacheRoot $name }
     if ($vm -and (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue)) { Remove-VM -VM $vm -Force }
-    if ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains 'RooIndustriesVmSOFTWARE') { [GC]::Collect(); & reg.exe unload 'HKLM\RooIndustriesVmSOFTWARE' | Out-Null }
-    foreach ($id in $shadowId, $heldCopy) { if ($id) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $id } | Remove-CimInstance } }
+    foreach ($name in @([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -like 'RooIndustriesVm-*')) { [GC]::Collect(); & reg.exe unload "HKLM\$name" | Out-Null }
+    foreach ($id in $shadowId, $heldCopy, $spareShadow) { if ($id) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $id } | Remove-CimInstance } }
     foreach ($folder in $leftover, $unmarked, $later) { if ($folder) { Remove-OwnedTree $folder } }
     if ($work) { Remove-OwnedTree $work }
     Remove-OwnedTree $scratch

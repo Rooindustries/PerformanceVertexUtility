@@ -5,9 +5,8 @@ Assert-ShadowRoom ($env:SystemDrive + '\') @(Get-ChildItem -LiteralPath ($env:Sy
 foreach ($old in Get-ChildItem -LiteralPath ($env:SystemDrive + '\') -Directory -Force -Filter 'RooIndustriesCanary-*') {
     $mark = Join-Path $old.FullName 'canary-mark.json'
     if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { Write-Host "Left a folder named like a canary that this test did not mark: $($old.FullName)"; continue }
-    try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
+    if (Test-FileHeld (Join-Path $old.FullName 'lock')) { continue }
     $leftKey = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).fixture
-    $held.Dispose()
     Write-Host "Removing what an earlier canary run left behind: $($old.FullName)"
     Remove-OwnedTree $old.FullName
     if ($leftKey -match '^RooIndustriesFixture-[0-9a-f]{32}$' -and (Test-Path -LiteralPath ('HKCU:\Software\' + $leftKey))) { Remove-Item -LiteralPath ('HKCU:\Software\' + $leftKey) -Force }

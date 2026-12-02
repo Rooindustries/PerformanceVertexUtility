@@ -65,6 +65,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Plant a file, a scheduled task and a service of another program, which the image must leave out
+        shell: powershell
+        run: |
+          Set-Content -LiteralPath C:\Users\Public\RooIndustriesSeeded.txt -Value 'planted on the runner'
+          Register-ScheduledTask -TaskName RooIndustriesSeededTask -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\RooIndustriesSeeded\seeded.exe') | Out-Null
+          New-Service -Name RooIndustriesSeededService -BinaryPathName '"C:\Program Files\RooIndustriesSeeded\seeded.exe"' -StartupType Manual | Out-Null
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
@@ -80,6 +86,9 @@ jobs:
       - name: A real suite inside the VM
         shell: powershell
         run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot artifacts\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+      - name: A rebuild during which a shadow copy is lost is never marked ready
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Rebuild
       - name: Keep the image listing with the results
         if: always()
         shell: powershell

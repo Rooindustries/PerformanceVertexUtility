@@ -47,9 +47,96 @@ function Set-CacheSnapshotExclusion([string]$CacheRoot, [switch]$Remove) {
     } finally { $list.Dispose() }
 }
 
+function Get-ForeignCacheEntries([string]$CacheRoot) {
+    $plain = { param($Item) $Item.PSIsContainer -and -not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+    $marked = { param($Item, $Mark) (& $plain $Item) -and (-not @(Get-ChildItem -LiteralPath $Item.FullName -Force).Count -or (Test-Path -LiteralPath (Join-Path $Item.FullName $Mark))) }
+    $marks = @{ base = 'builder-mark'; runs = 'mark.json'; sessions = 'mark.json'; 'host-tools' = ''; transfer = '' }
+    foreach ($item in @(Get-ChildItem -LiteralPath $CacheRoot -Force)) {
+        if (($item.Name -eq 'build.lock' -and -not $item.PSIsContainer) -or ($item.Name -match '^work-[0-9a-f]{32}$' -and (& $marked $item 'build-mark.json'))) { continue }
+        if (-not $marks.ContainsKey($item.Name) -or -not (& $plain $item)) { $item.FullName; continue }
+        if ($marks[$item.Name]) { foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { if (-not (& $marked $child $marks[$item.Name])) { $child.FullName } } }
+    }
+}
+
 function New-ValidationCache([string]$CacheRoot) {
     New-OwnedFolder $CacheRoot
+    $foreign = @(Get-ForeignCacheEntries $CacheRoot)
+    if ($foreign.Count) { throw ("$CacheRoot holds what this tool did not make, so it is not used or removed as a validation VM cache: " + ($foreign -join '; ')) }
     Set-CacheSnapshotExclusion $CacheRoot
+}
+
+function Enter-BuildLock {
+    $security = New-Object Security.AccessControl.MutexSecurity
+    $security.SetSecurityDescriptorSddlForm('D:P(A;;GA;;;SY)(A;;GA;;;BA)')
+    $created = $false
+    $lock = [Threading.Mutex]::new($false, 'Global\RooIndustriesValidationImageBuild', [ref]$created, $security)
+    try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) { $lock.Dispose(); throw 'A validation image build or cache removal is running on this PC, so nothing was changed. Run this again once it has finished.' }
+    $lock
+}
+
+function Exit-BuildLock($Lock) { $Lock.ReleaseMutex(); $Lock.Dispose() }
+
+function Test-FileHeld([string]$Path) {
+    try { [IO.File]::Open($Path, 'Open', 'Read', 'None').Dispose(); $false } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $false } catch { $true }
+}
+
+function Get-MarkedVm([string]$Folder, [string]$Token) {
+    @(Get-VM | Where-Object { $Token -and $_.Notes -ceq $Token -and ($_.Path.TrimEnd('\') + '\').StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function Dismount-BuildHives([string]$Token) {
+    $ErrorActionPreference = 'Continue'
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    foreach ($name in @([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -like "RooIndustriesVm-$Token-*")) {
+        $result = & reg.exe unload ('HKLM\' + $name) 2>&1
+        if ([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -contains $name) { throw "The offline registry hive HKLM\$name is still loaded ($result), so the build's files are kept." }
+    }
+}
+
+function Remove-BuildShadow([string]$Id) {
+    Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id } | Remove-CimInstance
+    if (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $Id }) { throw "The build's shadow copy $Id could not be deleted." }
+}
+
+function Remove-DeadBuilds([string]$CacheRoot) {
+    foreach ($old in @(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*')) {
+        $markFile = Join-Path $old.FullName 'build-mark.json'
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $markFile)) { Write-Warning "Left a folder the image builder did not mark: $($old.FullName)"; continue }
+        $mark = Get-Content -LiteralPath $markFile -Raw | ConvertFrom-Json
+        Write-Host "Removing what a build that stopped part-way left: $($old.Name)"
+        foreach ($vm in Get-MarkedVm $old.FullName $mark.token) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
+        if ((Get-MarkedVm $old.FullName $mark.token).Count) { throw "A build VM in $($old.FullName) could not be removed." }
+        if ($mark.token -match '^[0-9a-f]{32}$') { Dismount-BuildHives $mark.token }
+        foreach ($id in @($mark.shadows)) { if ($id) { Remove-BuildShadow $id; $id } }
+        Remove-OwnedTree $old.FullName
+    }
+}
+
+function Remove-DeadRuns([string]$CacheRoot) {
+    $runs = Join-Path $CacheRoot 'runs'
+    foreach ($old in @(if (Test-Path -LiteralPath $runs) { Get-ChildItem -LiteralPath $runs -Directory -Force })) {
+        $mark = Join-Path $old.FullName 'mark.json'
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Test-FileHeld (Join-Path $old.FullName 'lock'))) { continue }
+        $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
+        foreach ($vm in Get-MarkedVm $old.FullName $token) {
+            Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
+            Stop-VM -VM $vm -TurnOff -Force
+            Remove-VM -VM $vm -Force
+        }
+        if ((Get-MarkedVm $old.FullName $token).Count) { throw "A VM an earlier run left behind could not be removed, so its folder is kept: $($old.FullName)" }
+        Remove-OwnedTree $old.FullName
+    }
+}
+
+function Get-ValidationCacheUse([string]$CacheRoot) {
+    foreach ($run in @(if (Test-Path -LiteralPath (Join-Path $CacheRoot 'runs')) { Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'runs') -Directory -Force })) {
+        if (Test-FileHeld (Join-Path $run.FullName 'lock')) { "validation run $($run.Name) is running" }
+    }
+    foreach ($session in @(if (Test-Path -LiteralPath (Join-Path $CacheRoot 'sessions')) { Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'sessions') -Directory -Force })) {
+        if (-not (Test-Path -LiteralPath (Join-Path $session.FullName 'mark.json'))) { continue }
+        if ((Test-FileHeld (Join-Path $session.FullName 'use.lock')) -or @((Get-ValidationSessionVm $CacheRoot $session.Name).Vm | Where-Object State -ne 'Off').Count) { "validation VM session $($session.Name) is running; stop it with tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -StopSession $($session.Name)" }
+    }
 }
 
 function Add-OwnedTreeType {
@@ -152,21 +239,18 @@ public static class RooIndustriesOwnedTree {
 '@
 }
 
-function Remove-OwnedLink([string]$Link) {
+function Dismount-OwnedVolume([string]$Link) {
     $plain = $Link.Substring(4)
     $volume = [RooIndustriesOwnedTree]::MountedVolume($Link)
     if ($volume -and (-not [RooIndustriesOwnedTree]::DeleteVolumeMountPointW($plain + '\') -or [RooIndustriesOwnedTree]::Lists($volume, $plain))) {
         throw "A volume mounted at $plain could not be unmounted, or the volume still lists it, so cleanup stopped before deleting anything."
     }
-    if ([IO.File]::GetAttributes($Link) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($Link, $false) } else { [IO.File]::Delete($Link) }
 }
 
 function Dismount-OwnedDisk([string]$Disk) {
     $plain = if ($Disk.StartsWith('\\?\')) { $Disk.Substring(4) } else { $Disk }
-    $image = Get-DiskImage -ImagePath $plain -ErrorAction SilentlyContinue
-    if (-not $image -or -not $image.Attached) { return }
-    Dismount-DiskImage -ImagePath $plain | Out-Null
-    if ((Get-DiskImage -ImagePath $plain).Attached) { throw "A virtual disk could not be detached, so cleanup stopped before deleting anything: $plain" }
+    if (@(Get-DiskImage -ImagePath $plain -ErrorAction SilentlyContinue | Where-Object Attached).Count) { Dismount-DiskImage -ImagePath $plain | Out-Null }
+    if (Test-FileHeld $Disk) { throw "A virtual disk is still attached or in use, so cleanup stopped before deleting anything: $plain" }
 }
 
 function Get-OwnedTree([string]$Path) {
@@ -188,9 +272,10 @@ function Get-OwnedTree([string]$Path) {
 function Remove-OwnedTree([string]$Path) {
     Add-OwnedTreeType
     $tree = Get-OwnedTree $Path
-    foreach ($link in $tree.Links) { Remove-OwnedLink $link }
+    foreach ($link in $tree.Links) { Dismount-OwnedVolume $link }
     foreach ($file in $tree.Files) { if ($file -match '\.vhdx?$') { Dismount-OwnedDisk $file } }
-    foreach ($file in $tree.Files) { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal); [IO.File]::Delete($file) }
+    foreach ($link in $tree.Links) { if ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($link, $false) } else { [IO.File]::Delete($link) } }
+    foreach ($file in @($tree.Files | Sort-Object { [IO.Path]::GetFileName($_) -match '^(mark\.json|build-mark\.json|builder-mark|canary-mark\.json)$' })) { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal); [IO.File]::Delete($file) }
     for ($index = $tree.Folders.Count - 1; $index -ge 0; $index--) { [IO.File]::SetAttributes($tree.Folders[$index], [IO.FileAttributes]::Directory); [IO.Directory]::Delete($tree.Folders[$index], $false) }
     if ([IO.Directory]::Exists($tree.Root) -or [IO.File]::Exists($tree.Root)) { throw "Cleanup left $Path on disk." }
 }
@@ -275,13 +360,14 @@ function Get-ValidationSessionVm([string]$CacheRoot, [string]$Name) {
     if ($Name -notmatch '^[A-Za-z0-9-]{1,40}$') { throw "Not a validation VM session name: $Name" }
     $folder = Join-Path $CacheRoot "sessions\$Name"
     $mark = Get-Content -LiteralPath (Join-Path $folder 'mark.json') -Raw | ConvertFrom-Json
-    [pscustomobject]@{ Folder = $folder; Base = $mark.base; Vm = @(Get-VM | Where-Object { $mark.token -and $_.Notes -ceq $mark.token -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }) }
+    [pscustomobject]@{ Folder = $folder; Base = $mark.base; Vm = Get-MarkedVm $folder $mark.token }
 }
 
 function Stop-ValidationSession([string]$CacheRoot, [string]$Name) {
     if ($Name -notmatch '^[A-Za-z0-9-]{1,40}$') { throw "Not a validation VM session name: $Name" }
     $folder = Join-Path $CacheRoot "sessions\$Name"
     if (-not (Test-Path -LiteralPath (Join-Path $folder 'mark.json'))) { return }
+    Assert-ShadowRoom $folder @($folder) "Stopping validation VM session $Name"
     foreach ($vm in (Get-ValidationSessionVm $CacheRoot $Name).Vm) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
     if ((Get-ValidationSessionVm $CacheRoot $Name).Vm.Count) { throw "The validation VM of session $Name is still there, so its folder is kept." }
     Remove-OwnedTree $folder
@@ -293,9 +379,7 @@ function Remove-IdleValidationSessions([string]$CacheRoot) {
     if (-not (Test-Path -LiteralPath $sessions)) { return }
     foreach ($old in Get-ChildItem -LiteralPath $sessions -Directory -Force) {
         $mark = Join-Path $old.FullName 'mark.json'
-        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Get-Item -LiteralPath $mark).LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-60)) { continue }
-        try { $held = [IO.File]::Open((Join-Path $old.FullName 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { continue }
-        $held.Dispose()
+        if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark) -or (Get-Item -LiteralPath $mark).LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-60) -or (Test-FileHeld (Join-Path $old.FullName 'use.lock'))) { continue }
         Write-Host "Removing validation VM session $($old.Name): unused for more than an hour and no command is using it"
         Stop-ValidationSession $CacheRoot $old.Name
     }
