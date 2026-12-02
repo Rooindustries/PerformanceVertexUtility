@@ -375,7 +375,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                 $Session = Read-RooIndustriesJsonFile $SessionPath
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
-                if (Test-Path -LiteralPath (Join-Path (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
+                if (Test-RooIndustriesOperationWriteStarted (Join-Path (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
                 $Session.sessionStatus = 'completed'
                 $Session.status = 'completed'
             }

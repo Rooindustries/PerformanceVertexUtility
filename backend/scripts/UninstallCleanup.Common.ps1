@@ -89,12 +89,11 @@ function Get-RooIndustriesLongPath {
 
 function Read-RooIndustriesUninstallJsonFile {
     param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) {
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if (-not (Test-RooIndustriesOperationWriteStarted $full)) {
         throw "JSON file not found: $Path"
     }
-    $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
-    if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
-    return $text | ConvertFrom-Json
+    return (Read-RooIndustriesOperationJson $full).data
 }
 
 function Write-RooIndustriesCleanupJournal {

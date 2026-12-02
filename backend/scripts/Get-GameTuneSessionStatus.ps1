@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
-    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.gameTune.sessionStatus'
             schemaVersion = 1

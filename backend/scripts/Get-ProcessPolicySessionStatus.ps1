@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
-    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.policy.sessionStatus'
             schemaVersion = 1

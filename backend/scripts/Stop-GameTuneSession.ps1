@@ -163,7 +163,7 @@ try {
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
-        if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+        if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
             throw 'The selected Game Tune session file was not found.'
         }
         $session = Read-RooIndustriesJsonFile $resolvedSessionPath
@@ -172,7 +172,7 @@ try {
         if ($null -eq $session) {
             $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
         }
-        if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
+        if ($resolvedSessionPath -and (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
             if ($null -eq $session) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath }
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         }
@@ -198,7 +198,7 @@ try {
     }
     if ($null -eq $session) {
         $candidateSessionPath = Resolve-RooIndustriesGameTuneSessionFile $sessionIdValue '' $StateRoot
-        if ($candidateSessionPath -and (Test-Path -LiteralPath $candidateSessionPath)) {
+        if ($candidateSessionPath -and (Test-RooIndustriesOperationWriteStarted $candidateSessionPath)) {
             $resolvedSessionPath = $candidateSessionPath
             $session = Read-RooIndustriesJsonFile $resolvedSessionPath
         }
@@ -477,7 +477,7 @@ try {
         logs = $logs
     }
 
-    if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
+    if ($ConfirmApply -and $resolvedSessionPath -and (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
         $session = Read-RooIndustriesJsonFile $resolvedSessionPath
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus

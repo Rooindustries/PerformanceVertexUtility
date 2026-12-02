@@ -119,7 +119,7 @@ try {
     $resolvedSessionPath = $null
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
-        if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
+        if ($resolvedSessionPath -and (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
             $session = Read-RooIndustriesJsonFile $resolvedSessionPath
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         }
@@ -285,7 +285,7 @@ try {
         logs = @((New-RooIndustriesLog $summary))
     }
 
-    if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
+    if ($ConfirmApply -and $resolvedSessionPath -and (Test-RooIndustriesOperationWriteStarted $resolvedSessionPath)) {
         $session = Read-RooIndustriesJsonFile $resolvedSessionPath
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
