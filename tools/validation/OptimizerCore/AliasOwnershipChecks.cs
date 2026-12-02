@@ -195,12 +195,14 @@ static class AliasOwnershipChecks
             var unreadable = Directory.CreateDirectory(Path.Combine(opaque.FullName, "unreadable-peer"));
             var hidden = Path.Combine(unreadable.FullName, "alias");
             links.Add(hidden); Junction(hidden, target);
-            var opaqueSecurity = opaque.GetAccessControl();
+            var user = WindowsIdentity.GetCurrent().User!;
+            var opaqueRule = new FileSystemAccessRule(user, FileSystemRights.ListDirectory | FileSystemRights.Traverse, AccessControlType.Deny);
             var opaqueDenied = opaque.GetAccessControl();
-            opaqueDenied.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory | FileSystemRights.Traverse, AccessControlType.Deny));
-            var security = unreadable.GetAccessControl();
+            opaqueDenied.AddAccessRule(opaqueRule);
+            var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            var rule = new FileSystemAccessRule(user, FileSystemRights.ReadAttributes | FileSystemRights.ListDirectory, inherit, PropagationFlags.None, AccessControlType.Deny);
             var denied = unreadable.GetAccessControl();
-            denied.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ReadAttributes | FileSystemRights.ListDirectory, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny));
+            denied.AddAccessRule(rule);
             using var opaqueHandle = CreateFile(opaque.FullName, 0x100080, 7, IntPtr.Zero, 3, 0x02300000, IntPtr.Zero);
             check(!opaqueHandle.IsInvalid, "Permission fixture retains its disposable parent metadata handle");
             try
@@ -217,7 +219,16 @@ static class AliasOwnershipChecks
                     CheckPeer(check, root, hidden, "unreadable-ancestor", false);
                 }, "SeBackupPrivilege", "SeRestorePrivilege");
             }
-            finally { opaque.SetAccessControl(opaqueSecurity); unreadable.SetAccessControl(security); }
+            finally
+            {
+                opaqueDenied.RemoveAccessRuleSpecific(opaqueRule);
+                opaque.SetAccessControl(opaqueDenied);
+                denied.RemoveAccessRuleSpecific(rule);
+                unreadable.SetAccessControl(denied);
+            }
+            static bool Denies(DirectoryInfo folder) => folder.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(entry => entry.AccessControlType == AccessControlType.Deny);
+            check(!Denies(opaque) && !Denies(unreadable), "The permission fixture lifts the deny rules it added before cleanup");
 
             var retarget = Path.Combine(root, "retarget-peer");
             links.Add(retarget); Junction(retarget, elsewhere);
