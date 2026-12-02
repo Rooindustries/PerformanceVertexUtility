@@ -313,6 +313,23 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
     $outcomes
 }
 
+function Test-RooIndustriesChildProcess($Child,$Parent) {
+    if($Child.ParentProcessId -ne $Parent.ProcessId -or $Child.ProcessId -eq $Parent.ProcessId){return $false}
+    if(-not $Child.CreationDate -or -not $Parent.CreationDate){return $null}
+    $Child.CreationDate -gt $Parent.CreationDate
+}
+
+function Get-RooIndustriesProcessTree($Processes,$Roots) {
+    $tree=@($Roots);$unverified=@();$next=$tree;$doubtful=@()
+    while($next.Count -or $doubtful.Count){
+        $rest=@($Processes|Where-Object {$tree -notcontains $_ -and $unverified -notcontains $_})
+        $found=@($rest|Where-Object {$row=$_;@($next|Where-Object {Test-RooIndustriesChildProcess $row $_}).Count})
+        $doubtful=@($rest|Where-Object {$row=$_;$found -notcontains $row -and @(@($next)+@($doubtful)|Where-Object {$false -ne (Test-RooIndustriesChildProcess $row $_)}).Count})
+        $tree+=$found;$unverified+=$doubtful;$next=$found
+    }
+    [pscustomobject]@{verified=$tree;unverified=$unverified}
+}
+
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }

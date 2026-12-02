@@ -200,6 +200,7 @@ $script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCa
 $manifestPath = Join-Path $repoRoot 'backend\capabilities\routing\process-controls.routes.json'
 $capabilityPath = Join-Path $repoRoot 'backend\capabilities\process-controls.json'
 
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 $stateBefore = Get-StateEntryCount $repoRoot
@@ -434,8 +435,12 @@ try {
 } finally {
     foreach ($liveProbe in @($busyProbe, $protectedProbe)) {
         if ($liveProbe -and -not $liveProbe.HasExited) {
-            foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($liveProbe.Id)" -ErrorAction SilentlyContinue)) {
-                Stop-Process -Id ([int]$child.ProcessId) -Force -ErrorAction SilentlyContinue
+            $rows = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+            $walked = Get-RooIndustriesProcessTree $rows @($rows | Where-Object { $_.ProcessId -eq $liveProbe.Id })
+            foreach ($child in @($walked.verified | Select-Object -Skip 1) + @($walked.unverified)) {
+                $created = if ($walked.verified -contains $child) { $child.CreationDate } else { -1 }
+                try { if ((Stop-RooIndustriesProcess $child.ProcessId $created 10 $child.ExecutablePath 5000) -eq 'Unverified') { Add-Failure 'A live process without its creation time was left running' } }
+                catch { Add-Failure $_.Exception.Message }
             }
             $liveProbe.Kill()
             $liveProbe.WaitForExit()

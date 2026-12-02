@@ -133,24 +133,28 @@ if($Action -eq 'RemoveAll'){
     try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}
     catch{$failed=$true;$results+=@{app=$appExe;status='failed';error=('The running programs could not be listed: '+$_.Exception.Message)};$all=@()}
     # A parent that exited can leave its ID to a newer process, so the walk up stops at a "parent" younger than its child.
-    $mine=@($PID);$walk=@($all|Where-Object {$_.ProcessId -eq $PID})[0]
-    while($walk -and $mine.Count -lt 64){
-        $parent=@($all|Where-Object {$_.ProcessId -eq $walk.ParentProcessId -and $_.CreationDate -le $walk.CreationDate})[0]
-        if(-not $parent -or $mine -contains $parent.ProcessId){break}
-        $mine+=$parent.ProcessId;$walk=$parent
+    $mine=@($PID);$unsure=@();$walk=@($all|Where-Object {$_.ProcessId -eq $PID})[0]
+    while($walk -and $mine.Count+$unsure.Count -lt 64){
+        $parent=@($all|Where-Object {$_.ProcessId -eq $walk.ParentProcessId})[0]
+        if(-not $parent -or ($mine+$unsure) -contains $parent.ProcessId){break}
+        $linked=Test-RooIndustriesChildProcess $walk $parent
+        if($false -eq $linked){break}
+        if($null -eq $linked -or $unsure.Count){$unsure+=$parent.ProcessId}else{$mine+=$parent.ProcessId}
+        $walk=$parent
     }
-    foreach($app in @($all|Where-Object {$_.ExecutablePath -and $_.ExecutablePath -ieq $appExe -and $mine -notcontains $_.ProcessId})){
-        $tree=@($app);$next=@($app)
-        while($next.Count){
-            $next=@($all|Where-Object {$child=$_;$child.ExecutablePath -and ($child.ExecutablePath.StartsWith($installed,[StringComparison]::OrdinalIgnoreCase) -or $helpers -contains $child.ExecutablePath) -and
-                $mine -notcontains $child.ProcessId -and $tree -notcontains $child -and @($next|Where-Object {$child.ParentProcessId -eq $_.ProcessId -and $child.CreationDate -ge $_.CreationDate}).Count})
-            $tree+=$next
-        }
-        foreach($process in $tree){
-            # A helper can end by itself once the app is gone (its console host does), which counts as closed.
-            try{$running=Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue;if($running -and [Math]::Abs(($running.StartTime-$process.CreationDate).TotalSeconds) -lt 1){try{$running.Kill()}catch{$running.Refresh();if(-not $running.HasExited){throw}};if(-not $running.WaitForExit(15000)){throw ($process.Name+' did not close.')}}}
-            catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}
-        }
+    $candidates=@($all|Where-Object {$_.ExecutablePath -and $mine -notcontains $_.ProcessId -and
+        ($_.ExecutablePath.StartsWith($installed,[StringComparison]::OrdinalIgnoreCase) -or $helpers -contains $_.ExecutablePath)})
+    $walked=Get-RooIndustriesProcessTree $candidates @($candidates|Where-Object {$_.ExecutablePath -ieq $appExe})
+    $targets=@(foreach($process in @($walked.verified)+@($walked.unverified)){
+        $known=$walked.verified -contains $process -and $unsure -notcontains $process.ProcessId
+        [pscustomobject]@{processId=$process.ProcessId;created=$(if($known){$process.CreationDate}else{-1});precision=10;image=$process.ExecutablePath;name=$process.Name}
+    })
+    # A helper can end by itself once the app is gone (its console host does), which counts as closed.
+    foreach($outcome in @(Stop-RooIndustriesProcesses $targets 15000)){
+        $message=if($outcome.exception){$outcome.exception.Exception.Message}
+            elseif($outcome.result -eq 'Unverified' -or $outcome.code -eq 1460){$outcome.target.name+' did not close.'}
+            elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code).Message}
+        if($message){$failed=$true;$results+=@{app=$appExe;process=$outcome.target.name;status='failed';error=$message}}
     }
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}
     foreach($directory in $directories){
