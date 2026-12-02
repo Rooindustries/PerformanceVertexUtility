@@ -66,6 +66,7 @@ function Wait-Enabled([string]$Id,[string]$What,[int]$Seconds=120){
     Wait-Until {$found=Find-Id $Id;if($found -and $found.Current.IsEnabled){$found}} $What $Seconds
 }
 function Wait-Ready{Wait-Enabled 'WindowsTweaksRefresh' 'the page to finish loading' 300|Out-Null}
+function Send-Literal([string]$Text){[Windows.Forms.SendKeys]::SendWait(($Text -replace '[+^%~(){}\[\]]','{$0}'))}
 function Focus-Window([IntPtr]$Handle){[RooIndustriesNewerBuildUi]::SetForegroundWindow($Handle)|Out-Null}
 function Invoke-Host([string]$Command,[hashtable]$Request){
     $hostDll=Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll'
@@ -108,7 +109,7 @@ function Choose-Preset([string]$Search,[string]$Name){
     Focus-Window ([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))
     $edit.SetFocus()
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
-    [Windows.Forms.SendKeys]::SendWait($Search)
+    Send-Literal $Search
     $item=Wait-Until {Find-InApp $Name} ('the '+$Name+' suggestion')
     $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
     while($item -and $item.Current.ControlType -ne $CT::ListItem){$item=$walker.GetParent($item)}
@@ -299,7 +300,7 @@ try {
         } 'the file picker'
         $handle=[IntPtr]::new([long]$dialog.Current.NativeWindowHandle)
         Focus-Window ([RooIndustriesNewerBuildUi]::GetAncestor($handle,2))
-        [Windows.Forms.SendKeys]::SendWait($switches)
+        Send-Literal $switches
         [Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $status=Wait-Until {$text=Get-Status;if($text -match 'import'){$text}} 'the import'
         Check ($status -eq 'Custom switches imported') ('The custom switch imports'+$on+': '+$status)
