@@ -213,8 +213,6 @@ def apply_windows_types(catalog, coverage):
                          and other['changes'] == option['changes'] and other.get('controls') == option.get('controls')), None)
             if twin is None:
                 continue
-            if twin.get('availability') != option.get('availability'):
-                raise ValueError('A converted choice matches another choice with different availability: ' + setting['id'] + '/' + option['id'])
             option['sameAs'] = twin['id']
             twins[(setting['id'], option['id'])] = twin['id']
     for record in coverage:
@@ -717,7 +715,7 @@ def compile_catalog():
     exclusions = []
     for file, source in source_inputs(ROOT):
         for record_index, record in enumerate(source['records']):
-            gates = [gate for gate in outside(record['availability'], excluded_windows(record)) if reachable(gate)]
+            gates = [gate for gate in record['availability'] if reachable(gate)]
             covered = {'product': source['product'], 'version': source['version'], 'sourceId': record['id'], 'name': record['name'], 'variant': record_index, 'options': []}
             if record.get('feature'): covered['feature'] = record['feature']
             for direction, effects in record['effects'].items():
@@ -859,7 +857,7 @@ def compile_catalog():
                         option['status'] = 'guided-action-with-settings' if option['selections'] else 'guided-action'
                         option['scope'] = 'Use the named app or Windows flow; the listed source side effects are not silently applied by a settings profile.'
             (extra_coverage if record.get('auxiliary') else coverage).append(covered)
-            spans = [(gate['minimumBuild'], gate['maximumBuild']) for gate in gates]
+            spans = [(gate['minimumBuild'], gate['maximumBuild']) for gate in outside(gates, excluded_windows(record))]
             exclusions.append((covered, excluded_windows(record), spans))
     features = extra_windows_tweaks.feature_coverage(ROOT, coverage, extra_coverage, catalog)
     for setting in settings:
@@ -922,6 +920,11 @@ def compile_catalog():
         catalog['presets'].append({'id': 'fps-boost', 'name': source['name'], 'selections': selections, 'availableOnly': True})
     apply_policy_editions(catalog)
     keep_out_of_excluded_windows(settings, exclusions)
+    for setting in settings:
+        for option in setting['options']:
+            twin = next((other for other in setting['options'] if other['id'] == option.get('sameAs')), option)
+            if twin.get('availability') != option.get('availability'):
+                raise ValueError('A converted choice matches another choice with different availability: ' + setting['id'] + '/' + option['id'])
     return catalog, {'schemaVersion': 1, 'version': catalog['version'], 'records': coverage, 'additionalSettings': extra_coverage, 'features': features}
 
 
