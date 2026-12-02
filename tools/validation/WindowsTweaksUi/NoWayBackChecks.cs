@@ -411,6 +411,68 @@ static class NoWayBackChecks
                     "Two profiles sharing a 65,520-byte value both undo: the first Undo leaves " + between + " bytes and the second still restores the exact original");
                 return Task.CompletedTask;
             }),
+            ("outside", async () =>
+            {
+                var dx = windowed.Options.Single(option => option.Name == "On").Changes.Single().Address;
+                var swapOn = windowed.Options.Single(option => option.Name == "On").Id;
+                var vrrOn = vrr.Options.Single(option => option.Name == "On").Id;
+                RegistryValueData Text(string text) => new(dx.ValueName!, 1, Encoding.Unicode.GetBytes(text + "\0"));
+                string Grown(Fixture fixture)
+                {
+                    var text = Encoding.Unicode.GetString(Now(fixture, dx)!.Bytes)[..^1];
+                    return text.Replace("Outside=a;", "Outside=" + new string('x', 3500000) + ";");
+                }
+                string Undone(string text) => text.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0");
+                var page = Seed("outside-page", null);
+                PutRaw(page, dx, Text("SwapEffectUpgradeEnable=0;Outside=a;"));
+                App.Operations = page;
+                var model = new WindowsTweaksViewModel();
+                await model.RefreshCommand.ExecuteAsync(null);
+                var row = model.Rows.Single(item => item.Id == windowed.Id);
+                row.Selected = row.Choices.Single(choice => choice.Id == swapOn);
+                await model.ReviewCommand.ExecuteAsync(null);
+                model.Approved = true;
+                await model.ApplyCommand.ExecuteAsync(null);
+                var grown = Grown(page);
+                PutRaw(page, dx, Text(grown));
+                await model.ReviewRestoreCommand.ExecuteAsync(null);
+                model.Approved = true;
+                await model.ApplyCommand.ExecuteAsync(null);
+                var restored = Now(page, dx)!.Bytes.Length > 7000000;
+                restored &= TweakRead.SameValue(Now(page, dx), Text(Undone(grown)));
+                check(restored && page.Windows.ReadState()!.Profiles.Length == 0,
+                    "After another program grows Windowed game optimizations' value to 7 MB, Undo on the page commits,"
+                    + " puts PVU's field back and keeps the outside field: " + model.Status);
+                var both = Seed("outside-shared", null);
+                PutRaw(both, dx, Text("SwapEffectUpgradeEnable=0;Outside=a;"));
+                Apply(both, both.Engine.Preview("profile-a", [new(windowed.Id, swapOn)]));
+                Apply(both, both.Engine.Preview("profile-b", [new(vrr.Id, vrrOn)]));
+                grown = Grown(both);
+                PutRaw(both, dx, Text(grown));
+                Apply(both, both.Engine.Preview("profile-a", []));
+                var first = TweakRead.SameValue(Now(both, dx), Text(Undone(grown)));
+                first &= both.Windows.ReadState()!.Profiles.Single().Id == "profile-b";
+                Apply(both, both.Engine.Preview("profile-b", []));
+                var last = TweakRead.SameValue(Now(both, dx), Text(Undone(grown).Replace("VRROptimizeEnable=1;", "")));
+                check(first && last && both.Windows.ReadState()!.Profiles.Length == 0,
+                    "With two profiles holding that value and the same 7 MB outside edit,"
+                    + " both Undos commit and each puts back only its own field");
+            }),
+            ("deep", () =>
+            {
+                var nested = string.Concat(Enumerable.Repeat(@"\" + new string('k', 200), 200));
+                var deep = address with { KeyPath = address.KeyPath + nested, ValueName = "Deep" };
+                var store = Seed("deep", null);
+                Put(store, deep, 0);
+                var custom = subset with { Settings = [.. subset.Settings, Row("custom.deep", deep, ("on", 1))] };
+                var engine = store.EngineFor(custom);
+                var refused = Refusal(() => engine.Preview("my-settings", [new("custom.deep", "on")]));
+                var untouched = TweakRead.SameValue(Now(store, deep), Dword(0) with { Name = "Deep" });
+                check(refused == "custom.deep is not supported on this Windows build or edition." && untouched,
+                    "A choice whose later Undo could outgrow the receipt, here a value under 200 nested keys"
+                    + " whose re-created path would need megabytes, is refused at review: " + refused);
+                return Task.CompletedTask;
+            }),
             ("companion", () =>
             {
                 foreach (var choice in new[] { "On (1)", "Off (0)" })

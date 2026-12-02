@@ -154,7 +154,7 @@ public class FileTweakStore : ITweakStore
             created.Remove(key);
         }
         next.CreatedKeys = created.ToArray(); next.Notices = notices.ToArray(); fixture.State = next;
-        _ = TweakEngine.SerializeState(next);
+        _ = TweakReceipts.Store(next, []);
         BeforeCommit(fixture);
         OperationFiles.Write(_path, fixture);
         AfterCommit();
