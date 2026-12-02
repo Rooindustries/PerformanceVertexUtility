@@ -8,7 +8,7 @@ import tempfile
 
 OLDER = {
     'main': ('2eb60f1347b87eaea4ed9ce780c90718d18f821e', 'journal'),
-    'way-back': ('542e8c04db091b23c31d72c02cc2a07596a21bfe', ''),
+    'way-back': ('863e4f97563608b96b83046922444dbb30a8d9c4', ''),
 }
 SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/catalogs', 'tools/release/update-keys.json']
 
