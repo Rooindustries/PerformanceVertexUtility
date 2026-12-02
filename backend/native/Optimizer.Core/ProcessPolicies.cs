@@ -104,7 +104,11 @@ public sealed class ProcessPolicyStore
 #endif
     }
 
+#if GOVERNOR_TEST_HOOKS
+    public static string DefaultRoot => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "process-rules"));
+#else
     public static string DefaultRoot => Path.Combine(BrandCompatibility.LocalDataRoot, "process-rules");
+#endif
 
     public bool Secure()
     {

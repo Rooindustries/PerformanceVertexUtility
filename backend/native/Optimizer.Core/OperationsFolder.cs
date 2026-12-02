@@ -12,7 +12,11 @@ public static class OperationsFolder
         "A running game session or another task from this app is using its recovery folder, so it could not be protected yet. Close the game's launcher or restart Windows, then try again.",
         NotAdministrator, true, [], Quiesce, Skip);
 
+#if GOVERNOR_TEST_HOOKS
+    public static string DefaultRoot => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "operations"));
+#else
     public static string DefaultRoot => Path.Combine(BrandCompatibility.LocalDataRoot, "operations");
+#endif
 
     private static Action? Quiesce(string root)
         => TimerControl.EndLegacyWorker(root, null) ? () => TimerControl.StartAfterMove(root) : null;

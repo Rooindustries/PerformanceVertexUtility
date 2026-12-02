@@ -13,6 +13,8 @@ internal static class TestStorage
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
         : null;
 
+    internal static string Data(string path) => DataRoot is null ? path : Folder(path);
+
     internal static string Folder(string path)
     {
         var full = Path.GetFullPath(path);
@@ -22,8 +24,8 @@ internal static class TestStorage
             .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
             .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
                 && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
-        for (var directory = new DirectoryInfo(full); inside && directory is not null; directory = directory.Parent)
-            if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
+        for (var item = new DirectoryInfo(full); inside && item is not null; item = item.Parent)
+            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
         const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
         return inside ? full : throw new InvalidDataException(Refusal);
     }

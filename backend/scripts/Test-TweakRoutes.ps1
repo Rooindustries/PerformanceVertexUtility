@@ -9,6 +9,9 @@ if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet (Join-Path $
 $DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
 $unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
+$linkedFixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
+$outside=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tweak-routes-'+[guid]::NewGuid().ToString('N'))
+$links=@()
 $root=Join-Path $work 'repo'
 $scripts=Join-Path $root 'backend\scripts'
 $wrapper=Join-Path $scripts 'Invoke-WindowsTweaks.ps1'
@@ -79,6 +82,33 @@ try {
     $refused=Read-Json ($stray|& $DotNetPath $hostDll 'tweak-catalog' '-')
     $markerRefusal=$refused.error.message -like '*marked test fixture folder*'
     Assert ($refused.status -eq 'failed' -and $markerRefusal) 'A temp folder without the fixture marker is refused'
+    New-RooIndustriesFixtureFolder $linkedFixture
+    $realStore=Join-Path $outside 'custom-windows-settings.json'
+    [IO.Directory]::CreateDirectory($outside)|Out-Null
+    [IO.File]::WriteAllText($realStore,'outside the fixture')
+    $outsideHash=(Get-FileHash -LiteralPath $realStore).Hash
+    $linkedSettings=Join-Path $linkedFixture 'settings'
+    $linkedStore=Join-Path $linkedSettings 'custom-windows-settings.json'
+    $linkedImport=@{schemaVersion=1;repoRoot=$root;confirm=$true;fixturePath=(Join-Path $linkedFixture 'fixture.json')}
+    $linkedImport.customSettingsPath=$constructor
+    foreach($kind in 'Junction','SymbolicLink'){
+        if($kind -eq 'Junction'){
+            $links+=,@('folder',$linkedSettings)
+            New-Item -ItemType Junction -Path $linkedSettings -Target $outside|Out-Null
+        } else {
+            [IO.Directory]::CreateDirectory($linkedSettings)|Out-Null
+            $links+=,@('file',$linkedStore)
+            New-Item -ItemType SymbolicLink -Path $linkedStore -Target $realStore|Out-Null
+        }
+        foreach($action in 'tweak-catalog','tweak-custom-import'){
+            $linkedReply=Read-Json (($linkedImport|ConvertTo-Json)|& $DotNetPath $hostDll $action '-')
+            $refusedLink=$linkedReply.error.message -like '*marked test fixture folder*'
+            $untouched=(Get-FileHash -LiteralPath $realStore).Hash -eq $outsideHash
+            $name='A '+$kind+' inside the fixture is refused before '+$action+' opens the settings'
+            Assert ($linkedReply.status -eq 'failed' -and $refusedLink -and $untouched) $name
+        }
+        if($kind -eq 'Junction'){[IO.Directory]::Delete($linkedSettings)}
+    }
     $preview=Join-Path $work 'preview.json';$request=Join-Path $work 'request.json'
     Save $request @{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;profileId='route-test';presetId='explorer-details';outputPath=$preview}
     $planned=Read-Json (& $router -CapabilityId $capability -Action preview -RequestPath $request)
@@ -101,6 +131,13 @@ try {
     $sourceAfter=Get-SourceBuildState
     Assert ($sourceAfter -ceq $sourceBefore) 'The run leaves the source build files untouched'
 } finally {
+    foreach($link in $links){
+        $gone=-not(Test-Path -LiteralPath $link[1])
+        if(-not $gone -and $link[0] -eq 'folder'){[IO.Directory]::Delete($link[1])}
+        elseif(-not $gone){[IO.File]::Delete($link[1])}
+    }
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
     if(Test-Path -LiteralPath $unmarked){Remove-Item -LiteralPath $unmarked -Recurse -Force}
+    if(Test-Path -LiteralPath $linkedFixture){Remove-Item -LiteralPath $linkedFixture -Recurse -Force}
+    if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}
 }

@@ -53,7 +53,11 @@ public sealed record ApplicationCleanupRegistrations
     public required Dictionary<string, string> Registrations { get; init; }
     public int FingerprintVersion { get; init; } = 1;
 
+#if GOVERNOR_TEST_HOOKS
+    public static string DefaultFolder => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews"));
+#else
     public static string DefaultFolder => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews");
+#endif
 
     public static string PathFor(string folder, string reviewHash) => Path.Combine(folder, reviewHash.ToLowerInvariant() + ".registrations.json");
 
