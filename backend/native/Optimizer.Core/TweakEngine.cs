@@ -281,8 +281,8 @@ public sealed class TweakEngine
                 var hive = observed.Address.Hive == "CurrentUser" && observed.NativeKey.StartsWith(@"\REGISTRY\USER\", StringComparison.OrdinalIgnoreCase) && TweakRead.IsInside(observed.Address.KeyPath, @"Software\Classes") ? "Users" : observed.Address.Hive;
                 if (after.Value is not null) creating.AddRange(observed.MissingKeys.Select(path => new TweakCreatedKey(observed.Address with { Hive = hive, KeyPath = path, Kind = "key", ValueName = null },
                     string.Join('\\', native[..^(depth - path.Split('\\').Length)]), new string('0', 64))));
-                if (!restorable || !observed.KeyExists && baseline is not null && writes.Length > 0) refusedTargets.AddRange(settings);
-                else if (observed.KeyExists && writes.Length > 0) probed.Add(((observed, writes), settings));
+                if (!restorable) refusedTargets.AddRange(settings);
+                else if (writes.Length > 0) probed.Add(((observed, writes), settings));
             }
             if (!TweakRead.SameValue(observed.Value, after.Value)) changes.Add(new(observed, after.Value));
             if (desired is not null) next.Add(holding);

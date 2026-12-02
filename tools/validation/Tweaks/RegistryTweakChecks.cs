@@ -74,20 +74,33 @@ static class RegistryTweakChecks
             finally { Deny(false); }
             check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1, "Review passes again once Windows allows the write");
 
-            using (var key = hive.CreateSubKey(parentKey))
+            hive.CreateSubKey(parentKey).Dispose();
+            using (var key = hive.OpenSubKey(parentKey)) check(engine.Preview("child", [new("child", "on")]).Changes is [{ Before.KeyExists: false }] && key!.SubKeyCount == 0,
+                "A write into a missing key is checked by creating, writing and removing the key in a rolled-back transaction, and leaves no key behind");
+            var user = WindowsIdentity.GetCurrent().User!;
+            foreach (var (rule, what) in new[]
             {
-                var security = key.GetAccessControl();
-                security.AddAccessRule(new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.CreateSubKey, AccessControlType.Deny));
-                key.SetAccessControl(security);
+                (new RegistryAccessRule(user, RegistryRights.CreateSubKey, AccessControlType.Deny), "whose parent refuses creating it"),
+                (new RegistryAccessRule(user, RegistryRights.Delete, InheritanceFlags.ContainerInherit, PropagationFlags.InheritOnly, AccessControlType.Deny), "whose created key couldn't be removed again"),
+            })
+            {
+                void Rule(bool add)
+                {
+                    using var key = hive.OpenSubKey(parentKey, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
+                    var security = key.GetAccessControl();
+                    if (add) security.AddAccessRule(rule); else security.RemoveAccessRule(rule);
+                    key.SetAccessControl(security);
+                }
+                Rule(true);
+                try
+                {
+                    var refusal = "";
+                    try { engine.Preview("child", [new("child", "on")]); } catch (InvalidDataException error) { refusal = error.Message; }
+                    using var key = hive.OpenSubKey(parentKey);
+                    check(refusal == "child is not supported on this Windows build or edition." && key!.SubKeyCount == 0, "A write into a missing key " + what + " is refused at review and leaves no key behind: " + refusal);
+                }
+                finally { Rule(false); }
             }
-            var created = engine.Preview("child", [new("child", "on")]);
-            check(created.Changes is [{ Before.KeyExists: false }], "Review of a write into a missing key changes nothing and is not checked, because its undo deletes what it creates");
-            var review = Path.Combine(files, created.OperationId + ".json"); OperationFiles.Write(review, created);
-            var failure = "";
-            try { engine.Apply(review, OperationFiles.HashFile(review)); } catch (RegistryApiException error) { failure = error.Message; }
-            using (var key = hive.OpenSubKey(parentKey)) check(failure.Contains("status 5", StringComparison.Ordinal) && key!.SubKeyCount == 0,
-                "A write into a missing key that Windows refuses fails at apply with the existing error and leaves no key behind: " + failure);
-            check(engine.Detect().State?.Profiles.Any(profile => profile.Id == "child") != true && engine.Preview("child", []).Changes.Length == 0, "That refused apply holds nothing, so Undo has nothing to do");
 
             var gone = locked with { KeyPath = Root + @"\Gone", ValueName = "Gone" };
             using (var key = hive.CreateSubKey(gone.KeyPath)) key.SetValue("Gone", 1, RegistryValueKind.DWord);

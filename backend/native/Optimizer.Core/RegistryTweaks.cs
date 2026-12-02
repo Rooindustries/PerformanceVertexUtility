@@ -96,7 +96,11 @@ public sealed class RegistryTweakStore : ITweakStore
             var (target, values) = changes[index];
             try
             {
-                foreach (var value in values) RegistryNative.SetTweak(target.Address, target.NativeKey, value, transaction, createKeys: false);
+                var created = new List<TweakCreatedKey>();
+                foreach (var value in values) created.AddRange(RegistryNative.SetTweak(target.Address, target.NativeKey, value, transaction, createKeys: !target.KeyExists));
+                if (values[^1] is null)
+                    foreach (var key in created.OrderByDescending(key => key.NativeKey.Length))
+                        if (!RegistryNative.RemoveTweakKey(key, transaction)) throw new InvalidDataException("A created registry key could not be removed.");
                 answers[index] = true;
             }
             catch (Exception) { }
