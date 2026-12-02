@@ -44,7 +44,7 @@ try {
     $probe.PriorityClass='BelowNormal'
     $fallback=Read-Result (& (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -BackupPath $backup -StateRoot $stateRoot -ConfirmApply)
     $probe.Refresh()
-    Assert ($fallback.status -eq 'completed' -and @($fallback.restoredItems).Count -eq 1 -and $probe.PriorityClass -eq 'Normal' -and $probe.ProcessorAffinity.ToInt64() -eq $lowBit) 'PowerShell governor restores its recorded priority without overwriting unrelated affinity'
+    Assert ($fallback.status -eq 'completed' -and @($fallback.restoredItems).Count -eq 0 -and $probe.PriorityClass -eq 'BelowNormal' -and $probe.ProcessorAffinity.ToInt64() -eq $lowBit) 'PowerShell governor undo that kept a value does not take the setting back later, and leaves unrelated affinity alone'
 } finally {
     if($null -ne $probe){if(-not $probe.HasExited){$probe.Kill()};if(-not $probe.WaitForExit(10000)){throw 'Native restore fixture did not exit'};$probe.Dispose()}
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
