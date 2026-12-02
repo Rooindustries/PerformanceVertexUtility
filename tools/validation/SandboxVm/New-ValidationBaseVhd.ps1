@@ -436,12 +436,17 @@ try {
         $found
     }
     function Get-ImagePath([string]$Command) {
-        $file = [Environment]::ExpandEnvironmentVariables($Command.Trim()) -replace '^\\SystemRoot\\', ($env:SystemRoot + '\') -replace '^\\\?\?\\', ''
-        $file = if ($file.StartsWith('"')) { $file.Split('"')[1] } elseif ($file -match '^(.+?\.(exe|sys|dll|ocx|cpl))(\s|,|$)') { $Matches[1] } else { $file }
-        if ($file -match '^[A-Za-z]:\\') { if ($file.StartsWith($env:SystemDrive + '\', [StringComparison]::OrdinalIgnoreCase)) { $v + $file.Substring(2) } else { '' } }
-        elseif ($file.Contains('\')) { Join-Path $v (Join-Path (Split-Path -Leaf $env:SystemRoot) $file) }
+        $line = [Environment]::ExpandEnvironmentVariables($Command.Trim()) -replace '^\\SystemRoot\\', ($env:SystemRoot + '\') -replace '^\\\?\?\\', ''
+        $names = @(if ($line.StartsWith('"')) { $line.Split('"')[1] } else { [regex]::Matches($line, '[\s,]|$') | ForEach-Object { $line.Substring(0, $_.Index) } })
+        if (-not $names[0].Contains('\')) { return }
+        foreach ($name in $names) {
+            if ($name -match '^[A-Za-z]:\\' -and -not $name.StartsWith($env:SystemDrive + '\', [StringComparison]::OrdinalIgnoreCase)) { break }
+            $path = if ($name -match '^[A-Za-z]:\\') { $v + $name.Substring(2) } elseif ($name.StartsWith('\')) { $v + $name } else { $v + $env:SystemRoot.Substring(2) + '\' + $name }
+            foreach ($file in $path, "$path.exe") { if ([IO.File]::Exists($file)) { return $file } }
+        }
+        ''
     }
-    function Test-GoneFromImage($Command) { $path = if ($Command -is [string]) { Get-ImagePath $Command }; $null -ne $path -and -not ($path -and (Test-Path -LiteralPath $path)) }
+    function Test-GoneFromImage($Command) { $Command -is [string] -and (Get-ImagePath $Command) -eq '' }
     $cache = $h + 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache'
     $null = Remove-PcKeys 'scheduled-tasks' {
         foreach ($name in [RooIndustriesOfflineHive]::SubKeys("$cache\Tree")) { if ($name -ne 'Microsoft') { "$cache\Tree\$name" } }
@@ -477,7 +482,7 @@ try {
             if ($name.StartsWith('.') -or -not [RooIndustriesOfflineHive]::Exists("$classes\$name")) { continue }
             $files = @('shell\open\command', 'DefaultIcon' | ForEach-Object { [RooIndustriesOfflineHive]::Value("$classes\$name\$_", '') } | Where-Object { $_ -is [string] } | ForEach-Object { Get-ImagePath $_ })
             $class = [RooIndustriesOfflineHive]::Value("$classes\$name\CLSID", '')
-            $present = @($files | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count + @(if ($class -is [string] -and $class) { 'CLSID', 'Wow6432Node\CLSID' | Where-Object { [RooIndustriesOfflineHive]::Exists("$classes\$_\$class") } }).Count
+            $present = @($files | Where-Object { $_ }).Count + @(if ($class -is [string] -and $class) { 'CLSID', 'Wow6432Node\CLSID' | Where-Object { [RooIndustriesOfflineHive]::Exists("$classes\$_\$class") } }).Count
             if (($files.Count -or ($class -is [string] -and $class)) -and -not $present) { "$classes\$name" }
         }
     } | Split-Path -Leaf)
