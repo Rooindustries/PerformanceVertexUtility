@@ -11,7 +11,7 @@ public static partial class ProcessStop
         if (IdentityFailureForTest != 0) error = IdentityFailureForTest;
     }
 
-    static partial void WaitHook(int processId, ref uint wait)
+    static partial void WaitHook(int processId, int timeoutMilliseconds, ref uint wait)
     {
         if (processId == TimeoutForTest) wait = 0x102;
     }

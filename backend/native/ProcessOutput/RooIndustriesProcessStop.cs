@@ -50,7 +50,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         {
             error = 0;
             uint wait = WaitForSingleObject(process, (uint)timeoutMilliseconds);
-            WaitHook(processId, ref wait);
+            WaitHook(processId, timeoutMilliseconds, ref wait);
             if (wait == 0) return ProcessStopResult.Stopped;
             error = wait == 0x102 ? 1460 : Marshal.GetLastWin32Error();
             return ProcessStopResult.Error;
@@ -132,7 +132,7 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         static partial void OpenHook(int processId);
         static partial void KillHook(int processId);
-        static partial void WaitHook(int processId, ref uint wait);
+        static partial void WaitHook(int processId, int timeoutMilliseconds, ref uint wait);
         static partial void IdentityHook(ref int error);
 
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
