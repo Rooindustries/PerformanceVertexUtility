@@ -37,10 +37,10 @@ function Set-RooIndustriesValidationNormalPriority {
 }
 
 function Start-RooIndustriesFixtureGuard {
-    param([string[]]$CurrentUserKeys=@(),[string[]]$MachineKeys=@(),[string[]]$Folders=@())
+    param([string[]]$CurrentUserKeys=@(),[string[]]$MachineKeys=@(),[string[]]$Folders=@(),[string]$Packages='')
     $current=[Diagnostics.Process]::GetCurrentProcess()
     $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks}
-    $plan+=@{keys=@($CurrentUserKeys);machineKeys=@($MachineKeys);folders=@($Folders)}
+    $plan+=@{keys=@($CurrentUserKeys);machineKeys=@($MachineKeys);folders=@($Folders);packages=$Packages}
     $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($plan|ConvertTo-Json -Compress)))
     $guard=@'
 $plan=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('PLAN'))|ConvertFrom-Json
@@ -56,6 +56,10 @@ while($parents.Count){
         $parents.Enqueue(@([int]$child.ProcessId,$created))
         try {[Diagnostics.Process]::GetProcessById([int]$child.ProcessId).WaitForExit()} catch [ArgumentException] {}
     }
+}
+if($plan.packages){
+    $installed=@(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $plan.packages|Sort-Object IsFramework)
+    foreach($package in $installed){Remove-AppxPackage -Package $package.PackageFullName}
 }
 foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
 foreach($key in @($plan.machineKeys)){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)}
