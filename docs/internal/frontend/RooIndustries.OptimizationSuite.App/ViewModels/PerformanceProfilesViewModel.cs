@@ -1075,7 +1075,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         if (!System.IO.File.Exists(evidence.SessionPath) || !System.IO.File.Exists(evidence.BackupManifestPath)) return false;
         try
         {
-            using var sessionDoc = JsonDocument.Parse(System.IO.File.ReadAllText(evidence.SessionPath));
+            using var sessionDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(evidence.SessionPath));
             var session = sessionDoc.RootElement;
             if (ExtractString(session, "sessionId") != evidence.SessionId
                 || ExtractString(session, "profileId") != evidence.ProfileId
@@ -1083,7 +1083,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 || !TryExtractBool(session, out var restorable, "restorable") || !restorable
                 || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
 
-            using var backupDoc = JsonDocument.Parse(System.IO.File.ReadAllText(evidence.BackupManifestPath));
+            using var backupDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(evidence.BackupManifestPath));
             var backup = backupDoc.RootElement;
             var expectedAction = evidence.Kind == "gameTune"
                 ? "performance.gameTune.startSession"

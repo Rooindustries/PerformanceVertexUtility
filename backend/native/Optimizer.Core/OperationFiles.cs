@@ -62,6 +62,22 @@ public static class OperationFiles
         return bytes;
     }
 
+    public static byte[] ReadAllBytes(string path)
+    {
+        using var file = OpenShared(path);
+        if (file.Length > Array.MaxLength)
+            throw new IOException("The file is too long. This operation is currently limited to supporting files less than 2 gigabytes in size.");
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        return bytes;
+    }
+
+    public static string ReadAllText(string path)
+    {
+        using var reader = new StreamReader(OpenShared(path), Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
     public static T Deserialize<T>(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);

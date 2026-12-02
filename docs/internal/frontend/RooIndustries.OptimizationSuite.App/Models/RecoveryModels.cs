@@ -28,7 +28,7 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     public string? ValidationError()
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
-        try { return ValidationError(File.ReadAllText(Path)); }
+        try { return ValidationError(RooIndustries.Optimizer.OperationFiles.ReadAllText(Path)); }
         catch (FileNotFoundException) when (RooIndustries.Optimizer.OperationFiles.WriteStarted(Path, Matches))
         {
             return File.Exists(Path) ? ValidationError() : null;
@@ -92,7 +92,7 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
         catch { return null; }
     }
 
-    public static ProcessProfileRecovery FromBackup(string path, string generation) => FromBackup(path, generation, File.ReadAllText(path));
+    public static ProcessProfileRecovery FromBackup(string path, string generation) => FromBackup(path, generation, RooIndustries.Optimizer.OperationFiles.ReadAllText(path));
 
     private static ProcessProfileRecovery FromBackup(string path, string generation, string json)
     {

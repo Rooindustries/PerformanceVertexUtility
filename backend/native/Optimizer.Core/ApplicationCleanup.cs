@@ -9,9 +9,11 @@ public sealed record CleanupContext(string Source, CleanupAuthority Authority, C
         .OrderBy(app => app.AppId, StringComparer.Ordinal).ToArray(), OperationFiles.Json));
 
     public (string Registration, string Fingerprint)[] Fingerprints { get; init; } = [];
+    public (string Registration, string Fingerprint)[] FirstVersionFingerprints { get; init; } = [];
     public bool LocationsComplete { get; init; } = true;
 
-    public Dictionary<string, string> Registrations => Fingerprints.GroupBy(entry => entry.Registration, StringComparer.Ordinal)
+    public Dictionary<string, string> Registrations(int version) => (version == 1 ? FirstVersionFingerprints : Fingerprints)
+        .GroupBy(entry => entry.Registration, StringComparer.Ordinal)
         .ToDictionary(group => group.Key, group => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', group
             .Select(entry => entry.Fingerprint).Distinct().Order(StringComparer.Ordinal)))), StringComparer.Ordinal);
 
@@ -44,10 +46,12 @@ public sealed record ApplicationCleanupRegistrations
 {
     public static readonly TimeSpan Kept = TimeSpan.FromDays(7);
     internal const char MappedVersion = '8';
+    internal const int CurrentFingerprintVersion = 2;
     private static readonly System.Text.RegularExpressions.Regex MapName = new("^[0-9a-f]{64}\\.registrations\\.json$");
     public required int SchemaVersion { get; init; }
     public required string ReviewHash { get; init; }
     public required Dictionary<string, string> Registrations { get; init; }
+    public int FingerprintVersion { get; init; } = 1;
 
     public static string DefaultFolder => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews");
 
@@ -56,17 +60,23 @@ public sealed record ApplicationCleanupRegistrations
     public static void Save(string folder, string reviewHash, Dictionary<string, string> registrations)
     {
         if (Linked(Directory.CreateDirectory(folder).FullName)) throw new UnauthorizedAccessException(DataFolder.NotProtected);
-        OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations { SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations });
+        OperationFiles.Write(PathFor(folder, reviewHash), new ApplicationCleanupRegistrations
+        {
+            SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations,
+            FingerprintVersion = CurrentFingerprintVersion,
+        });
         foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name) && DateTime.UtcNow - file.LastWriteTimeUtc > Kept)) Delete(old.FullName);
     }
 
-    public static Dictionary<string, string>? Read(string folder, string reviewHash)
+    public static (Dictionary<string, string> Registrations, int Version)? Read(string folder, string reviewHash)
     {
         try
         {
             if (Linked(folder)) return null;
             var saved = OperationFiles.Read<ApplicationCleanupRegistrations>(PathFor(folder, reviewHash));
-            return saved.SchemaVersion == 1 && string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase) ? saved.Registrations : null;
+            var known = saved.SchemaVersion == 1 && saved.FingerprintVersion is 1 or CurrentFingerprintVersion;
+            var same = string.Equals(saved.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase);
+            return known && same ? (saved.Registrations, saved.FingerprintVersion) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { return null; }
     }
@@ -122,7 +132,8 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         var context = currentContext();
         context.Verify();
         var inventoryHash = context.InventoryHash;
-        var registrations = context.Registrations;
+        var version = ApplicationCleanupRegistrations.CurrentFingerprintVersion;
+        var registrations = context.Registrations(version);
         var scan = Scan(context, CancellationToken.None);
         var selection = itemIds.Select(id => scan.Candidates.SingleOrDefault(item => item.ItemId == id)
             ?? throw new InvalidDataException("A selected leftover is no longer present in discovery.")).ToArray();
@@ -135,7 +146,8 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(selection);
-            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash, (inventoryHash, registrations, true), selection).Authority;
+            return VerifyContext(context.Source, context.Application.AppId, context.Authority.ProviderIdentityHash,
+                (inventoryHash, (registrations, version), true), selection).Authority;
         }
         var registryTargets = selection.Where(item => item.Registry is not null).Select(item => item.Registry!).ToArray();
         var fileTargets = selection.Where(item => item.Registry is null).Select(item => item.Target).ToArray();
@@ -178,8 +190,9 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     {
         using var lease = OperationFiles.Lock(journalPath);
         var preview = OperationFiles.Read<ApplicationCleanupPreview>(previewPath, reviewHash);
-        var registrations = registrationsFolder is null ? null : ApplicationCleanupRegistrations.Read(registrationsFolder, reviewHash);
+        var saved = registrationsFolder is null ? null : ApplicationCleanupRegistrations.Read(registrationsFolder, reviewHash);
         Validate(preview);
+        var mapped = preview.OperationId[12] == ApplicationCleanupRegistrations.MappedVersion;
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup preview and recovery journal must be separate.");
         var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new ApplicationCleanupJournal
         {
@@ -193,7 +206,8 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
-            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash, (preview.InventoryHash, registrations, preview.OperationId[12] == ApplicationCleanupRegistrations.MappedVersion), preview.Selection).Authority;
+            return VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash,
+                (preview.InventoryHash, saved, mapped), preview.Selection).Authority;
         }
         try
         {
@@ -219,7 +233,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         }
         catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
         Save(journalPath, journal);
-        if (journal.Status == "applied" && registrations is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
+        if (journal.Status == "applied" && saved is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
         return journal;
     }
 
@@ -285,14 +299,16 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     private CleanupExclusionMatcher Exclusions() => new(currentExclusions?.Invoke() ?? CleanupExclusions.Empty);
 
     private CleanupContext VerifyContext(string source, string appId, string identityHash,
-        (string Hash, Dictionary<string, string>? Registrations, bool Mapped)? reviewed = null, LeftoverCandidate[]? selection = null)
+        (string Hash, (Dictionary<string, string> Registrations, int Version)? Saved, bool Mapped)? reviewed = null,
+        LeftoverCandidate[]? selection = null)
     {
         var current = currentContext();
         current.Verify(restoring: reviewed is null);
         current.Authority.Verify(appId, identityHash);
         if (!string.Equals(source, current.Source, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cleanup belongs to another removal workflow.");
-        if (reviewed is { } inventory && (inventory.Registrations is { } registrations
-                ? current.Registrations.Any(pair => !registrations.TryGetValue(pair.Key, out var fingerprint) || fingerprint != pair.Value)
+        if (reviewed is { } inventory && (inventory.Saved is { } saved
+                ? current.Registrations(saved.Version)
+                    .Any(pair => !saved.Registrations.TryGetValue(pair.Key, out var fingerprint) || fingerprint != pair.Value)
                 : inventory.Mapped || current.InventoryHash != inventory.Hash))
             throw new InvalidDataException("Installed app ownership changed after review. Scan leftovers again.");
         if (selection is not null)

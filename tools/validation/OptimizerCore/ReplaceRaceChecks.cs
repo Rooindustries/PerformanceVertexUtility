@@ -4,6 +4,13 @@ static class ReplaceRaceChecks
 {
     public static void Run(Action<bool, string> check)
     {
+        Race(check, "Read", path => { OperationFiles.Read<Dictionary<string, int>>(path); OperationFiles.HashFile(path); });
+        Race(check, "ReadAllText", path => OperationFiles.ReadAllText(path));
+        Race(check, "ReadAllBytes", path => OperationFiles.ReadAllBytes(path));
+    }
+
+    private static void Race(Action<bool, string> check, string name, Action<string> read)
+    {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-replace-race-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
         try
@@ -16,7 +23,7 @@ static class ReplaceRaceChecks
             {
                 while (DateTime.UtcNow < stop)
                 {
-                    try { OperationFiles.Read<Dictionary<string, int>>(path); OperationFiles.HashFile(path); reads++; }
+                    try { read(path); reads++; }
                     catch (IOException) { readFailures++; }
                 }
             });
@@ -30,8 +37,10 @@ static class ReplaceRaceChecks
                 }
             });
             Task.WaitAll(reader, writer);
-            Console.WriteLine($"Replace race: writes={writes} writeFailures={writeFailures} reads={reads} readFailures={readFailures} {failure}");
-            check(writes > 100 && reads > 100 && writeFailures == 0, "A C# reader never makes a concurrent atomic replace fail");
+            var counts = $"writes={writes} writeFailures={writeFailures} reads={reads} readFailures={readFailures}";
+            Console.WriteLine($"Replace race, {name}: {counts} {failure}");
+            check(writes > 100 && reads > 100 && writeFailures == 0 && readFailures == 0,
+                $"OperationFiles.{name} never fails or makes a concurrent atomic replace fail");
         }
         finally { Directory.Delete(root, true); }
     }
