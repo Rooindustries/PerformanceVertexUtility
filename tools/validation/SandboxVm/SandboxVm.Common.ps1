@@ -49,7 +49,7 @@ function Set-CacheSnapshotExclusion([string]$CacheRoot, [switch]$Remove) {
 
 function Get-ForeignCacheEntries([string]$CacheRoot) {
     $plain = { param($Item) $Item.PSIsContainer -and -not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) }
-    $marked = { param($Item, $Mark) (& $plain $Item) -and (-not @(Get-ChildItem -LiteralPath $Item.FullName -Force).Count -or (Test-Path -LiteralPath (Join-Path $Item.FullName $Mark))) }
+    $marked = { param($Item, $Mark) (& $plain $Item) -and ((Test-Path -LiteralPath (Join-Path $Item.FullName $Mark)) -or -not @(Get-ChildItem -LiteralPath $Item.FullName -Force | Where-Object Name -ne 'lock').Count) }
     $marks = @{ base = 'builder-mark'; runs = 'mark.json'; sessions = 'mark.json'; 'host-tools' = ''; transfer = '' }
     foreach ($item in @(Get-ChildItem -LiteralPath $CacheRoot -Force)) {
         if (($item.Name -eq 'build.lock' -and -not $item.PSIsContainer) -or ($item.Name -match '^work-[0-9a-f]{32}$' -and (& $marked $item 'build-mark.json'))) { continue }
