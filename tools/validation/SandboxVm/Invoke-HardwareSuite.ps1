@@ -30,11 +30,18 @@ try {
     }
     $literal = @(@((Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $job) + @($run) + $Arguments | ForEach-Object { if ($_ -match '^-[A-Za-z][A-Za-z0-9]*$') { $_ } else { "'" + ([string]$_).Replace("'", "''") + "'" } })
     $child = '. ' + $literal[0] + '; Join-HardwareRun ' + $literal[1] + '; & ' + ($literal[2..($literal.Count - 1)] -join ' ') + '; exit $LASTEXITCODE'
-    $ErrorActionPreference = 'Continue'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child)))
-    $code = $LASTEXITCODE
+    $start = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child)))
+    $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $pending = @{}; foreach ($stream in $process.StandardOutput, $process.StandardError) { $pending[$stream] = $stream.ReadLineAsync() }
+    while ($pending.Count) {
+        foreach ($stream in @($pending.Keys)) { $read = $pending[$stream]; if (-not $read.IsCompleted) { continue }; if ($null -eq $read.Result) { $pending.Remove($stream) } else { Write-Host $read.Result; $pending[$stream] = $stream.ReadLineAsync() } }
+        if ($process.HasExited -and $script:HardwareJob) { [void][RooIndustriesHardwareJob]::Close($script:HardwareJob); $script:HardwareJob = $null }
+        Start-Sleep -Milliseconds 20
+    }
+    $code = $process.ExitCode
 } finally {
-    [void][RooIndustriesHardwareJob]::Close($script:HardwareJob)
+    if ($script:HardwareJob) { [void][RooIndustriesHardwareJob]::Close($script:HardwareJob) }
     $state.exitCode = $code
     $state.finishedUtc = [DateTime]::UtcNow.ToString('o')
     [void](New-Item -ItemType Directory -Force -Path $OutRoot)
