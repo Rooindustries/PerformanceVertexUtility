@@ -194,7 +194,7 @@ try {
     $drivers = @(Get-WindowsDriver -Online -ErrorAction Stop)
     foreach ($driver in $drivers) { $exclude.Add((Split-Path -Parent $driver.OriginalFileName).Substring(2)); $exclude.Add('\Windows\INF\' + [IO.Path]::GetFileNameWithoutExtension($driver.Driver) + '.*') }
     $exclude.AddRange([string[]]@(
-        '\Windows\System32\config\SAM*', '\Windows\System32\config\SECURITY*', '\Windows\System32\config\SOFTWARE*', '\Windows\System32\config\RegBack\*',
+        '\Windows\System32\config\SAM*', '\Windows\System32\config\SECURITY*', '\Windows\System32\config\SOFTWARE*', '\Windows\System32\config\SYSTEM', '\Windows\System32\config\SYSTEM.*', '\Windows\System32\config\SYSTEM{*', '\Windows\System32\config\RegBack\*',
         '\Windows\System32\config\systemprofile\AppData\*', '\Windows\SysWOW64\config\systemprofile\AppData\*', '\Windows\System32\Microsoft\Protect\*',
         '\Windows\Installer\*', '\Windows\Temp\*', '\Windows\Logs\*', '\Windows\Prefetch\*', '\Windows\SoftwareDistribution\*', '\Windows\Panther\*',
         '\Windows\System32\Sysprep\Panther\*', '\Windows\debug\*', '\Windows\CSC\*', '\Windows\System32\spool\PRINTERS\*', '\Windows\System32\sru\*',
@@ -221,8 +221,11 @@ try {
     Step 'Capturing the operating system image'
     & dism.exe /Capture-Image /ImageFile:$wim /CaptureDir:$snap /Name:RooIndustriesValidation /Compress:none /ConfigFile:$config | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The image capture failed: $LASTEXITCODE" }
-    & robocopy.exe (Join-Path $snap 'Windows\System32\config') $hives SAM SAM.LOG1 SAM.LOG2 SECURITY SECURITY.LOG1 SECURITY.LOG2 SOFTWARE SOFTWARE.LOG1 SOFTWARE.LOG2 /B /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
-    if ($LASTEXITCODE -ge 8) { throw "Could not copy the registry hives: $LASTEXITCODE" }
+    [void][IO.Directory]::CreateDirectory($hives)
+    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE', 'SYSTEM') {
+        & reg.exe save ('HKLM\' + $hive) (Join-Path $hives $hive) /y | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not save the $hive hive." }
+    }
     Remove-OwnedTree $snap
     Remove-BuildShadow $shadowId
     $shadowId = $null
@@ -301,12 +304,10 @@ try {
 
     Step 'Removing host accounts, saved secrets and profiles from the image registry'
     [RooIndustriesOfflineHive]::Enable()
-    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') {
+    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE', 'SYSTEM') {
         & reg.exe load ('HKLM\' + $h + $hive) (Join-Path $hives $hive) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not load the $hive hive copy." }
     }
-    & reg.exe load ('HKLM\' + $h + 'SYSTEM') (Join-Path $v 'Windows\System32\config\SYSTEM') | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not load the image SYSTEM hive.' }
     $removedUsers = [RooIndustriesOfflineHive]::ScrubUsers($h + 'SAM')
     $rids = [RooIndustriesOfflineHive]::Users($h + 'SAM')
     $hashBytes = ($rids | ForEach-Object { [RooIndustriesOfflineHive]::HashBytes(($h + 'SAM'), $_) } | Measure-Object -Sum).Sum
@@ -411,7 +412,7 @@ try {
     foreach ($value in @{ Type = 16; Start = 2; ErrorControl = 0 }.GetEnumerator()) { New-ItemProperty -LiteralPath $init -Name $value.Key -Value $value.Value -PropertyType DWord -Force | Out-Null }
     New-ItemProperty -LiteralPath $init -Name ObjectName -Value LocalSystem -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $init -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\validation-guest-init.ps1' -PropertyType ExpandString -Force | Out-Null
-    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE') { [RooIndustriesOfflineHive]::Save($h + $hive, (Join-Path $v ('Windows\System32\config\' + $hive))) }
+    foreach ($hive in 'SAM', 'SECURITY', 'SOFTWARE', 'SYSTEM') { [RooIndustriesOfflineHive]::Save($h + $hive, (Join-Path $v ('Windows\System32\config\' + $hive))) }
     Dismount-BuildHives $buildMark.token
     Remove-OwnedTree $hives
 
