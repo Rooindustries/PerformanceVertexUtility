@@ -70,12 +70,19 @@ jobs:
       - name: Every validation entry point refuses on a PC outside the VM
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-EntryPointRefusal.ps1
-      - name: Plant a file, a scheduled task and a service of another program, which the image must leave out
+      - name: Plant a file, a scheduled task, a service, unsigned executables and their registrations of another program, which the image must leave out
         shell: powershell
         run: |
           Set-Content -LiteralPath C:\Users\Public\RooIndustriesSeeded.txt -Value 'planted on the runner'
           Register-ScheduledTask -TaskName RooIndustriesSeededTask -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\RooIndustriesSeeded\seeded.exe') | Out-Null
           New-Service -Name RooIndustriesSeededService -BinaryPathName '"C:\Program Files\RooIndustriesSeeded\seeded.exe"' -StartupType Manual | Out-Null
+          Add-Type -TypeDefinition 'public static class RooIndustriesSeeded { public static void Main() {} }' -OutputAssembly C:\Windows\System32\RooIndustriesSeeded.exe -OutputType ConsoleApplication
+          Copy-Item -LiteralPath C:\Windows\System32\RooIndustriesSeeded.exe -Destination C:\Windows\SysWOW64\RooIndustriesSeeded.dat
+          $classes = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Classes')
+          $classes.CreateSubKey('RooIndustriesSeeded.File\shell\open\command').SetValue('', '"C:\Windows\System32\RooIndustriesSeeded.exe" "%1"')
+          $classes.CreateSubKey('.rooindustriesseeded').SetValue('', 'RooIndustriesSeeded.File')
+          $classes.CreateSubKey('.txt\OpenWithProgids').SetValue('RooIndustriesSeeded.File', '')
+          $classes.CreateSubKey('*\shell\RooIndustriesSeeded\command').SetValue('', '"C:\Windows\SysWOW64\RooIndustriesSeeded.dat" "%1"')
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
