@@ -79,7 +79,7 @@ if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' 
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
-    $deadlineLog = Join-Path $ResultsRoot ($test.BaseName + '.' + $invocation + '.deadlines.log')
+    $recordName = $test.BaseName + '.' + $invocation + '.deadline'
     $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
     $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
     Write-Host "RUN $($test.Name)"
@@ -96,7 +96,7 @@ foreach ($test in $testScripts) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_LOG'] = $deadlineLog
+    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $ResultsRoot $recordName
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
     $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
     $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
@@ -170,12 +170,34 @@ foreach ($test in $testScripts) {
     $watch.Stop()
     $fired = $signal.WaitOne(0)
     $signal.Dispose()
-    $deadlines = if (Test-Path -LiteralPath $deadlineLog) { [IO.File]::ReadAllText($deadlineLog) } else { '' }
-    $rawLog = $deadlineLog + '.raw'
-    $raw = if (Test-Path -LiteralPath $rawLog) { [IO.File]::ReadAllText($rawLog) } else { '' }
-    if ($raw.Length -ne 0 -and $deadlines.Length -eq 0) { $deadlines = "Only the raw record could be written:$([Environment]::NewLine)$raw" }
-    if ($fired -and $deadlines.Length -eq 0) { $deadlines = 'A deadline fired, but its record could not be written.' }
-    $missedDeadline = $deadlines.Length -ne 0
+    $shown = New-Object System.Collections.Generic.List[string]
+    $records = @()
+    try {
+        $files = @(Get-ChildItem -LiteralPath $ResultsRoot -File | Where-Object { $_.Name.StartsWith($recordName + '.') })
+        $records = @($files | ForEach-Object { $_.FullName.Substring(0, $_.FullName.Length - $_.Extension.Length) } | Sort-Object -Unique)
+    } catch { $shown.Add('The deadline records could not be listed: ' + $_.Exception.Message) }
+    foreach ($record in $records) {
+        $text = ''
+        $textRecord = $record + '.txt'
+        $rawRecord = $record + '.raw'
+        try { if (Test-Path -LiteralPath $textRecord) { $text = [IO.File]::ReadAllText($textRecord, [Text.Encoding]::UTF8) } }
+        catch { $shown.Add("Text record $textRecord could not be read: $($_.Exception.Message)") }
+        if ($text.Length -ne 0) { $shown.Add($text.TrimEnd()); continue }
+        try {
+            $bytes = [IO.File]::ReadAllBytes($rawRecord)
+            $escaped = New-Object Text.StringBuilder
+            foreach ($byte in @($bytes | Select-Object -First 4096)) {
+                if ($byte -eq 92) { [void]$escaped.Append('\\') }
+                elseif ($byte -eq 10 -or ($byte -ge 32 -and $byte -lt 127)) { [void]$escaped.Append([char]$byte) }
+                elseif ($byte -ne 13) { [void]$escaped.Append(('\x{0:X2}' -f $byte)) }
+            }
+            $heading = "Raw record $rawRecord ($($bytes.Length) bytes, no readable text record), first bytes escaped:"
+            $shown.Add($heading + [Environment]::NewLine + $escaped)
+        } catch { $shown.Add("Raw record $rawRecord could not be read: $($_.Exception.Message)") }
+    }
+    if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
+    $missedDeadline = $fired -or $shown.Count -ne 0
+    $deadlines = $shown.ToArray() -join ([Environment]::NewLine + [Environment]::NewLine)
     $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }

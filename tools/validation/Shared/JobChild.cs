@@ -12,7 +12,8 @@ using System.Threading;
 public sealed class RooIndustriesJobChild : IDisposable
 {
     private static readonly List<RooIndustriesJobChild> unreported = new List<RooIndustriesJobChild>();
-    private static readonly string deadlineLog = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_LOG");
+    private static readonly string deadlineRecords =
+        Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_RECORDS");
     private static readonly string deadlineSignalName =
         Environment.GetEnvironmentVariable("ROO_INDUSTRIES_DEADLINE_SIGNAL");
     private static readonly Semaphore deadlineSignal = OpenSignal();
@@ -108,7 +109,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         catch (Exception problem) { return problem.Message; }
     }
 
-    public static string DeadlineLog { get { return deadlineLog; } }
+    public static string DeadlineRecords { get { return deadlineRecords; } }
 
     public static RooIndustriesJobChild Start(ProcessStartInfo start)
     {
@@ -252,8 +253,8 @@ public sealed class RooIndustriesJobChild : IDisposable
             recorded += " (the runner's deadline signal could not be raised: " + signalProblem + ")";
         Record(recorded, state);
         if (ending != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ending).Throw();
-        string said = Output;
-        string complained = Error;
+        string said = Decode(output);
+        string complained = Decode(error);
         lock (unreported) Shown(said, complained);
         throw new TimeoutException(message + ". Output: " + (said + " " + complained).Trim());
     }
@@ -278,7 +279,8 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     private void Record(string message, string state)
     {
-        if (string.IsNullOrEmpty(deadlineLog)) return;
+        if (string.IsNullOrEmpty(deadlineRecords)) return;
+        string record = deadlineRecords + "." + Guid.NewGuid().ToString("N");
         string heading = "Deadline: " + message + Environment.NewLine;
         heading += "Child: " + name + " " + id + " (" + state + " at the deadline)" + Environment.NewLine;
         MemoryStream raw = new MemoryStream();
@@ -288,20 +290,23 @@ public sealed class RooIndustriesJobChild : IDisposable
         Append(raw, Environment.NewLine + "Stderr bytes: ");
         byte[] complained = error == null ? new byte[0] : error.Bytes();
         raw.Write(complained, 0, complained.Length);
-        Append(raw, Environment.NewLine + Environment.NewLine);
-        Write(deadlineLog + ".raw", raw.ToArray());
-        string text;
-        try
-        {
-            text = heading + "Stdout (" + output.EncodingName + "): " + Output + Environment.NewLine;
-            text += "Stderr (" + error.EncodingName + "): " + Error + Environment.NewLine + Environment.NewLine;
-        }
-        catch (Exception problem)
-        {
-            text = heading + "The output could not be decoded: " + problem.Message;
-            text += Environment.NewLine + Environment.NewLine;
-        }
-        Write(deadlineLog, Encoding.UTF8.GetBytes(text));
+        Append(raw, Environment.NewLine);
+        Write(record + ".raw", raw.ToArray());
+        string text = heading + "Stdout (" + Named(output) + "): " + Decode(output) + Environment.NewLine;
+        text += "Stderr (" + Named(error) + "): " + Decode(error) + Environment.NewLine;
+        Write(record + ".txt", Encoding.UTF8.GetBytes(text));
+    }
+
+    private static string Named(Collector stream)
+    {
+        return stream == null ? "none" : stream.EncodingName;
+    }
+
+    private static string Decode(Collector stream)
+    {
+        if (stream == null) return "";
+        try { return stream.Replaced(); }
+        catch (Exception problem) { return "(could not be decoded: " + problem.Message + ")"; }
     }
 
     private static void Write(string path, byte[] bytes)
@@ -311,7 +316,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         {
             try
             {
-                using (FileStream log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
+                using (FileStream log = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
                     log.Write(bytes, 0, bytes.Length);
                 return;
             }
@@ -416,6 +421,14 @@ public sealed class RooIndustriesJobChild : IDisposable
         public byte[] Bytes()
         {
             lock (received) return received.ToArray();
+        }
+
+        public string Replaced()
+        {
+            Encoding replacing = (Encoding)encoding.Clone();
+            replacing.DecoderFallback = DecoderFallback.ReplacementFallback;
+            using (StreamReader reader = new StreamReader(new MemoryStream(Bytes()), replacing))
+                return reader.ReadToEnd();
         }
 
         public string Text()
