@@ -8,7 +8,7 @@ public static class LocalTree
     public static IEnumerable<FileSystemInfo> Entries(
         string root, string pattern = "*", bool links = false, bool skipInaccessible = false)
     {
-        if (Directory.Exists(root) && File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)) throw new IOException("A walk does not start at a link: " + root);
+        if (IsLink(root)) throw new IOException("A walk does not start at a link: " + root);
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = skipInaccessible };
         options.AttributesToSkip = links ? 0 : FileAttributes.ReparsePoint;
         return new FileSystemEnumerable<FileSystemInfo>(root, (ref FileSystemEntry entry) => entry.ToFileSystemInfo(), options)
@@ -19,4 +19,6 @@ public static class LocalTree
                 !entry.Attributes.HasFlag(FileAttributes.ReparsePoint),
         };
     }
+
+    public static bool IsLink(string path) => new FileInfo(path).Attributes is var own && own != (FileAttributes)(-1) && own.HasFlag(FileAttributes.ReparsePoint);
 }

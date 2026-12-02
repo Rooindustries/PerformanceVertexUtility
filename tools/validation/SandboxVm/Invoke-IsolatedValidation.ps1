@@ -20,13 +20,17 @@ if ($RemoveCache) {
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheRoot).TrimEnd('\')
     if (Test-Path -LiteralPath $full) {
         if (-not (Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\BackupRestore\FilesNotToSnapshot').GetValue('RooIndustriesValidationVm ' + $full)) { throw "Not a validation VM cache this tool made, so it stays: $full" }
-        New-OwnedFolder $full
-        try { $building = [IO.File]::Open((Join-Path $full 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { throw 'A validation image build is running, so the cache stays.' }
+        $building = Enter-BuildLock
         try {
-            foreach ($vm in @(Get-VM | Where-Object { $_.Path.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) })) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
-            foreach ($item in @(Get-ChildItem -LiteralPath $full -Force | Where-Object Name -ne 'build.lock')) { Remove-OwnedTree $item.FullName }
-        } finally { $building.Dispose() }
-        Remove-OwnedTree $full
+            New-ValidationCache $full
+            $busy = @(Get-ValidationCacheUse $full)
+            if ($busy.Count) { throw ('The validation VM cache is in use, so it stays: ' + ($busy -join '; ')) }
+            Assert-ShadowRoom $full @($full) 'Removing the validation VM cache'
+            $null = Remove-DeadBuilds $full
+            Remove-DeadRuns $full
+            foreach ($session in @(if (Test-Path -LiteralPath (Join-Path $full 'sessions')) { Get-ChildItem -LiteralPath (Join-Path $full 'sessions') -Directory -Force })) { Stop-ValidationSession $full $session.Name }
+            Remove-OwnedTree $full
+        } finally { Exit-BuildLock $building }
     }
     Set-CacheSnapshotExclusion $full -Remove
     Write-Host "Validation VM cache removed: $full"
@@ -37,23 +41,7 @@ $base = & (Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1') -CacheRoot $Cach
 $runs = Join-Path $CacheRoot 'runs'
 Assert-ShadowRoom $CacheRoot @($runs, (Join-Path $CacheRoot 'sessions')) 'This validation run'
 New-OwnedFolder $runs
-
-foreach ($old in Get-ChildItem -LiteralPath $runs -Directory -Force) {
-    $mark = Join-Path $old.FullName 'mark.json'
-    if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { continue }
-    try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
-    try {
-        $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
-        $left = { @(Get-VM | Where-Object { $token -and $_.Notes -ceq $token -and $_.Path.StartsWith($old.FullName, [StringComparison]::OrdinalIgnoreCase) }) }
-        foreach ($vm in & $left) {
-            Write-Host "Removing a VM an earlier run left behind: $($vm.Name)"
-            Stop-VM -VM $vm -TurnOff -Force
-            Remove-VM -VM $vm -Force
-        }
-        if ((& $left).Count) { throw "A VM an earlier run left behind could not be removed, so its folder is kept: $($old.FullName)" }
-    } finally { $held.Dispose() }
-    Remove-OwnedTree $old.FullName
-}
+Remove-DeadRuns $CacheRoot
 Remove-IdleValidationSessions $CacheRoot
 
 $id = [Guid]::NewGuid().ToString('N')

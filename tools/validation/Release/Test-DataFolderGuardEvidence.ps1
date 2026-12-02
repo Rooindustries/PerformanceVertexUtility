@@ -62,8 +62,7 @@ try {
 } catch {$failure=$_}
 finally {
     $held.Dispose()
-    $unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.FullName -cne $path})
-    $linked=$false;try{$null=@(Get-HarnessTree $fixture)}catch{$linked=$true};if($unknown.Count -or $linked){$failure='Unknown fixture resources retained'}else{Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)}
+    $unknown=@();$linked=$false;try{$unknown=@(Get-HarnessTree $fixture -FilesOnly|Where-Object {$_.FullName -cne $path})}catch{$linked=$true};if($unknown.Count -or $linked){$failure='Unknown fixture resources retained'}else{Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)}
     @{machine=$env:COMPUTERNAME;runner=$Runner;runnerSha256=(Get-FileHash -LiteralPath $Runner).Hash;realRootsRead=$false;registryWritten=$false;privateFixture=$fixture;fixtureRemoved=$removed;expectedGuardFailures=2;actualGuardFailures=$script:Failures;checks=@($results);passed=(-not$failure -and $removed);error=[string]$failure}|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding UTF8
 }
 if($failure){throw $failure}

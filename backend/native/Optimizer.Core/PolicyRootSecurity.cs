@@ -985,7 +985,7 @@ public static class PolicyRootSecurity
     private static void RequireMigratable(string root, ProtectedFolder kind)
     {
         var directory = new DirectoryInfo(root);
-        foreach (var entry in new FileSystemInfo[] { directory }.Concat(directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint) ? [] : LocalTree.Entries(root, links: true)))
+        foreach (var entry in new FileSystemInfo[] { directory }.Concat(LocalTree.IsLink(root) ? [] : LocalTree.Entries(root, links: true)))
         {
             if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new UnauthorizedAccessException("The " + kind.Label + " contains a link (" + entry.FullName + "), so it is not trusted. Delete " + root + " and " + kind.Restart + ".");

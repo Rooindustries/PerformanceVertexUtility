@@ -70,6 +70,12 @@ jobs:
       - name: Every validation entry point refuses on a PC outside the VM
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-EntryPointRefusal.ps1
+      - name: Plant a file, a scheduled task and a service of another program, which the image must leave out
+        shell: powershell
+        run: |
+          Set-Content -LiteralPath C:\Users\Public\RooIndustriesSeeded.txt -Value 'planted on the runner'
+          Register-ScheduledTask -TaskName RooIndustriesSeededTask -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\RooIndustriesSeeded\seeded.exe') | Out-Null
+          New-Service -Name RooIndustriesSeededService -BinaryPathName '"C:\Program Files\RooIndustriesSeeded\seeded.exe"' -StartupType Manual | Out-Null
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
@@ -97,6 +103,9 @@ jobs:
           $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
           .\tools\scripts\Build-Release.ps1 -OutputRoot "$env:RUNNER_TEMP\release-as-pc"
           if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed as on a PC (exit $LASTEXITCODE)" }
+      - name: A rebuild during which a shadow copy is lost is never marked ready
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Rebuild
       - name: Keep the image listing with the results
         if: always()
         shell: powershell
