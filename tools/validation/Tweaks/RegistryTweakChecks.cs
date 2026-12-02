@@ -17,11 +17,21 @@ static class RegistryTweakChecks
         using (var existing = hive.OpenSubKey(Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
         var parentExisted = false;
         using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
-        var locked = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Locked", "value", "Locked");
-        var store = new RegistryTweakStore(locked with { KeyPath = Root + @"\Recovery", ValueName = "State" });
-        var lockedId = store.Read(locked).Id;
-        var first = Enumerable.Range(0, 64).Select(index => locked with { KeyPath = Root + @"\Open" + index, ValueName = "First" })
-            .First(address => string.CompareOrdinal(store.Read(address).Id, lockedId) > 0 && string.CompareOrdinal(store.Read(address with { ValueName = "Second" }).Id, lockedId) > 0);
+        var store = new RegistryTweakStore(new("CurrentUser", "Registry64", Root + @"\Recovery", "value", "State"));
+        var candidates = new[] { "PairA", "PairB" }.SelectMany(key => new[] { "First", "Second" }.Select(name => new RegistryAddress("CurrentUser", "Registry64", Root + @"\" + key, "value", name))).ToArray();
+        (RegistryAddress Locked, RegistryAddress First) Roles(Func<RegistryAddress, string> id)
+        {
+            var lowest = candidates.MinBy(id, StringComparer.Ordinal)!;
+            return (lowest, candidates.First(address => address.KeyPath != lowest.KeyPath && address.ValueName == "First"));
+        }
+        foreach (var sid in new[] { "S-1-5-21-1-2-3-1001", "S-1-5-21-4000000000-4000000000-4000000000-500", "S-1-5-18", "S-1-12-1-1234567890-1234567890-1234567890-1234567890" })
+        {
+            string Simulated(RegistryAddress address) => new TweakRead { Address = address, NativeKey = @"\REGISTRY\USER\" + sid + @"\" + address.KeyPath, KeyExists = true, MissingKeys = [], Value = null }.Id;
+            var (low, pair) = Roles(Simulated);
+            check(string.CompareOrdinal(Simulated(low), Simulated(pair)) < 0 && string.CompareOrdinal(Simulated(low), Simulated(pair with { ValueName = "Second" })) < 0,
+                "The refused fixture value sorts before both values it is checked against, for account " + sid);
+        }
+        var (locked, first) = Roles(address => store.Read(address).Id);
         var second = first with { ValueName = "Second" };
         var parentKey = Root + @"\Parent";
         var child = locked with { KeyPath = parentKey + @"\Missing", ValueName = "Child" };
@@ -35,7 +45,7 @@ static class RegistryTweakChecks
         {
             using var key = hive.OpenSubKey(locked.KeyPath)!;
             if (RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var written) != 0) throw new InvalidDataException("The fixture key time is unreadable.");
-            return (key.GetValue("Locked")?.ToString(), key.GetValueKind("Locked"), written);
+            return (key.GetValue(locked.ValueName)?.ToString(), key.GetValueKind(locked.ValueName), written);
         }
         object? Open(string name) { using var key = hive.OpenSubKey(first.KeyPath); return key?.GetValue(name); }
         string[] Offered() => engine.Detect().Settings.Single(status => status.Id == "locked").AvailableChoices ?? [];
@@ -49,7 +59,7 @@ static class RegistryTweakChecks
         }
         try
         {
-            using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue("Locked", 1, RegistryValueKind.DWord);
+            using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue(locked.ValueName, 1, RegistryValueKind.DWord);
             var writable = Locked();
             check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1 && Locked() == writable,
                 "Review of a delete Windows allows both ways passes, and its way-back check leaves the data, type and key write time unchanged");
