@@ -1,0 +1,85 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/PerformanceProfilesViewModel.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/PerformanceProfilesViewModel.cs
+index 8660b6a3..cf2ffac1 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/PerformanceProfilesViewModel.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/PerformanceProfilesViewModel.cs
+@@ -520,7 +520,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+             {
+                 GovernorStatus = "Background limits not confirmed";
+                 GovernorDetail = response.Error ?? "The background limit session returned invalid operation evidence.";
+-                SetGovernorRestore(observedRecovery ?? _governorRestore);
++                SetGovernorRestore(observedRecovery ?? (_governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
+                 return;
+             }
+             GovernorStatus = SessionStatusTitle(response.Value, "Background limits finished");
+@@ -545,7 +545,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+         }
+ 
+         var evidence = _governorRestore;
+-        if (evidence is null)
++        if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
+         {
+             GovernorStatus = "Background restore unavailable";
+             GovernorDetail = "The saved background-session backup could not be verified.";
+@@ -563,7 +563,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+             {
+                 GovernorStatus = "Background restore not confirmed";
+                 GovernorDetail = PageWords(response.Error ?? "The background restore returned no result.", profile: false);
+-                SetGovernorRestore(evidence);
++                SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+                 return;
+             }
+             GovernorDetail = SummarizeSessionAction(response.Value, "The background restore result needs review.");
+@@ -575,7 +575,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+             else
+             {
+                 GovernorStatus = "Background restore needs attention";
+-                SetGovernorRestore(evidence);
++                SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
+             }
+         }
+         finally
+@@ -662,7 +662,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+             ? SummarizeSessionAction(governor.Value, "No background limits session has changed this PC yet.")
+             : governor.Error ?? "The background-session status returned invalid evidence.";
+         var governorRecovery = ReadSessionRestoreEvidence(governor.Value, "governor");
+-        SetGovernorRestore(governorRecovery ?? (governorValid ? null : _governorRestore));
++        SetGovernorRestore(governorRecovery ?? (!governorValid && _governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
+     }
+ 
+     private static bool TryProcessAction(string json, string expectedAction, out JsonElement result, out string error)
+@@ -1062,7 +1062,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+                 || string.IsNullOrWhiteSpace(backupPath)) return null;
+ 
+             var evidence = new SessionRestoreEvidence(kind, sessionId, profileId, sessionPath, backupPath);
+-            return kind == "governor" || ValidateSessionRestoreEvidence(evidence) ? evidence : null;
++            return ValidateSessionRestoreEvidence(evidence) ? evidence : null;
+         }
+         catch
+         {
+@@ -1072,17 +1072,23 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
+ 
+     private static bool ValidateSessionRestoreEvidence(SessionRestoreEvidence evidence)
+     {
++        if (!System.IO.File.Exists(evidence.SessionPath) || !System.IO.File.Exists(evidence.BackupManifestPath)) return false;
+         try
+         {
+-            var session = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.SessionPath);
++            using var sessionDoc = JsonDocument.Parse(System.IO.File.ReadAllText(evidence.SessionPath));
++            var session = sessionDoc.RootElement;
+             if (ExtractString(session, "sessionId") != evidence.SessionId
+                 || ExtractString(session, "profileId") != evidence.ProfileId
+                 || !TryExtractBool(session, out var sessionDryRun, "dryRun") || sessionDryRun
+                 || !TryExtractBool(session, out var restorable, "restorable") || !restorable
+                 || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
+ 
+-            var backup = RooIndustries.Optimizer.OperationFiles.Read<JsonElement>(evidence.BackupManifestPath);
+-            return ExtractString(backup, "actionId") == "performance.gameTune.startSession"
++            using var backupDoc = JsonDocument.Parse(System.IO.File.ReadAllText(evidence.BackupManifestPath));
++            var backup = backupDoc.RootElement;
++            var expectedAction = evidence.Kind == "gameTune"
++                ? "performance.gameTune.startSession"
++                : "performance.governor.startSession";
++            return ExtractString(backup, "actionId") == expectedAction
+                 && ExtractString(backup, "sessionId") == evidence.SessionId
+                 && ExtractString(backup, "profileId") == evidence.ProfileId
+                 && !string.IsNullOrWhiteSpace(ExtractString(backup, "backupId"))

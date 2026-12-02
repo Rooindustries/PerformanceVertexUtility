@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/ProcessProfile.Common.ps1 b/backend/scripts/ProcessProfile.Common.ps1
+index 6d88945b..b3e75fb0 100644
+--- a/backend/scripts/ProcessProfile.Common.ps1
++++ b/backend/scripts/ProcessProfile.Common.ps1
+@@ -1587,7 +1587,7 @@ function Invoke-RooIndustriesProcessControlChange {
+         $checked = $action -like 'restore*' -or -not [string]::IsNullOrWhiteSpace([string]$expected)
+         $directed = [string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise'
+         $before = if ($checked -or $directed) { Get-RooIndustriesProcessControlReadback $Process $control } else { $null }
+-        if ($checked -and -not (Test-RooIndustriesControlValueEqual $control $before $expected)) { throw $script:RooIndustriesChangedExternally }
++        if ($checked -and $action -notlike 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control $before $expected)) { throw $script:RooIndustriesChangedExternally }
+         if ($directed) {
+             $directionReason = Get-RooIndustriesPriorityDirectionReason $Change $before
+             if ($directionReason) { throw $directionReason }

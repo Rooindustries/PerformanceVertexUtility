@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/ProcessGovernor.Common.ps1 b/backend/scripts/ProcessGovernor.Common.ps1
+index f8e81c2b..f7043186 100644
+--- a/backend/scripts/ProcessGovernor.Common.ps1
++++ b/backend/scripts/ProcessGovernor.Common.ps1
+@@ -78,7 +78,7 @@ function Test-RooIndustriesProcessGovernorRestorable {
+         $sessionDryRun = Get-RooIndustriesPropertyValue $session 'dryRun' $null
+         $sessionRestorable = Get-RooIndustriesPropertyValue $session 'restorable' $null
+         if ([string]::IsNullOrWhiteSpace($backupPath) -or $sessionDryRun -isnot [bool] -or $sessionDryRun -or
+-            $sessionRestorable -isnot [bool] -or -not $sessionRestorable) { return $false }
++            -not [bool]$sessionRestorable) { return $false }
+         $backup = Read-RooIndustriesProcessGovernorJsonFile $backupPath
+         $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
+         return [string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -ceq 'performance.governor.startSession' -and
