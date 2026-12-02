@@ -174,8 +174,8 @@ function Invoke-Step([string]$Name,[scriptblock]$Body){
     try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
 }
 try {
-    New-RooIndustriesFixtureFolder $work
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
+    New-RooIndustriesFixtureFolder $work
     New-Item -ItemType Directory -Force -Path $data|Out-Null
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
