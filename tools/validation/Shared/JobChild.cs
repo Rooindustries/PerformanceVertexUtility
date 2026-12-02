@@ -294,6 +294,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Write(record + ".raw", raw.ToArray());
         string text = heading + "Stdout (" + Named(output) + "): " + Decode(output) + Environment.NewLine;
         text += "Stderr (" + Named(error) + "): " + Decode(error) + Environment.NewLine;
+        text += "Record length: " + Encoding.UTF8.GetByteCount(text) + Environment.NewLine;
         Write(record + ".txt", Encoding.UTF8.GetBytes(text));
     }
 
@@ -427,8 +428,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         {
             Encoding replacing = (Encoding)encoding.Clone();
             replacing.DecoderFallback = DecoderFallback.ReplacementFallback;
-            using (StreamReader reader = new StreamReader(new MemoryStream(Bytes()), replacing))
-                return reader.ReadToEnd();
+            return replacing.GetString(Bytes());
         }
 
         public string Text()

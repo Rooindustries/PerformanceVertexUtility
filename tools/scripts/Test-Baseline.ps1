@@ -163,13 +163,25 @@ foreach ($test in $testScripts) {
         $outputReaderFailure = $true
         $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
-    [IO.File]::WriteAllText($log, $job.Output)
-    $errorOutput = $job.Error
-    if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
-    [IO.File]::WriteAllText($errorLog, $errorOutput)
     $watch.Stop()
-    $fired = $signal.WaitOne(0)
+    $fired = $true
+    try { $fired = $signal.WaitOne(0) }
+    catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
     $signal.Dispose()
+    try { [IO.File]::WriteAllText($log, $job.Output) }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
+    }
+    $errorOutput = ''
+    try { $errorOutput = $job.Error }
+    catch { $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message) }
+    if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
+    try { [IO.File]::WriteAllText($errorLog, $errorOutput) }
+    catch {
+        $outputReaderFailure = $true
+        Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
+    }
     $shown = New-Object System.Collections.Generic.List[string]
     $records = @()
     try {
@@ -177,31 +189,47 @@ foreach ($test in $testScripts) {
         $records = @($files | ForEach-Object { $_.FullName.Substring(0, $_.FullName.Length - $_.Extension.Length) } | Sort-Object -Unique)
     } catch { $shown.Add('The deadline records could not be listed: ' + $_.Exception.Message) }
     foreach ($record in $records) {
-        $text = ''
         $textRecord = $record + '.txt'
         $rawRecord = $record + '.raw'
-        try { if (Test-Path -LiteralPath $textRecord) { $text = [IO.File]::ReadAllText($textRecord, [Text.Encoding]::UTF8) } }
-        catch { $shown.Add("Text record $textRecord could not be read: $($_.Exception.Message)") }
-        if ($text.Length -ne 0) { $shown.Add($text.TrimEnd()); continue }
+        $why = "Text record $textRecord is missing"
+        try {
+            if (Test-Path -LiteralPath $textRecord) {
+                $bytes = [IO.File]::ReadAllBytes($textRecord)
+                $text = [Text.Encoding]::UTF8.GetString($bytes)
+                $trailer = $text.LastIndexOf('Record length: ')
+                $length = -1
+                $ending = if ($trailer -ge 0) { $text.Substring($trailer) } else { '' }
+                if ($ending -match '^Record length: (\d+)\r?\n\z') { $length = [long]$Matches[1] }
+                $body = if ($trailer -ge 0) { [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $trailer)) } else { -2 }
+                if ($length -eq $body) {
+                    $shown.Add($text)
+                    continue
+                }
+                $why = "Text record $textRecord is partial ($($bytes.Length) bytes)"
+            }
+        } catch { $why = "Text record $textRecord could not be read: $($_.Exception.Message)" }
         try {
             $bytes = [IO.File]::ReadAllBytes($rawRecord)
             $escaped = New-Object Text.StringBuilder
-            foreach ($byte in @($bytes | Select-Object -First 4096)) {
+            foreach ($byte in $bytes) {
                 if ($byte -eq 92) { [void]$escaped.Append('\\') }
-                elseif ($byte -eq 10 -or ($byte -ge 32 -and $byte -lt 127)) { [void]$escaped.Append([char]$byte) }
-                elseif ($byte -ne 13) { [void]$escaped.Append(('\x{0:X2}' -f $byte)) }
+                elseif ($byte -eq 10) { [void]$escaped.Append('\n') }
+                elseif ($byte -eq 13) { [void]$escaped.Append('\r') }
+                elseif ($byte -ge 32 -and $byte -lt 127) { [void]$escaped.Append([char]$byte) }
+                else { [void]$escaped.Append(('\x{0:X2}' -f $byte)) }
             }
-            $heading = "Raw record $rawRecord ($($bytes.Length) bytes, no readable text record), first bytes escaped:"
-            $shown.Add($heading + [Environment]::NewLine + $escaped)
-        } catch { $shown.Add("Raw record $rawRecord could not be read: $($_.Exception.Message)") }
+            $shown.Add("$why. Raw record $rawRecord ($($bytes.Length) bytes), escaped:" + [Environment]::NewLine + $escaped)
+        } catch { $shown.Add("$why. Raw record $rawRecord could not be read: $($_.Exception.Message)") }
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
-    $deadlines = $shown.ToArray() -join ([Environment]::NewLine + [Environment]::NewLine)
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
-    if ($missedDeadline) { Write-Host "DEADLINE $($test.Name) missed a child deadline:$([Environment]::NewLine)$deadlines" }
+    if ($missedDeadline) {
+        Write-Host "DEADLINE $($test.Name) missed a child deadline:"
+        foreach ($item in $shown) { Write-Host $item }
+    }
+    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
 $buildExit = $null
 if ($BuildFrontend) {
