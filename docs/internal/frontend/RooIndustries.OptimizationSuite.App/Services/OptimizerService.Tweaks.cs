@@ -96,7 +96,7 @@ public sealed partial class OptimizerService
     public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool acceptDataLoss = false)
     {
         if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
-        var restoring = review.Plan.Selections.Length == 0;
+        var restoring = review.Plan.Restore;
         return await RunCoreAsync<TweakApplyResult>(restoring ? "tweak-restore" : "tweak-apply",
             new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["confirm"] = true, ["acceptDataLoss"] = acceptDataLoss, ["acceptEarlierVersion"] = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false) }, timeout: RecoverableByJournal(review.Plan) ? TweakApplyTimeout : null).ConfigureAwait(false);
     }

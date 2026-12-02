@@ -103,7 +103,7 @@ public sealed record TweakRead
     {
         ValidateAddress(Address);
         if (string.IsNullOrWhiteSpace(NativeKey) || MissingKeys is null || KeyExists && MissingKeys.Length != 0 || !KeyExists && (Value is not null || MissingKeys.Length == 0) ||
-            Value is not null && (!Value.Recoverable || Value.Bytes.Length > 65536 || !string.Equals(Value.Name, Address.ValueName, StringComparison.OrdinalIgnoreCase)))
+            Value is not null && (!Value.Recoverable || Value.Bytes.Length > RegistryNative.MaxValueBytes || !string.Equals(Value.Name, Address.ValueName, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The setting snapshot is incomplete or cannot be restored exactly.");
     }
     public bool Same(TweakRead other) => Id == other.Id && KeyExists == other.KeyExists && SameValue(Value, other.Value);
@@ -148,6 +148,8 @@ public sealed record TweakPlan
     public string[] DataLoss { get; init; } = [];
     public string? PresetId { get; init; }
     public string[] Skipped { get; init; } = [];
+    public string[] Kept { get; init; } = [];
+    [JsonIgnore] public bool Restore => Selections.Length == 0 && Kept.Length == 0;
     public string[] LeftAsChanged { get; init; } = [];
 }
 
@@ -180,5 +182,6 @@ public interface ITweakStore
         return results;
     }
     Task<Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)>> ReadControlsAsync(IReadOnlyCollection<ControlAddress> addresses) => Task.FromResult(ReadControls(addresses));
+    bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes);
     TweakState Commit(TweakPlan plan, string reviewHash);
 }
