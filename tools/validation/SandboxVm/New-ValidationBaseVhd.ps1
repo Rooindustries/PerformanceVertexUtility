@@ -154,6 +154,82 @@ public static class RooIndustriesOfflineHive {
     public static int SubKeyCount(string path) { using (RegistryKey key = Open(path)) return key.SubKeyCount; }
     public static int ValueCount(string path) { using (RegistryKey key = Open(path)) return key.ValueCount; }
     public static object Value(string path, string name) { using (RegistryKey key = Registry.LocalMachine.OpenSubKey(path)) return key == null ? null : key.GetValue(name); }
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegOpenKeyEx(IntPtr key, string subKey, int options, int access, out IntPtr result);
+    static RegistryKey Real(string path) {
+        string at = null; RegistryKey key = null;
+        foreach (string part in path.Split('\\')) {
+            if (key != null) key.Dispose();
+            at = at == null ? part : at + "\\" + part;
+            IntPtr handle;
+            if (RegOpenKeyEx(new IntPtr(unchecked((int)0x80000002)), at, 8, 0x20019, out handle) != 0) return null;
+            key = RegistryKey.FromHandle(new SafeRegistryHandle(handle, true));
+            if (Array.IndexOf(key.GetValueNames(), "SymbolicLinkValue") >= 0) { key.Dispose(); return null; }
+        }
+        return key;
+    }
+    public static string[] Keys(string path) { using (RegistryKey key = Real(path)) return key == null ? new string[0] : key.GetSubKeyNames(); }
+    public static string[] Values(string path) { using (RegistryKey key = Real(path)) return key == null ? new string[0] : key.GetValueNames(); }
+    public static bool Exists(string path) { using (RegistryKey key = Real(path)) return key != null; }
+    public static void DeleteValue(string path, string name) { using (RegistryKey key = Open(path)) key.DeleteValue(name); }
+}
+public static class RooIndustriesImageFiles {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle, [Out] uint[] info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFileNameW(string path, uint flags, ref uint length, System.Text.StringBuilder name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool FindNextFileNameW(IntPtr find, ref uint length, System.Text.StringBuilder name);
+    [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr find);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle handle, int type, ref uint info, int size);
+    static bool InStore(string path) {
+        uint length = 32768; var name = new System.Text.StringBuilder(32768);
+        IntPtr find = FindFirstFileNameW(path, 0, ref length, name);
+        if (find == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        try {
+            do { if (name.ToString().StartsWith(@"\Windows\WinSxS\", StringComparison.OrdinalIgnoreCase)) return true; length = 32768; } while (FindNextFileNameW(find, ref length, name));
+            if (Marshal.GetLastWin32Error() != 38) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        } finally { FindClose(find); }
+        return false;
+    }
+    public static List<string> Scan(string root, string[] skip, Dictionary<string, int> others, List<string> unreadable) {
+        var found = new List<string>();
+        var skipped = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<System.IO.DirectoryInfo>();
+        pending.Push(new System.IO.DirectoryInfo(root));
+        byte[] head = new byte[64]; uint[] info = new uint[13];
+        while (pending.Count > 0) {
+            System.IO.DirectoryInfo folder = pending.Pop();
+            System.IO.FileSystemInfo[] children;
+            try { children = folder.GetFileSystemInfos(); } catch (Exception) { unreadable.Add(folder.FullName.Substring(2)); continue; }
+            foreach (System.IO.FileSystemInfo child in children) {
+                if ((child.Attributes & System.IO.FileAttributes.ReparsePoint) != 0) continue;
+                if (child is System.IO.DirectoryInfo) { if (!skipped.Contains(child.FullName)) pending.Push((System.IO.DirectoryInfo)child); continue; }
+                string path = @"\\?\" + child.FullName;
+                bool pe = false, store;
+                using (SafeFileHandle handle = CreateFileW(path, 0x80000000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+                    if (handle.IsInvalid || !GetFileInformationByHandle(handle, info)) { unreadable.Add(child.FullName.Substring(2)); continue; }
+                    using (var stream = new System.IO.FileStream(handle, System.IO.FileAccess.Read, 1)) {
+                        if (stream.Read(head, 0, 64) == 64 && head[0] == 'M' && head[1] == 'Z' && BitConverter.ToUInt32(head, 0x3C) + 4L <= stream.Length) {
+                            stream.Position = BitConverter.ToUInt32(head, 0x3C);
+                            pe = stream.Read(head, 0, 4) == 4 && head[0] == 'P' && head[1] == 'E' && head[2] == 0 && head[3] == 0;
+                        }
+                    }
+                    store = info[10] > 1 && InStore(path);
+                }
+                if (pe && !store) found.Add(child.FullName);
+                if (!pe && !store && others != null && child.FullName.Substring(3).StartsWith(@"Windows\", StringComparison.OrdinalIgnoreCase)) {
+                    string[] parts = folder.FullName.Substring(3).Split('\\');
+                    string group = string.Join(@"\", parts, 0, Math.Min(3, parts.Length));
+                    int count; others.TryGetValue(group, out count); others[group] = count + 1;
+                }
+            }
+        }
+        return found;
+    }
+    public static void Delete(string path) {
+        using (SafeFileHandle handle = CreateFileW(@"\\?\" + path, 0x10000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+            uint flags = 0x13;
+            if (handle.IsInvalid || !SetFileInformationByHandle(handle, 21, ref flags, 4)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        }
+    }
 }
 '@
 
@@ -295,6 +371,21 @@ try {
         if ($LASTEXITCODE -ge 8) { throw "Could not copy ffmpeg: $LASTEXITCODE" }
     }
     $listing.Add(('Tools from this PC: user .NET SDK {0}, ffmpeg {1}' -f $(if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { 'copied' } else { 'absent' }), $(if ($ffmpeg) { 'copied' } else { 'absent' })))
+    $windowsSigned = @{}
+    function Test-WindowsFile([string]$Path) {
+        if (-not $Path) { return $false }
+        if (-not $windowsSigned.ContainsKey($Path)) { $signature = if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-AuthenticodeSignature -LiteralPath $Path }; $windowsSigned[$Path] = $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '^CN=Microsoft Windows( Publisher)?,' }
+        $windowsSigned[$Path]
+    }
+    $sweep = [Diagnostics.Stopwatch]::StartNew()
+    $tools = @('Windows\WinSxS', 'Program Files\dotnet', 'Users\Default\.dotnet', 'Python', 'Program Files\ffmpeg') + @($frameworks | ForEach-Object { 'Program Files\WindowsApps\' + $_ }) | ForEach-Object { Join-Path $v $_ }
+    $others = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+    $leftOut = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $others, $unreadable) | Where-Object { -not (Test-WindowsFile $_) })
+    foreach ($file in $leftOut) { [RooIndustriesImageFiles]::Delete($file) }
+    $kept = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $null, $unreadable) | Where-Object { -not (Test-WindowsFile $_) })
+    Check 'executables' ($kept.Count -eq 0) ("every executable is a component store file, signed by Windows or in a named tool's folder; left out $($leftOut.Count) others in $([int]$sweep.Elapsed.TotalSeconds) s; still in: " + $(if ($kept.Count) { ($kept | ForEach-Object { $_.Substring(2) }) -join ', ' } else { 'none' }))
+    $listing.AddRange([string[]]@($leftOut | ForEach-Object { 'LEFT OUT ' + $_.Substring(2) }))
+    $listing.Add('INFO other-files under Windows that are not executables or component store files, by folder: ' + (@($others.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0} {1}' -f $_.Key, $_.Value }) -join ', '))
     & bcdboot.exe (Join-Path $v 'Windows') /s $s /f UEFI | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Writing the boot files failed.' }
     foreach ($setting in @('recoveryenabled', 'no'), @('bootstatuspolicy', 'ignoreallfailures')) {
@@ -345,12 +436,6 @@ try {
         if ($file -match '^[A-Za-z]:\\') { if ($file.StartsWith($env:SystemDrive + '\', [StringComparison]::OrdinalIgnoreCase)) { $v + $file.Substring(2) } else { '' } }
         elseif ($file.Contains('\')) { Join-Path $v (Join-Path (Split-Path -Leaf $env:SystemRoot) $file) }
     }
-    $windowsSigned = @{}
-    function Test-WindowsFile([string]$Path) {
-        if (-not $Path) { return $false }
-        if (-not $windowsSigned.ContainsKey($Path)) { $signature = if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-AuthenticodeSignature -LiteralPath $Path }; $windowsSigned[$Path] = $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '^CN=Microsoft Windows( Publisher)?,' }
-        $windowsSigned[$Path]
-    }
     function Test-GoneFromImage($Command) { $path = if ($Command -is [string]) { Get-ImagePath $Command }; $null -ne $path -and -not ($path -and (Test-Path -LiteralPath $path)) }
     $cache = $h + 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache'
     $null = Remove-PcKeys 'scheduled-tasks' {
@@ -381,6 +466,31 @@ try {
         foreach ($parent in 'Microsoft\Windows\CurrentVersion\App Paths', 'WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths') { foreach ($name in [RooIndustriesOfflineHive]::SubKeys($sw + $parent)) { if (Test-GoneFromImage ([RooIndustriesOfflineHive]::Value("$sw$parent\$name", ''))) { "$sw$parent\$name" } } }
         foreach ($parent in 'Classes\CLSID', 'Classes\Wow6432Node\CLSID') { foreach ($id in [RooIndustriesOfflineHive]::SubKeys($sw + $parent)) { if (@('InprocServer32', 'LocalServer32' | Where-Object { Test-GoneFromImage ([RooIndustriesOfflineHive]::Value("$sw$parent\$id\$_", '')) }).Count) { "$sw$parent\$id" } } }
     }
+    $classes = $sw + 'Classes'
+    $progIds = @(Remove-PcKeys 'progids' {
+        foreach ($name in [RooIndustriesOfflineHive]::Keys($classes)) {
+            if ($name.StartsWith('.') -or -not [RooIndustriesOfflineHive]::Exists("$classes\$name")) { continue }
+            $files = @('shell\open\command', 'DefaultIcon' | ForEach-Object { [RooIndustriesOfflineHive]::Value("$classes\$name\$_", '') } | Where-Object { $_ -is [string] } | ForEach-Object { Get-ImagePath $_ })
+            $class = [RooIndustriesOfflineHive]::Value("$classes\$name\CLSID", '')
+            $present = @($files | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count + @(if ($class -is [string] -and $class) { 'CLSID', 'Wow6432Node\CLSID' | Where-Object { [RooIndustriesOfflineHive]::Exists("$classes\$_\$class") } }).Count
+            if (($files.Count -or ($class -is [string] -and $class)) -and -not $present) { "$classes\$name" }
+        }
+    } | Split-Path -Leaf)
+    $null = Remove-PcKeys 'shell-verbs' {
+        $owners = @([RooIndustriesOfflineHive]::Keys($classes) | ForEach-Object { "$classes\$_" }) + @(foreach ($parent in 'Applications', 'SystemFileAssociations') { [RooIndustriesOfflineHive]::Keys("$classes\$parent") | ForEach-Object { "$classes\$parent\$_" } }) + "$classes\Directory\Background"
+        foreach ($key in $owners) { foreach ($verb in [RooIndustriesOfflineHive]::Keys("$key\shell")) { if (Test-GoneFromImage ([RooIndustriesOfflineHive]::Value("$key\shell\$verb\command", ''))) { "$key\shell\$verb" } } }
+    }
+    $associations = {
+        foreach ($name in [RooIndustriesOfflineHive]::Keys($classes)) {
+            if (-not $name.StartsWith('.') -or -not [RooIndustriesOfflineHive]::Exists("$classes\$name")) { continue }
+            $id = [string][RooIndustriesOfflineHive]::Value("$classes\$name", '')
+            if ($id -in $progIds) { , @("$classes\$name", '', "$name $id") }
+            foreach ($id in [RooIndustriesOfflineHive]::Values("$classes\$name\OpenWithProgids")) { if ($id -in $progIds) { , @("$classes\$name\OpenWithProgids", $id, "$name $id") } }
+        }
+    }
+    $links = @(& $associations)
+    foreach ($link in $links) { [RooIndustriesOfflineHive]::DeleteValue($link[0], $link[1]) }
+    Check 'file-associations' (@(& $associations).Count -eq 0) ('removed {0} links from file types to the removed programs: {1}' -f $links.Count, (@($links | ForEach-Object { $_[2] }) -join ', '))
     $runs = 'Microsoft', 'WOW6432Node\Microsoft' | ForEach-Object { "$sw$_\Windows\CurrentVersion\Run", "$sw$_\Windows\CurrentVersion\RunOnce" }
     $starts = ($runs | ForEach-Object { [RooIndustriesOfflineHive]::ClearValues($_, '') } | Measure-Object -Sum).Sum
     Check 'program-starts' (($runs | ForEach-Object { [RooIndustriesOfflineHive]::ClearValues($_, '') } | Measure-Object -Sum).Sum -eq 0) "removed $starts programs this PC starts at sign-in"
