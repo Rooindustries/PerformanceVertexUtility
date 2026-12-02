@@ -32,7 +32,7 @@ function New-FixturePackage([string]$Name,[string]$Version,[switch]$Framework,[s
     $xml+=' IgnorableNamespaces="uap rescap"><Identity Name="'+$Name+'" Publisher="'+$storePublisher+'"'
     $xml+=' Version="'+$Version+'"'
     $xml+=' ProcessorArchitecture="x64"/><Properties>'+$(if($Framework){'<Framework>true</Framework>'})
-    $xml+='<DisplayName>'+$Name+'</DisplayName><PublisherDisplayName>Roo Fixture</PublisherDisplayName>'
+    $xml+='<DisplayName>'+$Name+'</DisplayName><PublisherDisplayName>Roo Industries Fixture</PublisherDisplayName>'
     $xml+='<Logo>logo.png</Logo>'
     $xml+='</Properties><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0"'
     $xml+=' MaxVersionTested="10.0.26100.0"/>'
