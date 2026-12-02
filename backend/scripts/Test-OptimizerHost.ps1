@@ -14,6 +14,7 @@ $unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-unmarked-'+
 $apps=@();$reviews=@();$reviewPaths=@()
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 $dataFolder=Join-Path $root 'data'
 $exclusionPath=Join-Path $dataFolder 'cleanup-exclusions.json'
 $reviewMaps=Join-Path $dataFolder 'cleanup-reviews'
@@ -59,6 +60,32 @@ function New-FixturePackage([string]$Name,[string]$Version,[switch]$Framework,[s
 function Remove-FixturePackages {
     $installed=@(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $storePattern|Sort-Object IsFramework)
     foreach($package in $installed){Remove-AppxPackage -Package $package.PackageFullName}
+}
+function Get-TextHash([string]$Text){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-','')}
+    finally {$sha.Dispose()}
+}
+function Set-EarlierBuildFingerprints([string]$ReviewHash){
+    $path=Join-Path $reviewMaps ($ReviewHash.ToLowerInvariant()+'.registrations.json')
+    $map=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+    $saved=[ordered]@{}
+    foreach($entry in $map.registrations.PSObject.Properties){$saved[$entry.Name]=$entry.Value}
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach($package in @(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $storePattern)){
+        $facts=Get-RooIndustriesAppxFacts $package
+        $families=foreach($dependency in @($facts.dependencies)){
+            $parts=$dependency -split '_'
+            $parts[0]+'_'+$parts[-1]
+        }
+        $evidence=[pscustomobject]@{name=[string]$package.Name;publisher=[string]$package.Publisher
+            family=[string]$package.PackageFamilyName;type=$facts.packageType;nonRemovable=$facts.nonRemovable
+            isFramework=$facts.isFramework;isResource=$facts.isResource;location=$null;external=$null
+            dependencies=@($families|Sort-Object -Unique);user=$sid}
+        $print=Get-TextHash (ConvertTo-Json -InputObject $evidence -Depth 4 -Compress)
+        $saved['appx:'+$package.PackageFamilyName+':'+$sid]=Get-TextHash $print
+    }
+    Write-RooIndustriesOperationJson ([ordered]@{schemaVersion=1;reviewHash=$map.reviewHash;registrations=$saved}) $path
 }
 function Get-HostHooks([string]$Directory){
     $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
@@ -408,6 +435,33 @@ public class RooIndustriesHostRemover {
         foreach($app in $apps){
             $key=$hive.OpenSubKey($app.dataPath)
             try {Assert ($key.GetValue('Original') -eq ($app.label+' original registry') -and $key.GetValue('VendorCreated') -eq 17 -and [IO.File]::ReadAllText((Join-Path $app.install 'vendor-created.txt')) -eq 'created by fixture vendor' -and [IO.File]::ReadAllText((Join-Path $app.install 'preferences.txt')) -eq ($app.label+' original preferences')) 'Recovery includes both original and vendor-created leftovers'}finally{$key.Dispose()}
+        }
+        if($makeappx){
+            Remove-Item -LiteralPath $exclusionPath
+            $scan=Core 'cleanup-scan' @{queueJournalPath=$queue;appId=$apps[0].appId}
+            $item=@($scan.candidates|Where-Object {$_.target -eq $apps[0].install})
+            $earlierPath=Join-Path $root 'earlier-cleanup-review.json'
+            $review=@{queueJournalPath=$queue;appId=$apps[0].appId;itemIds=@($item.itemId);outputPath=$earlierPath}
+            $null=Core 'cleanup-preview' ($review+@{ownershipReviewed=$true;acceptKeyRecreation=$true})
+            $earlierReview=(Get-FileHash -LiteralPath $earlierPath -Algorithm SHA256).Hash
+            $earlier=@{previewPath=$earlierPath;reviewHash=$earlierReview}
+            $earlier.journalPath=Join-Path $root 'earlier-cleanup-journal.json'
+            Set-EarlierBuildFingerprints $earlier.reviewHash
+            $earlierBatch=Join-Path $root 'earlier-batch-review.json'
+            Core 'cleanup-batch-preview' @{cleanupOperations=@($earlier);outputPath=$earlierBatch}|Out-Null
+            $earlierHash=(Get-FileHash -LiteralPath $earlierBatch -Algorithm SHA256).Hash
+            $earlierJournal=Join-Path $operations 'earlier-batch-journal.json'
+            $earlierApply=@{previewPath=$earlierBatch;reviewHash=$earlierHash;journalPath=$earlierJournal;confirm=$true}
+            New-FixturePackage 'RooIndustries.FixtureTools' '1.0.0.0'
+            try {$stopped=Core 'cleanup-batch-apply' $earlierApply}
+            finally {Get-AppxPackage -Name 'RooIndustries.FixtureTools' -Publisher $storePattern|Remove-AppxPackage}
+            $refused=$stopped.status -eq 'needsReconciliation'
+            $refused=$refused -and $stopped.entries[0].error -like '*ownership changed after review*'
+            $message='A new Store app registered after a review saved by the previous build stops the cleanup'
+            Assert ($refused -and (Test-Path -LiteralPath $apps[0].install)) $message
+            $applied=Core 'cleanup-batch-apply' $earlierApply
+            $message='A review saved by the previous build applies on this build when no app changed'
+            Assert ($applied.status -eq 'applied' -and -not(Test-Path -LiteralPath $apps[0].install)) $message
         }
     }
 } finally {
