@@ -71,8 +71,9 @@ try {
     Assert $unread 'A Store package whose external location cannot be read is reported as a location error while the inventory stays complete'
     $plain=[IO.Directory]::CreateDirectory((Join-Path $root 'FabrikamPlain')).FullName
     $moved=[IO.Directory]::CreateDirectory((Join-Path $root 'Fabrikam Moved')).FullName
-    $keyName='RooIndustriesFingerprintFixture-'+[guid]::NewGuid().ToString('N')
-    $keyPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$keyName
+    $fixtureKey='Software\RooIndustriesInventoryFixture-'+[guid]::NewGuid().ToString('N')
+    $keyName='Fabrikam Viewer'
+    $keyPath=$fixtureKey+'\'+$keyName
     $icon='%SystemRoot%\fabrikam.ico'
     $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($keyPath);$registered=$true
     try {
@@ -94,7 +95,8 @@ try {
         $sideloaded=[pscustomobject]($package+@{InstallLocation=(Join-Path $root 'Contoso Notes')})
         $native=@('Microsoft.NET.Native.Framework.2.2_2.2.29512.0_x64__8wekyb3d8bbwe','Microsoft.NET.Native.Runtime.2.2_2.2.28604.0_x64__8wekyb3d8bbwe')
         $needing=[pscustomobject]($facts+@{dependencies=@('Microsoft.VCLibs.140.00_14.0.1.0_x64__8wekyb3d8bbwe')+$native})
-        $runtimeFacts=[pscustomobject]($facts+@{packageType='Framework';isFramework=$true;dependencies=@()})
+        $runtimeFacts=@{packageType='Framework';nonRemovable=$false;isFramework=$true;isResource=$false;dependencies=@()}
+        $runtimeFacts=[pscustomobject]$runtimeFacts
         $runtime=@{Name='Microsoft.NET.Native.Runtime.2.2';Publisher='CN=Microsoft Corporation';PackageFamilyName='Microsoft.NET.Native.Runtime.2.2_8wekyb3d8bbwe'}
         $packaged=[pscustomobject]($runtime+@{InstallLocation=(Join-Path $apps $native[1])})
         $unpacked=[pscustomobject]($runtime+@{InstallLocation=(Join-Path $root 'NET Native Runtime')})
@@ -155,7 +157,8 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     Assert ($prints.moved -cne $prints.base) 'An app that changes its install location changes its fingerprint'
     Assert ($prints.added -cne $prints.base) 'A registration value the app did not have before changes its fingerprint'
     Assert ($prints.hidden -cne $prints.base) 'A key that loses its display name changes its fingerprint'
-    $hidden=Read-Result (& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'))
+    $fixtureApps=@{FixtureUninstallKey=$fixtureKey;AllowFixtureExecution=$true}
+    $hidden=Read-Result (& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)
     $kept=@($hidden.registrations|Where-Object {$_.registration -ceq ('registry:CurrentUser:Registry32:'+$keyName) -and $_.fingerprint -ceq $prints.hidden}).Count -eq 1
     Assert ($kept -and @($hidden.apps|Where-Object {$_.packageId -ceq $keyName}).Count -eq 0) 'A live uninstall key without a display name keeps its registration while the app list leaves it out'
     $store=$result.store[0] -ceq $result.store[1]
@@ -175,6 +178,6 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     $build=[Environment]::OSVersion.Version.Build
     Assert ($build -lt 19041 -or $result.reflected) 'Store packages on this Windows expose their external location to the inventory'
 } finally {
-    if($registered){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($keyPath,$false)}
+    if($registered){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($fixtureKey,$false)}
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
