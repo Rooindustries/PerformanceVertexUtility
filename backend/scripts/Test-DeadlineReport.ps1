@@ -54,7 +54,7 @@ try {
     $stderr = '0x63,0x61,0x66,0xC3,0xA9,0x2D,0x73,0x74,0x64,0x65,0x72,0x72,0x0A'
     $command = '$o=[Console]::OpenStandardOutput();$o.Write([byte[]](' + $stdout + '),0,18);$o.Flush();'
     $command += '$e=[Console]::OpenStandardError();$e.Write([byte[]](' + $stderr + '),0,13);$e.Flush();'
-    $command += '[IO.File]::WriteAllText(''READY'','''');Start-Sleep 60'
+    $command += '[IO.File]::WriteAllText($env:ROO_INDUSTRIES_FIXTURE_READY,'''');Start-Sleep 60'
     $fixture = @(
         ". '" + (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1').Replace("'", "''") + "'"
         '$start = [Diagnostics.ProcessStartInfo]::new(''powershell.exe'')'
@@ -64,7 +64,7 @@ try {
         '$start.StandardOutputEncoding = [Text.Encoding]::GetEncoding(437)'
         '$start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)'
         '$ready = Join-Path ''' + $root.Replace("'", "''") + ''' ([Guid]::NewGuid().ToString(''N''))'
-        '$start.Arguments = $start.Arguments.Replace(''READY'', $ready)'
+        '$start.EnvironmentVariables[''ROO_INDUSTRIES_FIXTURE_READY''] = $ready'
         '$child = [RooIndustriesJobChild]::Start($start)'
         '$clock = [Diagnostics.Stopwatch]::StartNew()'
         'while (-not (Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 20 }'
