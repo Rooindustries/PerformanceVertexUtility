@@ -26,11 +26,12 @@ function Get-RooIndustriesCompleteText([byte[]]$Bytes, [string]$Token) {
 
 function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [string]$Token, [string]$ErrorText) {
     $shown = New-Object System.Collections.Generic.List[string]
+    $problems = New-Object System.Collections.Generic.List[string]
     $records = @{}
     try {
-        $files = @(Get-ChildItem -LiteralPath $Root -File | Where-Object { $_.Name.StartsWith($RecordName + '.') })
+        $files = @(Get-ChildItem -LiteralPath $Root -File -ErrorAction Stop | Where-Object { $_.Name.StartsWith($RecordName + '.') })
         foreach ($file in $files) { $records[[IO.Path]::GetFileNameWithoutExtension($file.Name)] = @{} }
-    } catch { $shown.Add('The deadline records could not be listed: ' + $_.Exception.Message) }
+    } catch { $problems.Add('the record folder could not be listed: ' + $_.Exception.Message) }
     $opening = 'Deadline record start ' + $Token + ' '
     $closing = ' Deadline record end ' + $Token
     foreach ($line in @([string]$ErrorText -split "`r?`n")) {
@@ -61,6 +62,12 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         foreach ($bytes in $texts) { if ($null -eq $complete) { $complete = Get-RooIndustriesCompleteText $bytes $Token } }
         if ($null -ne $complete) {
             $shown.Add($complete)
+            $copied = $records[$name]['raw']
+            if ($null -ne $copied) {
+                $escaped = ConvertTo-RooIndustriesEscapedBytes $copied
+                $heading = "Raw record $rawRecord ($($copied.Length) bytes, from the test's stderr), escaped:"
+                $shown.Add($heading + [Environment]::NewLine + $escaped)
+            }
             continue
         }
         foreach ($bytes in $texts) { $notes.Add("Text record $textRecord is partial ($($bytes.Length) bytes)") }
@@ -76,5 +83,5 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         $escaped = ConvertTo-RooIndustriesEscapedBytes $raw
         $shown.Add("$why. Raw record $rawRecord ($($raw.Length) bytes), escaped:" + [Environment]::NewLine + $escaped)
     }
-    return ,$shown
+    return [pscustomobject]@{ shown = $shown; problems = $problems }
 }

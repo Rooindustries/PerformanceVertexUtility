@@ -39,8 +39,8 @@ function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied
 }
 
 function Get-Shown([string]$Folder, [string]$ErrorText) {
-    $shown = Get-RooIndustriesDeadlineReport $Folder 'fixture.deadline' $token $ErrorText
-    $text = $shown.ToArray() -join "`n--`n"
+    $report = Get-RooIndustriesDeadlineReport $Folder 'fixture.deadline' $token $ErrorText
+    $text = $report.shown.ToArray() -join "`n--`n"
     $text = $text.Replace($Folder, 'FOLDER')
     $text = [regex]::Replace($text, 'fixture\.deadline\.[0-9a-f]{32}', 'RECORD')
     $text = [regex]::Replace($text, 'powershell\.exe \d+', 'powershell.exe PID')
@@ -53,7 +53,8 @@ try {
     $stdout = '0x63,0x61,0x66,0x82,0x2D,0x62,0x65,0x66,0x6F,0x72,0x65,0x0D,0x61,0x66,0x74,0x65,0x72,0x0A'
     $stderr = '0x63,0x61,0x66,0xC3,0xA9,0x2D,0x73,0x74,0x64,0x65,0x72,0x72,0x0A'
     $command = '$o=[Console]::OpenStandardOutput();$o.Write([byte[]](' + $stdout + '),0,18);$o.Flush();'
-    $command += '$e=[Console]::OpenStandardError();$e.Write([byte[]](' + $stderr + '),0,13);$e.Flush();Start-Sleep 60'
+    $command += '$e=[Console]::OpenStandardError();$e.Write([byte[]](' + $stderr + '),0,13);$e.Flush();'
+    $command += '[IO.File]::WriteAllText(''READY'','''');Start-Sleep 60'
     $fixture = @(
         ". '" + (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1').Replace("'", "''") + "'"
         '$start = [Diagnostics.ProcessStartInfo]::new(''powershell.exe'')'
@@ -62,10 +63,15 @@ try {
         '$start.Arguments = ''-NoProfile -Command ' + $command.Replace("'", "''") + ''''
         '$start.StandardOutputEncoding = [Text.Encoding]::GetEncoding(437)'
         '$start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)'
+        '$ready = Join-Path ''' + $root.Replace("'", "''") + ''' ([Guid]::NewGuid().ToString(''N''))'
+        '$start.Arguments = $start.Arguments.Replace(''READY'', $ready)'
         '$child = [RooIndustriesJobChild]::Start($start)'
+        '$clock = [Diagnostics.Stopwatch]::StartNew()'
+        'while (-not (Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 20 }'
+        'if (-not (Test-Path -LiteralPath $ready)) { $child.Dispose(); exit 3 }'
         'try { $child.Finish(2000, ''The report fixture'') } catch { } finally { $child.Dispose() }'
     ) -join [Environment]::NewLine
-    [IO.File]::WriteAllText((Join-Path $root 'fixture.ps1'), $fixture)
+    [IO.File]::WriteAllText((Join-Path $root 'fixture.ps1'), $fixture, [Text.UTF8Encoding]::new($true))
 
     $files = Join-Path $root 'files'
     $null = Invoke-Fixture $files ([Text.UTF8Encoding]::new($false)) $false
@@ -81,10 +87,13 @@ try {
         $errorText = Invoke-Fixture $denied $outer $true
         $lines = @($errorText -split "`r?`n")
         Check (@(Get-ChildItem -LiteralPath $denied -File).Count -eq 0) "No record file could be written $label"
-        Check ((Get-Shown $denied $errorText) -ceq $fileView) "The stderr copy shows exactly what the record files show $label"
+        $deniedView = Get-Shown $denied $errorText
+        Check $deniedView.StartsWith($fileView + "`n--`n") "The stderr copy shows exactly what the record files show $label"
+        $rawBytes = 'Stdout bytes: caf\x82-before\rafter\n'
+        Check $deniedView.Contains($rawBytes) "The stderr copy also shows the raw record byte for byte $label"
         $rawOnly = @($lines | Where-Object { $_ -notmatch ' text [A-Za-z0-9+/=]+ Deadline record end ' }) -join "`n"
         $rawView = Get-Shown $denied $rawOnly
-        Check $rawView.Contains('Stdout bytes: caf\x82-before\rafter\n') "The raw stderr copy shows the original bytes $label"
+        Check $rawView.Contains($rawBytes) "The raw stderr copy shows the original bytes $label"
         $textFile = @(Get-ChildItem -LiteralPath $files -Filter '*.txt')[0]
         $kept = [IO.File]::ReadAllBytes($textFile.FullName)
         Remove-Item -LiteralPath $textFile.FullName
@@ -107,6 +116,58 @@ try {
     $bothStreams = 'Stdout bytes: caf\x82-before\rafter\n', 'Stderr bytes: caf\xC3\xA9-stderr\n'
     $shownBoth = $partialView.Contains($bothStreams[0]) -and $partialView.Contains($bothStreams[1])
     Check $shownBoth 'A complete stderr copy wins over partial record files'
+
+    $unlisted = Get-RooIndustriesDeadlineReport (Join-Path $root 'missing') 'fixture.deadline' $token ''
+    $apart = $unlisted.shown.Count -eq 0 -and $unlisted.problems.Count -eq 1
+    Check $apart 'A record folder that cannot be listed is a reading problem, not a missed deadline'
+
+    $data = Join-Path $root 'collector.bin'
+    [IO.File]::WriteAllBytes($data, [byte[]]::new(8192))
+    $holder = [IO.FileStream]::new($data, 'Open', 'ReadWrite', 'ReadWrite')
+    $reading = $null
+    try {
+        $holder.Lock(4096, 4096)
+        $reading = [IO.FileStream]::new($data, 'Open', 'Read', 'ReadWrite', 4096, $true)
+        $type = [RooIndustriesJobChild].GetNestedType('Collector', [Reflection.BindingFlags]::NonPublic)
+        $collector = [Activator]::CreateInstance($type, @($reading, [Text.Encoding]::ASCII, $null))
+        $null = $type.GetMethod('Next').Invoke($collector, $null)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $ended = $type.GetProperty('Ended')
+        while (-not $ended.GetValue($collector) -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 20 }
+        $failure = $null
+        $property = $type.GetProperty('Failure')
+        if ($property) { $failure = $property.GetValue($collector) }
+        $kept = $type.GetMethod('Bytes').Invoke($collector, $null).Length
+        $message = "A read error keeps the bytes already read and is reported apart from the end of the output ($kept bytes)"
+        Check ($failure -and $kept -eq 4096) $message
+    } finally {
+        if ($reading) { $reading.Dispose() }
+        $holder.Dispose()
+    }
+
+    $pidFile = Join-Path $root 'breakaway.pid'
+    $runnerScript = @(
+        ". '" + (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1').Replace("'", "''") + "'"
+        '$ping = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot ''System32\PING.EXE''), ''-n 300 127.0.0.1'')'
+        '$ping.RedirectStandardOutput = $true'
+        '$ping.RedirectStandardError = $true'
+        '$owned = [RooIndustriesJobChild]::Start($ping, $true)'
+        "[IO.File]::WriteAllText('" + $pidFile.Replace("'", "''") + "', [string]`$owned.Id)"
+        'Start-Sleep 300'
+    ) -join [Environment]::NewLine
+    [IO.File]::WriteAllText((Join-Path $root 'runner.ps1'), $runnerScript, [Text.UTF8Encoding]::new($true))
+    $runnerStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+    $runnerStart.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'runner.ps1') + '"'
+    $runnerStart.RedirectStandardOutput = $true
+    $runnerStart.RedirectStandardError = $true
+    $runner = [RooIndustriesJobChild]::Start($runnerStart)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $pidFile) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
+        $ping = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText($pidFile))
+        $runner.Process.Kill()
+        Check $ping.WaitForExit(15000) 'A job that allows breakaway still ends its processes when its owner is killed'
+    } finally { $runner.Dispose() }
 } finally {
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         $acl = Get-Acl -LiteralPath $folder.FullName
