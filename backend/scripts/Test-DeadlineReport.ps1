@@ -168,6 +168,41 @@ try {
         $runner.Process.Kill()
         Check $ping.WaitForExit(15000) 'A job that allows breakaway still ends its processes when its owner is killed'
     } finally { $runner.Dispose() }
+
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesQueryOnlyJob {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DuplicateHandle(
+        IntPtr from, IntPtr source, IntPtr to, out IntPtr target, uint access, bool inherit, uint options);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+    public static IntPtr Narrow(IntPtr job) {
+        IntPtr narrowed;
+        if (!DuplicateHandle(GetCurrentProcess(), job, GetCurrentProcess(), out narrowed, 4, false, 0))
+            throw new System.ComponentModel.Win32Exception();
+        return narrowed;
+    }
+}
+'@
+    $stuckStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\PING.EXE'), '-n 300 127.0.0.1')
+    $stuckStart.RedirectStandardOutput = $true
+    $stuckStart.RedirectStandardError = $true
+    $stuck = [RooIndustriesJobChild]::Start($stuckStart)
+    $field = [RooIndustriesJobChild].GetField('job', [Reflection.BindingFlags]'NonPublic,Instance')
+    $full = $field.GetValue($stuck)
+    $narrowed = [RooIndustriesQueryOnlyJob]::Narrow($full)
+    $refused = ''
+    try {
+        $field.SetValue($stuck, $narrowed)
+        try { $stuck.Kill() } catch { $refused = $_.Exception.InnerException.Message }
+    } finally {
+        $field.SetValue($stuck, $full)
+        $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)
+        $stuck.Dispose()
+    }
+    Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
 } finally {
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         $acl = Get-Acl -LiteralPath $folder.FullName
