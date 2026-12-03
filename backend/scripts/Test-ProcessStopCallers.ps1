@@ -169,7 +169,7 @@ function Get-Process{
             if($order -eq 'stop refused'){Deny $copy 0x101000}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
             $payload=$command.Replace('SAVED-STOP',$stopFile)
-            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
+            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,(". '"+(Join-Path $validation 'ProcessStopTest.Common.ps1').Replace("'","''")+"'"),$savedBody,$payload)
             $otherId=if($other){$other.Id}else{0}
             $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks,$fixture)
             & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
