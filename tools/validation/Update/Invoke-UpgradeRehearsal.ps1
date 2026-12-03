@@ -84,33 +84,22 @@ function PresetUndo([string]$name){
 }
 function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true}
 function PresetCleanup{
- $p=$script:preset;$errors=[Collections.Generic.List[string]]::new()
- if(-not$p.undone){
-  try{
-   if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version answers.'}
-   if(@(PresetOwn (Core 'tweak-status' @{}).state.profiles).Count){
-    $undo=PresetUndo 'cleanup-undo'
-    if(-not(Test-PresetUndo $undo.plan)){throw 'Its Undo plan is not exactly the preset restore.'}
-    Invoke-RehearsalMutation $stateEntry 'preset-cleanup-undo' {PresetRestore $undo}
-   }
-  }catch{$errors.Add('Product Undo was not used: '+$_.Exception.Message)}
+ if($script:preset.undone){return}
+ if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version answers.'}
+ if(@(PresetOwn (Core 'tweak-status' @{}).state.profiles).Count){
+  $undo=PresetUndo 'cleanup-undo'
+  if(-not(Test-PresetUndo $undo.plan)){throw 'Its Undo plan is not exactly the preset restore.'}
+  Invoke-RehearsalMutation $stateEntry 'preset-cleanup-undo' {PresetRestore $undo}
  }
- try{Stop-RehearsalWriters $stateEntry}catch{$errors.Add($_.Exception.Message)}
- $written=0
- try{$written=Restore-RehearsalPreset $stateEntry}catch{$errors.Add($_.Exception.Message)}
- $p.restoredBy=$(if($written){'harness'}elseif($p.undone){'product'}else{'unchanged'})
- if($written){$errors.Add('The harness wrote '+$written+' original value(s) back that the product Undo did not restore.')}
- if($errors.Count){throw ($errors -join ' ')}
 }
 $paths=@(foreach($name in 'RooOptimizationSuite','RooIndustriesOptimizationSuite'){Join-Path (Get-RooIndustriesLocalAppData) $name})
 $roots=@($paths)
 $paths+=@($oldLinks.folder,$oldLinks.desktop,$newLinks.folder,$newLinks.desktop)
 if($RestoreStateId){
  Assert-HarnessHostLease
- if(Test-HarnessPath $uninstallKey){throw 'Remove only the ledger-owned test installation before restoring; retained.'}
  $entry=@(Get-HarnessEntries|Where-Object {$_.id -ceq $RestoreStateId -and $_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error','restored'})
  if($entry.Count -ne 1){throw 'A unique rehearsal state entry is required.'}
- Restore-RehearsalState $entry[0];$persisted=Get-HarnessEntryById $entry[0].id
+ Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey};$persisted=Get-HarnessEntryById $entry[0].id
  if(-not$persisted.metadata.restored -or $persisted.state -cne 'restored'){throw 'Rehearsal restoration is not complete.'}
  Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id}
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return
@@ -274,19 +263,12 @@ try{
  try{Stop-Recording}catch{$cleanup.Add($_.Exception.Message)}
  try{StopApp}catch{$cleanup.Add($_.Exception.Message)}
  foreach($process in @($script:setupReceipts)){try{Stop-HarnessProcess $process}catch{$cleanup.Add($_.Exception.Message)}}
- if($script:preset){try{PresetCleanup}catch{$cleanup.Add($_.Exception.Message)}}
- if($installAttempted -and (Test-HarnessPath $uninstallKey)){
-  try{Setup (Join-Path $install 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 'uninstall'|Out-Null}catch{$cleanup.Add($_.Exception.Message)}
- }
- if($script:preset){try{$changed=@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original (Read-RehearsalPresetValue $_.address))}|ForEach-Object {$_.address.valueName});if($changed.Count){$cleanup.Add('Preset values changed during teardown: '+($changed -join ', ')+'.')}}catch{$cleanup.Add($_.Exception.Message)}}
- try{
-  if(Test-HarnessPath $uninstallKey){throw 'Test installation remains; keep archives and restore only after it is removed.'}
-  Stop-RehearsalWriters $stateEntry
-  Save-RehearsalOutputs $stateEntry
-  Restore-RehearsalState $stateEntry
-  $stateEntry=Get-HarnessEntryById $stateEntry.id
-  Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated}
- }catch{$cleanup.Add($_.Exception.Message)}
+ if($script:preset){try{PresetCleanup}catch{$cleanup.Add('Product Undo was not used: '+$_.Exception.Message)}}
+ $teardown=@{early=0;late=0;undone=[bool]$script:preset.undone;restoredBy=$null;errors=$cleanup}
+ try{Invoke-RehearsalTeardown $stateEntry {Test-HarnessPath $uninstallKey} {if($installAttempted){Setup (Join-Path $install 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 'uninstall'|Out-Null}} $teardown}catch{$cleanup.Add($_.Exception.Message)}
+ if($script:preset){$script:preset.restoredBy=$teardown.restoredBy}
+ $stateEntry=Get-HarnessEntryById $stateEntry.id
+ if($stateEntry.metadata.restored){try{Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated}}catch{$cleanup.Add($_.Exception.Message)}}
  if($script:preset){foreach($row in @($script:preset.rows)){try{$row.final=Read-RehearsalPresetValue $row.address}catch{$row.final=$_.Exception.Message}}}
  Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);installExists=(Test-HarnessPath $install);restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
  if($cleanup.Count -or -not$stateEntry.metadata.restored){$status='fail'}

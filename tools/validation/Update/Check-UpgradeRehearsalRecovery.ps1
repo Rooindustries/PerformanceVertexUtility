@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -117,7 +117,7 @@ function Initialize-Fixture{
  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/settings.json'),'original settings')
  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/.hidden'),'original hidden undo')
  [IO.File]::WriteAllText((Join-Path $OutRoot 'shortcut.lnk'),'original shortcut bytes')
- $tasks=@(foreach($name in 'Roo Industries Protected Session fixture','RooIndustries.Timer.fixture'){@{name=$name;folder='\';xml=('<Task><RegistrationInfo><Author>fixture</Author></RegistrationInfo><Name>'+$name+'</Name><Enabled>true</Enabled></Task>');security='O:BAG:SYD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;;FRFX;;;S-1-5-21-1-2-3-1001)';enabled=$true;user='fixture-user';logonType=3;state=3}})
+ $tasks=@(foreach($name in 'Roo Industries Protected Session fixture','RooIndustries.Timer.fixture'){@{name=$name;folder='\';xml=('<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Author>fixture</Author></RegistrationInfo><Name>'+$name+'</Name><Enabled>true</Enabled><Data><SecurityDescriptor>fixture payload</SecurityDescriptor></Data></Task>');security='O:BAG:SYD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;;FRFX;;;S-1-5-21-1-2-3-1001)';enabled=$true;user='fixture-user';logonType=3;state=3}})
  Write-Fixture 'scheduler.json' @{tasks=$tasks;folders=@('\')}
  Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$true});values=@(@{name=(Join-Path $OutRoot 'data');kind='String';value='fixture-user'},@{name=((Join-Path $OutRoot 'data')+'|binary');kind='Binary';value=@(0,255,7)})}
  if($Case -eq 'JourneyEmpty'){Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$false});values=@()}}
@@ -148,7 +148,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -327,13 +327,50 @@ switch($Case){
  'TaskAceChanged'{
   $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Restore-RehearsalState $entry
   $restored=[IO.File]::ReadAllText((Join-Path $OutRoot 'scheduler.json'))
-  $faults=[ordered]@{'missing ACE'={param($t) $t.security=$t.security.Replace('(A;ID;FA;;;BA)','')};'extra ACE'={param($t) $t.security+='(A;;FR;;;WD)'};'mask'={param($t) $t.security=$t.security.Replace('(A;;FRFX;','(A;;FA;')};'SID'={param($t) $t.security=$t.security.Replace('-1001)','-1002)')};'owner'={param($t) $t.security=$t.security.Replace('O:BA','O:SY')};'enabled'={param($t) $t.enabled=$false};'XML'={param($t) $t.xml=$t.xml.Replace('<Author>fixture</Author>','<Author>other</Author>')}}
+  $faults=[ordered]@{'missing ACE'={param($t) $t.security=$t.security.Replace('(A;ID;FA;;;BA)','')};'extra ACE'={param($t) $t.security+='(A;;FR;;;WD)'};'mask'={param($t) $t.security=$t.security.Replace('(A;;FRFX;','(A;;FA;')};'SID'={param($t) $t.security=$t.security.Replace('-1001)','-1002)')};'owner'={param($t) $t.security=$t.security.Replace('O:BA','O:SY')};'enabled'={param($t) $t.enabled=$false};'XML'={param($t) $t.xml=$t.xml.Replace('<Author>fixture</Author>','<Author>other</Author>')};'task data descriptor'={param($t) $t.xml=$t.xml.Replace('fixture payload','other payload')}}
   foreach($fault in $faults.Keys){
    $scheduler=$restored|ConvertFrom-Json;& $faults[$fault] @($scheduler.tasks|Where-Object folder -CEQ '\')[0];Write-Fixture 'scheduler.json' $scheduler
    $refused=$false;try{Assert-RehearsalRestored $entry}catch{$refused=$_.Exception.Message -like 'Restored product tasks differ*'}
    if(-not$refused){throw ('A restored task with a different '+$fault+' was accepted.')}
   }
   [IO.File]::WriteAllText((Join-Path $OutRoot 'scheduler.json'),$restored)
+  $row=@(($restored|ConvertFrom-Json).tasks|Where-Object folder -CEQ '\')[0];$user='S-1-5-21-1-2-3-1001'
+  $pairs=[ordered]@{
+   'registration audit ACE'=@{xml=$row.xml.Replace('</SecurityDescriptor></RegistrationInfo>','S:(AU;SA;FA;;;WD)</SecurityDescriptor></RegistrationInfo>')},@{xml=$row.xml.Replace('</SecurityDescriptor></RegistrationInfo>','S:(AU;FA;FA;;;WD)</SecurityDescriptor></RegistrationInfo>')}
+   'quoted condition'=@{security=$row.security+'(XA;;FA;;;WD;(@User.Title == "Level )) one"))'},@{security=$row.security+'(XA;;FA;;;WD;(@User.Title == "Level )) two"))'}
+   'allow and deny order'=@{security=('O:BAG:SYD:(D;;FA;;;'+$user+')(A;;FA;;;'+$user+')')},@{security=('O:BAG:SYD:(A;;FA;;;'+$user+')(D;;FA;;;'+$user+')')}
+  }
+  foreach($pair in $pairs.Keys){
+   $rows=@(foreach($change in $pairs[$pair]){$copy=$row|ConvertTo-Json -Depth 5|ConvertFrom-Json;foreach($name in $change.Keys){$copy.$name=$change[$name]};$copy})
+   if(-not(Test-RehearsalTasks @($rows[0]) @($rows[0])) -or (Test-RehearsalTasks @($rows[0]) @($rows[1]))){throw ('A task with a different '+$pair+' was accepted.')}
+  }
+ }
+ 'FailedStop'{
+  $entry=Start-FixtureJourney
+  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
+  $script:FixtureStuck=$true;$script:FixtureInstalled=$true;$script:FixtureUninstalls=0
+  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend' -and $script:FixtureStuck){throw 'Fixture backend did not stop.'};Set-HarnessEntryState $Entry.id 'absent'}
+  $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
+  $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureUninstalls++;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
+  if($halted -notlike '*backend writer (process 999997)*Teardown stopped*' -or $script:FixtureUninstalls -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A failed writer stop did not halt teardown before any registry write or uninstall: '+$halted)}
+  Set-FixturePresetApplied;$script:FixtureStuck=$false
+  $refused=$false;try{Restore-RehearsalRecovery $entry {$script:FixtureInstalled}}catch{$refused=$_.Exception.Message -like 'Remove only the ledger-owned test installation*'}
+  $persisted=Get-HarnessEntryById $entry.id
+  if(-not$refused -or -not$persisted.metadata.preset.restored -or $persisted.metadata.restored){throw 'Recovery with the installation present did not repair the preset and refuse the rest.'}
+  Assert-RehearsalPreset $persisted.metadata.preset
+  $script:FixtureInstalled=$false;Restore-RehearsalRecovery $entry {$script:FixtureInstalled};Assert-FixtureRestored
+ }
+ {$_ -in 'FailedUninstall','CleanUninstall'}{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $script:FixtureInstalled=$true
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Set-FixturePresetApplied;if($Case -eq 'FailedUninstall'){throw 'Fixture uninstall failed.'};$script:FixtureInstalled=$false} $result
+  $persisted=Get-HarnessEntryById $entry.id
+  Assert-RehearsalPreset $persisted.metadata.preset
+  if($result.restoredBy -cne 'harness' -or $result.late -ne 2 -or -not$persisted.metadata.preset.restored -or -not@($result.errors|Where-Object {$_ -like '*2 original value(s) back after the uninstall*'}).Count){throw ('The repair after the uninstall was not restored and reported by the harness: '+($result.errors -join ' '))}
+  if($Case -eq 'FailedUninstall'){if($persisted.metadata.restored -or -not$script:FixtureInstalled){throw 'A failed uninstall reported the app state restored.'}}
+  else{Assert-FixtureRestored}
  }
  'OtherAccount'{
   $entry=Start-FixtureJourney
