@@ -17,8 +17,10 @@ public partial class App : Application
     public static SampleDataService Data { get; } = new SampleDataService(Locator);
     public static LiveDataService Live { get; } = new LiveDataService(Locator);
     public static OptimizerService Operations { get; } = new(Locator);
-    public static ThemeService Theme { get; } = new ThemeService(new SettingsStore());
-    public static UpdateService Updates { get; } = new();
+    public static SettingsStore Settings { get; } = new();
+    public static ThemeService Theme { get; } = new ThemeService(Settings);
+    public static UpdateService Updates { get; } = new(Settings);
+    private static System.Threading.Tasks.Task? _settling;
     public static System.Threading.CancellationTokenSource Closing { get; } = new();
     public static BugReportService BugReports { get; } = new(BugReportService.ReadWebhook(typeof(App).Assembly), new DiscordWebhookSender(),
         System.IO.Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "bug-reports"), AppLog.Folder, BugRedactor.Current());
@@ -228,9 +230,30 @@ public partial class App : Application
         ExitApp();
     }
 
-    public static void ExitApp() => Current.Exit();
+    public static async void ExitApp()
+    {
+        await SettleSettingsAsync();
+        Current.Exit();
+    }
 
-    public static void CloseWindow(Window? window) => window?.Close();
+    public static async void CloseWindow(Window? window)
+    {
+        await SettleSettingsAsync();
+        window?.Close();
+    }
+
+    public static System.Threading.Tasks.Task SettleSettingsAsync() => _settling is { IsCompleted: false } ? _settling : _settling = SettleOnceAsync();
+
+    private static async System.Threading.Tasks.Task SettleOnceAsync()
+    {
+        if (await Settings.SettleAsync() is not { } failed) return;
+        try
+        {
+            if (MainWindow?.Content?.XamlRoot is not { } root) throw new InvalidOperationException("No window is open.");
+            await new Microsoft.UI.Xaml.Controls.ContentDialog { XamlRoot = root, Content = "Couldn't save this setting: " + failed, CloseButtonText = "Close" }.ShowAsync();
+        }
+        catch (Exception error) { AppLog.Write("settings", "Couldn't save this setting: " + failed + " (" + error.Message + ")"); }
+    }
 
 #if ROO_INDUSTRIES_TEST_HOOKS
     private static async System.Threading.Tasks.Task HoldChangeAsync(string flag)

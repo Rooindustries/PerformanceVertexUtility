@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
     private bool _askingToClose;
+    private Task? _settling;
 
     public MainWindow() : this("dashboard")
     {
@@ -86,7 +87,15 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if (!RunningChanges.Any || !ReferenceEquals(App.MainWindow, this)) return;
+        if (!RunningChanges.Any || !ReferenceEquals(App.MainWindow, this))
+        {
+            if (_settling is { IsCompleted: true } || _settling is null && !App.Settings.Unsettled) return;
+            args.Cancel = true;
+            if (_settling is not null) return;
+            _settling = App.SettleSettingsAsync();
+            App.CloseWindow(this);
+            return;
+        }
         args.Cancel = true;
         if (_askingToClose) return;
         _askingToClose = true;

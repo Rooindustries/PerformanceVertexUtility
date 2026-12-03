@@ -60,7 +60,7 @@ public sealed class ThemeService
         }
 
         SimpleMode = simple;
-        _settings.Set(SimpleModeKey, simple ? "1" : "0");
+        _ = _settings.SetAsync(SimpleModeKey, simple ? "1" : "0");
         SimpleModeChanged?.Invoke();
     }
 
@@ -72,7 +72,7 @@ public sealed class ThemeService
         }
 
         ReducedEffects = reduced;
-        _settings.Set(EffectsKey, reduced ? "1" : "0");
+        _ = _settings.SetAsync(EffectsKey, reduced ? "1" : "0");
         EffectsChanged?.Invoke();
     }
 
@@ -94,7 +94,7 @@ public sealed class ThemeService
 #if ROO_INDUSTRIES_TEST_HOOKS
         RecordThemeKeys("switch");
 #endif
-        _settings.Set(ThemeKey, option.Id);
+        _ = _settings.SetAsync(ThemeKey, option.Id);
         ThemeChanged?.Invoke();
     }
 
