@@ -40,6 +40,12 @@ function Errors {
     @($all | Where-Object { $_.Current.Name -like '*Another program kept*' })
 }
 
+function Dialogs {
+    if ($script:app.HasExited) { return @() }
+    $close = [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'CloseButton')
+    @($script:window.FindAll($TS::Descendants, $close))
+}
+
 function Open-App {
     if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) } else { [IO.File]::WriteAllText($settings, '{}') }
     $script:app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
@@ -89,7 +95,7 @@ function Close-Held([bool]$Twice) {
     }
     $shown = Poll { if (@(Errors).Count) { $clock.ElapsedMilliseconds } } 10
     Start-Sleep -Milliseconds 500
-    $count = @(Errors).Count
+    $count = if (@(Errors).Count) { @(Dialogs).Count } else { 0 }
     if ($count) {
         $button = Poll { Find 'CloseButton' } 10
         $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -126,15 +132,15 @@ try {
     $results = Close-Held $false
     $once = $results[-1]
     $what = 'Closing with settings.json held and two changes waiting shows the real error once'
-    $what += ' within one 2 s limit from the first change, then closes and leaves the file whole'
-    $passed = $once.shown -and $once.shown -lt 2700 -and $once.count -eq 1 -and $once.exited -and $once.whole
+    $what += ' within one 2 s limit (3 s with the clicks), then closes and leaves the file whole'
+    $passed = $once.shown -and $once.shown -lt 3000 -and $once.count -eq 1 -and $once.exited -and $once.whole
     Assert $passed ($what + ' (' + $once.shown + ' ms)')
 
     $results = Close-Held $true
     $twice = $results[-1]
     $what = 'A second close while the settings save is finishing is ignored,'
     $what += ' the error shows once and the window then closes'
-    $passed = $twice.shown -and $twice.shown -lt 2700 -and $twice.count -eq 1 -and $twice.exited -and $twice.whole
+    $passed = $twice.shown -and $twice.shown -lt 3000 -and $twice.count -eq 1 -and $twice.exited -and $twice.whole
     Assert $passed ($what + ' (' + $twice.shown + ' ms)')
 } finally {
     if ($script:held) { $script:held.Dispose() }
