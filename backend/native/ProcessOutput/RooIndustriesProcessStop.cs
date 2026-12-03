@@ -86,20 +86,9 @@ namespace RooIndustries.Optimization.ProcessOutput
         private static ProcessStopResult Failed(SafeProcessHandle process, out int error)
         {
             error = Marshal.GetLastWin32Error();
-            bool exited = Exited(process);
-            if (!exited && !Ending(process)) return ProcessStopResult.Error;
+            if (!Exited(process)) return ProcessStopResult.Error;
             error = 0;
-            return exited ? ProcessStopResult.Gone : ProcessStopResult.Running;
-        }
-
-        private static bool Ending(SafeProcessHandle process)
-        {
-            int size = Marshal.SizeOf(typeof(ExtendedBasicInformation));
-            ExtendedBasicInformation information = new ExtendedBasicInformation();
-            information.Size = (IntPtr)size;
-            int returned;
-            int status = NtQueryInformationProcess(process, 0, ref information, size, out returned);
-            return status >= 0 && (information.Flags & 4) != 0;
+            return ProcessStopResult.Gone;
         }
 
         private static int SameFile(string live, string expected)
@@ -150,21 +139,10 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
-        [DllImport("ntdll.dll")]
-        private static extern int NtQueryInformationProcess(
-            SafeProcessHandle process, int kind, ref ExtendedBasicInformation information, int size, out int returned);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct ExtendedBasicInformation
-        {
-            public IntPtr Size, ExitStatus, PebBaseAddress, AffinityMask, BasePriority;
-            public IntPtr UniqueProcessId, InheritedFromUniqueProcessId;
-            public uint Flags;
-        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FileIdInfo
