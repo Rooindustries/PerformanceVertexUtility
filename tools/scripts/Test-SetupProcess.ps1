@@ -5,7 +5,12 @@ if (-not $IsccPath) {
     foreach ($candidate in @((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'), (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'), (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'))) { if (Test-Path -LiteralPath $candidate) { $IsccPath = $candidate; break } }
 }
 if (-not $IsccPath) { throw 'Inno Setup 6 was not found.' }
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
+$failed = [Collections.Generic.List[string]]::new()
+function Assert([bool]$Condition, [string]$Message) {
+    if ($Condition) { Write-Output ('PASS ' + $Message); return }
+    $failed.Add($Message)
+    Write-Output ('FAIL ' + $Message)
+}
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
 if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
@@ -69,7 +74,9 @@ try {
     $left = @($report | Where-Object { $_ -like 'E *' } | ForEach-Object { $_.Substring(2) })
     Assert ((($left | Sort-Object) -join ',') -ceq ((@($pinnedNames | ForEach-Object { $_ + '=0' }) | Sort-Object) -join ',')) 'Setup clears every variable that starts with DOTNET_, COMPlus_, CORECLR_, COR_ or COREHOST_, whatever its name, and leaves only the pinned diagnostics switches at 0'
     Assert ($report -contains 'F unrelated=kept') 'Setup leaves an unrelated variable alone'
-    Assert ($report -contains 'G ran=1 exit=0' -and (Get-Content -LiteralPath (Join-Path $work 'governor.log') -Raw) -match 'Suspended 0 governor tasks') 'The real governor setup script completes under the installer environment'
+    $governorLog = Get-Content -LiteralPath (Join-Path $work 'governor.log') -Raw -ErrorAction SilentlyContinue
+    $suspended = $governorLog -match 'Suspended 0 governor tasks'
+    Assert ($report -contains 'G ran=1 exit=0' -and $suspended) 'The real governor setup script completes under the installer environment'
     Assert (-not (Test-Path -LiteralPath (Join-Path $work 'scratch'))) 'No file or folder appeared at a path named by a cleared variable'
     $plain = @($report | Where-Object { $_ -match '^D ran=1 exit=0 ms=(\d+)$' })
     Assert ($plain.Count -eq 1 -and [int]([regex]::Match($plain[0], '\d+$').Value) -ge 11000) 'Setup''s plain wait on the same kind of script has no limit'
@@ -80,3 +87,4 @@ try {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
 Assert (-not (Test-Path -LiteralPath $work)) 'The setup process check removes its folder'
+if ($failed.Count) { throw ('Failed: ' + ($failed -join '; ')) }
