@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + [guid]::NewGuid().ToString('N'))
 $markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
+$swapRoot = $tempRoot + '-swap'
+$swapAway = $swapRoot + '-away'
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
@@ -293,22 +295,10 @@ function Refresh-Hashes($Case) {
     $Case.args.OfficialPreviewSha256=(Get-FileHash $Case.args.OfficialPreviewPath -Algorithm SHA256).Hash
     $Case.args.CleanupManifestSha256=(Get-FileHash $Case.args.CleanupManifestPath -Algorithm SHA256).Hash
 }
-$fixtureMarker = $null
-function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
-    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.' }
-    if ($null -eq $script:fixtureMarker) {
-        [IO.Directory]::CreateDirectory($Root) | Out-Null
-        $script:fixtureMarker = Get-RooIndustriesDataRootMarkerName $Root
-    }
-    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($markerKey, $true)
-    try {
-        $key.SetValue($script:fixtureMarker + '|protected-at', $ProtectedAtUtc.ToFileTimeUtc(), [Microsoft.Win32.RegistryValueKind]::QWord)
-        $key.SetValue($script:fixtureMarker, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value, [Microsoft.Win32.RegistryValueKind]::String)
-    } finally { $key.Dispose() }
-}
+function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) { Protect-RooIndustriesFixtureFolder $Root $markerKey $ProtectedAtUtc }
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot,$swapRoot,$swapAway)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
@@ -354,6 +344,31 @@ try {
         Assert ($restore.status -eq 'success' -and (Get-Content (Join-Path $case.targets[0] 'nested\data.txt') -Raw).Trim() -eq 'original cache' -and (Get-Content $case.targets[1] -Raw).Trim() -eq 'original file') "Restore attempt $_ returns the exact original contents"
         Assert (@(Get-ChildItem $case.targets[0] -Recurse -File).Count -eq 1) 'Repeated folder restore does not nest backup folders'
     }
+    New-RooIndustriesFixtureFolder $swapRoot
+    Set-FixtureProtection $swapRoot ([DateTime]::UtcNow.AddMinutes(-1))
+    $swapManifest = Join-Path $swapRoot 'rollback.json'
+    Copy-Item -LiteralPath $a.RollbackManifestPath -Destination $swapManifest
+    $signal = Join-Path $tempRoot 'swap-signal'
+    $heldArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $restoreScript + '" -RollbackManifestPath "' + $swapManifest + '"'
+    $heldArgs += ' -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply -FixtureMarkerKey "' + $markerKey + '"'
+    $heldArgs += ' -FixtureHoldSignal "' + $signal + '" -OutputPath "' + $signal + '.json"'
+    $heldRestore = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $heldArgs -WindowStyle Hidden -PassThru
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not (Test-Path -LiteralPath ($signal + '.held')) -and -not $heldRestore.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        $reachedCopy = Test-Path -LiteralPath ($signal + '.held')
+        $during = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'")
+    } finally { [IO.File]::WriteAllText($signal + '.release', '') }
+    if (-not $heldRestore.WaitForExit(90000)) { $heldRestore.Kill(); throw 'The held restore did not finish.' }
+    $kept = Get-Content -LiteralPath ($signal + '.json') -Raw | ConvertFrom-Json
+    Assert ($reachedCopy -and $during -like 'REFUSED*' -and $kept.status -eq 'success') ('A restore keeps its protected folder in place from its check to its copy, then restores from it (' + $during + ')')
+    $replace = "Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'"
+    $replace += "; [IO.Directory]::CreateDirectory('" + $swapRoot + "') | Out-Null"
+    $replace += "; foreach (`$name in 'rollback.json','" + $script:RooIndustriesFixtureMarker + "') { [IO.File]::WriteAllText('" + $swapRoot + "\' + `$name, [IO.File]::ReadAllText('" + $swapAway + "\' + `$name)) }"
+    $swapped = Invoke-RooIndustriesStandard $replace
+    $replaced = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
+    $gate = @($replaced.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
+    Assert ($swapped -eq 'DONE' -and $replaced.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($replaced.gates | Where-Object { $_.blocking }).Count -eq 1) ("A replaced data folder isn't trusted: its recent backup is refused by the protection gate alone (" + $swapped + ')')
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
@@ -773,7 +788,7 @@ try {
         Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
     }
     try {
-        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+        foreach ($folder in @($tempRoot, $swapRoot, $swapAway)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
     }
     catch {
         if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }

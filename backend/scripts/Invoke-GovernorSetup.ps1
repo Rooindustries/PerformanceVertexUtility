@@ -294,12 +294,13 @@ function Get-UserLocalFolder([string]$Sid){
 
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
-    if($full -and $script:SetupCommonLoaded){
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
-    }
-    $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
-    return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
+    if(-not $script:SetupCommonLoaded){return $false}
+    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    if($null -eq $key -or $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -cne $Sid){return $false}
+    $handle=Open-RooIndustriesProtectedFolder $Root $key
+    if(-not $handle){return $false}
+    $handle.Dispose()
+    return $true
 }
 
 function Get-GovernorTasks {

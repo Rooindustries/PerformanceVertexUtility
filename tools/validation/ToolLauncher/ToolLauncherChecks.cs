@@ -68,7 +68,7 @@ static class ToolLauncherChecks
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + "|identity", false);
         }
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "Tool launcher verification removes its executable, cache and package fixture");
         PlainErrors(check);
@@ -152,7 +152,7 @@ static class ToolLauncherChecks
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + "|identity", false);
         }
         check(!Directory.Exists(root), "The plain error check removes its tool pack, cache and package fixture");
     }

@@ -109,12 +109,7 @@ public static class RooIndustriesBulkAccessFixture {
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
 }
 '@
-function Set-FixtureProtection([string]$Root){
-    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.'}
-    $script:fixtureMarker=Get-RooIndustriesDataRootMarkerName $Root
-    $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($markerKey,$true)
-    try{$key.SetValue($script:fixtureMarker+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord);$key.SetValue($script:fixtureMarker,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
-}
+function Set-FixtureProtection([string]$Root){Protect-RooIndustriesFixtureFolder $Root $markerKey}
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
     $guarded=@($root,$outside,$ordinary,$unmarked)

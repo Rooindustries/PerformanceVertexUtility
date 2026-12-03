@@ -5,7 +5,8 @@ param(
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved,
-    [string]$FixtureMarkerKey = ''
+    [string]$FixtureMarkerKey = '',
+    [string]$FixtureHoldSignal = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,13 +54,16 @@ function New-CleanupRestoreGate {
 $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
+$hold = $null
 try {
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }
+    if ($FixtureHoldSignal -and -not $AllowDisposableFixtureApply) { throw 'A fixture hold signal requires AllowDisposableFixtureApply.' }
     if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
+    $hold = Open-RooIndustriesMarkedHold $manifestPath $FixtureMarkerKey
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
@@ -91,7 +95,7 @@ try {
             (New-CleanupRestoreGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
             (New-CleanupRestoreGate 'real-system-restore-flag' 'Real-system restore allowed' $true ([bool]$AllowRealSystemExecution) 'Restoring real cleanup targets requires the real-system restore flag.' $null),
             (New-CleanupRestoreGate 'explicit-user-approval' 'Explicit restore approval captured' $true ([bool]$UserApproved) 'Restoring real cleanup targets requires explicit user approval.' $null),
-            (New-CleanupRestoreGate 'written-after-protection' 'Backup was made after the data folder was protected' $true (Test-RooIndustriesWrittenAfterProtection $manifestPath $FixtureMarkerKey) ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path $manifestPath -Parent)+'.') $null),
+            (New-CleanupRestoreGate 'written-after-protection' 'Backup was made after the data folder was protected' $true $hold.written ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path $manifestPath -Parent)+'.') $null),
             (New-CleanupRestoreGate 'approved-restore-paths' 'Restore uses approved targets and backup storage' $true ($invalidBackups.Count -eq 0) 'Targets must match the saved allowlist; backups must stay inside the saved root without reparse paths.' $null),
             (New-CleanupRestoreGate 'backup-files-present' 'Backup files are present' $true ($missingBackups.Count -eq 0) 'Every backup referenced by the rollback manifest must exist.' ([pscustomobject]@{ missingBackupCount = $missingBackups.Count })),
             (New-CleanupRestoreGate 'restore-destinations-unchanged' 'Restore targets are unchanged since cleanup' $true ($conflicts.Count -eq 0) 'Some cleanup targets changed after cleanup, so nothing was restored. Move or rename the changed items listed here, then restore again.' ([pscustomobject]@{ conflictCount = $conflicts.Count; conflicts = @($conflicts | Select-Object -First 20) }))
@@ -115,6 +119,11 @@ try {
             foreach ($backup in $backups) {
                 if (-not (Test-RooIndustriesCleanupPathWithin ([string]$backup.backupPath) $fixtureBackups)) { throw ("Restore backup is outside the fixture's backup folder: " + $backup.backupPath) }
             }
+        }
+        if ($FixtureHoldSignal) {
+            [IO.File]::WriteAllText($FixtureHoldSignal + '.held', '')
+            $released = [DateTime]::UtcNow.AddSeconds(60)
+            while (-not [IO.File]::Exists($FixtureHoldSignal + '.release') -and [DateTime]::UtcNow -lt $released) { Start-Sleep -Milliseconds 50 }
         }
         $lock = [System.IO.FileStream]::new($manifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         foreach ($backup in $backups) {
@@ -189,4 +198,5 @@ try {
     exit 1
 } finally {
     if ($null -ne $lock) { $lock.Dispose() }
+    Close-RooIndustriesMarkedHold $hold
 }

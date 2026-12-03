@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -15,10 +15,9 @@ try {
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
     if($short -eq $long -or $short -notmatch '~'){Write-Output 'SKIP This volume has no 8.3 short names, so a short path cannot be produced here';return}
-    $key=$hklm.CreateSubKey($markerKey,$true)
+    Protect-RooIndustriesFixtureFolder $long $markerKey
+    $key=$hklm.OpenSubKey($markerKey,$true)
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $key.SetValue($names[0]+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
-    $key.SetValue($names[0],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.SetValue($names[1],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.Dispose()
     Start-Sleep -Milliseconds 200
@@ -39,9 +38,8 @@ try {
     Check (Test-RooIndustriesWrittenAfterProtection $shortLater) 'A file written after protection is recognized through the 8.3 path'
     Check (-not (Test-RooIndustriesWrittenAfterProtection $shortEarlier)) 'A file older than the protection is still refused through the 8.3 path'
     Check (-not (Test-RooIndustriesWrittenAfterProtection (Join-Path $short 'missing.txt'))) 'A missing file is never recognized as written after protection'
+    Protect-RooIndustriesFixtureFolder (Join-Path $long 'inner') $markerKey ([DateTime]::UtcNow.AddHours(-1))
     $key=$hklm.OpenSubKey($markerKey,$true)
-    $key.SetValue($names[2]+'|protected-at',[DateTime]::UtcNow.AddHours(-1).ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
-    $key.SetValue($names[2],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.SetValue($names[3],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.Dispose()
     $carried=Join-Path $long 'inner\carried.txt'
@@ -64,7 +62,7 @@ try {
 } finally {
     $key=$hklm.OpenSubKey($markerKey,$true)
     if($key){
-        foreach($name in $names){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
+        foreach($name in $names){foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
         $key.Dispose()
     }
     if($created){
@@ -81,5 +79,5 @@ try {
 }
 Check (-not (Test-Path -LiteralPath $long)) 'Marker path validation removes its folder'
 $left=$hklm.OpenSubKey($markerKey)
-Check (-not $left -or -not @($left.GetValueNames()|Where-Object{$names -contains ($_ -replace '\|protected-at$','')}).Count) 'Marker path validation removes its own marker values'
+Check (-not $left -or -not @($left.GetValueNames()|Where-Object{$names -contains ($_ -replace '\|(protected-at|identity)$','')}).Count) 'Marker path validation removes its own marker values'
 if($left){$left.Dispose()}

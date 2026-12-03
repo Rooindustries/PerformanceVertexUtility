@@ -145,7 +145,7 @@ static class TemporaryRecordChecks
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             var marker = PolicyRootSecurity.MarkerName(store.Root);
             markers?.DeleteValue(marker, false);
-            markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(marker + "|identity", false);
         }
         check(!Directory.Exists(parent), "Temporary record validation removes its process, rules and records");
     }

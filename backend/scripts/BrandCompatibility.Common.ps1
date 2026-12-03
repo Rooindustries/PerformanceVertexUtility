@@ -94,37 +94,84 @@ function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKe
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
-function Assert-RooIndustriesProtectedFolder([string]$Path) {
-    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){return}
+function Get-RooIndustriesFolderProblem([string]$Path) {
     $trusted=@('S-1-5-32-544','S-1-5-18')
     $item=Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    $problem=if(-not $item -or -not $item.PSIsContainer){'missing'}elseif($item.Attributes -band [IO.FileAttributes]::ReparsePoint){'it is a link'}else{
-        $acl=$item.GetAccessControl()
-        if(-not $acl.AreAccessRulesProtected){'it inherits permissions'}
-        elseif($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){'it is not owned by Administrators'}
-        elseif(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){'it does not limit owner rights'}
-        elseif(-not (Test-RooIndustriesDataRootMarked $Path)){'the app never protected it'}
-        else{
-            $writers=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
-            if($writers.Count -gt 0){$writers[0].IdentityReference.Value+' can change it'}else{''}
-        }
-    }
+    if(-not $item -or -not $item.PSIsContainer){return 'missing'}
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'it is a link'}
+    $acl=$item.GetAccessControl()
+    if(-not $acl.AreAccessRulesProtected){return 'it inherits permissions'}
+    if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return 'it is not owned by Administrators'}
+    $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow'})
+    if(@($rules|Where-Object {$_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){return 'it does not limit owner rights'}
+    $writers=@($rules|Where-Object {$trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
+    if($writers.Count -gt 0){return $writers[0].IdentityReference.Value+' can change it'}
+    return ''
+}
+
+function Assert-RooIndustriesProtectedFolder([string]$Path) {
+    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){return}
+    $problem=Get-RooIndustriesFolderProblem $Path
+    if(-not $problem -and -not (Test-RooIndustriesDataRootMarked $Path)){$problem='the app never protected it'}
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
+function Open-RooIndustriesFolderHandle([string]$Path) {
+    if(-not ('RooIndustries.FolderHold' -as [type])){Add-Type -Namespace RooIndustries -Name FolderHold -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", SetLastError = true)]
+static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int kind, byte[] data, int size);
+public static Microsoft.Win32.SafeHandles.SafeFileHandle Open(string path) {
+    return CreateFileW(path, 0x1 | 0x80 | 0x20000 | 0x100000, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+}
+public static string Identity(Microsoft.Win32.SafeHandles.SafeFileHandle handle) {
+    var data = new byte[24];
+    if (!GetFileInformationByHandleEx(handle, 18, data, 24)) return null;
+    return BitConverter.ToUInt64(data, 0).ToString("X16") + "-" + BitConverter.ToString(data, 8, 16).Replace("-", "");
+}
+'@}
+    return [RooIndustries.FolderHold]::Open($Path)
+}
+
+function Open-RooIndustriesProtectedFolder([string]$Directory,$Key) {
+    $recorded=$Key.GetValue((Get-RooIndustriesDataRootMarkerName $Directory)+'|identity')
+    if($recorded -isnot [string]){return $null}
+    $handle=Open-RooIndustriesFolderHandle $Directory
+    try {$trusted=-not $handle.IsInvalid -and [RooIndustries.FolderHold]::Identity($handle) -ceq $recorded -and -not (Get-RooIndustriesFolderProblem $Directory)}
+    catch {$trusted=$false}
+    if($trusted){return $handle}
+    $handle.Dispose()
+    return $null
+}
+
+function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey='') {
+    $hold=[pscustomobject]@{written=$false;handles=[Collections.Generic.List[IDisposable]]::new()}
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
-    if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}
+    if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $hold}
     $full=[IO.Path]::GetFullPath($Path)
-    $latest=$null
+    $latest=$null;$verified=$true
     for($directory=[IO.Path]::GetDirectoryName($full);$directory;$directory=[IO.Path]::GetDirectoryName($directory)){
         $name=Get-RooIndustriesDataRootMarkerName $directory
         if($null -eq $key.GetValue($name)){continue}
         $at=$key.GetValue($name+'|protected-at')
-        if($null -eq $at){return $false}
+        $handle=Open-RooIndustriesProtectedFolder $directory $key
+        if($handle){$hold.handles.Add($handle)}
+        if($null -eq $at -or -not $handle){$verified=$false;continue}
         if($null -eq $latest -or [int64]$at -gt $latest){$latest=[int64]$at}
     }
-    return ($null -ne $latest) -and ((Get-Item -LiteralPath $full -Force).CreationTimeUtc.ToFileTimeUtc() -gt $latest)
+    $created=(Get-Item -LiteralPath $full -Force).CreationTimeUtc.ToFileTimeUtc()
+    $hold.written=$verified -and ($null -ne $latest) -and $created -gt $latest
+    return $hold
+}
+
+function Close-RooIndustriesMarkedHold($Hold) {
+    if($Hold){foreach($handle in $Hold.handles){$handle.Dispose()}}
+}
+
+function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
+    $hold=Open-RooIndustriesMarkedHold $Path $FixtureMarkerKey
+    try {return $hold.written} finally {Close-RooIndustriesMarkedHold $hold}
 }
 
 function Get-RooIndustriesUserFolder {

@@ -179,3 +179,46 @@ foreach($folder in @($plan.folders)){
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
+
+function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[DateTime]$ProtectedAtUtc=[DateTime]::UtcNow) {
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $acl.SetAccessRuleProtection($true,$false)
+    $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $rules=@(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@($user.Value,'ReadAndExecute, Synchronize'))
+    foreach($rule in $rules){
+        $sid=[Security.Principal.SecurityIdentifier]::new($rule[0])
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]$rule[1],$inherit,'None','Allow'))
+    }
+    [IO.Directory]::CreateDirectory($Root)|Out-Null
+    (Get-Item -LiteralPath $Root -Force).SetAccessControl($acl)
+    $identity=$null
+    if(Get-Command Open-RooIndustriesFolderHandle -ErrorAction SilentlyContinue){
+        $handle=Open-RooIndustriesFolderHandle $Root
+        try {$identity=[RooIndustries.FolderHold]::Identity($handle)} finally {$handle.Dispose()}
+    }
+    $name=Get-RooIndustriesDataRootMarkerName $Root
+    $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($MarkerKey,$true)
+    try {
+        $key.SetValue($name+'|protected-at',$ProtectedAtUtc.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
+        if($identity){$key.SetValue($name+'|identity',$identity,[Microsoft.Win32.RegistryValueKind]::String)}
+        $key.SetValue($name,$user.Value,[Microsoft.Win32.RegistryValueKind]::String)
+    } finally {$key.Dispose()}
+}
+
+function Invoke-RooIndustriesStandard([string]$Script) {
+    $result=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-standard-'+[Guid]::NewGuid().ToString('N')+'.txt')
+    $body='try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
+    $body+=';[IO.File]::WriteAllText('''+$result+'.tmp'',$outcome);[IO.File]::Move('''+$result+'.tmp'','''+$result+''')'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+    $system=[Environment]::SystemDirectory
+    $inner=(Join-Path $system 'conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded
+    Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden -Wait
+    $deadline=[DateTime]::UtcNow.AddSeconds(60)
+    while(-not [IO.File]::Exists($result) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+    if(-not [IO.File]::Exists($result)){throw 'The standard-token helper did not report.'}
+    $text=[IO.File]::ReadAllText($result)
+    [IO.File]::Delete($result)
+    return $text
+}

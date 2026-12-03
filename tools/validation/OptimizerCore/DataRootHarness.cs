@@ -129,7 +129,7 @@ static class DataRootHarness
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);
-            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(name + "|identity", false);
             suspended?.DeleteValue(name, false);
         }
     }

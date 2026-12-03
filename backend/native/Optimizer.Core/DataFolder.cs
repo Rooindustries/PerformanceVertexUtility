@@ -60,7 +60,7 @@ public static class DataFolder
     {
         var root = Root;
         if (!Secured(root)) PolicyRootSecurity.Secure(root, Kind);
-        if (PolicyRootSecurity.Elevated()) { PolicyRootSecurity.RepairMarker(root); ResumeInterrupted(root); }
+        if (PolicyRootSecurity.Elevated()) { PolicyRootSecurity.RepairMarker(root); ResumeInterrupted(root); PolicyRootSecurity.SettleMarkers(); }
         return root;
     }
 
@@ -76,7 +76,7 @@ public static class DataFolder
         {
             var root = Root;
             if (_lease is { Moved: false }) return root;
-            if (!_resumed) { _resumed = true; ResumeInterrupted(root); }
+            if (!_resumed) { _resumed = true; ResumeInterrupted(root); PolicyRootSecurity.SettleMarkers(); }
             if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root))) throw new UnauthorizedAccessException(NotProtected);
             PolicyRootSecurity.RepairMarker(root);
             PolicyRootLease lease;

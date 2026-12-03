@@ -38,11 +38,11 @@ sealed class FixtureScope
             finally
             {
                 using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix, marker + "|identity" })
                 {
                     if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
                     var kind = key.GetValueKind(name); var value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
+                    if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : name.EndsWith("|identity", StringComparison.Ordinal) ? kind != RegistryValueKind.String : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
                     owned[name] = (kind, value!); Save("secured");
                 }
             }
@@ -95,7 +95,7 @@ sealed class FixtureScope
             try
             {
                 using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix, marker + "|identity" })
                 {
                     if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
                     if (!owned.TryGetValue(name, out var field) || key.GetValueKind(name) != field.Kind || !Equals(key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), field.Value)) throw new InvalidDataException("Fixture marker changed; preserved " + name);

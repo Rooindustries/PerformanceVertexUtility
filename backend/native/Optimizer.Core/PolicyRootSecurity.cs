@@ -34,7 +34,7 @@ public static class EarlierVersion
     public const string Refusal = Line + " The app cannot check that nobody changed it, so it needs your confirmation first.";
 }
 
-public static class PolicyRootSecurity
+public static partial class PolicyRootSecurity
 {
     public const string NotAdministrator = "Saved rules need administrator rights. Open the app as an administrator and try again.";
     public static string MarkerKey =>
@@ -118,7 +118,7 @@ public static class PolicyRootSecurity
         else if (Problem(root, DataFolder.Kind, deep: false) is not null) throw new UnauthorizedAccessException("The new data folder changed during its pending repair. The app kept both folders for review.");
         using var lease = PolicyRootLease.Acquire(root, DataFolder.Kind, deep: false);
         if (created) Pause("repair-created");
-        Mark(marker, user);
+        Mark(marker, user, root, created);
         DataFolder.WriteRecoveryNotice(root, repair.KeptAt is { } retained && EntryExists(retained) ? retained : null);
         if (lease.Moved) throw new UnauthorizedAccessException("The new data folder moved during its repair. The app kept both folders for review.");
         key.DeleteValue(pendingName, false); key.Flush();
@@ -167,19 +167,19 @@ public static class PolicyRootSecurity
         {
             LastReport = null;
             if (repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
-            if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
+            if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user, root, false); Tidy(root, parent, name, kind); return false; }
             if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Marked(marker))
                 Directory.Move(root, Path.Combine(parent, name + ".untrusted-" + Guid.NewGuid().ToString("N")));
             if (!Directory.Exists(root))
             {
                 Directory.CreateDirectory(parent);
                 CreateSecured(root, user, kind);
-                Mark(marker, user);
+                Mark(marker, user, root, true);
                 if (repairMarked) DataFolder.WriteRecoveryNotice(root, null);
                 Tidy(root, parent, name, kind);
                 return false;
             }
-            if (Problem(root, kind) is null) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
+            if (Problem(root, kind) is null) { Mark(marker, user, root, false); Tidy(root, parent, name, kind); return false; }
             if (Marked(marker))
                 throw new UnauthorizedAccessException("The " + kind.Label + " was changed without administrator rights after it was protected, so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
             if (!kind.KeepUntrusted) RequireMigratable(root, kind);
@@ -187,7 +187,7 @@ public static class PolicyRootSecurity
             try
             {
                 Migrate(root, parent, name, user, kind);
-                Mark(marker, user);
+                Mark(marker, user, root, true);
                 Tidy(root, parent, name, kind);
             }
             catch (Exception error)
@@ -862,13 +862,6 @@ public static class PolicyRootSecurity
         return key?.GetValue(marker) is not null;
     }
 
-    private static void Mark(string marker, SecurityIdentifier user)
-    {
-        using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
-        if (key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
-        if (key.GetValue(marker) is null) key.SetValue(marker, user.Value, RegistryValueKind.String);
-    }
-
     public static void RepairMarker(string root)
     {
         var marker = MarkerName(root);
@@ -882,40 +875,6 @@ public static class PolicyRootSecurity
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
         return key?.GetValue(MarkerName(root) + ProtectedAtSuffix) is long time ? DateTime.FromFileTimeUtc(time) : null;
-    }
-
-    public static bool WrittenAfterProtection(string file)
-    {
-        var full = Normalize(file);
-        DateTime? latest = null;
-        for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
-        {
-            if (!Marked(MarkerName(directory))) continue;
-            if (ProtectedAt(directory) is not { } at) return false;
-            if (latest is null || at > latest) latest = at;
-        }
-        return latest is { } protectedAt && File.Exists(full) && File.GetCreationTimeUtc(full) > protectedAt;
-    }
-
-    public static bool SavedBeforeProtection(string file)
-    {
-        var full = Normalize(file);
-        var temporaries = OperationFiles.Temporaries(full).Where(File.Exists).ToArray();
-        string[] saved = File.Exists(full) ? [full] : temporaries;
-        if (saved.Length == 0) return false;
-        for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
-            if (Marked(MarkerName(directory))) return saved.Any(path => !WrittenAfterProtection(path));
-        return false;
-    }
-
-    public static void RequireWrittenAfterProtection(string file, string message)
-    {
-        if (!WrittenAfterProtection(file)) throw new InvalidDataException(message);
-    }
-
-    public static void RequireConfirmedEarlierVersion(string file, bool confirmed)
-    {
-        if (!confirmed && SavedBeforeProtection(file)) throw new EarlierVersionException(EarlierVersion.Refusal);
     }
 
     private static string ProfilePath(SecurityIdentifier user)
@@ -1037,7 +996,7 @@ public sealed class PolicyRootLease : IDisposable
 
     internal static SafeFileHandle OpenDirectory(string path)
     {
-        var handle = CreateFile(PolicyRootSecurity.Normalize(path), 0x1 | 0x20000 | 0x100000, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        var handle = CreateFile(PolicyRootSecurity.Normalize(path), 0x1 | 0x80 | 0x20000 | 0x100000, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = Marshal.GetLastWin32Error();
         handle.Dispose();
@@ -1063,6 +1022,8 @@ public sealed class PolicyRootLease : IDisposable
     }
 
     public bool Moved => !string.Equals(FinalPath(_handle), _opened, StringComparison.OrdinalIgnoreCase);
+
+    public string Identity => PolicyRootSecurity.IdentityText(_handle);
 
     internal static string? FinalPath(SafeFileHandle handle) => NativeFiles.FinalPath(handle);
 

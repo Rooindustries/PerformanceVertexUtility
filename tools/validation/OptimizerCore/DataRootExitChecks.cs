@@ -163,6 +163,76 @@ static partial class DataFolderChecks
         finally { H.Forget(strayRoot); H.Delete(strayRoot); H.Sweep(strays); }
     }
 
+    private static bool Identified(string root)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+        return key?.GetValue(PolicyRootSecurity.MarkerName(root) + "|identity") is string;
+    }
+
+    private static void MarkerIdentity(Action<bool, string> check)
+    {
+        var id = H.Name("identity");
+        var root = Path.Combine(H.Local, id);
+        var away = root + "-away";
+        var other = root + "-other";
+        var upgraded = root + "-upgraded";
+        var gone = root + "-gone";
+        var damaged = root + "-damaged";
+        try
+        {
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            var marker = PolicyRootSecurity.MarkerName(root);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)!)
+            {
+                var own = key.GetValueNames().Where(name => name == marker || name.StartsWith(marker + "|", StringComparison.Ordinal)).ToArray();
+                check(key.GetValueKind(marker) == RegistryValueKind.String && Equals(key.GetValue(marker), WindowsIdentity.GetCurrent().User!.Value) &&
+                    key.GetValueKind(marker + PolicyRootSecurity.ProtectedAtSuffix) == RegistryValueKind.QWord, "Older versions still read the marker: its own value is the Windows user and its protection time keeps its form");
+                check(Identified(root) && own.All(name => name == marker || name.Contains('|')), "The folder identity sits in its own value, which older versions skip: " + string.Join(", ", own));
+            }
+            Thread.Sleep(100);
+            var journal = Path.Combine(root, "journal.json");
+            File.WriteAllText(journal, "{}");
+            check(PolicyRootSecurity.WrittenAfterProtection(journal) && !PolicyRootSecurity.SavedBeforeProtection(journal), "A file in the real protected data folder is trusted");
+            var moved = H.Standard("rename", root, away);
+            var planted = H.Standard("plant", root, "journal.json|{}");
+            check(moved == "RENAMED" && planted == "PLANTED", "A standard user renames the protected folder away while the app is stopped and recreates it with a recent file (" + moved + ", " + planted + ")");
+            check(!PolicyRootSecurity.WrittenAfterProtection(journal) && PolicyRootSecurity.SavedBeforeProtection(journal), "A replaced data folder isn't trusted: its recent file needs the earlier-version confirmation");
+            PolicyRootSecurity.Secure(other, DataFolder.Kind);
+            Thread.Sleep(100);
+            File.WriteAllText(Path.Combine(other, "journal.json"), "{}");
+            H.Delete(root);
+            var swapped = H.Standard("rename", other, root);
+            check(swapped == "RENAMED" && PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is null && !PolicyRootSecurity.WrittenAfterProtection(journal),
+                "Another protected folder moved into the path isn't trusted either (" + swapped + ")");
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            check(Identified(root) && PolicyRootSecurity.SavedBeforeProtection(journal), "Protecting that folder again starts a new protection time, so its older files still need confirmation");
+
+            foreach (var folder in new[] { upgraded, gone, damaged }) PolicyRootSecurity.Secure(folder, DataFolder.Kind);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!)
+                foreach (var folder in new[] { upgraded, gone, damaged }) key.DeleteValue(PolicyRootSecurity.MarkerName(folder) + "|identity", false);
+            var kept = PolicyRootSecurity.ProtectedAt(upgraded);
+            H.Delete(gone);
+            var broken = H.Standard("rename", damaged, damaged + "-old") + " " + H.Standard("plant", damaged, "journal.json|{}");
+            check(broken == "RENAMED PLANTED", "A pre-identity marked folder is replaced by a standard user (" + broken + ")");
+            var settles = H.Has(typeof(PolicyRootSecurity), "SettleMarkers");
+            check(settles, "The app settles its markers when it starts");
+            if (!settles) return;
+            H.Api(typeof(PolicyRootSecurity), "SettleMarkers");
+            check(Identified(upgraded) && PolicyRootSecurity.ProtectedAt(upgraded) == kept, "A pre-identity marker whose folder passes the check gets its identity and keeps its protection time");
+            check(!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(gone)) && PolicyRootSecurity.ProtectedAt(gone) is null, "A marker whose folder is gone is pruned at start");
+            check(PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(damaged)) && !Identified(damaged) && !PolicyRootSecurity.WrittenAfterProtection(Path.Combine(damaged, "journal.json")),
+                "A pre-identity marker whose folder fails the check stays and is never trusted");
+            Exception? refused = null;
+            try { PolicyRootSecurity.Secure(damaged, DataFolder.Kind); } catch (Exception error) { refused = error; }
+            check(refused is UnauthorizedAccessException && refused.Message.Contains("changed without administrator rights"), "That folder still gets today's refusal: " + refused?.Message);
+        }
+        finally
+        {
+            H.Forget(root, other, upgraded, gone, damaged);
+            H.Delete(root, away, other, upgraded, gone, damaged, damaged + "-old"); H.Sweep(id);
+        }
+    }
+
     private static void Unreadable(Action<bool, string> check)
     {
         var id = H.Name("unreadable");

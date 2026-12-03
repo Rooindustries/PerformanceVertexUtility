@@ -2,7 +2,7 @@ param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Protecting a folder needs administrator rights to write its own marker value';return}
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -11,6 +11,9 @@ $local=[Environment]::GetFolderPath('LocalApplicationData')
 $data=Join-Path $local ('RooIndustriesDataFix-gate-'+$id)
 $operations=Join-Path $data 'operations'
 $hostDirectory=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-gate-host-'+$id)
+$hookDirectory=$hostDirectory+'-hooks'
+$real=Join-Path $local ('RooIndustriesDataFix-gate-'+$id+'-real')
+$away=$real+'-away'
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 function Invoke-Host([string]$Action,[hashtable]$Fields){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
@@ -19,9 +22,40 @@ function Invoke-Host([string]$Action,[hashtable]$Fields){
     $result=$text|ConvertFrom-Json
     return [pscustomobject]@{ok=($result.status -eq 'completed');message=[string]$result.error.message}
 }
+function Get-Sites([string]$Root){
+    return @(
+        @{label='cleanup-restore';action='cleanup-restore';refusal='made by an earlier version';fields=@{journalPath=(Join-Path $Root 'cleanup-1\journal.json');confirm=$true}},
+        @{label='cleanup-batch-restore';action='cleanup-batch-restore';refusal='made by an earlier version';fields=@{journalPath=(Join-Path $Root 'cleanup-batch-2\journal.json');confirm=$true}},
+        @{label='process-restore';action='process-restore';refusal='saved by an older version';fields=@{journalPath=(Join-Path $Root 'process-1\journal.json');confirm=$true}},
+        @{label='protected-session-recover';action='protected-session-recover';refusal='saved by an older version';fields=@{sessionRoot=(Join-Path $Root 'game-session-1\session');operationId='gate';confirm=$true}},
+        @{label='cleanup-batch-apply';action='cleanup-batch-apply';refusal='saved by an older version';fields=@{previewPath=(Join-Path $Root 'cleanup-batch-1\preview.json');reviewHash='00';journalPath=(Join-Path $Root 'cleanup-batch-1\journal.json');confirm=$true}}
+    )
+}
+$siteFiles=@('cleanup-1\journal.json','cleanup-batch-2\journal.json','process-1\journal.json','game-session-1\session\session.json','cleanup-batch-1\journal.json')
+function Invoke-HeldHost($Site,[string]$Signal){
+    $request=@{schemaVersion=1;repoRoot=$repoRoot}
+    foreach($key in $Site.fields.Keys){$request[$key]=$Site.fields[$key]}
+    $start=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $hookDirectory 'Optimizer.Host.dll')+'" '+$Site.action+' -'))
+    $start.UseShellExecute=$false;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.CreateNoWindow=$true
+    $start.EnvironmentVariables['ROO_INDUSTRIES_TEST_HOLD_SIGNAL']=$Signal
+    $process=[Diagnostics.Process]::Start($start)
+    try {
+        $process.StandardInput.Write(($request|ConvertTo-Json -Depth 8 -Compress));$process.StandardInput.Close()
+        $output=$process.StandardOutput.ReadToEndAsync()
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while(-not (Test-Path -LiteralPath ($Signal+'.held')) -and -not $process.HasExited -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+        $held=Test-Path -LiteralPath ($Signal+'.held')
+        $during=Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '"+$real+"' -NewName '"+(Split-Path $away -Leaf)+"'")
+    } finally {[IO.File]::WriteAllText($Signal+'.release','')}
+    if(-not $process.WaitForExit(90000)){$process.Kill();throw ($Site.label+' did not finish after its pause')}
+    $result=$output.Result|ConvertFrom-Json
+    return [pscustomobject]@{held=$held;during=$during;message=[string]$result.error.message}
+}
 try {
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed'}
+    & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hookDirectory|Out-Null
+    if($LASTEXITCODE -ne 0){throw 'Optimizer host publish with test hooks failed'}
     foreach($file in @('process-1\journal.json','game-session-1\session\session.json','cleanup-batch-1\journal.json')){
         $path=Join-Path $operations $file
         [IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null
@@ -48,13 +82,32 @@ try {
     [IO.File]::WriteAllText($freshPath,'{}')
     $fresh=Invoke-Host 'process-restore' @{journalPath=$freshPath;confirm=$true}
     Check ($fresh.message -notlike ('*'+$earlier+'*')) ('A journal written after protection needs no confirmation: '+$fresh.message)
+    $protected=Invoke-Host 'operations-secure' @{operationsRoot=$real;confirm=$true}
+    Check $protected.ok ('A second data folder is protected: '+$protected.message)
+    Start-Sleep -Milliseconds 300
+    foreach($file in $siteFiles){$path=Join-Path $real $file;[IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null;[IO.File]::WriteAllText($path,'{}')}
+    foreach($site in (Get-Sites $real)){
+        $signal=Join-Path $hookDirectory ('signal-'+$site.label)
+        $run=Invoke-HeldHost $site $signal
+        Check ($run.held -and $run.during -like 'REFUSED*') ($site.label+' keeps the protected folder in place from its check to its use: '+$run.during)
+        Check ($run.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$run.message)
+    }
+    $replace="Rename-Item -LiteralPath '"+$real+"' -NewName '"+(Split-Path $away -Leaf)+"'"
+    $replace+="; foreach(`$file in '"+($siteFiles -join "','")+"'){`$path=Join-Path '"+$real+"' `$file"
+    $replace+="; [IO.Directory]::CreateDirectory((Split-Path `$path))|Out-Null; [IO.File]::WriteAllText(`$path,'{}')}"
+    $swapped=Invoke-RooIndustriesStandard $replace
+    Check ($swapped -eq 'DONE' -and (Get-Item -LiteralPath $real).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) ('A standard user can put a folder of their own at a protected path while the app is stopped: '+$swapped)
+    foreach($site in (Get-Sites $real)){
+        $refused=Invoke-Host $site.action $site.fields
+        Check ((-not $refused.ok) -and $refused.message -like ('*'+$site.refusal+'*')) ($site.label+' does not trust a replaced data folder: '+$refused.message)
+    }
 } finally {
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
     if($key){
-        foreach($path in @($data,$operations)){$name=Get-RooIndustriesDataRootMarkerName $path;$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
+        foreach($path in @($data,$operations,$real)){$name=Get-RooIndustriesDataRootMarkerName $path;foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
         $key.Dispose()
     }
-    foreach($path in @($data,$hostDirectory)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
+    foreach($path in @($data,$hostDirectory,$hookDirectory,$real,$away)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     foreach($leftover in @(Get-ChildItem -LiteralPath $local -Directory -Filter ('RooIndustriesDataFix-gate-'+$id+'*') -ErrorAction SilentlyContinue)){Remove-Item -LiteralPath $leftover.FullName -Recurse -Force}
 }
-Check (-not(Test-Path -LiteralPath $data) -and -not(Test-Path -LiteralPath $hostDirectory)) 'The scenario removes its folders and marker values'
+Check (@($data,$hostDirectory,$hookDirectory,$real,$away|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) 'The scenario removes its folders and marker values'
