@@ -2,7 +2,11 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 $failed=[Collections.Generic.List[string]]::new()
-function Expect([bool]$Passed,[string]$Message){if($Passed){Write-Output ('PASS '+$Message)}else{Write-Output ('FAIL '+$Message);$failed.Add($Message)}}
+function Expect([bool]$Passed,[string]$Message){
+    $verdict=if($Passed){'PASS '}else{'FAIL '}
+    Write-Output ($verdict+$Message)
+    if(-not $Passed){$failed.Add($Message)}
+}
 # Uninstall cleanup (Invoke-ProtectedGameSession.ps1 -Action RemoveAll) closes the app and the helpers it runs its scripts with,
 # and leaves alone programs the user opened from it. A disposable install folder holds a stand-in app that starts a PowerShell
 # helper, a helper inside the install folder and a tool outside it.
@@ -14,10 +18,12 @@ $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=J
 # Each process is held open while the check runs, so its number can't go to another program before cleanup.
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
 try{
-    foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'backend\native\ProcessOutput'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
+    $folders=@('backend\scripts','backend\native\ProcessOutput','app'|ForEach-Object {Join-Path $install $_})
+    foreach($folder in $folders+$outside+$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
     foreach($script in 'Invoke-ProtectedGameSession.ps1','BrandCompatibility.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
     $stopSource='native\ProcessOutput\RooIndustriesProcessStop.cs'
-    Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) $stopSource) -Destination (Join-Path $install ('backend\'+$stopSource))
+    $stopCopy=Join-Path $install ('backend\'+$stopSource)
+    Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) $stopSource) -Destination $stopCopy
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO;
@@ -43,20 +49,32 @@ public static class StandIn {
     }
     function Start-App{
         $ready=Join-Path $base ('ready-'+[Guid]::NewGuid().ToString('N')+'.txt')
-        $process=Start-Process -FilePath $app -ArgumentList @('"'+$helper+'"','"'+$tool+'"','"'+$ready+'"') -WindowStyle Hidden -PassThru
-        $null=$process.Handle;$held.Add($process)
-        $deadline=[DateTime]::UtcNow.AddSeconds(30);while(-not (Test-Path -LiteralPath $ready) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+        $arguments=@('"'+$helper+'"','"'+$tool+'"','"'+$ready+'"')
+        $process=Start-Process -FilePath $app -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        $null=$process.Handle
+        $held.Add($process)
+        $deadline=[DateTime]::UtcNow.AddSeconds(30)
+        while(-not (Test-Path -LiteralPath $ready) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
         Check (Test-Path -LiteralPath $ready) 'The stand-in app started its helpers and the tool'
         $children=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$process.Id))
-        $started=[pscustomobject]@{process=$process;shell=(Hold @($children|Where-Object {$_.Name -eq 'powershell.exe'})[0]);inside=(Hold @($children|Where-Object {$_.ExecutablePath -ieq $helper})[0]);tool=(Hold @($children|Where-Object {$_.ExecutablePath -ieq $tool})[0])}
-        Check ($started.shell -and $started.inside -and $started.tool) 'The stand-in app has a PowerShell helper, a helper in its install folder and a tool outside it'
+        $shell=Hold @($children|Where-Object {$_.Name -eq 'powershell.exe'})[0]
+        $inside=Hold @($children|Where-Object {$_.ExecutablePath -ieq $helper})[0]
+        $user=Hold @($children|Where-Object {$_.ExecutablePath -ieq $tool})[0]
+        $started=[pscustomobject]@{process=$process;shell=$shell;inside=$inside;tool=$user}
+        $message='The stand-in app has a PowerShell helper, a helper in its install folder and a tool outside it'
+        Check ($shell -and $inside -and $user) $message
         $started
     }
     function Start-Older{
-        $older=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -ArgumentList '/d','/c',('"'+$shellExe+'" -NoProfile -NonInteractive -Command Start-Sleep -Seconds 600') -WindowStyle Hidden -PassThru
-        $null=$older.Handle;$held.Add($older)
+        $sleep='"'+$shellExe+'" -NoProfile -NonInteractive -Command Start-Sleep -Seconds 600'
+        $cmd=Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
+        $older=Start-Process -FilePath $cmd -ArgumentList '/d','/c',$sleep -WindowStyle Hidden -PassThru
+        $null=$older.Handle
+        $held.Add($older)
         $deadline=[DateTime]::UtcNow.AddSeconds(30)
-        while(-not ($child=Hold @(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$older.Id)|Where-Object {$_.Name -eq 'powershell.exe'})[0]) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+        $filter='ParentProcessId='+$older.Id
+        $shellOf={@(Get-CimInstance Win32_Process -Filter $filter|Where-Object {$_.Name -eq 'powershell.exe'})[0]}
+        while(-not ($child=Hold (& $shellOf)) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
         Check ([bool]$child) 'An older program with a PowerShell child of its own is running'
         [pscustomobject]@{process=$older;child=$child}
     }
@@ -64,45 +82,90 @@ public static class StandIn {
         $rows=@(CimCmdlets\Get-CimInstance @args)
         if($args[0] -ne 'Win32_Process' -or -not $global:RooIndustriesInventoryChange){return $rows}
         foreach($cim in $rows){
-            $row=[pscustomobject]@{ProcessId=$cim.ProcessId;ParentProcessId=$cim.ParentProcessId;CreationDate=$cim.CreationDate;ExecutablePath=$cim.ExecutablePath;Name=$cim.Name}
+            $row=[pscustomobject]@{ProcessId=$cim.ProcessId;ParentProcessId=$cim.ParentProcessId;
+                CreationDate=$cim.CreationDate;ExecutablePath=$cim.ExecutablePath;Name=$cim.Name}
             & $global:RooIndustriesInventoryChange $row
             $row
         }
     }
     function Invoke-RemoveAll([scriptblock]$Change){
-        $global:RooIndustriesInventoryChange=$Change;$global:LASTEXITCODE=0
-        try{$output=@(& $removeAll -Action RemoveAll -OperationsRoot $operations -HostDirectory $hostDirectory -ConfirmApply) -join "`n"}
+        $global:RooIndustriesInventoryChange=$Change
+        $global:LASTEXITCODE=0
+        try{$output=@(& $removeAll @removeArguments) -join "`n"}
         finally{$global:RooIndustriesInventoryChange=$null}
         [pscustomobject]@{exit=$LASTEXITCODE;result=($output|ConvertFrom-Json)}
     }
-    function Failed($Run,[string]$Name){@($Run.result.data.sessions|Where-Object {$_.process -eq $Name -and $_.status -eq 'failed'}).Count -gt 0}
-    function End-Case{foreach($open in $held){if(-not $open.HasExited){$open.Kill();[void]$open.WaitForExit(15000)}}}
+    function Failed($Run,[string]$Name){
+        @($Run.result.data.sessions|Where-Object {$_.process -eq $Name -and $_.status -eq 'failed'}).Count -gt 0
+    }
+    function Sessions($Result){
+        ' (exit '+$Result.exit+': '+(@($Result.result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')'
+    }
+    function End-Case{
+        foreach($open in $held){
+            if($open.HasExited){continue}
+            $open.Kill()
+            [void]$open.WaitForExit(15000)
+        }
+    }
     $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $removeAll=Join-Path $install 'backend\scripts\Invoke-ProtectedGameSession.ps1'
+    $removeArguments=@{Action='RemoveAll';OperationsRoot=$operations;HostDirectory=$hostDirectory;ConfirmApply=$true}
     $started=Start-App
-    $output=@(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $removeAll -Action RemoveAll -OperationsRoot $operations -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
-    $exit=$LASTEXITCODE
-    $result=$output|ConvertFrom-Json
-    Check ($exit -eq 0 -and $result.status -eq 'completed') ('Uninstall cleanup completes (exit '+$exit+': '+(@($result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
+    $shellArguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$removeAll)
+    $shellArguments+=@('-Action','RemoveAll','-OperationsRoot',$operations)
+    $shellArguments+=@('-HostDirectory',$hostDirectory,'-ConfirmApply')
+    $output=@(& $shellExe @shellArguments) -join "`n"
+    $first=[pscustomobject]@{exit=$LASTEXITCODE;result=($output|ConvertFrom-Json)}
+    $completed=$first.exit -eq 0 -and $first.result.status -eq 'completed'
+    Check $completed ('Uninstall cleanup completes'+(Sessions $first))
     Check ($started.process.WaitForExit(15000)) 'Uninstall cleanup closes the app'
-    Check ($started.shell.WaitForExit(15000) -and $started.inside.WaitForExit(15000)) 'It closes the PowerShell helper the app started and the helper in its install folder'
+    $helpersClosed=$started.shell.WaitForExit(15000) -and $started.inside.WaitForExit(15000)
+    Check $helpersClosed 'It closes the PowerShell helper the app started and the helper in its install folder'
     Check (-not $started.tool.HasExited) 'It leaves a program the user opened from the app running'
     End-Case
     $started=Start-App
-    $run=Invoke-RemoveAll ({param($Row) if($Row.ProcessId -eq $started.shell.Id){$Row.CreationDate=$null}}.GetNewClosure())
-    Expect ($run.exit -eq 1 -and $run.result.status -eq 'failed' -and (Failed $run 'powershell.exe') -and -not $started.shell.HasExited -and $started.process.WaitForExit(15000)) ('A helper with no start time is left running and reported, and the app still closes (exit '+$run.exit+': '+(@($run.result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
+    $change={param($Row) if($Row.ProcessId -eq $started.shell.Id){$Row.CreationDate=$null}}
+    $run=Invoke-RemoveAll $change.GetNewClosure()
+    $reported=$run.exit -eq 1 -and $run.result.status -eq 'failed' -and (Failed $run 'powershell.exe')
+    $passed=$reported -and -not $started.shell.HasExited -and $started.process.WaitForExit(15000)
+    $message='A helper with no start time is left running and reported, and the app still closes'
+    Expect $passed ($message+(Sessions $run))
     End-Case
-    $older=Start-Older;$started=Start-App
-    $run=Invoke-RemoveAll ({param($Row) if($Row.ProcessId -eq $started.process.Id){$Row.CreationDate=$null};if($Row.ProcessId -eq $older.process.Id){$Row.ParentProcessId=$started.process.Id}}.GetNewClosure())
-    Expect ($run.exit -eq 1 -and (Failed $run 'RooIndustries.OptimizationSuite.App.exe') -and (Failed $run 'cmd.exe') -and -not ($older.process.HasExited -or $older.child.HasExited -or $started.process.HasExited -or $started.shell.HasExited)) ('With no app start time, an older program left with the app''s ID as its parent keeps running and is reported, and so is the app (exit '+$run.exit+': '+(@($run.result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
+    $older=Start-Older
+    $started=Start-App
+    $change={param($Row)
+        if($Row.ProcessId -eq $started.process.Id){$Row.CreationDate=$null}
+        if($Row.ProcessId -eq $older.process.Id){$Row.ParentProcessId=$started.process.Id}
+    }
+    $run=Invoke-RemoveAll $change.GetNewClosure()
+    $reported=$run.exit -eq 1 -and (Failed $run 'RooIndustries.OptimizationSuite.App.exe') -and (Failed $run 'cmd.exe')
+    $ended=$older.process.HasExited -or $older.child.HasExited -or
+        $started.process.HasExited -or $started.shell.HasExited
+    $message='With no app start time, an older program left with the app''s ID as its parent '+
+        'keeps running and is reported, and so is the app'
+    Expect ($reported -and -not $ended) ($message+(Sessions $run))
     End-Case
-    $older=Start-Older;$started=Start-App
-    $run=Invoke-RemoveAll ({param($Row) if($Row.ProcessId -eq $older.process.Id){$Row.ParentProcessId=$started.process.Id}}.GetNewClosure())
-    Expect ($run.exit -eq 0 -and $run.result.status -eq 'completed' -and $started.process.WaitForExit(15000) -and $started.shell.WaitForExit(15000) -and -not ($older.process.HasExited -or $older.child.HasExited)) ('An older program left with the app''s ID as its parent keeps running while the app closes (exit '+$run.exit+': '+(@($run.result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
+    $older=Start-Older
+    $started=Start-App
+    $change={param($Row) if($Row.ProcessId -eq $older.process.Id){$Row.ParentProcessId=$started.process.Id}}
+    $run=Invoke-RemoveAll $change.GetNewClosure()
+    $closed=$run.exit -eq 0 -and $run.result.status -eq 'completed' -and $started.process.WaitForExit(15000) -and
+        $started.shell.WaitForExit(15000)
+    $passed=$closed -and -not ($older.process.HasExited -or $older.child.HasExited)
+    $message='An older program left with the app''s ID as its parent keeps running while the app closes'
+    Expect $passed ($message+(Sessions $run))
     End-Case
     $started=Start-App
-    $run=Invoke-RemoveAll ({param($Row) if($Row.ProcessId -eq $PID){$Row.CreationDate=$null;$Row.ParentProcessId=$started.process.Id}}.GetNewClosure())
-    Expect ($run.exit -eq 1 -and (Failed $run 'RooIndustries.OptimizationSuite.App.exe') -and -not $started.process.HasExited) ('An app that may have started the cleanup is left running and reported (exit '+$run.exit+': '+(@($run.result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
+    $change={param($Row)
+        if($Row.ProcessId -ne $PID){return}
+        $Row.CreationDate=$null
+        $Row.ParentProcessId=$started.process.Id
+    }
+    $run=Invoke-RemoveAll $change.GetNewClosure()
+    $reported=$run.exit -eq 1 -and (Failed $run 'RooIndustries.OptimizationSuite.App.exe')
+    $passed=$reported -and -not $started.process.HasExited
+    Expect $passed ('An app that may have started the cleanup is left running and reported'+(Sessions $run))
 }
 finally{
     foreach($open in $held){try{if(-not $open.HasExited){$open.Kill();[void]$open.WaitForExit(15000)}}catch{};$open.Dispose()}

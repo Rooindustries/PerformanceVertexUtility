@@ -439,8 +439,11 @@ try {
             $walked = Get-RooIndustriesProcessTree $rows @($rows | Where-Object { $_.ProcessId -eq $liveProbe.Id })
             foreach ($child in @($walked.verified | Select-Object -Skip 1) + @($walked.unverified)) {
                 $created = if ($walked.verified -contains $child) { $child.CreationDate } else { -1 }
-                try { if ((Stop-RooIndustriesProcess $child.ProcessId $created 10 $child.ExecutablePath 5000) -eq 'Unverified') { Add-Failure 'A live process without its creation time was left running' } }
-                catch { Add-Failure $_.Exception.Message }
+                try {
+                    $result = Stop-RooIndustriesProcess $child.ProcessId $created 10 $child.ExecutablePath 5000
+                    $left = 'A live process without its creation time was left running'
+                    if ($result -eq 'Unverified') { Add-Failure $left }
+                } catch { Add-Failure $_.Exception.Message }
             }
             $liveProbe.Kill()
             $liveProbe.WaitForExit()

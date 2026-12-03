@@ -314,18 +314,30 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
 }
 
 function Test-RooIndustriesChildProcess($Child,$Parent) {
-    if($Child.ParentProcessId -ne $Parent.ProcessId -or $Child.ProcessId -eq $Parent.ProcessId){return $false}
+    if($Child.ParentProcessId -ne $Parent.ProcessId){return $false}
+    if($Child.ProcessId -eq $Parent.ProcessId){return $false}
     if(-not $Child.CreationDate -or -not $Parent.CreationDate){return $null}
     $Child.CreationDate -gt $Parent.CreationDate
 }
 
 function Get-RooIndustriesProcessTree($Processes,$Roots) {
-    $tree=@($Roots);$unverified=@();$next=$tree;$doubtful=@()
+    $tree=@($Roots)
+    $unverified=@()
+    $next=$tree
+    $doubtful=@()
     while($next.Count -or $doubtful.Count){
-        $rest=@($Processes|Where-Object {$tree -notcontains $_ -and $unverified -notcontains $_})
-        $found=@($rest|Where-Object {$row=$_;@($next|Where-Object {Test-RooIndustriesChildProcess $row $_}).Count})
-        $doubtful=@($rest|Where-Object {$row=$_;$found -notcontains $row -and @(@($next)+@($doubtful)|Where-Object {$false -ne (Test-RooIndustriesChildProcess $row $_)}).Count})
-        $tree+=$found;$unverified+=$doubtful;$next=$found
+        $found=@()
+        $unsure=@()
+        foreach($row in $Processes){
+            if($tree -contains $row -or $unverified -contains $row){continue}
+            $known=@($next|Where-Object {Test-RooIndustriesChildProcess $row $_}).Count
+            $possible=@(@($next)+@($doubtful)|Where-Object {$false -ne (Test-RooIndustriesChildProcess $row $_)}).Count
+            if($known){$found+=$row}elseif($possible){$unsure+=$row}
+        }
+        $tree+=$found
+        $unverified+=$unsure
+        $next=$found
+        $doubtful=$unsure
     }
     [pscustomobject]@{verified=$tree;unverified=$unverified}
 }

@@ -82,10 +82,12 @@ function Child-Rows($parent) {
     $all=@(Get-CimInstance Win32_Process -ErrorAction Stop)
     if(-not (Get-Command Get-RooIndustriesProcessTree -ErrorAction SilentlyContinue)){
         $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
-        if(-not [IO.File]::Exists($common)){$common=Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1'}
+        $shipped=Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1'
+        if(-not [IO.File]::Exists($common)){$common=$shipped}
         . $common
     }
-    $walked=Get-RooIndustriesProcessTree $all @([pscustomobject]@{ProcessId=$parent.Id;CreationDate=$parent.StartTime})
+    $root=[pscustomobject]@{ProcessId=$parent.Id;CreationDate=$parent.StartTime}
+    $walked=Get-RooIndustriesProcessTree $all @($root)
     if($walked.unverified.Count){throw 'App child identity changed; retained.'}
     @($walked.verified|Select-Object -Skip 1)
 }

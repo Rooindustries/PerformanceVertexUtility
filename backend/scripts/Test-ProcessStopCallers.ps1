@@ -432,15 +432,18 @@ $out|ConvertTo-Json -Compress
     foreach($order in 'exits during the stop','still exiting when the stop gives up'){
         $target=Start-Held $ping @('-n','300','127.0.0.1')
         $identity=Identity $target
+        $stop=[pscustomobject]@{processId=$identity.processId;created=$identity.creationTimeFileTimeUtc;precision=1;
+            image=$identity.executablePath}
         $hold=[RooIndustriesProcessFixture+ExitHold]::new($target.Id)
         try{
             $target.Kill()
             Check ($hold.Exiting(15000)) 'A process held in its exit is still open'
             if($order -eq 'exits during the stop'){$hold.ReleaseAfter(500)}
-            $outcome=@(Stop-RooIndustriesProcesses @([pscustomobject]@{processId=$identity.processId;created=$identity.creationTimeFileTimeUtc;precision=1;image=$identity.executablePath}) 3000)[0]
+            $outcome=@(Stop-RooIndustriesProcesses @($stop) 3000)[0]
         }
         finally{$hold.Dispose()}
-        $label='The shared stop asks a process that is already ending to end ('+$order+'): '+$outcome.result+' '+$outcome.code+' '+$outcome.exception
+        $label='The shared stop asks a process that is already ending to end ('+$order+'): '+
+            $outcome.result+' '+$outcome.code+' '+$outcome.exception
         switch($order){
             'exits during the stop' {Expect ($outcome.result -in 'Stopped','Gone') $label}
             default {Expect ($outcome.result -eq 'Error' -and $outcome.code -eq 1460) $label}
@@ -450,7 +453,9 @@ $out|ConvertTo-Json -Compress
     function Start-Parent([string]$Marker){
         $parent=Start-Held $cmd @('/d','/c',('set m='+$Marker+'&"'+$standIn+'" wait'))
         $deadline=[DateTime]::UtcNow.AddSeconds(30)
-        while(-not ($child=@(CimCmdlets\Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$parent.Id)|Where-Object {$_.ExecutablePath -ieq $standIn})[0])){
+        $filter='ParentProcessId='+$parent.Id
+        while(-not ($child=@(CimCmdlets\Get-CimInstance Win32_Process -Filter $filter|
+            Where-Object {$_.ExecutablePath -ieq $standIn})[0])){
             if([DateTime]::UtcNow -gt $deadline){throw 'A fixture did not finish starting'}
             Start-Sleep -Milliseconds 50
         }
@@ -458,7 +463,9 @@ $out|ConvertTo-Json -Compress
     }
     function Get-CimInstance{
         foreach($cim in @(CimCmdlets\Get-CimInstance @args)){
-            $row=[pscustomobject]@{ProcessId=$cim.ProcessId;ParentProcessId=$cim.ParentProcessId;CreationDate=$cim.CreationDate;ExecutablePath=$cim.ExecutablePath;Name=$cim.Name;CommandLine=$cim.CommandLine}
+            $row=[pscustomobject]@{ProcessId=$cim.ProcessId;ParentProcessId=$cim.ParentProcessId;
+                CreationDate=$cim.CreationDate;ExecutablePath=$cim.ExecutablePath;Name=$cim.Name;
+                CommandLine=$cim.CommandLine}
             if($script:change){& $script:change $row}
             $row
         }
@@ -468,43 +475,77 @@ $out|ConvertTo-Json -Compress
         $older=if($order -like 'older*'){Start-Held $standIn @('wait')}
         $tree=Start-Parent ([Guid]::NewGuid().ToString('N'))
         $script:change=switch($order){
-            'child start time missing' {{param($Row) if($Row.ProcessId -eq $tree.child.Id){$Row.CreationDate=$null}}.GetNewClosure()}
-            'older process left with the parent''s ID' {{param($Row) if($Row.ProcessId -eq $older.Id){$Row.ParentProcessId=$tree.parent.Id}}.GetNewClosure()}
+            'child start time missing' {
+                {param($Row) if($Row.ProcessId -eq $tree.child.Id){$Row.CreationDate=$null}}.GetNewClosure()
+            }
+            'older process left with the parent''s ID' {
+                {param($Row) if($Row.ProcessId -eq $older.Id){$Row.ParentProcessId=$tree.parent.Id}}.GetNewClosure()
+            }
         }
-        $rows=$null;$thrown=$null
+        $rows=$null
+        $thrown=$null
         try{$rows=@(Child-Rows $tree.parent)}catch{$thrown=$_.Exception}finally{$script:change=$null}
-        $label='The launcher check walks its app''s children ('+$order+'): '+(@($rows|ForEach-Object {$_.ProcessId}) -join ',')+' '+$thrown.Message
         $ids=@($rows|ForEach-Object {$_.ProcessId})
+        $label='The launcher check walks its app''s children ('+$order+'): '+($ids -join ',')+' '+$thrown.Message
+        $kept=$null -eq $thrown -and $ids -contains $tree.child.Id -and -not ($older -and $ids -contains $older.Id)
         switch($order){
             'child start time missing' {Expect ($null -ne $thrown) $label}
-            default {Expect ($null -eq $thrown -and $ids -contains $tree.child.Id -and -not ($older -and $ids -contains $older.Id)) $label}
+            default {Expect $kept $label}
         }
-        End-Target $tree.child.Id;End-Target $tree.parent.Id;if($older){End-Target $older.Id}
+        End-Target $tree.child.Id
+        End-Target $tree.parent.Id
+        if($older){End-Target $older.Id}
     }
-    $fallbacks=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\..\tools\validation\Governor\Test-GovernorSetupFallbacks.ps1'),[ref]$null,[ref]$null)
+    $fallbacksPath=Join-Path $PSScriptRoot '..\..\tools\validation\Governor\Test-GovernorSetupFallbacks.ps1'
+    $fallbacks=[Management.Automation.Language.Parser]::ParseFile($fallbacksPath,[ref]$null,[ref]$null)
     . (Read-Function '..\..\tools\validation\Governor\Test-GovernorSetupFallbacks.ps1' 'Stop-FixtureRow')
-    $steps=@($fallbacks.Find({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $n.Finally.Extent.Text -like '*$processes=@(Get-CimInstance Win32_Process)*'},$true).Finally.Statements|ForEach-Object {$_.Extent.Text})
+    $cleanup={param($n)$n -is [Management.Automation.Language.TryStatementAst] -and
+        $n.Finally.Extent.Text -like '*$processes=@(Get-CimInstance Win32_Process)*'}
+    $steps=@($fallbacks.Find($cleanup,$true).Finally.Statements|ForEach-Object {$_.Extent.Text})
     $from=[array]::IndexOf($steps,@($steps -like '$processes=*')[0])
     $to=[array]::IndexOf($steps,@($steps -like 'foreach($leftover*')[0])
     $fixtureCleanup=[scriptblock]::Create($steps[$from..$to] -join "`n")
-    foreach($order in 'all start times known','child start time missing','parent start time missing, older process left with its ID'){
+    $parentGone='parent start time missing, older process left with its ID'
+    foreach($order in 'all start times known','child start time missing',$parentGone){
         $started=Get-Date
         $older=if($order -like '*older*'){Start-Held $standIn @('wait')}
         $work=[Guid]::NewGuid().ToString('N')
         $tree=Start-Parent $work
         $script:change=switch($order){
-            'child start time missing' {{param($Row) if($Row.ProcessId -eq $tree.child.Id){$Row.CreationDate=$null}}.GetNewClosure()}
-            'parent start time missing, older process left with its ID' {{param($Row) if($Row.ProcessId -eq $tree.parent.Id){$Row.CreationDate=$null};if($Row.ProcessId -eq $older.Id){$Row.ParentProcessId=$tree.parent.Id}}.GetNewClosure()}
+            'child start time missing' {
+                {param($Row) if($Row.ProcessId -eq $tree.child.Id){$Row.CreationDate=$null}}.GetNewClosure()
+            }
+            $parentGone {
+                {param($Row)
+                    if($Row.ProcessId -eq $tree.parent.Id){$Row.CreationDate=$null}
+                    if($Row.ProcessId -eq $older.Id){$Row.ParentProcessId=$tree.parent.Id}
+                }.GetNewClosure()
+            }
         }
         $reported=[Collections.Generic.List[string]]::new()
-        try{& {function Check([bool]$Condition,[string]$Message,[string]$Detail=''){if(-not $Condition){$reported.Add($Message)}};. $fixtureCleanup}}
+        $record={
+            function Check([bool]$Condition,[string]$Message,[string]$Detail=''){
+                if(-not $Condition){$reported.Add($Message)}
+            }
+            . $fixtureCleanup
+        }
+        try{& $record}
         finally{$script:change=$null}
         $named={param($Id) @($reported|Where-Object {$_ -like ('* '+$Id+')')}).Count -eq 1}
         $label='The Governor fixture cleanup walks what it started ('+$order+'): '+($reported -join '; ')
         switch($order){
-            'all start times known' {Expect ($reported.Count -eq 0 -and $tree.parent.WaitForExit(5000) -and $tree.child.WaitForExit(5000)) $label}
-            'child start time missing' {Expect ((& $named $tree.child.Id) -and -not $tree.child.HasExited -and $tree.parent.WaitForExit(5000)) $label}
-            default {Expect ((& $named $older.Id) -and (& $named $tree.parent.Id) -and -not ($older.HasExited -or $tree.parent.HasExited -or $tree.child.HasExited)) $label}
+            'all start times known' {
+                $closed=$tree.parent.WaitForExit(5000) -and $tree.child.WaitForExit(5000)
+                Expect ($reported.Count -eq 0 -and $closed) $label
+            }
+            'child start time missing' {
+                $kept=(& $named $tree.child.Id) -and -not $tree.child.HasExited
+                Expect ($kept -and $tree.parent.WaitForExit(5000)) $label
+            }
+            default {
+                $left=-not ($older.HasExited -or $tree.parent.HasExited -or $tree.child.HasExited)
+                Expect ((& $named $older.Id) -and (& $named $tree.parent.Id) -and $left) $label
+            }
         }
         foreach($open in $tree.child,$tree.parent,$older){if($open -and -not $open.HasExited){End-Target $open.Id}}
     }

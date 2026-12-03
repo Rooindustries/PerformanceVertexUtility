@@ -564,9 +564,13 @@ finally {
     }
     if($setup -and -not $setup.HasExited){$setup.Kill();$setup.WaitForExit(5000)|Out-Null}
     $processes=@(Get-CimInstance Win32_Process)
-    $walked=Get-RooIndustriesProcessTree $processes @($processes|Where-Object {[string]$_.CommandLine -like ('*'+$work+'*')})
-    $unverified=@($walked.unverified|ForEach-Object {[pscustomobject]@{ProcessId=$_.ProcessId;Name=$_.Name;ExecutablePath=$_.ExecutablePath;CreationDate=$null}})
-    foreach($leftover in @($walked.verified|Where-Object {-not $_.CreationDate -or $_.CreationDate -ge $started})+$unverified){
+    $roots=@($processes|Where-Object {[string]$_.CommandLine -like ('*'+$work+'*')})
+    $walked=Get-RooIndustriesProcessTree $processes $roots
+    $unverified=@($walked.unverified|ForEach-Object {
+        [pscustomobject]@{ProcessId=$_.ProcessId;Name=$_.Name;ExecutablePath=$_.ExecutablePath;CreationDate=$null}
+    })
+    $recent=@($walked.verified|Where-Object {-not $_.CreationDate -or $_.CreationDate -ge $started})
+    foreach($leftover in $recent+$unverified){
         $stopError=$null
         try {Stop-FixtureRow $leftover} catch {$stopError=$_.Exception.Message}
         $still=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId)|Where-Object {$_.CreationDate -eq $leftover.CreationDate})

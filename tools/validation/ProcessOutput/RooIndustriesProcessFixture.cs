@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading;
 
 public static class RooIndustriesProcessFixture
 {
@@ -81,25 +82,30 @@ public static class RooIndustriesProcessFixture
     public static int SetDebug(bool enabled) { return Adjust(enabled ? 2 : 0); }
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
 
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugActiveProcess(int processId);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugActiveProcessStop(int processId);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugSetProcessKillOnExit(bool kill);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WaitForDebugEvent(IntPtr debugEvent, uint milliseconds);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DebugActiveProcess(int processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DebugActiveProcessStop(int processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DebugSetProcessKillOnExit(bool kill);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WaitForDebugEvent(IntPtr debugEvent, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
 
     public sealed class ExitHold : IDisposable
     {
-        private readonly System.Threading.ManualResetEvent attached = new System.Threading.ManualResetEvent(false);
-        private readonly System.Threading.ManualResetEvent exiting = new System.Threading.ManualResetEvent(false);
-        private readonly System.Threading.ManualResetEvent release = new System.Threading.ManualResetEvent(false);
-        private readonly System.Threading.Thread thread;
-        private readonly System.Threading.Timer timer;
+        private readonly ManualResetEvent attached = new ManualResetEvent(false);
+        private readonly ManualResetEvent exiting = new ManualResetEvent(false);
+        private readonly ManualResetEvent release = new ManualResetEvent(false);
+        private readonly Thread thread;
+        private readonly Timer timer;
         private int failure;
 
         public ExitHold(int processId)
         {
-            timer = new System.Threading.Timer(state => release.Set(), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-            thread = new System.Threading.Thread(() => Run(processId)) { IsBackground = true };
+            timer = new Timer(state => release.Set(), null, Timeout.Infinite, Timeout.Infinite);
+            thread = new Thread(() => Run(processId)) { IsBackground = true };
             thread.Start();
             attached.WaitOne();
             if (failure != 0) throw new Win32Exception(failure);
@@ -109,7 +115,7 @@ public static class RooIndustriesProcessFixture
 
         public void ReleaseAfter(int milliseconds)
         {
-            timer.Change(milliseconds, System.Threading.Timeout.Infinite);
+            timer.Change(milliseconds, Timeout.Infinite);
         }
 
         public void Dispose()
@@ -134,9 +140,12 @@ public static class RooIndustriesProcessFixture
             {
                 while (WaitForDebugEvent(debugEvent, 0xFFFFFFFF))
                 {
-                    int code = Marshal.ReadInt32(debugEvent, 0), process = Marshal.ReadInt32(debugEvent, 4), threadId = Marshal.ReadInt32(debugEvent, 8);
+                    int code = Marshal.ReadInt32(debugEvent, 0);
+                    int process = Marshal.ReadInt32(debugEvent, 4);
+                    int threadId = Marshal.ReadInt32(debugEvent, 8);
                     if (code == 3 || code == 6) CloseHandle(Marshal.ReadIntPtr(debugEvent, union));
-                    uint answer = code == 1 && Marshal.ReadInt32(debugEvent, union) != unchecked((int)0x80000003) ? 0x80010001 : 0x10002;
+                    bool breakpoint = Marshal.ReadInt32(debugEvent, union) == unchecked((int)0x80000003);
+                    uint answer = code == 1 && !breakpoint ? 0x80010001 : 0x10002;
                     if (code == 5)
                     {
                         exiting.Set();
