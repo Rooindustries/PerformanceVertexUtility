@@ -425,6 +425,24 @@ public class RooIndustriesHostRemover {
         finally {[IO.Directory]::Delete($dataLink)}
         $refused=$startReply -like '*marked test fixture folder*'
         Assert $refused 'A link in the test data folder stops the Host before a request that never reads it'
+        $catalogRepo=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-catalog-'+$caseId)
+        $catalog=Join-Path $catalogRepo 'backend\profiles\protected-processes.json'
+        [IO.Directory]::CreateDirectory((Split-Path $catalog -Parent))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $catalog
+        $catalogHash=(Get-FileHash -LiteralPath $catalog).Hash
+        $catalogRequest=Join-Path $root 'catalog-preview.json'
+        $previewFields=@{schemaVersion=1;repoRoot=$catalogRepo;processId=$PID;controls=@{memoryPriority=5};outputPath=$catalog}
+        Write-RooIndustriesOperationJson $previewFields $catalogRequest
+        try {
+            $catalogReply=@(& $DotNetPath $hostDll 'process-preview' $catalogRequest) -join "`n"
+            $catalogExit=$LASTEXITCODE
+            $catalogEntries=@(Get-ChildItem -LiteralPath $catalogRepo -Recurse -Force).Count
+            $catalogKept=(Get-FileHash -LiteralPath $catalog).Hash -eq $catalogHash -and $catalogEntries -eq 3
+        }
+        finally {Remove-Item -LiteralPath $catalogRepo -Recurse -Force}
+        $refused=$catalogExit -eq 1 -and ($catalogReply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+        Assert ($refused -and $catalogKept) 'A preview aimed at the app catalog the Host may read is refused before it writes'
+        [IO.File]::Delete($catalogRequest)
         [IO.Directory]::Delete($cleanPolicy)
         [IO.Directory]::Delete($outsideLogs)
         [IO.File]::Delete($outsideMap)
