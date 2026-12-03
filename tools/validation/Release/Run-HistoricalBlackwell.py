@@ -25,6 +25,8 @@ def prepare():
     paths = {
         'runner.ps1': ROOT / 'tools/validation/Release/Invoke-IntegrationVerification.ps1',
         'ownership.ps1': ROOT / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1',
+        'RooIndustriesProcessStop.cs': ROOT / 'backend/native/ProcessOutput/RooIndustriesProcessStop.cs',
+        'BrandCompatibility.Common.ps1': ROOT / 'backend/scripts/BrandCompatibility.Common.ps1',
     }
     for name in ('HistoricalBlackwell.Common.ps1', 'Invoke-HistoricalBlackwell.ps1', 'Test-HistoricalBlackwell.ps1', 'Probe-HistoricalBlackwell.ps1', 'Stage-HistoricalBlackwell.ps1'):
         paths[name] = ROOT / 'tools/validation/Release' / name

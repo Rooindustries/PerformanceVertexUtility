@@ -42,7 +42,7 @@ function ProcessIdentity($Process){
     if(-not $native -or -not $native.ExecutablePath){throw 'Process executable identity did not become available'}
     return @{processId=$Process.Id;created=$created;executable=[string]$native.ExecutablePath;commandLine=[string]$native.CommandLine;parentProcessId=$native.ParentProcessId}
 }
-function StopIdentity($Expected){$p=$null;try{$p=[Diagnostics.Process]::GetProcessById([int]$Expected.processId);[void]$p.Handle;if($p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -cne [string]$Expected.created -or $p.Path -ine [string]$Expected.executable){throw 'Cleanup identity mismatch'};$p.Kill();[void]$p.WaitForExit(10000)}catch [ArgumentException]{}finally{if($p){$p.Dispose()}}}
+function StopIdentity($Expected){[void](Stop-RooIndustriesProcess $Expected.processId $Expected.created 1 $Expected.executable 10000)}
 function WaitFor([scriptblock]$Check,[int]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();do{if(& $Check){return $true};Start-Sleep -Milliseconds 100}while($clock.Elapsed.TotalSeconds -lt $Seconds);return $false}
 $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
@@ -51,6 +51,7 @@ try{$existing=@(if($key){$key.GetValueNames()|Where-Object {$_ -notmatch '\|' -a
 $beforeRegistry=RegistrySnapshot;$beforeTasks=TaskSnapshot
 Save 'before-registry' $beforeRegistry;Save 'before-tasks' $beforeTasks
 $repo=$Work
+. (Join-Path $repo 'backend\scripts\BrandCompatibility.Common.ps1')
 $taskName='';$probe=$null;$setup=$null;$createdTask=$false;$data='';$rules='';$markerValues=@{};$startupProcess=$null;$success=$false
 try {
     $dotnet=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe'
@@ -96,7 +97,6 @@ try {
     & $hostExe --fixture-seed *> (Join-Path $Work 'seed.txt');Assert ($LASTEXITCODE -eq 0) 'Actual child rule root protected and pre-upgrade parent left unprotected'
     $dataMarker=$data.ToUpperInvariant();$rulesMarker=$rules.ToUpperInvariant()
     function Core([string]$Action){$request=@{schemaVersion=1;repoRoot=$repo;policyRoot=$rules;confirm=$true}|ConvertTo-Json -Compress;$text=@($request|& $hostExe $Action '-') -join "`n";$code=$LASTEXITCODE;$r=$text|ConvertFrom-Json;if($code -ne 0 -or $r.status -ne 'completed'){throw ($Action+': '+$text)};return $r.data}
-    . (Join-Path $repo 'backend\scripts\BrandCompatibility.Common.ps1')
     $taskName='RooIndustriesOptimizationSuite.ProcessRules.'+(HashText ($sid+'|'+$rules.ToUpperInvariant())).Substring(0,20)
     Assert (-not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) 'Fixture task hash is unused'
     $action=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',(Join-Path $rules 'worker-request.json')) $hostDirectory
