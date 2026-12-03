@@ -390,7 +390,9 @@ public sealed class TweakEngine
     private bool Supported(TweakDefinition definition) => WindowsRange(definition.MinimumBuild, definition.MaximumBuild, definition.Editions, _store.Context);
     private bool Supported(TweakOption option) => Unexpired(option) && (option.Availability is null || option.Availability.Any(gate =>
         WindowsRange(gate.MinimumBuild, gate.MaximumBuild, gate.Editions, _store.Context) && (gate.Requirements ?? []).All(RequirementAvailable)));
-    private static bool Unexpired(TweakOption option) => option.ValidUntilUtc is null || DateTime.UtcNow < option.ValidUntilUtc.Value;
+    internal static TimeProvider Clock { get; set; } = TimeProvider.System;
+    private static bool Unexpired(TweakOption option) => option.ValidUntilUtc is not { } until ||
+        Clock.GetUtcNow().UtcDateTime < (until.Kind == DateTimeKind.Local ? until.ToUniversalTime() : until);
     private static bool WindowsRange(int minimum, int? maximum, string[] editions, TweakContext context) => context.WindowsBuild >= minimum && context.WindowsBuild <= (maximum ?? int.MaxValue) &&
         editions.Any(edition => edition.EndsWith('*') ? context.Edition.StartsWith(edition[..^1], StringComparison.OrdinalIgnoreCase) : string.Equals(edition, context.Edition, StringComparison.OrdinalIgnoreCase));
     private bool RequirementAvailable(string requirement)
