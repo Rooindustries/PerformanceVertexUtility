@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -167,7 +167,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -476,9 +476,42 @@ switch($Case){
    $script:FixtureFault=$phase.fault
    $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
    $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureUninstalls++;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
-   $claims=@($result.errors|Where-Object {$_ -like '*wrote*'})
-   if($halted -notlike '*could not be written back: Fixture registry write failed.' -or $script:FixtureUninstalls -or (Get-HarnessEntryById $entry.id).state -cne 'active' -or $result.early -ne $phase.written -or ($result.restoredBy -ceq 'harness') -ne [bool]$phase.written -or $claims.Count -ne $phase.written -or ($phase.written -and $claims[0] -notlike 'The harness wrote 1 original value(s) back*')){throw ('Repair evidence counted a write that did not land: '+$halted+' early='+$result.early+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
+   $claims=@($result.errors|Where-Object {$_ -like 'The harness made*'})
+   if($halted -notlike '*could not be written back: Fixture registry write failed.' -or $script:FixtureUninstalls -or (Get-HarnessEntryById $entry.id).state -cne 'active' -or $result.early -ne $phase.written -or ($result.restoredBy -ceq 'harness') -ne [bool]$phase.written -or $claims.Count -ne $phase.written -or ($phase.written -and $claims[0] -notlike 'The harness made 1 restore write(s) before the uninstall*')){throw ('Repair evidence counted a write that did not land: '+$halted+' early='+$result.early+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
   }
+ }
+ 'UndoAfterGate'{
+  $entry=Start-FixtureJourney
+  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc=(Get-FixtureBirth 16);imagePath='fixture-host'} 'backend'|Out-Null
+  $script:FixtureStuck=$true;$script:FixtureInstalled=$true;$script:FixtureSteps=[Collections.Generic.List[string]]::new()
+  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){if($script:FixtureStuck){throw 'Fixture backend did not stop.'};$script:FixtureSteps.Add('stop')};Set-HarnessEntryState $Entry.id 'absent'}
+  $undo={$script:FixtureSteps.Add('undo');Undo-FixturePreset;$result.undone=$true}
+  $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
+  $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result $undo}catch{$halted=$_.Exception.Message}
+  if($halted -notlike '*backend writer (process 999997)*Teardown stopped*' -or $script:FixtureSteps.Count -or -not$script:FixtureInstalled -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A restore path ran before a live writer stopped: '+$halted+' '+($script:FixtureSteps -join ','))}
+  $script:FixtureStuck=$false
+  $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result $undo
+  if(($script:FixtureSteps -join ',') -cne 'stop,undo' -or $result.restoredBy -cne 'product' -or $result.early -or $result.late){throw ('The product Undo did not run first once the writers stopped: '+($script:FixtureSteps -join ',')+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
+  Assert-FixtureRestored
+ }
+ 'NoOpRepair'{
+  Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$false};foreach($path in $tweakState,'SOFTWARE\RooIndustriesOptimizationSuite\Tweaks','SOFTWARE\RooIndustriesOptimizationSuite'){Remove-RehearsalRegistryKey 'LocalMachine' $path}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $script:FixtureInstalled=$true
+  $uninstall={Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE\RooIndustriesOptimizationSuite' 'Leftover' @{exists=$true;type=4;data='AQAAAA=='};$script:FixtureInstalled=$false;$script:FixtureRegistry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')}
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} $uninstall $result}catch{$halted=$_.Exception.Message}
+  if($halted -notlike 'Windows settings recovery differs from as found*' -or $script:FixtureRegistry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or $result.early -or $result.late -or $result.restoredBy -cne 'product' -or @($result.errors|Where-Object {$_ -like 'The harness made*'}).Count){throw ('A repair that changed nothing was counted: '+$halted+' late='+$result.late+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
+ }
+ 'KeyWithoutUndo'{
+  $entry=Start-FixtureJourney;Undo-FixturePreset
+  $script:FixtureInstalled=$true
+  $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result
+  if($result.early -ne 1 -or $result.late -or $result.restoredBy -cne 'harness' -or -not@($result.errors|Where-Object {$_ -like 'The harness made 1 restore write(s) before the uninstall*'}).Count){throw ('A recovery key put-back without a completed product Undo was not counted: early='+$result.early+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
+  Assert-FixtureRestored
  }
  'TaskWhitespace'{
   $row=@((Read-Fixture 'scheduler.json').tasks)[0];$data='<Data><SecurityDescriptor>fixture payload</SecurityDescriptor></Data>'

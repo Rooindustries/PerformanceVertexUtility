@@ -305,22 +305,24 @@ function Repair-RehearsalPreset($Entry){
  $state=$Entry.metadata;$state.preset.restored=$true;Set-RehearsalJournal $Entry $state
  return $written
 }
-function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result){
- $start=[int]$script:RehearsalValueWrites;$early=$null;$mark=$null
+function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result,[scriptblock]$ProductUndo={}){
+ $start=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites);$mark=$null
  try{
   Stop-RehearsalWriters $Entry
+  try{& $ProductUndo}catch{$Result.errors.Add('Product Undo was not used: '+$_.Exception.Message)}
   if($Entry.metadata.preset){$null=Restore-RehearsalPreset $Entry}
-  $early=[int]$script:RehearsalValueWrites-$start;$mark=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
+  $mark=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)
   if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
   $null=Repair-RehearsalPreset $Entry
   if(& $Installed){throw 'Test installation remains; keep archives and restore only after it is removed.'}
   Save-RehearsalOutputs (Get-HarnessEntryById $Entry.id)
   Restore-RehearsalState $Entry
  }finally{
-  $Result.early=$(if($null -eq $early){[int]$script:RehearsalValueWrites-$start}else{$early})
-  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$mark})
+  $early=$(if($null -eq $mark){@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)}else{$mark})
+  $Result.early=$early[0]-$start[0]+$(if($Result.undone){0}else{$early[1]-$start[1]})
+  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$mark[0]-$mark[1]})
   $Result.restoredBy=$(if($Result.early -or $Result.late){'harness'}elseif($Result.undone){'product'}else{'unchanged'})
-  if($Result.early){$Result.errors.Add('The harness wrote '+$Result.early+' original value(s) back that the product Undo did not restore.')}
+  if($Result.early){$Result.errors.Add('The harness made '+$Result.early+' restore write(s) before the uninstall; the product Undo did not restore them.')}
   if($Result.late){$Result.errors.Add('The harness made '+$Result.late+' preset repair write(s) after the uninstall.')}
  }
 }
@@ -447,12 +449,11 @@ function Restore-RehearsalPresetKey($Found){
  $now=Get-RehearsalPresetKey $Found.sid
  if(Test-RehearsalSnapshot $Found $now){return}
  if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
- $landed=$false
  try{
-  foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false};$landed=$true}}
-  foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data};$landed=$true}
-  $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path;$landed=$true}}
- }catch{throw ('The Windows settings recovery key could not be written back: '+$_.Exception.Message)}finally{if($landed){$script:RehearsalKeyWrites++}}
+  foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false}}}
+  foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
+  $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
+ }catch{throw ('The Windows settings recovery key could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}
 }
 function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
 function Save-RehearsalPreset($Entry,$Preset){
@@ -470,10 +471,11 @@ function Restore-RehearsalPreset($Entry){
  $targets=@($preset.targets);$written=0
  for($i=0;$i -lt $targets.Count;$i++){
   $target=$targets[$i]
-  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){
+  $now=Read-RehearsalPresetValue $target.address
+  if(-not(Test-RehearsalSnapshot $target.original $now)){
    Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
-   try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}
-   $written++;$script:RehearsalValueWrites++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
+   try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Read-RehearsalPresetValue $target.address))){$written++;$script:RehearsalValueWrites++}}
+   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
   }
  }
  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
