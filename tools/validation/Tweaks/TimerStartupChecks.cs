@@ -28,7 +28,7 @@ static class TimerStartupChecks
     public static void Native(Action<bool, string> check, string? evidence = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
-        var control = Path.Combine(root, "timer");
+        var control = Path.Combine(root, "O\u2019Neil caf\u00e9", "timer");
         evidence ??= Path.Combine(Path.GetTempPath(), "roo-industries-timer-startup-proof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(evidence);
         Console.WriteLine("Startup evidence: " + evidence);
