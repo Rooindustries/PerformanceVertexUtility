@@ -344,6 +344,7 @@ public sealed partial class RooIndustriesProcessGovernor
         int pollIndex = 0;
 
         while (timer.Elapsed.TotalSeconds < maxDurationSeconds)
+        using (RooIndustriesFileReplace.Defer())
         {
             pollIndex++;
             DateTime pollStartedAtUtc = DateTime.UtcNow;
@@ -400,7 +401,8 @@ public sealed partial class RooIndustriesProcessGovernor
                     continue;
                 }
 
-                if (applicableChanges.Count == 0)
+                bool resuming = active.ContainsKey(itemKey) && !appliedKeys.Contains(itemKey);
+                if (applicableChanges.Count == 0 && !resuming)
                 {
                     if (HasBlockedControlChange(changes))
                     {
@@ -449,20 +451,24 @@ public sealed partial class RooIndustriesProcessGovernor
                 try
                 {
                     live = Process.GetProcessById(process.pid);
-                    BackupSnapshot snapshot = BackupSnapshot.FromProcess(process, live, applicableChanges, policyId, sessionId);
-                    snapshots.Add(snapshot);
+                    BackupSnapshot snapshot;
+                    if (!active.TryGetValue(itemKey, out snapshot)) snapshot = BackupSnapshot.FromProcess(process, live, applicableChanges, policyId, sessionId);
+                    appliedKeys.Add(itemKey);
+                    bool restrained;
                     try
                     {
-                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                        restrained = Restrained(live, snapshot, itemKey, active, snapshots, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); });
                     }
-                    catch
+                    catch (Exception error)
                     {
-                        snapshots.Remove(snapshot);
+                        if (!active.ContainsKey(itemKey) || RooIndustriesFileReplace.Refused(error)) appliedKeys.Remove(itemKey);
                         throw;
                     }
-                    active[itemKey] = snapshot;
-                    appliedKeys.Add(itemKey);
-                    ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); });
+                    if (!restrained)
+                    {
+                        appliedKeys.Remove(itemKey);
+                        continue;
+                    }
                     ProcessSnapshot after = SnapshotProcess(live);
 
                     Dictionary<string, object> changed = Dict(
@@ -489,7 +495,7 @@ public sealed partial class RooIndustriesProcessGovernor
                     );
                     changedItems.Add(changed);
                     pollChanged.Add(changed);
-                    WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                    RooIndustriesFileReplace.Saved(delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); });
                 }
                 catch (Exception ex)
                 {
@@ -535,7 +541,7 @@ public sealed partial class RooIndustriesProcessGovernor
 
             if (confirmApply)
             {
-                WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+                RooIndustriesFileReplace.Saved(delegate { WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls); });
             }
 
             int remainingMs = (int)Math.Round((maxDurationSeconds - timer.Elapsed.TotalSeconds) * 1000.0);
@@ -560,7 +566,9 @@ public sealed partial class RooIndustriesProcessGovernor
 
         string completedAtUtc = UtcNow();
         if (confirmApply)
+        using (RooIndustriesFileReplace.Wait())
         {
+            if (snapshots.Count > 0) WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
             WriteSession(sessionPath, policy, sessionId, "completed", startedAtUtc, completedAtUtc, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
         }
 
@@ -1014,14 +1022,16 @@ public sealed partial class RooIndustriesProcessGovernor
         for (int i = 0; i < changes.Count; i++)
         {
             string control = AsString(changes[i], "control");
+            string state = AsString(changes[i], "state");
+            if (StringEquals(state, "applied") || StringEquals(state, "unchanged")) continue;
             process.Refresh();
             string current = SnapshotControl(SnapshotProcess(process), control);
             string proposed = AsString(changes[i], "proposedValue");
+            if (StringEquals(state, "applyIntent") && StringEquals(current, proposed)) { Mark(changes[i], "applied", checkpoint); continue; }
             if (String.IsNullOrWhiteSpace(current) || !StringEquals(current, AsString(changes[i], "currentValue")))
                 throw new InvalidOperationException("The reviewed original " + control + " changed or could not be read.");
-            if (StringEquals(current, proposed)) { changes[i]["state"] = "unchanged"; checkpoint(); continue; }
-            changes[i]["state"] = "applyIntent";
-            checkpoint();
+            if (StringEquals(current, proposed)) { Mark(changes[i], "unchanged", checkpoint); continue; }
+            Mark(changes[i], "applyIntent", checkpoint);
             if (StringEquals(control, "priorityClass"))
             {
                 string priority = NormalizePriority(AsString(changes[i], "proposedValue"));
@@ -1043,8 +1053,7 @@ public sealed partial class RooIndustriesProcessGovernor
             process.Refresh();
             string observed = SnapshotControl(SnapshotProcess(process), control);
             if (!StringEquals(observed, proposed)) throw new InvalidOperationException("Windows readback differs from the requested " + control + ".");
-            changes[i]["state"] = "applied";
-            checkpoint();
+            Mark(changes[i], "applied", checkpoint);
         }
     }
 

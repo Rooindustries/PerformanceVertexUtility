@@ -462,6 +462,119 @@ try {
         Add-Failure "Native launch watcher did not apply to newly spawned disposable probe: exit=$launchSessionExit changed=$([bool]$launchChanged) restored=$([bool]$launchRestored) detection=$($launchChanged.detectionKind) newCount=$($launchSession.residentPolicy.newlyDetectedProcessCount)"
     }
 
+    $lockPolicy = Join-Path $tempRoot 'lock-policy.json'
+    $lockState = Join-Path $tempRoot 'lock-state'
+    $lockOutput = Join-Path $tempRoot 'lock-session-output.json'
+    Write-NativeGovernorPolicy `
+        -Path $lockPolicy `
+        -CandidateNames @('NoSuchNativeGovernorProbe.exe') `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $lockState `
+        -MaxDurationSeconds 6 `
+        -PollIntervalMilliseconds 500
+    $lockSessionProc = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $lockPolicy, '--output', $lockOutput)) -WindowStyle Hidden -PassThru
+    $probes.Add($lockSessionProc) | Out-Null
+    $lockClock = [Diagnostics.Stopwatch]::StartNew()
+    $lockedSession = $null
+    while (-not $lockedSession -and $lockClock.Elapsed.TotalSeconds -lt 30) {
+        $lockedSession = Get-ChildItem -LiteralPath $lockState -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $lockedSession) { Start-Sleep -Milliseconds 20 }
+    }
+    $heldSession = [IO.File]::Open($lockedSession.FullName, 'Open', 'Read', 'ReadWrite')
+    try { Start-Sleep -Milliseconds 1500 } finally { $heldSession.Dispose() }
+    Wait-RooIndustriesValidationProcess $lockSessionProc 30
+    $lockSessionProc.Refresh()
+    $lockSession = Get-Content -LiteralPath $lockOutput -Raw | ConvertFrom-Json
+    $pollTimes = @($lockSession.polls | Where-Object { $_.capturedAtUtc } | ForEach-Object { [DateTime]::Parse([string]$_.capturedAtUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) })
+    $pollGaps = @(for ($index = 1; $index -lt $pollTimes.Count; $index++) { [int]($pollTimes[$index] - $pollTimes[$index - 1]).TotalMilliseconds })
+    $longestGap = ($pollGaps | Measure-Object -Maximum).Maximum
+    $savedSession = Get-Content -LiteralPath $lockedSession.FullName -Raw | ConvertFrom-Json
+    if ($lockSessionProc.ExitCode -eq 0 -and $pollGaps.Count -ge 8 -and $longestGap -lt 1000 -and $savedSession.status -eq 'completed' -and $savedSession.pollCount -eq $lockSession.pollCount) {
+        Add-Pass "Managed csc worker kept its 500 ms poll cadence while another program held session.json for 1.5 s: gaps=$($pollGaps -join ',') ms"
+    } else {
+        Add-Failure "Managed csc worker lost its poll cadence or its session under a held session.json: exit=$($lockSessionProc.ExitCode) gaps=$($pollGaps -join ',') saved=$($savedSession.status)/$($savedSession.pollCount)"
+    }
+
+    $scanPolicy = Join-Path $tempRoot 'scan-policy.json'
+    $scanState = Join-Path $tempRoot 'scan-state'
+    $scanOutput = Join-Path $tempRoot 'scan-session-output.json'
+    Write-NativeGovernorPolicy `
+        -Path $scanPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $scanState `
+        -MaxDurationSeconds 4 `
+        -PollIntervalMilliseconds 500 `
+        -AffinityMask $affinityTarget `
+        -GpuPriority $gpuTarget
+    $busyProbe.Refresh()
+    $scanOriginal = $busyProbe.PriorityClass
+    $scanSessionProc = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $scanPolicy, '--output', $scanOutput)) -WindowStyle Hidden -PassThru
+    $probes.Add($scanSessionProc) | Out-Null
+    $scanClock = [Diagnostics.Stopwatch]::StartNew()
+    $scanned = $false
+    while (-not $scanned -and -not $scanSessionProc.HasExited -and $scanClock.Elapsed.TotalSeconds -lt 30) {
+        $busyProbe.Refresh()
+        if ($busyProbe.PriorityClass -eq $scanOriginal) { continue }
+        $scanBackup = Get-ChildItem -LiteralPath $scanState -Recurse -Filter 'backup.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $scanBackup) { continue }
+        $scanHeld = [IO.File]::Open($scanBackup.FullName, 'Open', 'Read', 'ReadWrite')
+        try { Start-Sleep -Milliseconds 300 } finally { $scanHeld.Dispose() }
+        $scanned = $true
+    }
+    Wait-RooIndustriesValidationProcess $scanSessionProc 30
+    $scanSessionProc.Refresh()
+    $scanSession = Get-Content -LiteralPath $scanOutput -Raw | ConvertFrom-Json
+    $busyProbe.Refresh()
+    $scanChanged = @($scanSession.changedItems | Where-Object { $_.processId -eq $busyProbe.Id }).Count
+    $scanRestored = @($scanSession.restoredItems | Where-Object { $_.processId -eq $busyProbe.Id }).Count
+    if ($scanned -and $scanSessionProc.ExitCode -eq 0 -and $scanChanged -eq 1 -and $scanRestored -eq 1 -and $busyProbe.PriorityClass -eq $scanOriginal) {
+        Add-Pass 'Managed csc worker retried a restraint whose recovery checkpoint another program held right after the first change, then restored it'
+    } else {
+        Add-Failure "Managed csc worker lost a restraint whose recovery checkpoint was held: held=$scanned exit=$($scanSessionProc.ExitCode) changed=$scanChanged restored=$scanRestored priority=$($busyProbe.PriorityClass)/$scanOriginal"
+    }
+
+    $orderProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
+    $probes.Add($orderProbe) | Out-Null
+    $orderSources = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'backend\native\ProcessGovernor') -Filter '*.cs' | ForEach-Object { $_.FullName }) + (Join-Path $repoRoot 'tools\validation\NativeGovernor\RestrainOrders.cs')
+    $orderScript = "Add-Type -Path @('" + (($orderSources | ForEach-Object { $_.Replace("'", "''") }) -join "','") + "') -ReferencedAssemblies 'System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35' -IgnoreWarnings; [RooIndustriesProcessGovernor]::CheckRestrainOrders(" + $orderProbe.Id + ") | ForEach-Object { 'ORDER ' + `$_ }; 'ORDERS DONE'"
+    $ErrorActionPreference = 'Continue'
+    $orderOutput = @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($orderScript))) 2>&1 | ForEach-Object { [string]$_ })
+    $ErrorActionPreference = 'Stop'
+    $orderFailures = @($orderOutput | Where-Object { $_ -like 'ORDER *' })
+    if ($orderOutput -contains 'ORDERS DONE' -and $orderFailures.Count -eq 0) {
+        Add-Pass 'Managed csc worker keeps every live change on record and never overwrites another program through every order of a refused checkpoint'
+    } else {
+        Add-Failure "Managed csc worker mishandled a refused checkpoint: $($orderOutput -join ' | ')"
+    }
+    Stop-ValidationProbe $orderProbe
+
+    $stuckPolicy = Join-Path $tempRoot 'stuck-policy.json'
+    $stuckState = Join-Path $tempRoot 'stuck-state'
+    $stuckOutput = Join-Path $tempRoot 'stuck-session-output.json'
+    Write-NativeGovernorPolicy -Path $stuckPolicy -CandidateNames @('NoSuchNativeGovernorProbe.exe') -ConfirmApply:$true -AllowLiveApply:$true -StateRoot $stuckState -MaxDurationSeconds 6 -PollIntervalMilliseconds 500
+    $stuckSessionProc = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $stuckPolicy, '--output', $stuckOutput)) -WindowStyle Hidden -PassThru
+    $probes.Add($stuckSessionProc) | Out-Null
+    $stuckClock = [Diagnostics.Stopwatch]::StartNew()
+    $stuckFile = $null
+    while (-not $stuckFile -and $stuckClock.Elapsed.TotalSeconds -lt 30) {
+        $stuckFile = Get-ChildItem -LiteralPath $stuckState -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $stuckFile) { Start-Sleep -Milliseconds 20 }
+    }
+    $stuckBefore = [IO.File]::ReadAllBytes($stuckFile.FullName)
+    $stuckStream = [IO.File]::Open($stuckFile.FullName, 'Open', 'Read', 'ReadWrite')
+    try { Wait-RooIndustriesValidationProcess $stuckSessionProc 30 } finally { $stuckStream.Dispose() }
+    $stuckSessionProc.Refresh()
+    $stuckResult = Get-Content -LiteralPath $stuckOutput -Raw
+    $stuckWhole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($stuckFile.FullName)) -eq [Convert]::ToBase64String($stuckBefore)
+    if ($stuckSessionProc.ExitCode -ne 0 -and $stuckResult.Contains('Another program kept') -and $stuckResult.Contains('session.json') -and $stuckWhole) {
+        Add-Pass 'Managed csc worker ends a session whose session.json stays held past about 2 s with the real error naming the lock, leaving the saved file whole'
+    } else {
+        Add-Failure "Managed csc worker did not report a session.json held past the limit: exit=$($stuckSessionProc.ExitCode) whole=$stuckWhole output=$stuckResult"
+    }
+
     $heldPolicy = Join-Path $tempRoot 'held-policy.json'
     $heldState = Join-Path $tempRoot 'held-state'
     $heldOutput = Join-Path $tempRoot 'held-session-output.json'
@@ -506,8 +619,9 @@ try {
     Wait-RooIndustriesValidationProcess $heldSessionProc 30
     $heldSessionProc.Refresh()
     $heldSession = Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json
-    $heldRefused = @($heldSession.skippedItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id -and ($_.reasonCodes -contains 'PROCESS_CONTROL_APPLY_FAILED') }).Count
-    $heldChanged = @($heldSession.changedItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id }).Count
+    $heldChanges = @($heldSession.changedItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id })
+    $heldChanged = $heldChanges.Count
+    $heldRefused = @($heldChanges | Where-Object { [int]$_.pollIndex -gt $heldPolls }).Count
     $heldRestored = @($heldSession.restoredItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id }).Count
     if ($heldSessionProc.ExitCode -eq 0 -and $heldRefused -ge 1 -and $heldChanged -eq 1 -and $heldRestored -eq 1) {
         Add-Pass "Managed csc worker restrained a process on a later poll after another program held backup.json through its first save: polls=$heldPolls"
