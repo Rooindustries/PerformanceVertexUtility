@@ -32,7 +32,7 @@ public static class StandInSpawner {
         startup.Size = Marshal.SizeOf(typeof(Startup));
         string self = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
         StringBuilder command = new StringBuilder("\"" + self + "\" " + string.Join(" ", args, 4, args.Length - 4));
-        uint flags = 0x08000000u | (args[2] == "1" ? 0x01000000u : 0u);
+        uint flags = 0x00000008u | (args[2] == "1" ? 0x01000000u : 0u);
         Started started;
         bool made = CreateProcessW(self, command, ref security, IntPtr.Zero, false, flags, IntPtr.Zero, null,
             ref startup, out started);
