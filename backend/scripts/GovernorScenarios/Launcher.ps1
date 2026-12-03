@@ -104,6 +104,7 @@ function Test-ScenarioLauncherCleansEnvironment {
         $found=$null
         $null=Wait-Until {$script:envProcess=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})[0];$null -ne $script:envProcess} 20 200
         if($null -eq $script:envProcess){throw ('The '+$Name+' probe did not start.')}
+        if($null -eq (Wait-Until {$script:envProcess.Refresh();@($script:envProcess.Modules|Where-Object {$_.ModuleName -ieq 'clr.dll'}).Count -gt 0} 20 5)){throw ('The '+$Name+' probe did not start.')}
         $script:probes.Add($script:envProcess)
         return $script:envProcess
     }
