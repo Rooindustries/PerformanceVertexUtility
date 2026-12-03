@@ -25,7 +25,7 @@ if ($RemoveCache) {
             New-ValidationCache $full
             $busy = @(Get-ValidationCacheUse $full)
             if ($busy.Count) { throw ('The validation VM cache is in use, so it stays: ' + ($busy -join '; ')) }
-            Assert-ShadowRoom $full @($full) 'Removing the validation VM cache'
+            $null = Assert-ShadowRoom $full @($full) 'Removing the validation VM cache'
             $null = Remove-DeadBuilds $full
             Remove-DeadRuns $full
             foreach ($session in @(if (Test-Path -LiteralPath (Join-Path $full 'sessions')) { Get-ChildItem -LiteralPath (Join-Path $full 'sessions') -Directory -Force })) { Stop-ValidationSession $full $session.Name }
@@ -39,7 +39,7 @@ if ($RemoveCache) {
 if (-not $StartSession -and -not $Command.Count) { throw 'Give -Command, -StartSession, -StopSession or -RemoveCache.' }
 $base = & (Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1') -CacheRoot $CacheRoot | Select-Object -Last 1
 $runs = Join-Path $CacheRoot 'runs'
-Assert-ShadowRoom $CacheRoot @($runs, (Join-Path $CacheRoot 'sessions')) 'This validation run'
+$null = Assert-ShadowRoom $CacheRoot @($runs, (Join-Path $CacheRoot 'sessions')) 'This validation run'
 New-OwnedFolder $runs
 Remove-DeadRuns $CacheRoot
 Remove-IdleValidationSessions $CacheRoot

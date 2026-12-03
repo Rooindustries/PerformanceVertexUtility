@@ -16,9 +16,9 @@ $building = Enter-BuildLock
 try {
 $copiesBefore = @(Get-CimInstance Win32_ShadowCopy)
 New-ValidationCache $CacheRoot
-Assert-ShadowRoom $CacheRoot (@(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*' | ForEach-Object FullName) + @(if (-not (Test-Path -LiteralPath (Join-Path $target 'ready'))) { $baseRoot })) 'The image builder'
+$mayDrop = @(Assert-ShadowRoom $CacheRoot (@(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*' | ForEach-Object FullName) + @(if (-not (Test-Path -LiteralPath (Join-Path $target 'ready'))) { $baseRoot })) 'The image builder')
 $removed = @(Remove-DeadBuilds $CacheRoot)
-$copiesBefore = @($copiesBefore | Where-Object { $_.ID -notin $removed })
+$copiesBefore = @($copiesBefore | Where-Object { $_.ID -notin $removed -and $_.ID -notin $mayDrop })
 New-OwnedFolder $baseRoot
 if (Test-Path -LiteralPath (Join-Path $target 'ready')) { return $target }
 foreach ($old in Get-ChildItem -LiteralPath $baseRoot -Directory -Force) {

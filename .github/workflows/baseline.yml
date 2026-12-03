@@ -93,6 +93,9 @@ jobs:
       - name: A real suite inside the VM
         shell: powershell
         run: .\tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -CacheRoot D:\vm -OutRoot artifacts\vm-results -Command powershell.exe,-NoProfile,-ExecutionPolicy,Bypass,-File,tools\scripts\Test-Baseline.ps1,-TestName,Test-LegacyModuleRollback.ps1
+      - name: A rebuild goes past point-in-time restore copies and is marked ready once Windows drops one
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase PointInTime
       - name: A rebuild during which a shadow copy is lost is never marked ready
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Rebuild

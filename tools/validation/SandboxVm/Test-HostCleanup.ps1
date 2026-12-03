@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$CacheRoot, [ValidateSet('Plant', 'Verify', 'Rebuild')][string]$Phase = 'Plant')
+param([Parameter(Mandatory)][string]$CacheRoot, [ValidateSet('Plant', 'Verify', 'PointInTime', 'Rebuild')][string]$Phase = 'Plant')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
@@ -16,6 +16,18 @@ function New-ScratchVolume([string]$File, [string]$Mount) {
     Format-Volume -Partition $partition -FileSystem NTFS -Confirm:$false | Out-Null
     [void][IO.Directory]::CreateDirectory($Mount)
     Add-PartitionAccessPath -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -AccessPath ($Mount.TrimEnd('\') + '\')
+}
+$pointInTimeList = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Snapshots'
+function New-PointInTimeList {
+    if ([Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($pointInTimeList)) { throw 'This runner keeps a point-in-time restore list of its own, so the checks that plant one cannot run.' }
+    $made = @('SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR', $pointInTimeList) | Where-Object { -not [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($_) } | Select-Object -First 1
+    [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($pointInTimeList).Dispose()
+    $made
+}
+function Set-PointInTimeList([hashtable]$Entries) {
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($pointInTimeList)
+    $list = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($pointInTimeList)
+    try { foreach ($name in $Entries.Keys) { $entry = $list.CreateSubKey($name); if ($null -ne $Entries[$name]) { $entry.SetValue('Id', $Entries[$name]) }; $entry.Dispose() } } finally { $list.Dispose() }
 }
 $planted = Join-Path ([IO.Path]::GetTempPath()) 'RooIndustriesPlantedCanary.txt'
 $builder = Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1'
@@ -39,6 +51,35 @@ if ($Phase -eq 'Rebuild') {
     return
 }
 
+if ($Phase -eq 'PointInTime') {
+    $drive = $CacheRoot.Substring(0, 2)
+    $listMade = $null; $dropped = $null
+    try {
+        $listMade = New-PointInTimeList
+        Remove-Item -LiteralPath (Join-Path (Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Select-Object -First 1).FullName 'ready')
+        $dropped = (Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $drive + '\'; Context = 'ClientAccessible' }).ShadowID
+        Set-PointInTimeList @{ $dropped = $dropped }
+        $allocated = (Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq (Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $dropped }).VolumeName }).AllocatedSpace
+        & vssadmin.exe resize shadowstorage /For=$drive /On=$drive ('/MaxSize={0}MB' -f ([math]::Ceiling($allocated / 1MB) + 512)) | Out-Host
+        $log = Join-Path ([IO.Path]::GetTempPath()) 'RooIndustriesPointInTimeRebuild.log'
+        $build = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $builder + '"'), '-CacheRoot', $CacheRoot -RedirectStandardOutput $log -RedirectStandardError ($log + '.err') -PassThru -NoNewWindow
+        $null = $build.Handle
+        $deadline = (Get-Date).AddMinutes(30)
+        while (-not $build.HasExited -and (Get-Date) -lt $deadline -and -not ((Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue) -match 'Capturing the operating system image')) { Start-Sleep -Seconds 5 }
+        Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $dropped } | Remove-CimInstance
+        $build.WaitForExit()
+        $text = (Get-Content -LiteralPath $log -Raw) + (Get-Content -LiteralPath ($log + '.err') -Raw)
+        Write-Host $text
+        $flat = ($text -replace '\s+', '').ToUpperInvariant()
+        Expect ($build.ExitCode -eq 0 -and $flat.Contains('THEIMAGEBUILDERGOESAHEAD') -and $flat.Contains($dropped.ToUpperInvariant()) -and -not $flat.Contains('SHADOWCOPIESWEREDELETED') -and @(Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'ready') }).Count) 'a rebuild goes past a point-in-time restore copy, names it, and is marked ready once that copy is gone'
+    } finally {
+        if ($dropped) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $dropped } | Remove-CimInstance }
+        if ($listMade) { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($listMade, $false) }
+    }
+    if ($failures.Count) { exit 1 }
+    return
+}
+
 if ($Phase -eq 'Verify') {
     $root = Get-Content -LiteralPath $planted
     Expect (-not (Test-Path -LiteralPath $root) -and -not @(Get-DiskImage -ImagePath (Join-Path $root 'volume.vhdx') -ErrorAction SilentlyContinue | Where-Object Attached).Count) "the canary's start unmounted, detached and removed what a killed canary run left: $root"
@@ -49,7 +90,7 @@ if ($Phase -eq 'Verify') {
 
 $scratch = Join-Path $env:SystemDrive ('RooIndustriesHostCheck-' + [Guid]::NewGuid().ToString('N'))
 New-OwnedFolder $scratch
-$work = $null; $vm = $null; $shadowId = $null; $heldCopy = $null; $leftover = $null; $unmarked = $null; $later = $null; $sessions = @(); $spareShadow = $null; $spareToken = $null; $heldSpare = $null; $inUse = $null
+$work = $null; $vm = $null; $shadowId = $null; $heldCopy = $null; $leftover = $null; $unmarked = $null; $later = $null; $sessions = @(); $spareShadow = $null; $spareToken = $null; $heldSpare = $null; $inUse = $null; $listMade = $null
 try {
     Write-Host 'The image leaves out the files, scheduled tasks, services and program registrations of this machine that are not Windows'' own'
     $listing = @(Get-Content -LiteralPath (Join-Path (Get-ChildItem -LiteralPath (Join-Path $CacheRoot 'base') -Directory -Force | Select-Object -First 1).FullName 'listing.txt'))
@@ -167,6 +208,23 @@ try {
     Expect ((& $present) -and $refusal.StartsWith('This validation run would delete or rewrite') -and (& $names $refusal) -and -not @(Get-VM -Name 'RooIndustriesValidation-*').Count -and (Test-Path -LiteralPath (Join-Path $unmarked 'held.bin'))) "the launcher refuses before it starts a VM: $refusal"
     $output, $code = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CacheRoot $heldSpare -RemoveCache }
     Expect ((& $present) -and $code -ne 0 -and ($output -replace '\s+', '').Contains('RemovingthevalidationVMcachewoulddeleteorrewrite') -and (& $names $output) -and @(Get-ChildItem -LiteralPath (Join-Path $heldSpare 'runs') -Recurse -Filter 'held.bin').Count) 'removing a cache whose files a shadow copy holds refuses too, naming the shadow copy, before it deletes anything'
+    Write-Host 'Only shadow copies on the list of point-in-time restore copies Windows keeps may go, and only while that list has its usual shape'
+    $listMade = New-PointInTimeList
+    $stale = '{' + [Guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    $refused = { Refuses { Assert-ShadowRoom $CacheRoot @($unmarked) 'A check' } }
+    Set-PointInTimeList @{ $stale = $stale }
+    Expect (& $refused) 'a shadow copy missing from the list is protected, though the list keeps a stale ID'
+    Set-PointInTimeList @{ $heldCopy = $stale }
+    Expect (& $refused) 'an entry whose Id is not its own name makes every shadow copy protected'
+    Set-PointInTimeList @{ $heldCopy = $null }
+    Expect (& $refused) 'an entry without an Id makes every shadow copy protected'
+    Set-PointInTimeList @{ $heldCopy = $heldCopy; $stale = $stale }
+    $said = @(& { Assert-ShadowRoom $CacheRoot @($unmarked) 'A check' } 6>&1)
+    $message = (@($said | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData }) -join ' ')
+    $returned = @($said | Where-Object { $_ -is [string] })
+    Expect ((& $present) -and $message.StartsWith('A check goes ahead') -and (& $names $message) -and $returned.Count -eq 1 -and $returned[0] -eq $heldCopy) "a shadow copy on the list lets the check go ahead, naming it as one Windows may drop: $message"
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($listMade)
+    $listMade = $null
     $copies = @(Get-CimInstance Win32_ShadowCopy)
     Expect ((& $present) -and -not (Refuses { Assert-ShadowCopiesKept $copies 'the check ran' })) 'the after-build check passes while every shadow copy is still there'
     Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $heldCopy } | Remove-CimInstance
@@ -274,6 +332,7 @@ try {
     foreach ($name in $sessions) { Stop-ValidationSession $CacheRoot $name }
     if ($vm -and (Get-VM -Id $vm.Id -ErrorAction SilentlyContinue)) { Remove-VM -VM $vm -Force }
     foreach ($name in @([Microsoft.Win32.Registry]::LocalMachine.GetSubKeyNames() -like 'RooIndustriesVm-*')) { [GC]::Collect(); & reg.exe unload "HKLM\$name" | Out-Null }
+    if ($listMade) { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($listMade, $false) }
     foreach ($id in $shadowId, $heldCopy, $spareShadow) { if ($id) { Get-CimInstance Win32_ShadowCopy | Where-Object { $_.ID -eq $id } | Remove-CimInstance } }
     foreach ($folder in $leftover, $unmarked, $later, $inUse) { if ($folder) { Remove-OwnedTree $folder } }
     if ($heldSpare -and (Test-Path -LiteralPath $heldSpare)) { Remove-OwnedTree $heldSpare; Set-CacheSnapshotExclusion $heldSpare -Remove }

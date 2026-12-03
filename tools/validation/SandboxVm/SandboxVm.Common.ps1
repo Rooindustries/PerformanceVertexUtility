@@ -370,7 +370,7 @@ function Stop-ValidationSession([string]$CacheRoot, [string]$Name) {
     if ($Name -notmatch '^[A-Za-z0-9-]{1,40}$') { throw "Not a validation VM session name: $Name" }
     $folder = Join-Path $CacheRoot "sessions\$Name"
     if (-not (Test-Path -LiteralPath (Join-Path $folder 'mark.json'))) { return }
-    Assert-ShadowRoom $folder @($folder) "Stopping validation VM session $Name"
+    $null = Assert-ShadowRoom $folder @($folder) "Stopping validation VM session $Name"
     foreach ($vm in (Get-ValidationSessionVm $CacheRoot $Name).Vm) { Stop-VM -VM $vm -TurnOff -Force; Remove-VM -VM $vm -Force }
     if ((Get-ValidationSessionVm $CacheRoot $Name).Vm.Count) { throw "The validation VM of session $Name is still there, so its folder is kept." }
     Remove-OwnedTree $folder
@@ -391,7 +391,7 @@ function Remove-IdleValidationSessions([string]$CacheRoot) {
 function Enter-ValidationSession([string]$Name) {
     $found = Get-ValidationSessionVm (Join-Path $env:ProgramData 'RooIndustriesValidationVm') $Name
     if ($found.Vm.Count -ne 1 -or $found.Vm[0].State -ne 'Running') { throw "No running validation VM session named $Name; start one with windows_ssh.py vm-start." }
-    Assert-ShadowRoom $found.Folder @($found.Folder) 'This command in the validation VM session'
+    $null = Assert-ShadowRoom $found.Folder @($found.Folder) 'This command in the validation VM session'
     $script:SessionUse = [IO.File]::Open((Join-Path $found.Folder 'use.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
     [IO.File]::SetLastWriteTimeUtc((Join-Path $found.Folder 'mark.json'), [DateTime]::UtcNow)
     New-PSSession -VMId $found.Vm[0].Id -Credential (Get-GuestCredential $found.Base)
@@ -462,6 +462,16 @@ function Get-ShadowCopyNames($Copies) {
     }
 }
 
+function Get-PointInTimeCopyIds {
+    try {
+        $list = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Snapshots')
+        if (-not $list) { return }
+        try { $entries = @(foreach ($name in $list.GetSubKeyNames()) { $entry = $list.OpenSubKey($name); try { [pscustomobject]@{ Name = $name; Kind = $entry.GetValueKind('Id'); Id = $entry.GetValue('Id') } } finally { $entry.Dispose() } }) } finally { $list.Dispose() }
+    } catch { return }
+    if (@($entries | Where-Object { $_.Name -notmatch '^\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$' -or $_.Kind -ne 'String' -or $_.Id -ne $_.Name }).Count) { return }
+    $entries.Name
+}
+
 function Assert-ShadowRoom([string]$OnVolume, [string[]]$Folders, [string]$Doing) {
     Add-OwnedTreeType
     $files = @(foreach ($folder in $Folders) { (Get-OwnedTree $folder).Files })
@@ -474,6 +484,11 @@ function Assert-ShadowRoom([string]$OnVolume, [string[]]$Folders, [string]$Doing
     $storage = Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq $volume.DeviceID }
     $room = [math]::Min([decimal]$storage.MaxSpace - $storage.UsedSpace, [decimal][RooIndustriesOwnedTree]::FreeBytes($storage.DiffVolume.DeviceID) + $storage.AllocatedSpace - $storage.UsedSpace)
     if ($held -gt 0 -and $held -gt $room) {
+        $listed = @(Get-PointInTimeCopyIds)
+        if (-not @($copies | Where-Object { $_.ID -notin $listed }).Count) {
+            Write-Host ('{0} goes ahead: the shadow copies of {1} that hold {2:N2} GB of the validation files it deletes or rewrites are all point-in-time restore copies, and its shadow storage has {3:N2} GB of room, so Windows may drop these copies, oldest first: {4}.' -f $Doing, $mount, ($held / 1GB), ($room / 1GB), ((Get-ShadowCopyNames $copies) -join '; '))
+            return $copies.ID
+        }
         throw ('{0} would delete or rewrite {1:N2} GB of validation files that shadow copies of {2} still hold, and its shadow storage has {3:N2} GB of room, so Windows could delete these shadow copies, oldest first: {4}. Nothing was changed. Run it again once they are gone, or pass -CacheRoot on a drive without shadow copies.' -f $Doing, ($held / 1GB), $mount, ($room / 1GB), ((Get-ShadowCopyNames $copies) -join '; '))
     }
 }
