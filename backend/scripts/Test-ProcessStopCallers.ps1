@@ -67,7 +67,7 @@ try{
     $helper=Join-Path $base 'stand-in-helper.exe';Copy-Item -LiteralPath $standIn -Destination $helper
     $raced=[Collections.Generic.List[string]]::new()
     for($round=0;$round -lt 40;$round++){
-        $actor=Start-Held $standIn @()
+        $actor=Start-Held $standIn @('wait')
         $handle=$null;$code=0
         $opened=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open($actor.Id,$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc(),1,$standIn,[ref]$handle,[ref]$code)
         if($opened -ne 'Running'){$raced.Add(''+$round+': opened '+$opened+' '+$code);continue}
