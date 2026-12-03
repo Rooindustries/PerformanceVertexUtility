@@ -75,6 +75,30 @@ static class HeldHostChecks
             Console.WriteLine($"Relinquished restore under a held host.json: left={left} savedRelinquished={record.Relinquished} memory={Oracle.Memory(probe.Handle)}");
             check((!left || record.Relinquished) && (record.Relinquished || Oracle.Memory(probe.Handle) == original),
                 "A governor that gives a field back to another program only does so after host.json records it");
+
+            store.Save(rule with { Enabled = true });
+            var stepping = new ProcessPolicyHost(store, process => !string.Equals(Path.GetFileName(process.ExecutablePath), program, StringComparison.OrdinalIgnoreCase));
+            for (var attempt = 0; attempt < 10 && Oracle.Memory(probe.Handle) != memory; attempt++) { stepping.Tick(); Thread.Sleep(300); }
+            var state = OperationFiles.Read<PolicyHostState>(store.StatePath);
+            var stepped = state.Instances.Last(instance => instance.Field == "memoryPriority" && instance.Status == "active");
+            (stepped.Status, stepped.ErrorKind, stepped.Relinquished) = ("conflict", "keepsChanging", false);
+            OperationFiles.Write(store.StatePath, state);
+            stepping = new ProcessPolicyHost(store, process => !string.Equals(Path.GetFileName(process.ExecutablePath), program, StringComparison.OrdinalIgnoreCase));
+            store.Save(rule with { Enabled = false });
+            using (new FileStream(store.StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
+                left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
+            }
+            Console.WriteLine($"Recorded step-back under a held host.json: left={left} savedRelinquished={record.Relinquished} memory={Oracle.Memory(probe.Handle)}");
+            check(!left && !record.Relinquished && Oracle.Memory(probe.Handle) == memory,
+                "A recorded step-back keeps the field while host.json is held, instead of giving it back unrecorded");
+            using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+            record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
+            left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
+            check(left && record.Relinquished, "Once host.json is free the step-back is recorded, then the field is given back: left=" + left);
         }
         finally
         {
