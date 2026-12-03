@@ -136,7 +136,7 @@ foreach($file in $oracle.files){if($file.path -notmatch '^[A-Za-z0-9_][A-Za-z0-9
 $installParent=Split-Path $install -Parent
 $paths+=@($(if(Test-HarnessPath $installParent){$install}else{$installParent}))
 if(@(Get-HarnessEntries|Where-Object {$_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error'}).Count){throw 'Restore the earlier rehearsal journal before starting another run.'}
-$stateEntry=Save-RehearsalState $paths $roots $exe
+$stateEntry=Save-RehearsalState $paths $roots @($install,$directory,$updates) @([IO.Path]::GetFileNameWithoutExtension(([uri]$OldUrl).AbsolutePath),('RooIndustries-OptimizationSuite-'+$NewVersion+'-setup'),'unins000')
 Save 'state-journal.json' @{stateId=$stateEntry.id;ledger=$script:Harness.LedgerPath;paths=$stateEntry.metadata.paths}
 $status='fail';$installAttempted=$false;$pending=$null
 try{
