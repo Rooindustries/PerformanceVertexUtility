@@ -287,22 +287,27 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         } catch {$loadError=$_}
     }
     $outcomes=@(foreach($target in @($Targets)){
-        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
+        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError;refused=$false}
         if(-not $loadError){
             try {
                 $known=ConvertTo-RooIndustriesFileTime $target.created
                 $handle=$null;$code=0
                 $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code)
                 $outcome.handle=$handle
-                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,[ref]$code)}
+                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,0,[ref]$code);$outcome.refused=[string]$result -eq 'Error'}
                 $outcome.result=[string]$result;$outcome.code=$code
             } catch {$outcome.result='Error';$outcome.exception=$_}
         }
         $outcome
     })
+    $refusals=[Diagnostics.Stopwatch]::StartNew()
     foreach($outcome in $outcomes){
         try {
-            if($outcome.result -eq 'Running'){
+            if($outcome.refused){
+                $code=0
+                if([string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,1000-$refusals.ElapsedMilliseconds),[ref]$code) -eq 'Stopped'){$outcome.result='Gone';$outcome.code=0}
+            }
+            elseif($outcome.result -eq 'Running'){
                 $code=0
                 $outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds),[ref]$code)
                 $outcome.code=$code

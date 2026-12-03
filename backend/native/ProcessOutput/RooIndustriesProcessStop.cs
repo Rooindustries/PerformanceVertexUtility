@@ -31,16 +31,16 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         public static ProcessStopResult Terminate(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
         {
-            ProcessStopResult result = Request(processId, process, out error);
+            ProcessStopResult result = Request(processId, process, 1000, out error);
             return result == ProcessStopResult.Running ? Confirm(processId, process, timeoutMilliseconds, out error) : result;
         }
 
-        public static ProcessStopResult Request(int processId, SafeProcessHandle process, out int error)
+        public static ProcessStopResult Request(int processId, SafeProcessHandle process, int refusalWaitMilliseconds, out int error)
         {
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
-                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, out error);
+                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, refusalWaitMilliseconds, out error);
             }
             error = 0;
             return ProcessStopResult.Running;
@@ -68,12 +68,12 @@ namespace RooIndustries.Optimization.ProcessOutput
         {
             OpenHook(processId);
             long start, exit, kernel, user;
-            if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(process, out error);
+            if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(process, 1000, out error);
             error = 0;
             if (created > 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
-            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
+            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, 1000, out error);
             int same = SameFile(path.ToString(), image);
             if (same == 0 && created > 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
@@ -83,10 +83,10 @@ namespace RooIndustries.Optimization.ProcessOutput
             return ProcessStopResult.Error;
         }
 
-        private static ProcessStopResult Failed(SafeProcessHandle process, out int error)
+        private static ProcessStopResult Failed(SafeProcessHandle process, int waitMilliseconds, out int error)
         {
             error = Marshal.GetLastWin32Error();
-            if (WaitForSingleObject(process, 1000) != 0) return ProcessStopResult.Error;
+            if (WaitForSingleObject(process, (uint)waitMilliseconds) != 0) return ProcessStopResult.Error;
             error = 0;
             return ProcessStopResult.Gone;
         }
