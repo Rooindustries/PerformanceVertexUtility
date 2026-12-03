@@ -15,7 +15,11 @@ function Wait-Gone([int]$Id){
 }
 function End-Target([int]$Id){
     $end=[Diagnostics.Process]::GetProcessById($Id)
-    $end.Kill()
+    try{
+        $end.Kill()
+    }catch{
+        if(-not $end.WaitForExit(1000)){throw}
+    }
     $end.WaitForExit()
     $end.Dispose()
 }
