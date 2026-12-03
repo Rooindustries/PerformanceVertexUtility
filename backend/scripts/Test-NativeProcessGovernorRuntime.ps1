@@ -493,7 +493,12 @@ try {
             $probes.Add($heldSecond) | Out-Null
             $heldStart = $null
             while (-not $heldSessionProc.HasExited -and ($null -eq $heldStart -or $heldPolls -lt $heldStart + 2)) {
-                try { $heldPolls = [int](Get-Content -LiteralPath $heldSessionFile -Raw | ConvertFrom-Json).pollCount } catch { continue }
+                try {
+                    $sessionStream = [IO.FileStream]::new($heldSessionFile, 'Open', 'Read', 'ReadWrite, Delete')
+                    try { $heldPolls = [int]([IO.StreamReader]::new($sessionStream).ReadToEnd() | ConvertFrom-Json).pollCount }
+                    finally { $sessionStream.Dispose() }
+                } catch { Start-Sleep -Milliseconds 25; continue }
+                Start-Sleep -Milliseconds 25
                 if ($null -eq $heldStart) { $heldStart = $heldPolls }
             }
         } finally { $heldStream.Dispose() }
