@@ -370,12 +370,13 @@ $catalog=[pscustomobject]@{protectedProcesses=@()}
 $profile=[pscustomobject]@{rules=@([pscustomobject]@{ruleId='demote-by-command';action=[pscustomobject]@{actionType='setPriority';priorityClass='BelowNormal'};match=[pscustomobject]@{commandLinePatterns=@('*marker*')}});safeCandidates=@([pscustomobject]@{ruleId='safe-by-name';match=[pscustomobject]@{processNames=@('probe.exe')}});candidateSelectors=@([pscustomobject]@{ruleId='govern-by-command';match=[pscustomobject]@{commandLinePatterns=@('*marker*')}},[pscustomobject]@{ruleId='govern-by-name';match=[pscustomobject]@{processNames=@('probe.exe')}})}
 $config=Get-RooIndustriesProcessGovernorConfig $profile
 $classes=@{};$decisions=@{}
-foreach($line in 'probe.exe marker','probe.exe other',''){
+foreach($case in @{key='marked';line='probe.exe marker'},@{key='other';line='probe.exe other'},@{key='blank';line=''}){
+    $line=$case.line
     $proc=[pscustomobject]@{pid=$PID;name='probe.exe';commandLine=$line;canChangePriority=$true;cpuPercent=90}
     $info=Get-RooIndustriesProcessClassificationInfo $proc $profile $catalog ''
-    $classes[$line]=@{classification=$info.classification;rule=[string]$info.matchedRuleId;reasons=@($info.reasonCodes);canChange=$info.canChangePriority}
+    $classes[$case.key]=@{classification=$info.classification;rule=[string]$info.matchedRuleId;reasons=@($info.reasonCodes);canChange=$info.canChangePriority}
     $decision=Get-RooIndustriesProcessGovernorDecision $proc $profile $catalog 1 $config
-    $decisions[$line]=@{matched=$decision.candidateMatched;rule=[string]$decision.matchedRuleId;reasons=@($decision.reasonCodes)}
+    $decisions[$case.key]=@{matched=$decision.candidateMatched;rule=[string]$decision.matchedRuleId;reasons=@($decision.reasonCodes)}
 }
 function Get-RooIndustriesGovernorCpuSample{param([int]$SampleIntervalMilliseconds,[switch]$IncludeCommandLine)[pscustomobject]@{totalCpuPercent=100;processes=@([pscustomobject]@{pid=$PID;name='probe.exe';commandLine='';cpuPercent=90})}}
 $preview=Get-RooIndustriesProcessGovernorPreview -Profile $profile -ProtectedCatalog $catalog -ForegroundProcessId 1
@@ -383,9 +384,9 @@ $preview=Get-RooIndustriesProcessGovernorPreview -Profile $profile -ProtectedCat
 '@
     Note 'profileUnreadableCommand' @{matched=$matcher.matched;rule=$matcher.rule;classes=$matcher.classes;decisions=$matcher.decisions;preview=$matcher.preview}
     Assert ($matcher.matched -eq $false) 'A process whose command line is unreadable is not matched by a lower rule while a command-line rule above it is undecided'
-    $marked=$matcher.classes.'probe.exe marker';$other=$matcher.classes.'probe.exe other';$blank=$matcher.classes.''
+    $marked=$matcher.classes.marked;$other=$matcher.classes.other;$blank=$matcher.classes.blank
     Assert ($marked.classification -eq 'demotionCandidate' -and $other.classification -eq 'safeCandidate' -and $blank.classification -eq 'unknown' -and -not $blank.rule -and @($blank.reasons) -contains 'COMMAND_LINE_UNREADABLE' -and $blank.canChange -eq $false) 'An unreadable command line leaves the profile classification undecided instead of falling through to a safe candidate'
-    $marked=$matcher.decisions.'probe.exe marker';$other=$matcher.decisions.'probe.exe other';$blank=$matcher.decisions.''
+    $marked=$matcher.decisions.marked;$other=$matcher.decisions.other;$blank=$matcher.decisions.blank
     Assert ($marked.rule -eq 'govern-by-command' -and $other.rule -eq 'govern-by-name' -and $blank.matched -eq $false -and @($blank.reasons) -contains 'COMMAND_LINE_UNREADABLE' -and @($blank.reasons) -notcontains 'NO_GOVERNOR_CANDIDATE_MATCH' -and @($matcher.preview).Count -eq 0) 'An unreadable command line leaves the governor candidate undecided and out of the preview, not reported as no match'
     $name='ClaimsUnreadableCommand.exe'
     $path=Copy-Probe $name

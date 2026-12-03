@@ -499,6 +499,8 @@ switch($Scenario){
                 if($left -gt $ms){Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $ms;return $false}
                 Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $left;$true}
             Add-Member -InputObject $double -MemberType ScriptMethod -Name Dispose -Value {}
+            Add-Member -InputObject $double -MemberType ScriptMethod -Name get_Handle -Value {$this.Handle}
+            Add-Member -InputObject $double -MemberType ScriptMethod -Name get_StartTime -Value {$this.StartTime}
             $script:doubles[$id]=$double
         }
         function Get-FixtureProcess([int]$Id){if(-not $script:doubles.ContainsKey($Id)){throw [ArgumentException]::new('No process')};$script:doubles[$Id]}
