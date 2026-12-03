@@ -5,6 +5,16 @@ $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
+$setupLimit=30000
+function Stop-Tree([int]$Id){
+    $all=@(Get-CimInstance Win32_Process)
+    $ids=[Collections.Generic.List[int]]::new()
+    $ids.Add($Id)
+    for($i=0;$i -lt $ids.Count;$i++){foreach($row in @($all|Where-Object {$_.ParentProcessId -eq $ids[$i]})){$ids.Add([int]$row.ProcessId)}}
+    $open=@($ids|ForEach-Object {try{[Diagnostics.Process]::GetProcessById($_)}catch{$null}}|Where-Object {$_})
+    & taskkill.exe /PID $Id /T /F|Out-Null
+    foreach($process in $open){[void]$process.WaitForExit(15000);$process.Dispose()}
+}
 function Compile([string]$Script,[string]$OutputName){
     $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
     $text=(& $iscc @arguments 2>&1|Out-String);$code=$LASTEXITCODE
@@ -119,7 +129,15 @@ $wrapper
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
-        try{if(-not$child.WaitForExit(30000)){$child.Kill();throw 'The native setup event proof timed out'};$exit=$child.ExitCode}finally{$child.Dispose()}
+        try{
+            if(-not $child.WaitForExit($setupLimit)){
+                Stop-Tree $child.Id
+                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $case
+                throw ('The native setup event proof timed out ('+$case+')')
+            }
+            $exit=$child.ExitCode
+        }
+        finally{$child.Dispose()}
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
         if($case -eq 'valid'){
@@ -133,7 +151,7 @@ $wrapper
 } finally {
     [FolderFixture]::End()
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
 }
 Check (-not(Test-Path -LiteralPath $work)) 'The compiled private installer and hive fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
