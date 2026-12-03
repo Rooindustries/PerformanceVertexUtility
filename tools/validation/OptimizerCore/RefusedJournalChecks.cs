@@ -25,6 +25,7 @@ static class RefusedJournalChecks
             ?? throw new InvalidOperationException("The refused journal fixture did not start.");
         try
         {
+            probe.PriorityClass = ProcessPriorityClass.Normal;
             Directory.CreateDirectory(root);
             var previewPath = Path.Combine(root, "preview.json");
             var journalPath = Path.Combine(root, "journal.json");
