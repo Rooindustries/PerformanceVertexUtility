@@ -31,7 +31,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
     $checkArguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'))
     $checkArguments += '/LOG="' + $work + '\setup.log"'
-    $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList $checkArguments -PassThru
+    Add-Type -Path (Join-Path $repoRoot 'tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs')
+    $debug = [RooIndustriesProcessFixture]::SetDebug($false)
+    try {
+        $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList $checkArguments -PassThru
+    } finally { [RooIndustriesProcessFixture]::RestoreDebug($debug) }
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
     $report = @(Get-Content -LiteralPath (Join-Path $work 'report.txt'))
