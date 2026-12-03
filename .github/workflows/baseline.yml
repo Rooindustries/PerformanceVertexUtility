@@ -138,6 +138,9 @@ jobs:
           $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
           .\tools\scripts\Build-Release.ps1 -OutputRoot "$env:RUNNER_TEMP\release-as-pc"
           if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed as on a PC (exit $LASTEXITCODE)" }
+      - name: A rebuild goes past point-in-time restore copies and is marked ready once Windows drops one
+        shell: powershell
+        run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase PointInTime
       - name: A rebuild during which a shadow copy is lost is never marked ready
         shell: powershell
         run: .\tools\validation\SandboxVm\Test-HostCleanup.ps1 -CacheRoot D:\vm -Phase Rebuild
