@@ -1,0 +1,224 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using RooIndustries.Optimizer;
+
+var (catalog, off) = Row.Load(args[0]);
+var on = off with { OptionId = catalog.Settings[0].Options.Single(option => option.Name == "Enabled").Id };
+var flag = new ControlAddress("scheduled-task", @"\RooIndustriesCompatFixture", "enabled");
+catalog = catalog with { Settings = [.. catalog.Settings, catalog.Settings[0] with { Id = "flag", Name = "flag",
+    Options = [new("off", "Off", [], Controls: [new(flag, ControlValues.From(false))])] }] };
+var output = Directory.CreateDirectory(args[1]).FullName;
+var manifest = new List<object>();
+var journals = new List<byte[]>();
+void Save(string name, byte[] bytes, Dictionary<string, bool> devices, Dictionary<string, bool>? expected, string older)
+{
+    if (!File.Exists(Path.Combine(output, name))) File.WriteAllBytes(Path.Combine(output, name), bytes);
+    manifest.Add(new { file = name, devices, expected, older });
+}
+TweakState Commit(TweakPlan plan, string reviewHash, MemoryStore store)
+{
+    var previous = store.ReadState();
+    if (plan.Controls is not { Changes.Length: > 0 }) return Keep(store, TweakEngine.NextState(plan, reviewHash, previous));
+    var journal = new ControlJournal(plan, reviewHash, 0);
+    void Write() => journals.Add(JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json));
+    Write();
+    try
+    {
+        ControlExecution.Apply(plan.Controls, store.Controls, attempted => { journal = journal with { Attempted = attempted }; Write(); },
+            (index, devices) => { journal = journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }; Write(); });
+    }
+    catch
+    {
+        Keep(store, ControlPlanning.Owe(previous, journal.Plan, ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, store.Controls)));
+        throw;
+    }
+    journal = journal with { Phase = "awaiting-restart", Boot = "boot:" + Guid.Empty.ToString("N") }; Write();
+    return Keep(store, TweakEngine.NextState(plan, reviewHash, previous));
+}
+var step = 0;
+TweakState Keep(MemoryStore store, TweakState? state)
+{
+    store.State = state is null ? null : TweakReceipts.Store(state, []);
+    if (state is null) return state!;
+    var gone = store.Controls.Seen.Except(store.Controls.Live.Keys).Order(StringComparer.Ordinal).ToArray();
+    var identity = store.Controls.Versions.Count > 0;
+    var devices = store.Controls.Live.Concat(gone.Select(device => KeyValuePair.Create(device, false))).ToDictionary();
+    var versions = new Dictionary<string, string>(store.Controls.Versions);
+    foreach (var device in identity ? gone : []) versions[device] = "rebound";
+    var kept = identity && state.Profiles.SelectMany(profile => profile.Controls ?? []).Any(claim => gone.Any(device => claim.Desired.TryGetProperty(device, out _)));
+    var name = "step-" + ++step + ".state";
+    File.WriteAllBytes(Path.Combine(output, name), store.State!);
+    manifest.Add(new { file = name, devices, expected = kept ? null : new Dictionary<string, bool>(), older = kept ? "refuses a saved state that keeps a gone device with an identity" : "never writes a rebound device",
+        versions, untouched = identity ? gone : [], step = true });
+    return state;
+}
+(MemoryStore Store, TweakEngine Engine) Fixture(Dictionary<string, bool> devices) { var store = new MemoryStore(new(devices), Commit); return (store, new(catalog, store)); }
+void Attempt(Action action) { try { action(); } catch (IOException) { } catch (InvalidOperationException) { } }
+Dictionary<string, bool> All(bool value, params string[] names) => names.ToDictionary(name => name, _ => value);
+
+{
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Commit(engine.Preview("p", [off]), "apply");
+    store.Controls.Live.Remove("D2");
+    var undo = engine.Preview("p", []);
+    store.Commit(undo, "undo");
+    Save("undo-kept.state", store.State!, new() { ["D1"] = true, ["D2"] = false }, All(true, "D1", "D2"), "restores the device once it is back");
+    Save("undo-kept.state", store.State!, All(true, "D1"), All(true, "D1"), "releases a device that is still gone, as main does");
+    Save("undo-kept.plan", JsonSerializer.SerializeToUtf8Bytes(undo, OperationFiles.Json), [], [], "reads the review");
+}
+{
+    var (store, engine) = Fixture(All(true, "D1", "D2", "D3"));
+    store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
+    Attempt(() => store.Commit(engine.Preview("p", [off]), "apply"));
+    Save("rollback-owed.state", store.State!, new() { ["D1"] = false, ["D2"] = true, ["D3"] = true }, All(true, "D1", "D2", "D3"), "restores the device once it is back");
+}
+{
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Controls.Versions["D1"] = "v1"; store.Controls.Versions["D2"] = "v1";
+    store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
+    Attempt(() => store.Commit(engine.Preview("p", [off]), "apply"));
+    Save("owed-identity.state", store.State!, new() { ["D1"] = false, ["D2"] = true }, null, "refuses an owed device that carries an identity, so it can't write a rebound device");
+}
+{
+    var (store, engine) = Fixture(All(false, "D1", "D2", "D3"));
+    store.Commit(engine.Preview("p", [off]), "apply");
+    store.Controls.Refuse("D2", live => live.Live.Remove("D1"));
+    Attempt(() => store.Commit(engine.Preview("p", [on]), "change"));
+    Save("owned-change.state", store.State!, new() { ["D1"] = true, ["D2"] = false, ["D3"] = false }, All(false, "D1", "D2", "D3"), "restores the owned device's original");
+}
+{
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Commit(engine.Preview("p", [off, new("flag", "off")]), "apply");
+    Save("mixed.state", store.State!, All(false, "D1", "D2"), All(true, "D1", "D2"), "restores both rows");
+}
+{
+    journals.Clear();
+    var (store, engine) = Fixture(All(true, "D1", "D2", "D3"));
+    store.Controls.Refuse("D2", live => live.Blocked = true);
+    Attempt(() => store.Commit(engine.Preview("p", [off]), "apply"));
+    for (var index = 0; index < journals.Count; index++)
+    {
+        var journal = OperationFiles.Deserialize<ControlJournal>(journals[index]);
+        var name = "interrupted-" + index + ".pending";
+        if (journal.Attempted == 0) { Save(name, journals[index], All(true, "D1", "D2", "D3"), All(true, "D1", "D2", "D3"), "writes nothing"); continue; }
+        Save(name, journals[index], new() { ["D1"] = false, ["D2"] = true, ["D3"] = false }, new() { ["D1"] = true, ["D2"] = true, ["D3"] = false }, "puts back the named device and keeps another program's value");
+        Save(name, journals[index], new() { ["D1"] = true, ["D2"] = true, ["D3"] = false }, new() { ["D1"] = true, ["D2"] = true, ["D3"] = false }, "keeps another program's value before the setter ran");
+        Save(name, journals[index], new() { ["D1"] = false, ["D2"] = true, ["D3"] = true, ["D4"] = true }, null, "stays pending when devices appeared, as main does");
+    }
+}
+{
+    journals.Clear();
+    var (store, engine) = Fixture(All(true, "D1", "D2"));
+    store.Commit(engine.Preview("p", [off]), "apply");
+    Save("awaiting-restart.pending", journals[^1], All(false, "D1", "D2"), All(false, "D1", "D2"), "waits for the restart check and writes no device");
+}
+var failures = new ConcurrentBag<string>();
+var readers = new ConcurrentDictionary<string, byte>();
+var address = catalog.Settings.Single(item => item.Id == Row.Adapter(catalog).SettingId).Options[0].Controls![0].Address;
+var depth = args.Length > 2 ? int.Parse(args[2]) : 7;
+string[] adapters = ["{11111111-1111-1111-1111-111111111111}", "{22222222-2222-2222-2222-222222222222}", "{33333333-3333-3333-3333-333333333333}"];
+Explore("adapter", Row.Adapter(catalog), adapters, true);
+Explore("power", off, ["D1", "D2", "D3"], false);
+void Explore(string label, TweakSelection choice, string[] names, bool identity)
+{
+    var start = new Node(null, names[..2].ToDictionary(name => name, _ => true), new() { [names[2]] = true }, identity ? names.ToDictionary(name => name, _ => "v1") : [], [], "", false);
+    var known = new ConcurrentDictionary<string, byte> { [Key(start)] = 0 }; var level = new List<Node> { start }; var states = 0;
+    for (var round = 0; round < depth; round++)
+    {
+        var next = new ConcurrentBag<Node>();
+        Parallel.ForEach(level, node =>
+        {
+            foreach (var op in Ops(node, identity))
+                if (Step(node, op, choice) is { } child && known.TryAdd(Key(child), 0))
+                {
+                    next.Add(child);
+                    if (child.State is not null) Verify(child, label + "-" + Interlocked.Increment(ref states) + ".state", identity);
+                }
+        });
+        level = [.. next];
+    }
+    Console.WriteLine("Every order, " + label + ": depth " + depth + ", " + known.Count + " distinct device and record states, " + states + " saved states checked.");
+}
+IEnumerable<string> Ops(Node node, bool identity) => ["apply p", "apply q", "undo p", "undo q",
+    .. node.Away.Keys.Select(device => "attach " + device), .. node.Live.Keys.Select(device => "remove " + device),
+    .. identity ? node.Live.Keys.Select(device => "rebind " + device).Concat(node.Away.Keys.Select(device => "return " + device)) : []];
+Node? Step(Node node, string op, TweakSelection choice)
+{
+    Dictionary<string, bool> live = new(node.Live), away = new(node.Away); Dictionary<string, string> versions = new(node.Versions), pvu = new(node.Pvu);
+    var device = op.Split(' ')[1];
+    switch (op.Split(' ')[0])
+    {
+        case "attach": live[device] = away[device]; away.Remove(device); return node with { Live = live, Away = away, Trail = node.Trail + op + "; " };
+        case "remove": away[device] = live[device]; live.Remove(device); return node with { Live = live, Away = away, Trail = node.Trail + op + "; " };
+        case "rebind": versions[device] = versions[device] == "v1" ? "v2" : "v1"; return node with { Versions = versions, Trail = node.Trail + op + "; " };
+        case "return": versions[device] = versions[device] == "v1" ? "v2" : "v1"; live[device] = away[device]; away.Remove(device);
+            return node with { Live = live, Away = away, Versions = versions, Trail = node.Trail + op + "; " };
+    }
+    var store = Store(node.State, live, versions);
+    var undo = op.StartsWith("undo", StringComparison.Ordinal);
+    if (undo && store.ReadState()?.Profiles.Any(profile => profile.Id == device) != true) return null;
+    TweakPlan plan;
+    try
+    {
+        plan = new TweakEngine(catalog, store).Preview(device, undo ? [] : [choice]);
+        if (plan.Controls is { Changes.Length: > 0 }) ControlExecution.Apply(plan.Controls, store.Controls, _ => { });
+    }
+    catch (Exception error) when (error is InvalidDataException or InvalidOperationException) { return null; }
+    catch (Exception error) { failures.Add(error.GetType().Name + " " + error.Message + " after: " + node.Trail + op); return null; }
+    foreach (var written in store.Controls.Written)
+    {
+        if (undo && (!node.Pvu.TryGetValue(written, out var at) || at != (versions.GetValueOrDefault(written) ?? "")))
+            failures.Add("Undo wrote " + written + " (identity " + versions.GetValueOrDefault(written) + ") after: " + node.Trail + op);
+        if (store.Controls.Live[written]) pvu.Remove(written); else pvu[written] = versions.GetValueOrDefault(written) ?? "";
+    }
+    var saved = TweakReceipts.Store(TweakEngine.NextState(plan, "order", store.ReadState()), []);
+    return new(saved, new(store.Controls.Live), away, versions, pvu, node.Trail + op + "; ", Keeps(saved, store.Controls.Live, away, versions) && node.Versions.Count > 0);
+}
+bool Keeps(byte[] state, Dictionary<string, bool> live, Dictionary<string, bool> away, Dictionary<string, string> versions)
+{
+    var claims = OperationFiles.Deserialize<TweakState>(state).Profiles.SelectMany(profile => profile.Controls ?? []).ToArray();
+    var read = Store(null, live, versions).Controls.Read(address);
+    bool Covers(ControlClaim claim, string device) => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _);
+    var moved = live.Keys.Where(device => claims.Any(claim => Covers(claim, device)) &&
+        claims.Where(claim => Covers(claim, device)).Select(claim => ControlValues.Segment(claim.Target.Binding, device)).FirstOrDefault(found => found is not null) != ControlValues.Segment(read.Binding, device));
+    var gone = away.Keys.Concat(moved).ToArray();
+    return claims.Any(claim => gone.Any(device => Covers(claim, device)));
+}
+void Verify(Node node, string name, bool identity)
+{
+    var refuse = node.Kept;
+    var all = node.Live.Concat(node.Away).ToDictionary();
+    var versions = new Dictionary<string, string>(node.Versions);
+    foreach (var device in node.Away.Keys.Where(_ => identity)) versions[device] = versions[device] == "v1" ? "v2" : "v1";
+    var untouched = node.Pvu.Where(item => versions.GetValueOrDefault(item.Key) is { } now && now != item.Value).Select(item => item.Key).Order(StringComparer.Ordinal).ToArray();
+    if (readers.TryAdd(Key(node with { Live = all, Away = [], Versions = versions, Pvu = untouched.ToDictionary(device => device, device => "") }), 0))
+        Console.WriteLine("CASE " + JsonSerializer.Serialize(new { file = name, state = JsonDocument.Parse(node.State!).RootElement, devices = all, expected = refuse ? null : new Dictionary<string, bool>(), older = refuse ? "refuses a saved state that keeps a gone or rebound device with an identity" : "never writes a rebound device",
+        versions, untouched = refuse ? untouched : [], since = refuse ? [] : untouched, step = true, trail = node.Trail }));
+    var back = Store(node.State, all, node.Versions.ToDictionary(item => item.Key, item => node.Pvu.GetValueOrDefault(item.Key) ?? item.Value));
+    try
+    {
+        foreach (var profile in back.ReadState()!.Profiles.Select(profile => profile.Id).ToArray())
+        {
+            var plan = new TweakEngine(catalog, back).Preview(profile, []);
+            if (plan.Controls is { Changes.Length: > 0 }) ControlExecution.Apply(plan.Controls, back.Controls, _ => { });
+            back.State = TweakReceipts.Store(TweakEngine.NextState(plan, "back", back.ReadState()), []);
+        }
+        if (back.ReadState()!.Profiles.Length > 0 || back.Controls.Live.Values.Any(value => !value)) failures.Add("The way back was lost (" + back.Controls.Show() + ") after: " + node.Trail);
+    }
+    catch (Exception error) { failures.Add("Undo failed with every device back (" + error.Message + ") after: " + node.Trail); }
+}
+MemoryStore Store(byte[]? state, Dictionary<string, bool> live, Dictionary<string, string> versions)
+{
+    var store = new MemoryStore(new(new(live))) { State = state };
+    foreach (var (device, version) in versions) store.Controls.Versions[device] = version;
+    return store;
+}
+static string Key(Node node) => (node.State is null ? "" : JsonSerializer.Serialize(OperationFiles.Deserialize<TweakState>(node.State) with { Revision = "", History = [] }, OperationFiles.Json)) +
+    JsonSerializer.Serialize(new object[] { node.Live.OrderBy(item => item.Key), node.Away.OrderBy(item => item.Key), node.Versions.OrderBy(item => item.Key), node.Pvu.OrderBy(item => item.Key), node.Kept });
+foreach (var failure in failures.Take(20)) Console.WriteLine("FAIL " + failure);
+if (failures.Count > 0) { Console.WriteLine(failures.Count + " every-order failures."); return 1; }
+File.WriteAllText(Path.Combine(output, "manifest.json"), JsonSerializer.Serialize(manifest));
+Console.WriteLine("Wrote " + manifest.Count + " saved shape cases.");
+return 0;
+
+sealed record Node(byte[]? State, Dictionary<string, bool> Live, Dictionary<string, bool> Away, Dictionary<string, string> Versions, Dictionary<string, string> Pvu, string Trail, bool Kept);

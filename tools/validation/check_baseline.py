@@ -366,6 +366,7 @@ def validate(root: Path, contracts_only: bool = False):
         for label, passed in fixture_switches['negative_controls']().items():
             if not passed:
                 failures.append(f'Negative control failed: {label} did not match the fixture switch check result')
+        failures.extend(runpy.run_path(str(Path(__file__).with_name('check_state_compat.py')))['check'](root))
     documents = {}
     for folder in ('backend/contracts', 'backend/samples', 'backend/profiles', 'backend/uninstall', 'backend/catalogs', 'backend/capabilities', 'modules'):
         for path in sorted(local_tree(root / folder, '*.json')):

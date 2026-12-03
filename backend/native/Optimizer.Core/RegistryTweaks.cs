@@ -213,7 +213,7 @@ public sealed class RegistryTweakStore : ITweakStore
                 if (undone.Count > 0) notices.Add(FeaturesUndone + string.Join(", ", undone) + ".");
                 if (removed.Count > 0) notices.Add(FeaturesRemoved + string.Join(", ", removed) + ".");
             }
-            else ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls);
+            else state = ControlPlanning.Owe(state, journal.Plan, ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls));
             using var transaction = RegistryTransaction.Begin();
             if (state is not null)
             {
@@ -225,6 +225,17 @@ public sealed class RegistryTweakStore : ITweakStore
             transaction.Commit(); return true;
         }
         finally { guard.ReleaseMutex(); }
+    }
+    private void Settle(TweakState state)
+    {
+        using var transaction = RegistryTransaction.Begin();
+        var saved = RegistryNative.ReadTweak(_stateAddress, transaction);
+        var stored = new HashSet<string>();
+        Decode(saved.Value, stored, transaction);
+        Save(state, saved.NativeKey, stored, transaction);
+        var pendingRead = RegistryNative.ReadTweak(PendingAddress, transaction);
+        RegistryNative.SetTweak(PendingAddress, pendingRead.NativeKey, null, transaction);
+        transaction.Commit();
     }
     public const string KeptKeyNotice = "Kept registry key with other data or changed permissions: ";
     public const string FeaturesUndone = "Windows undid these feature changes when it restarted, so they're back to how they were: ";
@@ -306,15 +317,22 @@ public sealed class RegistryTweakStore : ITweakStore
             WritePending(journal);
             try
             {
-                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => { journal = journal with { Attempted = attempted }; WritePending(journal); });
-                if (pending) { journal = journal with { Phase = "awaiting-restart", Boot = boot }; WritePending(journal); }
+                void Save(ControlJournal next) { WritePending(next); journal = next; }
+                var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => Save(journal with { Attempted = attempted }),
+                    (index, devices) => Save(journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }));
+                if (pending) Save(journal with { Phase = "awaiting-restart", Boot = boot });
                 return CommitRegistry(plan, reviewHash, pending);
             }
             catch (Exception failure)
             {
                 var state = Saved();
                 if (state?.History.Any(item => item.OperationId == plan.OperationId && item.ReviewHash == reviewHash) == true) return state;
-                try { ControlExecution.Rollback(plan.Controls, journal.Attempted, _controls); WritePending(null); }
+                try
+                {
+                    var unreachable = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls);
+                    if (unreachable.Length == 0) WritePending(null);
+                    else Settle(ControlPlanning.Owe(state, journal.Plan, unreachable)!);
+                }
                 catch (Exception recovery) { throw new InvalidOperationException(failure.Message + " Recovery remains pending: " + recovery.Message, failure); }
                 throw;
             }

@@ -16,6 +16,8 @@ if($LASTEXITCODE -ne 0){throw 'Native file-control checks failed'}
 if($LASTEXITCODE -ne 0){throw 'Windows feature restart checks failed'}
 & $DotNetPath run --project (Join-Path $root 'tools/validation/Tweaks/Tweaks.csproj') --configuration Release -p:UseSharedCompilation=false -- $root --way-back-fixture
 if($LASTEXITCODE -ne 0){throw 'Way-back checks failed'}
+& $DotNetPath run --project (Join-Path $root 'tools/validation/Tweaks/Tweaks.csproj') --configuration Release -p:UseSharedCompilation=false -- $root --device-way-back-fixture
+if($LASTEXITCODE -ne 0){throw 'Multi-device way back checks failed'}
 & (Join-Path $PSScriptRoot 'Test-TweakRoutes.ps1') -DotNetPath $DotNetPath
 & (Join-Path $PSScriptRoot 'Test-AppxScopes.ps1')
 & (Join-Path $PSScriptRoot 'Test-WindowsControlOutput.ps1')
