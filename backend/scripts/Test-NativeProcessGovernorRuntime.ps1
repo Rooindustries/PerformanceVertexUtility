@@ -282,7 +282,8 @@ try {
     $gpuDriverName = 'RooIndustriesNativeGovernorNvcontainerProbe.exe'
     $regularName = 'NativeGovernorRegularTarget.exe'
     $launchName = 'RooIndustriesNativeGovernorLaunchProbe.exe'
-    $probeNames = @($busyName, $protectedName, $obsName, $discordName, $gameName, $antiCheatName, $networkName, $audioName, $inputName, $securityName, $gpuDriverName, $regularName, $launchName)
+    $heldName = 'RooIndustriesNativeGovernorHeldBackupProbe.exe'
+    $probeNames = @($busyName, $protectedName, $obsName, $discordName, $gameName, $antiCheatName, $networkName, $audioName, $inputName, $securityName, $gpuDriverName, $regularName, $launchName, $heldName)
     foreach ($name in $probeNames) {
         Copy-Item -LiteralPath $workerPath -Destination (Join-Path $tempRoot $name) -Force
     }
@@ -460,6 +461,56 @@ try {
     } else {
         Add-Failure "Native launch watcher did not apply to newly spawned disposable probe: exit=$launchSessionExit changed=$([bool]$launchChanged) restored=$([bool]$launchRestored) detection=$($launchChanged.detectionKind) newCount=$($launchSession.residentPolicy.newlyDetectedProcessCount)"
     }
+
+    $heldPolicy = Join-Path $tempRoot 'held-policy.json'
+    $heldState = Join-Path $tempRoot 'held-state'
+    $heldOutput = Join-Path $tempRoot 'held-session-output.json'
+    Write-NativeGovernorPolicy `
+        -Path $heldPolicy `
+        -CandidateNames @($heldName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $heldState `
+        -MaxDurationSeconds 8 `
+        -PollIntervalMilliseconds 500 `
+        -AffinityMask $affinityTarget
+    $heldFirst = Start-Process -FilePath (Join-Path $tempRoot $heldName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
+    $probes.Add($heldFirst) | Out-Null
+    $heldSessionProc = Start-Process -FilePath $workerPath -ArgumentList (Join-RooIndustriesWindowsArguments @('--policy', $heldPolicy, '--output', $heldOutput)) -WindowStyle Hidden -PassThru
+    $probes.Add($heldSessionProc) | Out-Null
+    $heldClock = [Diagnostics.Stopwatch]::StartNew()
+    $heldBackup = $null
+    while (-not $heldBackup -and -not $heldSessionProc.HasExited -and $heldClock.Elapsed.TotalSeconds -lt 30) {
+        $heldBackup = Get-ChildItem -LiteralPath $heldState -Recurse -Filter 'backup.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    $heldSecond = $null
+    $heldPolls = -1
+    if ($heldBackup) {
+        $heldSessionFile = Join-Path $heldBackup.DirectoryName 'session.json'
+        $heldStream = [IO.File]::Open($heldBackup.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+            $heldSecond = Start-Process -FilePath (Join-Path $tempRoot $heldName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
+            $probes.Add($heldSecond) | Out-Null
+            $heldStart = $null
+            while (-not $heldSessionProc.HasExited -and ($null -eq $heldStart -or $heldPolls -lt $heldStart + 2)) {
+                try { $heldPolls = [int](Get-Content -LiteralPath $heldSessionFile -Raw | ConvertFrom-Json).pollCount } catch { continue }
+                if ($null -eq $heldStart) { $heldStart = $heldPolls }
+            }
+        } finally { $heldStream.Dispose() }
+    }
+    Wait-RooIndustriesValidationProcess $heldSessionProc 30
+    $heldSessionProc.Refresh()
+    $heldSession = Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json
+    $heldRefused = @($heldSession.skippedItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id -and ($_.reasonCodes -contains 'PROCESS_CONTROL_APPLY_FAILED') }).Count
+    $heldChanged = @($heldSession.changedItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id }).Count
+    $heldRestored = @($heldSession.restoredItems | Where-Object { $heldSecond -and $_.processId -eq $heldSecond.Id }).Count
+    if ($heldSessionProc.ExitCode -eq 0 -and $heldRefused -ge 1 -and $heldChanged -eq 1 -and $heldRestored -eq 1) {
+        Add-Pass "Managed csc worker restrained a process on a later poll after another program held backup.json through its first save: polls=$heldPolls"
+    } else {
+        Add-Failure "Managed csc worker kept a process it never saved as restrained: exit=$($heldSessionProc.ExitCode) refused=$heldRefused changed=$heldChanged restored=$heldRestored polls=$heldPolls"
+    }
+    Stop-ValidationProbe $heldFirst
+    Stop-ValidationProbe $heldSecond
 
     $measurePolicy = Join-Path $tempRoot 'measure-policy.json'
     Write-NativeGovernorPolicy `

@@ -451,9 +451,17 @@ public sealed partial class RooIndustriesProcessGovernor
                     live = Process.GetProcessById(process.pid);
                     BackupSnapshot snapshot = BackupSnapshot.FromProcess(process, live, applicableChanges, policyId, sessionId);
                     snapshots.Add(snapshot);
+                    try
+                    {
+                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                    }
+                    catch
+                    {
+                        snapshots.Remove(snapshot);
+                        throw;
+                    }
                     active[itemKey] = snapshot;
                     appliedKeys.Add(itemKey);
-                    WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
                     ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); });
                     ProcessSnapshot after = SnapshotProcess(live);
 
