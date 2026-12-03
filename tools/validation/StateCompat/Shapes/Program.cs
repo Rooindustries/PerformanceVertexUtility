@@ -177,8 +177,12 @@ Node? Step(Node node, string op, TweakSelection choice)
 bool Keeps(byte[] state, Dictionary<string, bool> live, Dictionary<string, bool> away, Dictionary<string, string> versions)
 {
     var claims = OperationFiles.Deserialize<TweakState>(state).Profiles.SelectMany(profile => profile.Controls ?? []).ToArray();
-    var gone = away.Keys.Concat(ControlValues.Moved(claims, Store(null, live, versions).Controls.Read(address))).ToArray();
-    return claims.Any(claim => gone.Any(device => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _)));
+    var read = Store(null, live, versions).Controls.Read(address);
+    bool Covers(ControlClaim claim, string device) => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _);
+    var moved = live.Keys.Where(device => claims.Any(claim => Covers(claim, device)) &&
+        claims.Where(claim => Covers(claim, device)).Select(claim => ControlValues.Segment(claim.Target.Binding, device)).FirstOrDefault(found => found is not null) != ControlValues.Segment(read.Binding, device));
+    var gone = away.Keys.Concat(moved).ToArray();
+    return claims.Any(claim => gone.Any(device => Covers(claim, device)));
 }
 void Verify(Node node, string name, bool identity)
 {
