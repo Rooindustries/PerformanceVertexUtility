@@ -33,7 +33,7 @@ public static class TweakReceipts
             return value with { Bytes = data, Sha256 = null };
         }
         var keys = state.CreatedKeys is null ? null! : Distinct(state.CreatedKeys);
-        return state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In), CreatedKeys = keys };
+        return state with { Profiles = Profiles(Join(state.Profiles), In), Held = Held(state.Held, In), CreatedKeys = keys };
     }
 
     public static TweakState? Settled(Func<RegistryValueData?> state, Func<RegistryValueData?, TweakState?> decode)
@@ -109,9 +109,33 @@ public static class TweakReceipts
     {
         var saved = state with
         {
-            Profiles = Profiles(state.Profiles, Out(values)), Held = Held(state.Held, Out(values)),
+            Profiles = Profiles(Split(state.Profiles), Out(values)), Held = Held(state.Held, Out(values)),
         };
         return JsonSerializer.SerializeToUtf8Bytes(saved, OperationFiles.Json);
+    }
+    private const string Audio = "~audio";
+    private static bool Sound(ControlClaim claim) => claim.Target.Address.Kind == "audio-endpoint";
+    private static TweakProfile[] Split(TweakProfile[] profiles) => profiles?.SelectMany(profile =>
+    {
+        var sound = (profile?.Controls ?? []).Where(Sound).ToArray();
+        if (sound.Length == 0 || profile!.Claims.Length == 0 && sound.Length == profile.Controls!.Length) return new[] { profile! };
+        var settings = sound.Select(claim => claim.SettingId).ToHashSet(StringComparer.Ordinal);
+        return
+        [
+            profile with { Selections = profile.Selections.Where(item => !settings.Contains(item.SettingId)).ToArray(), Controls = profile.Controls!.Where(claim => !Sound(claim)).ToArray() },
+            new TweakProfile(profile.Id + Audio, profile.CatalogHash, profile.Selections.Where(item => settings.Contains(item.SettingId)).ToArray(), [], sound),
+        ];
+    }).ToArray()!;
+    private static TweakProfile[] Join(TweakProfile[] profiles)
+    {
+        if (profiles is null) return profiles!;
+        bool Companion(TweakProfile? item) => item is { Claims.Length: 0, Controls: { Length: > 0 } controls } && item.Id.EndsWith(Audio, StringComparison.Ordinal) &&
+            controls.All(Sound) && profiles.Any(other => other is not null && other.Id + Audio == item.Id);
+        return profiles.Where(profile => !Companion(profile)).Select(profile => profiles.FirstOrDefault(item => Companion(item) && item!.Id == profile?.Id + Audio) is { } sound ? profile with
+        {
+            Selections = profile.Selections.Concat(sound.Selections).OrderBy(item => item.SettingId, StringComparer.Ordinal).ThenBy(item => item.OptionId, StringComparer.Ordinal).ToArray(),
+            Controls = (profile.Controls ?? []).Concat(sound.Controls!).OrderBy(claim => claim.SettingId, StringComparer.Ordinal).ToArray(),
+        } : profile).ToArray();
     }
     private static TweakRead Value(TweakRead read, Func<RegistryValueData?, RegistryValueData?> map) =>
         read with { Value = map(read.Value) };
