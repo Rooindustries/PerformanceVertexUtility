@@ -234,7 +234,7 @@ end;
 function CloseSavedSettingsCopy(): Boolean;
 var
   Code: DWORD;
-  AppPath: String;
+  AppPath, StopSource: String;
 begin
   Result := False;
   AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -242,13 +242,23 @@ begin
   StringChangeEx(AppPath, '''', '''''', True);
   Code := 0;
   try
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    StopSource := ExpandConstant('{tmp}\RooIndustriesProcessStop.cs');
+    StringChangeEx(StopSource, '''', '''''', True);
     RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$n=0;foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq ''' + AppPath + ''' -and $_.MainWindowHandle -eq 0})){$p.Kill();[void]$p.WaitForExit(15000);$n++};exit $n"',
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
+      '$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
+      'foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue)){' +
+      'if(-not ($t -as [type])){Add-Type -Path ''' + StopSource + '''};$s=$t -as [type];' +
+      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
+      'if($s::Open($p.Id,$c,1,''' + AppPath + ''',[ref]$h,[ref]$e) -ne ''Running''){continue};' +
+      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
+      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
       ExpandConstant('{tmp}'), 60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
   end;
-  Result := Code > 0;
+  Result := Code = 4097;
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 

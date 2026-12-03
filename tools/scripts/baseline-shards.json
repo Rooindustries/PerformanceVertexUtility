@@ -62,6 +62,7 @@
     "Test-RooIndustriesResidentBackendRuntime.ps1": 11,
     "Test-RooIndustriesValidationTempArtifacts.ps1": 1,
     "Test-SessionRestoreBinding.ps1": 13,
+    "Test-SetupAppDataAbort.ps1": 60,
     "Test-StateFileVolumes.ps1": 497,
     "Test-StorageMeasurementAnalysis.ps1": 1,
     "Test-StutterOptimizationContracts.ps1": 6,

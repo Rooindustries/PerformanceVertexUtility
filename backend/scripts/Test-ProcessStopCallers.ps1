@@ -20,11 +20,21 @@ $helpers=[IO.File]::ReadAllText((Join-Path $validation 'ProcessStopTest.Common.p
 . ([scriptblock]::Create($helpers))
 $job=[RooIndustriesProcessFixture]::Job()
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
-function Start-Held([string]$File,[string[]]$Arguments){
-    $started=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+function Start-Held([string]$File,[string[]]$Arguments,[string]$Style='Hidden'){
+    $started=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle $Style -PassThru
     [RooIndustriesProcessFixture]::Assign($job,$started.get_Handle())
     $held.Add($started)
     Wait-Loaded $started
+    $started
+}
+function Start-Windowed([string]$File){
+    $started=Start-Held $File @('window') 'Minimized'
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while($started.MainWindowHandle -eq 0){
+        if([DateTime]::UtcNow -gt $deadline){throw 'A fixture window did not open'}
+        Start-Sleep -Milliseconds 25
+        $started.Refresh()
+    }
     $started
 }
 function Link([string]$Target,[string]$Path){
@@ -95,6 +105,86 @@ try{
             $thrown=$null;$result=$null
             try{$result=Stop-Governed $probe.Id $created $case[2]}catch{$thrown=$_.Exception}
             Expect ($null -eq $thrown -and $probe.WaitForExit(5000)) ('A process started through a '+$case[0]+' path matches its expected image ('+$thrown.Message+')')
+        }
+        $copyExe=Join-Path $long 'saved-settings-copy.exe'
+        $savedCopy='public static class SavedCopy { public static void Main(string[] args) { if (args[0] == "window") '+
+            'System.Windows.Forms.Application.Run(new System.Windows.Forms.Form()); '+
+            'else System.Threading.Thread.Sleep(600000); } }'
+        $compile=@{OutputType='WindowsApplication';OutputAssembly=$copyExe;ReferencedAssemblies='System.Windows.Forms'}
+        Add-Type @compile -TypeDefinition $savedCopy
+        $elsewhere=Join-Path $base 'elsewhere\saved-settings-copy.exe'
+        [void][IO.Directory]::CreateDirectory((Split-Path $elsewhere))
+        Copy-Item -LiteralPath $copyExe -Destination $elsewhere
+        $visibleExe=Join-Path $base 'visible-stand-in.exe'
+        Copy-Item -LiteralPath $copyExe -Destination $visibleExe
+        $issPath=Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'
+        $installer=[IO.File]::ReadAllText($issPath)
+        $command=[regex]::Match($installer,'(?s)function CloseSavedSettingsCopy.*?-Command "(.*?)"'',').Groups[1].Value
+        $command=[regex]::Replace($command,"'\s*\+\s*\r?\n\s*'",'')
+        $command=$command.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'saved-settings-copy')
+        $command=$command.Replace("' + AppPath + '",$copyExe.Replace("'","''"))
+        $command=$command.Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
+        $savedScript=Join-Path $base 'saved-copy.ps1'
+        $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks,'+
+            '[string]$Fixture)'
+        $savedBody=@'
+if($Order -notin 'closed','helper cannot load'){Add-Type -Path $StopSource,$StopHooks}
+if($Order -eq 'stop refused'){Add-Type -Path $Fixture}
+Set-StopHooks 0 $(if($Order -like '*after the check'){$Target}else{0}) 0
+function Get-Process{
+    $listed=@(Microsoft.PowerShell.Management\Get-Process @args)
+    if($Order -eq 'stop refused'){[void][RooIndustriesProcessFixture]::SetDebug($false)}
+    if($Order -eq 'ends before the check'){End-Target $Target}
+    foreach($found in $listed){
+        if($found.Id -ne $Target){$found;continue}
+        $found=[psobject]$found
+        if($Order -like '*while setup reads its window'){
+            $read={End-Target $this.Id;[IntPtr]::Zero}
+            Add-Member -InputObject $found -MemberType ScriptProperty -Name MainWindowHandle -Force -Value $read
+        }
+        if($Order -like '*ends after the check'){$found=Add-EndAtKill $found}
+        if($Order -eq 'replaced after the check'){
+            $kill={End-Target $this.Id;End-Target $Other}
+            Add-Member -InputObject $found -MemberType ScriptMethod -Name Kill -Force -Value $kill
+        }
+        $found
+    }
+}
+'@
+        $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+        $closing='closed','short name','substituted drive','short name, ends after the check','ends after the check',
+            'replaced after the check'
+        $orders=$closing+@('visible','outside','ends before the check','windowless, ends while setup reads its window',
+            'windowed, ends while setup reads its window','helper cannot load','stop refused')
+        $windowed='visible','windowed, ends while setup reads its window'
+        foreach($order in $orders){
+            $image=switch -Wildcard ($order){
+                'outside' {$elsewhere}
+                'short name*' {Join-Path $files.GetFolder($long).ShortPath 'saved-settings-copy.exe'}
+                'substituted drive' {$drive+':\saved-settings-copy.exe'}
+                default {$copyExe}
+            }
+            $copy=if($order -in $windowed){Start-Windowed $image}else{Start-Held $image @('wait')}
+            $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
+            if($order -eq 'stop refused'){Deny $copy 0x101000}
+            $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
+            $payload=$command.Replace('SAVED-STOP',$stopFile)
+            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
+            $otherId=if($other){$other.Id}else{0}
+            $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks,$fixture)
+            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
+            $code=$LASTEXITCODE
+            $wanted=$order -in $closing
+            $kept=switch($order){
+                {$_ -in 'visible','outside','helper cannot load','stop refused'} {$copy}
+                'replaced after the check' {$other}
+            }
+            $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)
+            $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$order+': exit '+$code+')'
+            Expect (($code -eq 4097) -eq $wanted -and $ended -and (-not $kept -or -not $kept.HasExited)) $label
+            foreach($started in @($copy,$other)){
+                if($started -and -not $started.HasExited){$started.Kill();[void]$started.WaitForExit(5000)}
+            }
         }
     }
     finally{& subst.exe ($drive+':') /d|Out-Null;$drive=$null}
@@ -406,7 +496,6 @@ switch($Scenario){
 }
 $out|ConvertTo-Json -Compress
 '@
-    $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $loadWorker=Join-Path $base 'load-host\Optimizer.Host.exe';[void][IO.Directory]::CreateDirectory((Split-Path $loadWorker));Copy-Item -LiteralPath $standIn -Destination $loadWorker
     function Invoke-LoadCheck([string]$Scenario){
         $text=(& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $loadCheck -Setup (Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1') -Common (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Scenario $Scenario -Worker $loadWorker -Hooks $stopHooks -Fixture $fixture -Policy (Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1')) -join ''
