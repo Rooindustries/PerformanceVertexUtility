@@ -607,7 +607,11 @@ public static class RooIndustriesFileReplace
         lock (drains)
         {
             if (!drains.TryGetValue(full, out drain) || drain.Pending == 0) return Task.FromResult<string>(null);
-            if (!drain.Settling && (drain.Deadline == DateTime.MinValue || drain.Deadline > DateTime.UtcNow + Bound)) drain.Deadline = DateTime.UtcNow + Bound;
+            if (!drain.Settling)
+            {
+                if (drain.Deadline == DateTime.MinValue || drain.Deadline > DateTime.UtcNow + Bound) drain.Deadline = DateTime.UtcNow + Bound;
+                drain.Failure = null;
+            }
             drain.Settling = true;
             tail = drain.Tail;
         }
@@ -615,12 +619,14 @@ public static class RooIndustriesFileReplace
         {
             lock (drains)
             {
+                string failure = drain.Failure;
                 if (drain.Tail == tail)
                 {
                     drain.Settling = false;
                     drain.Deadline = DateTime.MinValue;
+                    drain.Failure = null;
                 }
-                return drain.Failure;
+                return failure;
             }
         }, TaskScheduler.Default);
     }
@@ -638,7 +644,7 @@ public static class RooIndustriesFileReplace
         lock (drains)
         {
             drain.Pending--;
-            drain.Failure = error;
+            if (error != null) drain.Failure = error;
             if (!drain.Settling && (error == null || drain.Pending == 0)) drain.Deadline = DateTime.MinValue;
         }
         return error;
