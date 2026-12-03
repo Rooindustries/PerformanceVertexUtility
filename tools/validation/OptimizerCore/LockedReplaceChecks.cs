@@ -233,6 +233,26 @@ static class LockedReplaceChecks
             check(drained is not null && drained.Contains("Another program kept", StringComparison.Ordinal) && File.ReadAllBytes(second).SequenceEqual(Bytes(6)),
                 "A queued change whose save failed is still reported when a later change saves before the settle ends: " + drained);
 
+            Task<string?> during;
+            using (var holder = Hold(second, 5000))
+            {
+                RooIndustriesFileReplace.Later(second, queued(7));
+                var settling = RooIndustriesFileReplace.Settle(second);
+                during = RooIndustriesFileReplace.Later(second, queued(8));
+                drained = settling.Result;
+                holder.Kill();
+                holder.WaitForExit();
+            }
+            during.Wait();
+            string? after;
+            using (var holder = Hold(second, 700))
+            {
+                after = RooIndustriesFileReplace.Later(second, queued(9)).Result;
+                holder.WaitForExit();
+            }
+            check(drained is not null && after is null && File.ReadAllBytes(second).SequenceEqual(Bytes(9)),
+                "A change queued while a settle waits leaves later changes their own 2 s once both finish: " + after);
+
             File.SetAttributes(path, FileAttributes.ReadOnly);
             Exception? denied = null;
             clock.Restart();

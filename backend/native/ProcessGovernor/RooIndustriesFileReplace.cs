@@ -190,12 +190,9 @@ public static class RooIndustriesFileReplace
             lock (drains)
             {
                 string failure = drain.Failure;
-                if (drain.Tail == tail)
-                {
-                    drain.Settling = false;
-                    drain.Deadline = DateTime.MinValue;
-                    drain.Failure = null;
-                }
+                drain.Settling = false;
+                drain.Failure = null;
+                if (drain.Pending == 0) drain.Deadline = DateTime.MinValue;
                 return failure;
             }
         }, TaskScheduler.Default);
