@@ -148,8 +148,10 @@ static class PowerShellControls
         var result = OperationFiles.Deserialize<JsonElement>(Encoding.UTF8.GetBytes(output));
         if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("error", out var failure))
         {
-            if (result.TryGetProperty("resourceChanged", out var changed) && changed.ValueKind == JsonValueKind.True) throw new TweakResourceChangedException(failure.GetString()!);
-            throw new InvalidOperationException(failure.GetString());
+            InvalidOperationException error = result.TryGetProperty("resourceChanged", out var changed) && changed.ValueKind == JsonValueKind.True
+                ? new TweakResourceChangedException(failure.GetString()!) : new InvalidOperationException(failure.GetString());
+            if (result.TryGetProperty("unwritten", out var unwritten) && unwritten.ValueKind == JsonValueKind.True) error.Data[ControlExecution.Unwritten] = true;
+            throw error;
         }
         return result;
     }

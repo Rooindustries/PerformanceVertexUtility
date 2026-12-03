@@ -307,8 +307,8 @@ static class ControlChecks
         var unplugged = engine.Preview("power", []);
         Apply("power");
         devices = store.ReadControl(devicePower).Value;
-        check(unplugged.LeftAsChanged.SequenceEqual(new[] { "devices-off" }) && devices.GetProperty("hid").GetBoolean() && devices.GetProperty("usb").GetBoolean() && store.ReadState()!.Controls!.Length == 0,
-            "Undo after a device was unplugged restores the others and reports the missing one");
+        check(unplugged.LeftAsChanged.Length == 0 && devices.GetProperty("hid").GetBoolean() && devices.GetProperty("usb").GetBoolean() && JsonSerializer.Serialize(store.ReadState()!.Profiles.Single().Controls![0].Desired) == "{\"usb4\":false}",
+            "Undo after a device was unplugged restores the others and keeps the missing one's saved value under the profile");
         void SetDevices(Dictionary<string, object> map) { var current = OperationFiles.Read<TweakFixture>(path); current.Controls[devicePower.Key] = current.Controls[devicePower.Key] with { Value = ControlValues.From(map) }; OperationFiles.Write(path, current); }
         SetDevices(new() { ["hid"] = true, ["usb"] = true, ["usb4"] = true, ["wifi"] = false });
         Apply("power", new TweakSelection("devices-off", "set"));

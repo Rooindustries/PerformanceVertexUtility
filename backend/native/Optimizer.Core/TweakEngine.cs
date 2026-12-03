@@ -217,7 +217,14 @@ public sealed class TweakEngine
                 var (definition, option) = _catalog.Resolve(selection);
                 if (!Supported(definition) || !Supported(option)) throw new InvalidDataException(definition.Name + " is not supported on this Windows build or edition.");
                 foreach (var requirement in definition.Requirements ?? []) _store.CheckRequirement(requirement);
-                foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); controlClaims.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); }
+                var found = new List<ControlClaim>();
+                try { foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); found.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); } }
+                catch (TweakResourceChangedException) when (prior?.Selections.Contains(selection) == true && option.Changes.Length == 0 && (option.Controls ?? []).All(control => control.Address.PerDevice))
+                {
+                    controlClaims.AddRange((prior.Controls ?? []).Where(claim => claim.SettingId == selection.SettingId));
+                    continue;
+                }
+                controlClaims.AddRange(found);
                 foreach (var change in option.Changes.SelectMany(_store.Resolve)) claims.Add(new(definition.Id, option.Id, Capture(change.Address), Desired(change), change.Token, change.Bits));
             }
             var reserved = (prior?.Claims ?? []).Where(claim => keep.Contains(claim.SettingId)).Select(claim => claim.Target.Id).ToHashSet(StringComparer.Ordinal);
@@ -290,8 +297,14 @@ public sealed class TweakEngine
         bool[] answers = probed.Count == 0 ? [] : _store.Writable(probed.Select(item => item.Writes).ToArray());
         var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Concat(refusedTargets).Distinct(StringComparer.Ordinal).ToArray();
         if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
-        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl);
+        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl, out var kept);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
+        if (kept.Length > 0)
+        {
+            var owner = profiles.SingleOrDefault(profile => profile.Id == profileId) ?? state!.Profiles.Single(profile => profile.Id == profileId) with { Selections = [], Claims = [], Controls = [], DataLoss = null };
+            profiles.Remove(owner);
+            profiles.Add(owner with { Selections = [.. owner.Selections, .. kept.Select(claim => new TweakSelection(claim.SettingId, claim.OptionId)).Distinct()], Controls = [.. owner.Controls ?? [], .. kept] });
+        }
         var plan = new TweakPlan
         {
             SchemaVersion = 1, OperationId = operationId, CreatedAtUtc = created, Context = _store.Context, CatalogHash = _catalog.Digest,
@@ -308,7 +321,7 @@ public sealed class TweakEngine
         receipt.CreatedKeys = keys.Where(key => receipt.Held.Any(item => TweakRead.IsInside(item.Original.NativeKey, key.NativeKey))).ToArray();
         receipt.Notices = keys.Except(receipt.CreatedKeys).Select(key => RegistryTweakStore.KeptKeyNotice + key.Address.KeyPath)
             .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
-        var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
+        var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan with { Controls = ControlExecution.Fullest(controls) }, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
         var stored = int.MaxValue;
         var undo = long.MaxValue;
         try
