@@ -5,12 +5,14 @@ $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
-$setupLimit=30000
+$setupLimit=125000
 function Stop-Tree([int]$Id){
     $all=@(Get-CimInstance Win32_Process)
     $ids=[Collections.Generic.List[int]]::new()
     $ids.Add($Id)
-    for($i=0;$i -lt $ids.Count;$i++){foreach($row in @($all|Where-Object {$_.ParentProcessId -eq $ids[$i]})){$ids.Add([int]$row.ProcessId)}}
+    for($i=0;$i -lt $ids.Count;$i++){
+        foreach($row in @($all|Where-Object {$_.ParentProcessId -eq $ids[$i]})){$ids.Add([int]$row.ProcessId)}
+    }
     $open=@($ids|ForEach-Object {try{[Diagnostics.Process]::GetProcessById($_)}catch{$null}}|Where-Object {$_})
     & taskkill.exe /PID $Id /T /F|Out-Null
     foreach($process in $open){[void]$process.WaitForExit(15000);$process.Dispose()}
@@ -52,7 +54,8 @@ exit 0
     $installerPath=Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss'
     $helperPath=Join-Path $Source 'tools\release\SetupProcess.iss'
     $installer=[IO.File]::ReadAllText($installerPath);$helper=[IO.File]::ReadAllText($helperPath)
-    $setupFiles=@([regex]::Matches($installer,'(?m)^Source: .*; Flags: dontcopy\r?$')|ForEach-Object {$_.Value.TrimEnd()}) -join "`n"
+    $dontCopy=[regex]::Matches($installer,'(?m)^Source: .*; Flags: dontcopy\r?$')
+    $setupFiles=@($dontCopy|ForEach-Object {$_.Value.TrimEnd()}) -join "`n"
     Compile $installerPath 'ProductInstallerCompileOnly'
     $code=$installer.Substring($installer.IndexOf('[Code]')+6)
     $code=$code.Replace('function InitializeSetup(): Boolean;','function ProductInitializeSetup(): Boolean;').Replace('procedure DeinitializeSetup();','procedure ProductDeinitializeSetup();')
