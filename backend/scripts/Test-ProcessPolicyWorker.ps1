@@ -65,6 +65,10 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
         processorSeconds=[double]$finish.processorSeconds}
 }
 function Literal([string]$Value){[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value)}
+function Fill([string]$Template,[hashtable]$Values){
+    $names=@($Values.Keys|Sort-Object Length -Descending|ForEach-Object {[regex]::Escape($_)}) -join '|'
+    return [regex]::Replace($Template,$names,{param($Found) Literal $Values[$Found.Value]})
+}
 function Start-Limited([string]$Script){
     $marker=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-limited-'+[Guid]::NewGuid().ToString('N'))
     $announce=@'
@@ -74,7 +78,7 @@ try {& {
     [IO.File]::Move('MARKER.tmp','MARKER')
 }} catch {exit 1}
 '@
-    $Script=$announce.Replace('MARKER',(Literal $marker))+"`n"+$Script
+    $Script=(Fill $announce @{MARKER=$marker})+"`n"+$Script
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runasStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'),('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"'))
     $runas=[RooIndustriesJobChild]::Start($runasStart)
@@ -280,7 +284,7 @@ try {
 
     # (d) a non-elevated process of the same user cannot change the rules or swap the folder
     $ruleFile=Join-Path $policyRoot ('rules\'+$rule.ruleId+'.json')
-    $limited=Invoke-Limited (@'
+    $limited=Invoke-Limited (Fill @'
 $ErrorActionPreference='Stop'
 $result=[ordered]@{}
 $result.elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -296,7 +300,7 @@ $result.changePermissions=Attempt {$acl=Get-Acl -LiteralPath 'ROOT\rules';$acl.A
 $result.renameRoot=Attempt {[IO.Directory]::Move('ROOT','ROOT.moved')}
 $result.renameParent=Attempt {[IO.Directory]::Move('PARENT','PARENT.moved')}
 $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@).Replace('RULE',(Literal $ruleFile)).Replace('ROOT',(Literal $policyRoot)).Replace('PARENT',(Literal $policyParent)).Replace('OUT',(Literal $limitedOutput))
+'@ @{RULE=$ruleFile;ROOT=$policyRoot;PARENT=$policyParent;OUT=$limitedOutput})
     Note 'nonElevatedAttemptsWhileRunning' $limited
     Assert ($limited.elevated -eq $false -and $limited.user -eq (Get-RooIndustriesOperationOwner).userSid -and $limited.readRule -eq 'allowed') 'The probe ran as the same user without elevation and can read the rules'
     Assert ((@('createRule','modifyRule','deleteRule','createControlFile','replaceRequest','changePermissions','renameRoot','renameParent')|Where-Object {([string]$limited.$_) -notlike 'denied*'}).Count -eq 0) 'A non-elevated process cannot create, change, delete or re-permission rules and control files, or swap the rules folder while the governor runs'
@@ -340,12 +344,12 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     Assert ($stillPaused.worker.hostRunning -eq $false -and $stillPaused.paused -and (Same (Read-Controls $first) $original)) 'A paused governor is not restarted by its one-minute trigger'
 
     # (d, continued) a folder planted by a non-elevated process while paused is refused, never adopted
-    $limited=Invoke-Limited (@'
+    $limited=Invoke-Limited (Fill @'
 $ErrorActionPreference='Stop'
 $result=[ordered]@{}
 try {[IO.Directory]::Move('ROOT','ROOT.moved');[IO.Directory]::CreateDirectory('ROOT\rules')|Out-Null;[IO.File]::WriteAllText('ROOT\rules\RULEID.json',[IO.File]::ReadAllText('ROOT.moved\rules\RULEID.json').Replace('"AboveNormal"','"High"'));[IO.File]::Copy('ROOT.moved\worker-request.json','ROOT\worker-request.json');$result.planted='yes'} catch {$result.planted='no: '+$_.Exception.Message}
 $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@).Replace('ROOT',(Literal $policyRoot)).Replace('RULEID',(Literal $rule.ruleId)).Replace('OUT',(Literal $limitedOutput))
+'@ @{ROOT=$policyRoot;RULEID=$rule.ruleId;OUT=$limitedOutput})
     Note 'nonElevatedPlantWhilePaused' $limited
     if($limited.planted -eq 'yes'){
         $moved=$policyRoot+'.moved'
@@ -554,7 +558,7 @@ public static class RooIndustriesGovernorDenied {
     Remove-Item -LiteralPath $requestFile -Force
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
     $watchReady=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-ready-'+[Guid]::NewGuid().ToString('N'))
-    $watchLaunch=Start-Limited (@'
+    $watchLaunch=Start-Limited (Fill @'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -579,7 +583,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Start-Sleep -Milliseconds 100
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@).Replace('PARENT',(Literal $policyParent)).Replace('OUT',(Literal $watchOutput)).Replace('READY',(Literal $watchReady))
+'@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady})
     if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+$watchLaunch.runas.Output+$watchLaunch.runas.Error)}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
@@ -604,10 +608,10 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     $legacyFile=Join-Path $legacyRoot ('rules\'+$legacyRule.ruleId+'.json')
     Write-RooIndustriesOperationJson $legacyRule $legacyFile
     $legacyHash=(Get-FileHash -LiteralPath $legacyFile).Hash
-    $legacyWrite=(@'
+    $legacyWrite=(Fill @'
 try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$r='denied: '+$_.Exception.Message}
 @{write=$r}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@).Replace('LEGACY',(Literal $legacyRoot)).Replace('OUT',(Literal $limitedOutput))
+'@ @{LEGACY=$legacyRoot;OUT=$limitedOutput})
     $limited=Invoke-Limited $legacyWrite
     Assert ($limited.write -eq 'allowed') 'BEFORE: the earlier unprotected rules folder lets a non-elevated process add files'
     $legacyRefused=$null;try {Worker 'Sync' $legacyRoot|Out-Null} catch {$legacyRefused=$_.Exception.Message}
