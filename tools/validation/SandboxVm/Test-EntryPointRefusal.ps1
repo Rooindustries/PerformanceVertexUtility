@@ -130,6 +130,26 @@ try {
     $building = Enter-BuildLock
     try { $during = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'during-build') 2>&1 | Out-String }; $duringCode = $LASTEXITCODE } finally { Exit-BuildLock $building }
     if ($duringCode -ne 0 -and ($during -replace '\s+', '').Contains('Avalidationimagebuildorcacheremovalisrunning') -and -not (Test-Path -LiteralPath (Join-Path $out 'during-build'))) { Write-Host 'PASS a hardware run refuses while an image build holds the machine-wide build lock, whatever cache it builds in' } else { $failures.Add('hardware run during an image build'); Write-Host "FAIL a hardware run started while an image build held the lock: exit $duringCode $during" }
+    $elsewhere = Join-Path $out 'elsewhere'
+    [void][IO.Directory]::CreateDirectory($elsewhere)
+    & cmd.exe /c mklink /J (Join-Path $out 'linked') $elsewhere | Out-Null
+    $linked = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Suite 'backend/scripts/Measure-OptimizerGpu.ps1' -OutRoot (Join-Path $out 'linked\hardware') 2>&1 | Out-String }; $linkedCode = $LASTEXITCODE
+    if ($linkedCode -ne 0 -and ($linked -replace '\s+', '').Contains('Refusingapaththroughalinkormount') -and -not @(Get-ChildItem -LiteralPath $elsewhere -Force).Count) { Write-Host 'PASS a hardware run refuses an -OutRoot with a link above it before the suite starts, and writes nothing through the link' } else { $failures.Add('hardware run through a link'); Write-Host "FAIL a hardware run went ahead with an -OutRoot through a link: exit $linkedCode $linked" }
+    $copy = Join-Path $out 'copy'
+    $tools = Join-Path $copy 'tools\validation\SandboxVm'
+    [void][IO.Directory]::CreateDirectory($tools)
+    [void][IO.Directory]::CreateDirectory((Join-Path $copy 'backend\scripts'))
+    foreach ($name in 'Invoke-HardwareSuite.ps1', 'SandboxVm.Common.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $tools }
+    Set-Content -LiteralPath (Join-Path $tools 'hardware-list.json') -Value '{"suites":[{"suite":"backend/scripts/Exit-AfterOutput.ps1","hardware":"none"}]}'
+    Set-Content -LiteralPath (Join-Path $copy 'backend\scripts\Exit-AfterOutput.ps1') -Value @'
+Add-Type -Name StdHandles -Namespace RooIndustries -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);'
+foreach ($which in -11, -12) { [void][RooIndustries.StdHandles]::CloseHandle([RooIndustries.StdHandles]::GetStdHandle($which)) }
+Start-Sleep -Seconds 5
+exit 7
+'@
+    $late = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tools 'Invoke-HardwareSuite.ps1') -Suite 'backend/scripts/Exit-AfterOutput.ps1' -OutRoot (Join-Path $out 'late') 2>&1 | Out-String }; $lateCode = $LASTEXITCODE
+    $recorded = try { (Get-Content -LiteralPath (Join-Path $out 'late\hardware-run.json') -Raw | ConvertFrom-Json).exitCode } catch { $null }
+    if ($lateCode -eq 7 -and $recorded -eq 7) { Write-Host 'PASS a hardware suite that closes its output and exits later has its own exit code returned and recorded' } else { $failures.Add('hardware suite exit code after its output closes'); Write-Host "FAIL a hardware suite that closed its output early: exit $lateCode, recorded $recorded $late" }
     $exe = @($built.Values | Select-Object -First 1)[0]
     $log = Join-Path $out 'after-hardware.log'
     $shell = Join-Path $out 'after-hardware.ps1'

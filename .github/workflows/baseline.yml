@@ -131,6 +131,17 @@ jobs:
           $layout = foreach ($root in $direct, $routed) { $full = (Resolve-Path -LiteralPath $root).Path; @(Get-ChildItem -LiteralPath $full -Recurse -Force | ForEach-Object { $_.FullName.Substring($full.Length) } | Sort-Object) -join ', ' }
           Expect ($layout[0] -ceq $layout[1]) "the routed run leaves -ResultsRoot as the direct run does. Direct: $($layout[0]). Routed: $($layout[1])"
           Expect (Test-Path -LiteralPath artifacts\validation\uninstall-cleanup-restore.json) 'the suite''s own evidence lands where a direct run puts it'
+          $summary = Get-Content -LiteralPath "$routed\summary.json" -Raw | ConvertFrom-Json
+          $printed = @($passed | ForEach-Object { if ([string]$_ -match 'Summary: (.+summary\.json)') { $Matches[1].Trim() } })
+          $named = @($summary.tests | ForEach-Object { $_.stdout; $_.stderr }) + $printed
+          Expect (@($summary.tests).Count -eq 2 -and $printed.Count -eq 1 -and -not @($named | Where-Object { -not [IO.Path]::IsPathRooted($_) -or -not (Test-Path -LiteralPath $_) }).Count) "the routed run's summary and its printed Summary line name each file where it is on this machine: $($named -join ', ')"
+          $elsewhere = Join-Path $env:RUNNER_TEMP 'results-elsewhere'
+          New-Item -ItemType Directory -Force -Path $elsewhere | Out-Null
+          cmd.exe /c mklink /J artifacts\vm-results\linked $elsewhere | Out-Null
+          $linked = & { $ErrorActionPreference = 'Continue'; powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& .\tools\scripts\Test-Baseline.ps1 -TestName @() -ParseOnly -VmCacheRoot D:\vm -ResultsRoot artifacts\vm-results\linked\run; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { [string]$_ } }
+          $linkedText = $linked -join ' '
+          Expect ($LASTEXITCODE -ne 0 -and ($linkedText -replace '\s+', '').Contains('Refusingapaththroughalinkormount') -and -not $linkedText.Contains('Validation VM') -and -not @(Get-ChildItem -LiteralPath $elsewhere -Force).Count) "a -ResultsRoot with a link above it is refused before any VM starts, and nothing is written through the link: $linkedText"
+          cmd.exe /c rmdir artifacts\vm-results\linked
           $other = Join-Path $env:RUNNER_TEMP 'other-sdk\dotnet.exe'
           New-Item -ItemType Directory -Force -Path (Split-Path $other) | Out-Null
           Copy-Item -LiteralPath $sdk -Destination $other

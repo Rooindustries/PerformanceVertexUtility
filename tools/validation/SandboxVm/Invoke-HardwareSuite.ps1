@@ -5,6 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1')
+Assert-NoLinkAbove $OutRoot
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $entry = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'hardware-list.json') -Raw | ConvertFrom-Json).suites | Where-Object { $_.suite -eq $Suite.Replace('\', '/') })
 if (-not $entry) { throw "$Suite is not on tools\validation\SandboxVm\hardware-list.json, so it runs only inside the validation VM: tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -Command <program>,<arguments>." }
@@ -39,11 +40,13 @@ try {
         if ($process.HasExited -and $script:HardwareJob) { [void][RooIndustriesHardwareJob]::Close($script:HardwareJob); $script:HardwareJob = $null }
         Start-Sleep -Milliseconds 20
     }
+    $process.WaitForExit()
     $code = $process.ExitCode
 } finally {
     if ($script:HardwareJob) { [void][RooIndustriesHardwareJob]::Close($script:HardwareJob) }
     $state.exitCode = $code
     $state.finishedUtc = [DateTime]::UtcNow.ToString('o')
+    Assert-NoLinkAbove $OutRoot
     [void](New-Item -ItemType Directory -Force -Path $OutRoot)
     $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutRoot 'hardware-run.json')
     Write-Host "PC state for this run: $(Join-Path $OutRoot 'hardware-run.json')"

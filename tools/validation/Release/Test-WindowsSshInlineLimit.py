@@ -26,7 +26,7 @@ guard = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n
 proof = {'passed': False, 'checks': [], 'toolHash': hashlib.sha256(Path(w.__file__).read_bytes()).hexdigest()}
 
 def sized(body, size, character=' '):
-    count = size - len((guard + body).encode())
+    count = size - len(body.encode())
     return body + character * (count // len(character.encode())) + ' ' * (count % len(character.encode()))
 
 try:
@@ -40,7 +40,7 @@ try:
                 raise
         else:
             raise AssertionError('Oversized inline script was accepted')
-        proof['checks'].append({'bytes': len((guard + script).encode()), 'character': character, 'refused': True, 'seconds': time.monotonic() - started})
+        proof['checks'].append({'bytes': len(script.encode()), 'character': character, 'refused': True, 'seconds': time.monotonic() - started})
     if not args.refusal_only:
         frame = 'C:\\RooBuild\\inline-limit-' + uuid.uuid4().hex
         p = w.ps_literal
@@ -50,12 +50,12 @@ try:
         started = time.monotonic()
         boundary_result = w.invoke(host, machine, boundary)
         assert 'PASS exact inline boundary' in boundary_result.stdout
-        proof['checks'].append({'bytes': len((guard + boundary).encode()), 'accepted': True, 'seconds': time.monotonic() - started})
+        proof['checks'].append({'bytes': len(boundary.encode()), 'accepted': True, 'seconds': time.monotonic() - started})
         body = "'PASS incompressible inline boundary'\n#"
-        noise = body + base64.b64encode(os.urandom(65536)).decode()[:65536 - len((guard + body).encode())]
+        noise = body + base64.b64encode(os.urandom(65536)).decode()[:65536 - len(body.encode())]
         started = time.monotonic()
         assert 'PASS incompressible inline boundary' in w.invoke(host, machine, noise).stdout
-        proof['checks'].append({'bytes': len((guard + noise).encode()), 'incompressible': True, 'accepted': True, 'seconds': time.monotonic() - started})
+        proof['checks'].append({'bytes': len(noise.encode()), 'incompressible': True, 'accepted': True, 'seconds': time.monotonic() - started})
         bulk = sized(f"[IO.File]::WriteAllText({p(frame + '/bulk.txt')},'FILE');'PASS protected bulk file'\n", 178205)
         payload = args.out / 'bulk.ps1'
         payload.write_text(guard + bulk)

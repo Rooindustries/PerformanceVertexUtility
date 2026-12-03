@@ -21,6 +21,10 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWin
         $value = $parameter.Value
         '-' + $parameter.Key + ':' + $(if ($value -is [Management.Automation.SwitchParameter]) { '$' + [bool]$value } elseif ($value -is [array]) { '@(' + (@($value | ForEach-Object { & $quote $_ }) -join ',') + ')' } else { & $quote $value })
     })
+    $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repo ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
+    $ResultsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultsRoot)
+    foreach ($destination in $ResultsRoot, (Join-Path $repo 'artifacts')) { Assert-NoLinkAbove $destination }
     if ($DotNetPath) {
         $sdk = (Get-Command -Name $DotNetPath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
         $base = & (Join-Path $PSScriptRoot '..\validation\SandboxVm\New-ValidationBaseVhd.ps1') -CacheRoot $VmCacheRoot | Select-Object -Last 1
@@ -29,16 +33,15 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWin
         if (-not $match.Count) { throw ("-DotNetPath names a .NET SDK the validation image does not carry, so no VM was started: $DotNetPath. The image carries: " + (($carried | ForEach-Object Name) -join ', ')) }
         $forward += '-DotNetPath:' + (& $quote ($match[0].Value + $sdk.Substring($match[0].Name.Length)))
     }
-    $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-    if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repo ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
     New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
     $id = 'vm-' + [Guid]::NewGuid().ToString('N')
     $out = Join-Path $ResultsRoot $id
-    $run = @{ OutRoot = $out; Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ("& 'tools\scripts\Test-Baseline.ps1' " + (($forward + "-ResultsRoot:'C:\repo\artifacts\$id'") -join ' ') + '; exit $LASTEXITCODE')) }
+    $run = @{ OutRoot = $out; Command = @('powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ('$env:ROO_INDUSTRIES_RESULTS_ON_PC=' + (& $quote $ResultsRoot) + "; & 'tools\scripts\Test-Baseline.ps1' " + (($forward + "-ResultsRoot:'C:\repo\artifacts\$id'") -join ' ') + '; exit $LASTEXITCODE')) }
     if ($VmCacheRoot) { $run.CacheRoot = $VmCacheRoot }
     & (Join-Path $PSScriptRoot '..\validation\SandboxVm\Invoke-IsolatedValidation.ps1') @run
     $code = $LASTEXITCODE
     function Move-Results([string]$From, [string]$To) {
+        Assert-NoLinkAbove $To
         $tree = Get-OwnedTree $From
         if ($tree.Links.Count) { throw ('Refusing a link in the results: ' + ($tree.Links -join '; ')) }
         $to = '\\?\' + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
@@ -58,6 +61,7 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWin
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')
 if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repoRoot ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
+$shown = if ($env:ROO_INDUSTRIES_RESULTS_ON_PC) { $env:ROO_INDUSTRIES_RESULTS_ON_PC.TrimEnd('\') } else { $ResultsRoot.TrimEnd('\') }
 New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
 function Get-ValidationTempPaths {
     $paths = @()
@@ -212,7 +216,7 @@ foreach ($test in $testScripts) {
     [IO.File]::WriteAllText($errorLog, $errorOutput)
     $process.Dispose()
     $watch.Stop()
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$shown + '\' + (Split-Path -Leaf $log); stderr=$shown + '\' + (Split-Path -Leaf $errorLog) }) | Out-Null
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
 }
@@ -238,5 +242,5 @@ $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -R
 $newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
 $summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
-Write-Host "Summary: $ResultsRoot\summary.json"
+Write-Host "Summary: $shown\summary.json"
 if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 }).Count -gt 0 -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }

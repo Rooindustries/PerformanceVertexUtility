@@ -2,6 +2,7 @@ import os, runpy; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__
 import base64
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -53,8 +54,10 @@ def main():
         (evidence / 'setup.jsonl').write_text(json.dumps({'command': ['x', 'powershell.exe -EncodedCommand AAAA']}) + '\n')
         (evidence / 'checks.json').write_text('[]')
         release = ROOT / 'tools/validation/Release'
-        boundary = work / 'boundary.ps1'
-        boundary.write_text('#' + base64.b64encode(os.urandom(65536)).decode()[:65300], encoding='utf-8')
+        noise = '#' + base64.b64encode(os.urandom(65536)).decode()
+        boundary, over = work / 'boundary.ps1', work / 'over.ps1'
+        boundary.write_text(noise[:65536], encoding='utf-8')
+        over.write_text(noise[:65537], encoding='utf-8')
         cases = [
             ('inline-limit-refusal', [sys.executable, str(release / 'Test-WindowsSshInlineLimit.py'), '--refusal-only', '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--out', str(work / 'inline')], ''),
             ('payload', [sys.executable, str(release / 'Test-WindowsSshPayload.py'), '--out', str(work / 'payload'), '--receipt', str(receipt), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', '--expected-sid', 'S-1-5-21-1-2-3-1001', '--case', 'direct-5446-guarded'], ''),
@@ -62,6 +65,7 @@ def main():
             ('final-verification-fetch', ['bash', str(release / 'Run-FinalVerification.sh'), 'fetch', 'C:\\Temp\\evidence', str(work / 'fetched')], 'PLAIN'),
             ('inspect', [sys.executable, str(ROOT / 'tools/validation/windows_ssh.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', 'inspect'], ''),
             ('inline-limit-boundary', [sys.executable, str(ROOT / 'tools/validation/windows_ssh.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', 'run', str(boundary)], ''),
+            ('inline-limit-over', [sys.executable, str(ROOT / 'tools/validation/windows_ssh.py'), '--host', 'pc.invalid', '--expected-machine', 'TEST-PC', 'run', str(over)], ''),
         ]
         for name, command, output in cases:
             result, calls = run(work, name, command, output)
@@ -72,10 +76,18 @@ def main():
                 failures.append(f'{name} opened its own connection to the PC: ' + json.dumps((own or [result.stderr[-300:]])[0])[:300])
             if starts > 1:
                 failures.append(f'{name} started {starts} validation VM sessions; a driver keeps one')
+            first = next((index for index, call in enumerate(calls) if any("Assert-ShadowRoom $c @($t) 'Starting a validation VM session'" in text for text in payloads(call))), len(calls))
+            if starts and any(call['program'] == 'scp' for call in calls[:first]):
+                failures.append(f'{name} wrote into the validation VM cache before checking shadow copy room')
+            folders = {found.group(1) for call in calls if call['program'] == 'scp' for found in [re.search(r'/transfer/([0-9a-f]{32})/[^/]+\.zip', ' '.join(call['arguments']))] if found}
+            if starts and (not folders or not all(any(f'transfer\\{folder}\\mark.json' in text for text in payloads(calls[first])) for folder in folders)):
+                failures.append(f'{name} put the session source in the cache outside a folder marked as its own')
             if name == 'inline-limit-refusal' and (calls or result.returncode):
                 failures.append(f'{name} connected before refusing oversized input locally: {len(calls)} calls, exit {result.returncode}: {result.stderr[-300:]}')
             if name == 'inline-limit-boundary' and (result.returncode or not any('Invoke-InValidationSession' in text for call in calls for text in payloads(call))):
-                failures.append(f'{name} refused a script under the 65536-byte limit that does not compress: exit {result.returncode}: {result.stderr[-300:]}')
+                failures.append(f'{name} refused a 65536-byte script that does not compress: exit {result.returncode}: {result.stderr[-300:]}')
+            if name == 'inline-limit-over' and (calls or not result.returncode or '65536' not in result.stderr):
+                failures.append(f'{name} did not refuse a 65537-byte script before connecting: {len(calls)} calls, exit {result.returncode}: {result.stderr[-300:]}')
             print(f'{name}: {len(calls)} transport calls, all through windows_ssh.py: {not own and not refused}, sessions started: {starts}, exit {result.returncode}')
     for failure in failures:
         print('FAIL ' + failure)

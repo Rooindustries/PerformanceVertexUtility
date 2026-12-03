@@ -37,7 +37,7 @@ def only_windows_ssh(event, arguments):
 
 sys.addaudithook(only_windows_ssh)
 HOST_TOOLS = "(Join-Path $env:ProgramData 'RooIndustriesValidationVm\\host-tools')"
-SESSION_TOOLS = ('Invoke-IsolatedValidation.ps1', 'New-ValidationBaseVhd.ps1', 'SandboxVm.Common.ps1', 'validation-guest-init.ps1')
+SESSION_TOOLS = ('SandboxVm/Invoke-IsolatedValidation.ps1', 'SandboxVm/New-ValidationBaseVhd.ps1', 'SandboxVm/SandboxVm.Common.ps1', 'SandboxVm/validation-guest-init.ps1', 'requirements.txt')
 SESSION = {'name': os.environ.get('ROO_INDUSTRIES_VM_SESSION', ''), 'machine': ''}
 
 SSH_OPTIONS = [
@@ -145,17 +145,22 @@ def vm_session(host: str, machine: str):
 
 def start_session(host: str, machine: str, name: str):
     root = Path(__file__).resolve().parents[2]
-    folders = _invoke_host(host, machine, COMMON + f"\n$t={HOST_TOOLS};$c=Split-Path $t;New-ValidationCache $c;foreach($p in $t,(Join-Path $c 'transfer')){{New-OwnedFolder $p}};$t").stdout.strip()
+    transfer = 'transfer\\' + uuid.uuid4().hex
+    mark = transfer + '\\mark.json'
+    folders = _invoke_host(host, machine, COMMON + f"\n$t={HOST_TOOLS};$c=Split-Path $t;New-ValidationCache $c;$null=Assert-ShadowRoom $c @($t) 'Starting a validation VM session';"
+                           f"foreach($p in $t,(Join-Path $c 'transfer'),(Join-Path $c {ps_literal(transfer)})){{New-OwnedFolder $p}};'{{}}'|Set-Content -LiteralPath (Join-Path $c {ps_literal(mark)});$t").stdout.strip()
     for tool in SESSION_TOOLS:
-        run_transport(host, 'scp', [root / 'tools/validation/SandboxVm' / tool, host + ':' + folders.replace('\\', '/') + '/' + tool], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
+        run_transport(host, 'scp', [root / 'tools/validation' / tool, host + ':' + folders.replace('\\', '/') + '/' + Path(tool).name], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
     with tempfile.TemporaryDirectory(prefix='roo-industries-session-') as staging:
         archive = Path(staging) / (name + '.zip')
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
             for relative, content in snapshot_files(True).items():
                 bundle.writestr(relative, content)
-        remote = folders.rsplit('\\', 1)[0] + '\\transfer\\' + archive.name
+        folder = folders.rsplit('\\', 1)[0] + '\\' + transfer
+        remote = folder + '\\' + archive.name
         run_transport(host, 'scp', [archive, host + ':' + remote.replace('\\', '/')], timeout=TRANSFER_TIMEOUT, _host=True, capture_output=True)
-    _invoke_host(host, machine, f"try{{& (Join-Path {HOST_TOOLS} 'Invoke-IsolatedValidation.ps1') -StartSession {ps_literal(name)} -SourceZip {ps_literal(remote)}}}finally{{[IO.File]::Delete({ps_literal(remote)})}}", capture=False, timeout=4 * 3600)
+    _invoke_host(host, machine, f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');try{{& (Join-Path {HOST_TOOLS} 'Invoke-IsolatedValidation.ps1') -StartSession {ps_literal(name)} -SourceZip {ps_literal(remote)}}}"
+                 f"finally{{Remove-OwnedTree {ps_literal(folder)}}}", capture=False, timeout=4 * 3600)
 
 
 def stop_session(host: str, machine: str, name: str):
@@ -170,11 +175,12 @@ def copy_through_session(host: str, arguments, timeout, kwargs):
     flags = [value for value in arguments if value.startswith('-')]
     source, target = [value for value in arguments if not value.startswith('-')][-2:]
     common = f". (Join-Path {HOST_TOOLS} 'SandboxVm.Common.ps1');"
-    transfer = _invoke_host(host, machine, "$t=Join-Path $env:ProgramData ('RooIndustriesValidationVm\\transfer\\'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $t|Out-Null;$t").stdout.strip()
+    transfer = _invoke_host(host, machine, common + "$t=Join-Path $env:ProgramData ('RooIndustriesValidationVm\\transfer\\'+[Guid]::NewGuid().ToString('N'));New-OwnedFolder $t;'{}'|Set-Content -LiteralPath (Join-Path $t 'mark.json');New-OwnedFolder (Join-Path $t 'in');$t").stdout.strip()
+    inbox = transfer + '\\in'
     try:
         if target.startswith(host + ':'):
-            run_transport(host, 'scp', [*flags, source, host + ':' + transfer.replace('\\', '/') + '/'], timeout, _host=True, **kwargs)
-            return _invoke_host(host, machine, common + f"Copy-IntoValidationSession {ps_literal(name)} {ps_literal(transfer)} {ps_literal(target[len(host) + 1:])}", timeout=timeout)
+            run_transport(host, 'scp', [*flags, source, host + ':' + inbox.replace('\\', '/') + '/'], timeout, _host=True, **kwargs)
+            return _invoke_host(host, machine, common + f"Copy-IntoValidationSession {ps_literal(name)} {ps_literal(inbox)} {ps_literal(target[len(host) + 1:])}", timeout=timeout)
         remote = source[len(host) + 1:]
         _invoke_host(host, machine, common + f"Copy-FromValidationSession {ps_literal(name)} {ps_literal(remote)} {ps_literal(transfer)}", timeout=timeout)
         leaf = PureWindowsPath(remote.replace('/', '\\').rstrip('\\')).name
@@ -184,9 +190,9 @@ def copy_through_session(host: str, arguments, timeout, kwargs):
 
 
 def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
-    guarded = f"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\nif ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n" + script
-    if len(guarded.encode('utf-8')) > 65536:
+    if len(script.encode('utf-8')) > 65536:
         raise ValueError('Inline Windows SSH scripts are limited to 65536 UTF-8 bytes; transfer bulk data to a protected file and invoke its verified path.')
+    guarded = f"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\nif ($env:COMPUTERNAME -ine {ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n" + script
     if HARDWARE:
         return _invoke_host(host, machine, script, capture, timeout)
     name = vm_session(host, machine)

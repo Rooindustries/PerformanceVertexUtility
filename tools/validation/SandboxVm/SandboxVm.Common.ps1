@@ -520,9 +520,9 @@ function Assert-HardwareReady {
     $vms = @(if (Get-Command Get-VM -ErrorAction SilentlyContinue) { Get-VM -Name 'RooIndustriesValidation*' | Where-Object State -ne 'Off' })
     if ($vms.Count) {
         $how = foreach ($vm in $vms) {
-            if ($vm.Name -match '^RooIndustriesValidation-(session-[0-9a-f]{12})$') { "$($vm.Name): a windows_ssh.py session; remove it with tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -StopSession $($Matches[1]), or the next validation run removes it after an hour unused" }
-            elseif ($vm.Name -like 'RooIndustriesValidationBuild-*') { "$($vm.Name): the image builder's; the next tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 start removes it once that build is gone" }
-            else { "$($vm.Name): a validation run's; the next tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 start removes it once that run is gone" }
+            if ($vm.Name -match '^RooIndustriesValidation-(session-[0-9a-f]{12})$') { "$($vm.Name): a windows_ssh.py session; remove it with tools\validation\SandboxVm\Invoke-IsolatedValidation.ps1 -StopSession $($Matches[1]), or the next validation run or image build removes it after an hour unused" }
+            elseif ($vm.Name -like 'RooIndustriesValidationBuild-*') { "$($vm.Name): the image builder's; the next validation run or image build removes it once that build is gone" }
+            else { "$($vm.Name): a validation run's; the next validation run or image build removes it once that run is gone" }
         }
         throw ("A validation VM is running, so this PC is not as its users have it. " + ($how -join '; '))
     }
