@@ -182,6 +182,9 @@ function Get-Process{
             $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)
             $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$order+': exit '+$code+')'
             Expect (($code -eq 4097) -eq $wanted -and $ended -and (-not $kept -or -not $kept.HasExited)) $label
+            foreach($started in @($copy,$other)){
+                if($started -and -not $started.HasExited){$started.Kill();[void]$started.WaitForExit(5000)}
+            }
         }
     }
     finally{& subst.exe ($drive+':') /d|Out-Null;$drive=$null}
