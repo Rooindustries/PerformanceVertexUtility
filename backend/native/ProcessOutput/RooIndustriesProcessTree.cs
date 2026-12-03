@@ -26,6 +26,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         private readonly int rootId;
         private readonly Dictionary<int, Tracked> tracked = new Dictionary<int, Tracked>();
         private readonly HashSet<int> ignored = new HashSet<int>();
+        private readonly Dictionary<int, Entry> unverified = new Dictionary<int, Entry>();
         private static readonly HashSet<string> ShellHosts = new HashSet<string>(new[] { "explorer.exe", "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "iexplore.exe" }, StringComparer.OrdinalIgnoreCase);
 
         public bool Contained { get; private set; }
@@ -52,18 +53,32 @@ namespace RooIndustries.Optimization.ProcessOutput
                 added = false;
                 List<Entry> snapshot = Snapshot();
                 HashSet<int> members = new HashSet<int>(JobProcessIds());
+                foreach (int id in new List<int>(unverified.Keys))
+                {
+                    if (!snapshot.Contains(unverified[id])) unverified.Remove(id);
+                }
                 foreach (Entry entry in snapshot)
                 {
                     if (tracked.ContainsKey(entry.ProcessId) || ignored.Contains(entry.ProcessId)) continue;
+                    if (unverified.ContainsKey(entry.ProcessId)) continue;
                     Tracked parent;
                     bool child = tracked.TryGetValue(entry.ParentProcessId, out parent);
                     bool shellChild = ignored.Contains(entry.ParentProcessId);
-                    if (!members.Contains(entry.ProcessId) && !child && !shellChild) continue;
+                    bool member = members.Contains(entry.ProcessId);
+                    bool doubtful = !member && unverified.ContainsKey(entry.ParentProcessId);
+                    if (!member && !child && !shellChild && !doubtful) continue;
                     if (shellChild || ShellHosts.Contains(entry.Name ?? "")) { ignored.Add(entry.ProcessId); added = true; continue; }
-                    IntPtr handle = OpenProcess(0x101000, false, entry.ProcessId);
-                    if (handle == IntPtr.Zero) continue;
-                    long created;
-                    if (!Created(handle, out created) || (!members.Contains(entry.ProcessId) && created < parent.Created)) { CloseHandle(handle); continue; }
+                    IntPtr handle = doubtful ? IntPtr.Zero : OpenProcess(0x101000, false, entry.ProcessId);
+                    if (!doubtful && handle == IntPtr.Zero && Marshal.GetLastWin32Error() == 87) continue;
+                    long created = 0;
+                    if (handle == IntPtr.Zero || !Created(handle, out created))
+                    {
+                        if (handle != IntPtr.Zero) CloseHandle(handle);
+                        unverified[entry.ProcessId] = entry;
+                        added = true;
+                        continue;
+                    }
+                    if (!member && created <= parent.Created) { CloseHandle(handle); continue; }
                     tracked[entry.ProcessId] = new Tracked { Handle = handle, Created = created, Member = Member(entry.ProcessId, created, entry.Name) };
                     added = true;
                 }
@@ -74,7 +89,7 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         public static Func<bool> SimulateNewMemberForTests;
 
-        public int Count { get { return tracked.Count; } }
+        public int Count { get { return tracked.Count + unverified.Count; } }
 
         public TreeMember[] Descendants()
         {
@@ -87,6 +102,10 @@ namespace RooIndustries.Optimization.ProcessOutput
         {
             List<TreeMember> result = new List<TreeMember>();
             foreach (Tracked item in tracked.Values) if (WaitForSingleObject(item.Handle, 0) == 0x102) result.Add(item.Member);
+            foreach (Entry entry in unverified.Values)
+            {
+                result.Add(new TreeMember { ProcessId = entry.ProcessId, Name = entry.Name });
+            }
             return result.ToArray();
         }
 
