@@ -49,6 +49,35 @@ def outside(gates, names):
     return [gate for gate in gates if reachable(gate)]
 
 
+def inside(gates, names):
+    pieces = []
+    for low, high in (WINDOWS_RELEASES[name] for name in sorted(names)):
+        for gate in gates:
+            tops = [build for build in (gate['maximumBuild'], high) if build is not None]
+            piece = dict(gate, minimumBuild=max(gate['minimumBuild'], low), maximumBuild=min(tops) if tops else None)
+            if reachable(piece):
+                pieces.append(piece)
+    return pieces
+
+
+def covers(wide, gate):
+    top = wide['maximumBuild']
+    if top is not None and (gate['maximumBuild'] is None or gate['maximumBuild'] > top):
+        return False
+    editions = '*' in wide['editions'] or set(gate['editions']) <= set(wide['editions'])
+    needs = set(wide.get('requirements', [])) <= set(gate.get('requirements', []))
+    return wide['minimumBuild'] <= gate['minimumBuild'] and editions and needs
+
+
+def narrowest(gates):
+    kept = []
+    for index, gate in enumerate(gates):
+        others = gates[:index] + [other for other in gates[index + 1:] if not covers(gate, other)]
+        if not any(covers(other, gate) for other in others):
+            kept.append(gate)
+    return kept
+
+
 def source_inputs(root):
     files = [file for file in sorted((root / 'backend/catalogs/sources').glob('*.json')) if file.name != 'verified-settings.json']
     return [(file, json.loads(file.read_text(encoding='utf-8'))) for file in files] + extra_windows_tweaks.sources(root)
@@ -217,12 +246,13 @@ def apply_availability(settings):
             if not option.get('controls') and all(not any(change.get(key) is not None for key in ('dword', 'value', 'token', 'bits', 'formula', 'selector')) and '{' not in change['address']['keyPath'] for change in changes):
                 for other in setting['options']:
                     other.setdefault('availability', [copy.deepcopy(original_gate)])
-                names = set.intersection(*(set(gate.get('excludedWindows', [])) for gate in option['availability']))
+                names = set().union(*(gate.get('excludedWindows', []) for gate in option['availability']))
                 every = {'minimumBuild': 10240, 'maximumBuild': None, 'editions': ['*']}
                 widened = outside([dict(every, excludedWindows=sorted(names)) if names else every], names)
-                option['availability'] = widened
-                setting['minimumBuild'] = min([setting['minimumBuild']] + [gate['minimumBuild'] for gate in widened])
-                setting['maximumBuild'] = ceiling(setting['maximumBuild'], *(gate['maximumBuild'] for gate in widened))
+                option['availability'] = narrowest(inside(option['availability'], names) + widened)
+                gates = option['availability']
+                setting['minimumBuild'] = min([setting['minimumBuild']] + [gate['minimumBuild'] for gate in gates])
+                setting['maximumBuild'] = ceiling(setting['maximumBuild'], *(gate['maximumBuild'] for gate in gates))
                 setting['editions'] = ['*']
 
 

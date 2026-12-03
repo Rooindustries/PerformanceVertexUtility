@@ -177,8 +177,10 @@ def source_gate_failures(root, catalog, coverage, policies):
             return [(names, gates) for names, gates in found if gates]
 
         def widened(option):
+            found = contributors(option)
+            excluded = set().union(*(names for names, _ in found))
             every = [(WINDOWS_RELEASES['Win10'][0], TOP, ('*',), frozenset())]
-            return [gate for names, _ in contributors(option) for gate in cut(every, names)]
+            return sourced(option) + cut(every, excluded) if found else []
 
         def sourced(option):
             gates = [gate for _, found in contributors(option) for gate in found]
@@ -200,7 +202,7 @@ def source_gate_failures(root, catalog, coverage, policies):
                 else:
                     expected = [gate for _, found in contributors(target) for gate in found]
             elif removes(option):
-                expected, project = widened(option), 'all'
+                expected, project = widened(option), None
             else:
                 expected, project = sourced(option), None
             if not expected:
