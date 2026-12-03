@@ -61,6 +61,7 @@ function PresetData($value){if($null -eq $value){@{exists=$false;type=$null;data
 function PresetChoices($selections){(@(@($selections)|Where-Object {$_}|ForEach-Object {$_.settingId+'='+$_.optionId})|Sort-Object) -join ','}
 function PresetSame($a,$b){$a.hive -ceq $b.hive -and $a.view -ceq $b.view -and $a.kind -ceq $b.kind -and $a.keyPath -ieq $b.keyPath -and $a.valueName -ieq $b.valueName}
 function PresetAt($items,$address){@(@($items)|Where-Object {$_ -and (PresetSame $_.address $address)})}
+function PresetConfigured($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {@($_.configuredChoices)}) -ccontains $row.option})}
 function PresetOwn($profiles){@(@($profiles)|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
 function PresetEvidence{
  if(-not$script:preset){return $null};$p=$script:preset;$saved=$stateEntry.metadata.preset
@@ -182,7 +183,7 @@ try{
   $mine=@(@($plan.profiles)|Where-Object {$_ -and $_.id -ceq $presetProfile});$changes=@(@($plan.changes)|Where-Object {$_})
   $others=$owned+@(@($plan.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)}|Where-Object {$_}|ForEach-Object {$_.target})
   $rows=@(foreach($claim in @(@($mine)|ForEach-Object {@($_.claims)}|Where-Object {$_})){$a=$claim.target.address;@{setting=$claim.settingId;option=$claim.optionId;keyExists=$claim.target.keyExists;address=@{hive=$a.hive;view=$a.view;kind=$a.kind;keyPath=$a.keyPath;valueName=$a.valueName};desired=(PresetData $claim.desired)}})
-  $reason=if(@(@($plan.skipped)|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @(@($mine[0].controls)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or -not$_.keyExists -or -not$_.desired.exists}).Count){'Touches more than existing current-user values.'}elseif(@($rows|Where-Object {@(PresetAt $others $_.address).Count}).Count){'Another Windows settings profile owns one of its values.'}elseif(@($rows|Where-Object {@(PresetAt @($changes|ForEach-Object {$_.before}) $_.address).Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}else{$null}
+  $reason=if(@(@($plan.skipped)|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @(@($mine[0].controls)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or -not$_.keyExists -or -not$_.desired.exists}).Count){'Touches more than existing current-user values.'}elseif(@($rows|Where-Object {@(PresetAt $others $_.address).Count}).Count){'Another Windows settings profile owns one of its values.'}elseif(@($rows|Where-Object {@(PresetAt @($changes|ForEach-Object {$_.before}) $_.address).Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}elseif(@(PresetConfigured $oldStatus $rows).Count){'The old version already reports one of its options as applied.'}else{$null}
   if($reason){$rejected.Add(@{preset=$candidate;reason=$reason});continue}
   $chosen=@{id=$candidate;preview=$preview;hash=$reviewed.hash;rows=$rows;selections=(PresetChoices $plan.selections)};break
  }
@@ -256,7 +257,8 @@ try{
  foreach($row in @($script:preset.rows)){$row.final=Read-RehearsalPresetValue $row.address}
  $held=@(@($script:preset.rows)|Where-Object {@(PresetAt @(@($presetAfter.state.held)|Where-Object {$_}|ForEach-Object {$_.original}) $_.address).Count})
  $left=@(PresetOwn $presetAfter.state.profiles).Count
- Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
+ $configured=@(PresetConfigured $presetAfter $script:preset.rows|ForEach-Object setting)
+ Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
  $status='pass'
 }finally{
  $cleanup=[Collections.Generic.List[string]]::new()

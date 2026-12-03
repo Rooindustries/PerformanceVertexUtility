@@ -217,19 +217,38 @@ function Initialize-RehearsalRoots($Entry,[string]$ActiveRoot){
   Invoke-RehearsalMutation $Entry ('root-claim:'+ $i) {Move-RehearsalPath $row.staging $row.before.path}
  }
 }
+function Get-RehearsalTracedWriters($Entry,$Entries,$Live){
+ $events=@($Entries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $Entry.nonce})
+ $roots=@($Entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.identity.pid -ne $PID})
+ $time={param($value) $parsed=0L;if([long]::TryParse([string]$value,[ref]$parsed)){$parsed}else{$null}}
+ $before={param($earlier,$later) $a=& $time $earlier;$b=& $time $later;$null -eq $a -or $null -eq $b -or $a -le $b}
+ foreach($process in @($Live)){
+  $born=$(if($process.CreationDate){$process.CreationDate.ToUniversalTime().ToFileTimeUtc()})
+  $event=@($events|Where-Object {$lag=$(if($null -ne $born){[long]$_.identity.timeCreatedFileTimeUtc-$born});$_.identity.processId -eq $process.ProcessId -and ($null -eq $lag -or ($lag -ge -10000000 -and $lag -le 100000000))})|Select-Object -Last 1
+  for($hop=0;$event -and $hop -lt 64;$hop++){
+   $parent=[int]$event.identity.parentProcessId;$at=$event.identity.timeCreatedFileTimeUtc
+   if(@($roots|Where-Object {$_.identity.pid -eq $parent -and (& $before $_.identity.creationTimeFileTimeUtc $at)}).Count){$process;break}
+   $event=@($events|Where-Object {$_.identity.processId -eq $parent -and (& $before $_.identity.timeCreatedFileTimeUtc $at)})|Select-Object -Last 1
+  }
+ }
+}
 function Stop-RehearsalWriters($Entry){
  $state=$Entry.metadata
- if($state.image){
-  foreach($process in @(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $state.image)){
-   $receipt=Get-HarnessProcess ([int]$process.ProcessId)
-   if(-not$receipt -or $receipt.Nonce -cne $Entry.nonce){throw ('An unproved app writer (process '+$process.ProcessId+') is running; teardown stopped; retained.')}
-  }
+ Receive-ProcessTrace
+ $live=@(Get-CimInstance Win32_Process)
+ foreach($process in @(if($state.image){$live|Where-Object ExecutablePath -IEQ $state.image})){
+  $receipt=Get-HarnessProcess ([int]$process.ProcessId)
+  if(-not$receipt -or $receipt.Nonce -cne $Entry.nonce){throw ('An unproved app writer (process '+$process.ProcessId+') is running; teardown stopped; retained.')}
+ }
+ foreach($process in @(Get-RehearsalTracedWriters $Entry @(Get-HarnessEntries) $live)){
+  if(-not(Test-OwnedDescendant ([int]$process.ProcessId))){throw ('Process '+$process.ProcessId+' ('+$process.Name+') descends from this run but has no ownership receipt; teardown stopped; retained.')}
  }
  foreach($process in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID})){
   try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $process.id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
  }
- $left=@(if($state.image){Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $state.image|ForEach-Object ProcessId})
- if($left.Count){throw ('App writer process '+($left -join ', ')+' remains; teardown stopped; retained.')}
+ $live=@(Get-CimInstance Win32_Process)
+ $left=@(@(if($state.image){$live|Where-Object ExecutablePath -IEQ $state.image})+@(Get-RehearsalTracedWriters $Entry @(Get-HarnessEntries) $live)|ForEach-Object {[string]$_.ProcessId+' ('+$_.Name+')'}|Select-Object -Unique)
+ if($left.Count){throw ('Writer process '+($left -join ', ')+' remains; teardown stopped; retained.')}
 }
 function Start-RehearsalApp($Entry){
  $index=@($Entry.metadata.operations|Where-Object {$_.name -like 'app-start:*'}).Count
@@ -264,21 +283,23 @@ function Repair-RehearsalPreset($Entry){
  return $written
 }
 function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result){
- Stop-RehearsalWriters $Entry
- if($Entry.metadata.preset){try{$Result.early=Restore-RehearsalPreset $Entry}catch{$Result.errors.Add($_.Exception.Message)}}
- $mark=$script:RehearsalPresetWrites
- if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
- try{$null=Repair-RehearsalPreset $Entry}catch{if($_.Exception.Message -like '*teardown stopped*'){throw};$Result.errors.Add($_.Exception.Message)}
+ $start=[int]$script:RehearsalValueWrites;$early=$null;$mark=$null
  try{
+  Stop-RehearsalWriters $Entry
+  if($Entry.metadata.preset){$null=Restore-RehearsalPreset $Entry}
+  $early=[int]$script:RehearsalValueWrites-$start;$mark=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
+  if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
+  $null=Repair-RehearsalPreset $Entry
   if(& $Installed){throw 'Test installation remains; keep archives and restore only after it is removed.'}
-  $Entry=Get-HarnessEntryById $Entry.id
-  Save-RehearsalOutputs $Entry
+  Save-RehearsalOutputs (Get-HarnessEntryById $Entry.id)
   Restore-RehearsalState $Entry
- }catch{$Result.errors.Add($_.Exception.Message)}
- $Result.late=$script:RehearsalPresetWrites-$mark
- $Result.restoredBy=$(if($Result.early -or $Result.late){'harness'}elseif($Result.undone){'product'}else{'unchanged'})
- if($Result.early){$Result.errors.Add('The harness wrote '+$Result.early+' original value(s) back that the product Undo did not restore.')}
- if($Result.late){$Result.errors.Add('The harness wrote '+$Result.late+' original value(s) back after the uninstall.')}
+ }finally{
+  $Result.early=$(if($null -eq $early){[int]$script:RehearsalValueWrites-$start}else{$early})
+  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$mark})
+  $Result.restoredBy=$(if($Result.early -or $Result.late){'harness'}elseif($Result.undone){'product'}else{'unchanged'})
+  if($Result.early){$Result.errors.Add('The harness wrote '+$Result.early+' original value(s) back that the product Undo did not restore.')}
+  if($Result.late){$Result.errors.Add('The harness made '+$Result.late+' preset repair write(s) after the uninstall.')}
+ }
 }
 function Restore-RehearsalRecovery($Entry,[scriptblock]$Installed){
  $Entry=Get-HarnessEntryById $Entry.id
@@ -403,6 +424,7 @@ function Restore-RehearsalPresetKey($Found){
  $now=Get-RehearsalPresetKey $Found.sid
  if(Test-RehearsalSnapshot $Found $now){return}
  if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
+ $script:RehearsalKeyWrites++
  foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false}}}
  foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
  $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
@@ -424,13 +446,12 @@ function Restore-RehearsalPreset($Entry){
  for($i=0;$i -lt $targets.Count;$i++){
   $target=$targets[$i]
   if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){
-   $written++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
+   $written++;$script:RehearsalValueWrites++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
    Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original
    Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
   }
  }
  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
  Assert-RehearsalPreset $preset
- $script:RehearsalPresetWrites+=$written
  return $written
 }
