@@ -78,7 +78,7 @@ public static class RuntimeEnvironment
         ;
 
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
-    private static readonly Regex ParameterName = new("^-[A-Za-z]+$", RegexOptions.CultureInvariant);
+    private static readonly Regex ParameterName = new("^-[A-Za-z][A-Za-z0-9]*$", RegexOptions.CultureInvariant);
     private const string ValuePrefix = "ROO_INDUSTRIES_VALUE_";
 
     public static string PowerShellLiteral(string value) => "'" + SingleQuotes.Replace(value, "$0$0") + "'";
