@@ -106,8 +106,8 @@ static class DeviceWayBackChecks
                 apply("p", [off]); devices.Unplug("D2"); apply("p", []); devices.Plug("D2");
                 devices.Refuse("D3", live => live.Unplug("D1"));
                 Refusal(() => apply("p", [off]));
-                check(store.Recovery().Pending is null && Claims(store) == "p:{\"D2\":false,\"D1\":false}" && Held(store) == "{\"D2\":true,\"D3\":true,\"D1\":true}>{\"D2\":false,\"D1\":false}",
-                    "The written device that is gone joins the claim the profile already keeps: " + Claims(store) + " " + Held(store));
+                check(store.Recovery().Pending is null && Claims(store) == "p:{\"D2\":false},{\"D1\":false}",
+                    "The written device that is gone gets its own claim beside the one the profile already keeps: " + Claims(store) + " " + Held(store));
                 devices.Plug("D1");
                 apply("p", []);
                 check(devices.Show() == "D1=True,D2=True,D3=True" && store.ReadState()!.Profiles.Length == 0, "Undo then restores both devices");
@@ -223,6 +223,16 @@ static class DeviceWayBackChecks
                 check(!devices.Live["D2"] && Claims(store) == "p:{\"D2\":false}", "Undo still does not write a rebound device (" + devices.Show() + ")");
                 devices.Versions["D2"] = "v1"; apply("p", []);
                 check(devices.Show() == "D1=True,D2=True" && store.ReadState()!.Profiles.Length == 0, "Undo restores it once the same device is back (" + devices.Show() + ")");
+            });
+            Scenario("A device that joins after the row is owned, then comes back rebound", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
+            {
+                devices.Versions["D1"] = "v1"; devices.Versions["D2"] = "v1";
+                apply("p", [off]); devices.Live["D3"] = true; devices.Versions["D3"] = "v1";
+                apply("q", [off]); devices.Unplug("D3"); apply("q", []); apply("p", []);
+                devices.Plug("D3"); devices.Versions["D3"] = "rebound"; apply("q", []);
+                check(!devices.Live["D3"] && Claims(store) == "q:{\"D3\":false}", "Undo does not write a device that joined later and came back rebound: " + devices.Show() + " " + Claims(store));
+                devices.Versions["D3"] = "v1"; apply("q", []);
+                check(devices.Show() == "D1=True,D2=True,D3=True" && store.ReadState()!.Profiles.Length == 0, "Undo restores it once the same device is back (" + devices.Show() + ")");
             });
             Scenario("Recovery after an interrupted apply", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {

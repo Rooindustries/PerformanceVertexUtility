@@ -48,7 +48,7 @@ public static class ControlComposition
         Check(after);
         var lostOwner = current.Address.Kind is "timer" or "timer-startup" or "download-blocker" && current.LostLease && current.Value.ValueKind == JsonValueKind.False;
         var mapKind = current.Address.PerDevice;
-        bool Moved() => mapKind ? ControlValues.Moved(held!.Original, current).Length > 0 : held!.Original.Binding != current.Binding;
+        bool Moved() => mapKind ? ControlValues.Moved(before, current).Length > 0 : held!.Original.Binding != current.Binding;
         if (held is not null && Moved() && after.Any(claim => !before.Any(old => ReferenceEquals(old, claim))))
             throw new InvalidDataException("A Windows control was replaced outside this profile. Undo the profile that owns it, then choose it again: " + current.Address.Target);
         var baseline = held?.RestoreValue ?? held?.Original.Value ?? current.Value;
@@ -79,7 +79,8 @@ public static class ControlComposition
             var cleared = Revert(current.Value, baseline, reverting);
             var value = Assign(cleared, kept.Where(Intact).Concat(requested));
             if (requested.Length == 0) return (value, held.RestoreValue, left, Revert(held.Applied, baseline, Free(held.Applied, F(released), F(after))));
-            var rewritten = F(lost.Where(claim => released.Contains(claim, ReferenceEqualityComparer.Instance) && F([claim]).Intersect(F(requested)).Any()));
+            var rewritten = mapKind ? lost.Where(claim => released.Contains(claim, ReferenceEqualityComparer.Instance)).SelectMany(Drifted).Intersect(F(requested)).ToArray()
+                : F(lost.Where(claim => released.Contains(claim, ReferenceEqualityComparer.Instance) && F([claim]).Intersect(F(requested)).Any()));
             var restore = Revert(cleared, baseline, Free(cleared, F(after).Intersect(F(before)), rewritten), mapKind);
             var applied = Assign(Revert(value, baseline, Free(value, F(released.Where(Intact)), F(after))), after, mapKind);
             return (value, restore, left, applied);

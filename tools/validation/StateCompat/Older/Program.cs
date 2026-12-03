@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
@@ -6,18 +7,22 @@ var flag = new ControlAddress("scheduled-task", @"\RooIndustriesCompatFixture", 
 catalog = catalog with { Settings = [.. catalog.Settings, catalog.Settings[0] with { Id = "flag", Name = "flag",
     Options = [new("off", "Off", [], Controls: [new(flag, ControlValues.From(false))])] }] };
 var folder = args[1];
-var failures = new List<string>();
-foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json"))).RootElement.EnumerateArray())
+var failures = new ConcurrentBag<string>();
+var tally = new ConcurrentDictionary<string, int>();
+IEnumerable<JsonElement> Streamed() { for (string? line; (line = Console.In.ReadLine()) is not null;) if (line.Length > 0) yield return JsonDocument.Parse(line).RootElement; }
+IEnumerable<JsonElement> Named() { foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json"))).RootElement.EnumerateArray()) yield return item.Clone(); }
+Parallel.ForEach(Streamed().Concat(Named()), item =>
 {
     var name = item.GetProperty("file").GetString()!;
     var older = item.GetProperty("older").GetString()!;
     var devices = item.GetProperty("devices").Deserialize<Dictionary<string, bool>>()!;
     var expected = args.Length > 2 && !name.EndsWith(".state", StringComparison.Ordinal) ? null : item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
-    var bytes = File.ReadAllBytes(Path.Combine(folder, name));
+    var bytes = item.TryGetProperty("state", out var saved) ? System.Text.Encoding.UTF8.GetBytes(saved.GetRawText()) : File.ReadAllBytes(Path.Combine(folder, name));
     var store = new MemoryStore(new(devices));
     foreach (var (device, version) in item.TryGetProperty("versions", out var versions) ? versions.Deserialize<Dictionary<string, string>>()! : []) store.Controls.Versions[device] = version;
     var untouched = item.TryGetProperty("untouched", out var gone) ? gone.Deserialize<string[]>()! : [];
     var step = item.TryGetProperty("step", out _);
+    var since = item.TryGetProperty("since", out var later) ? later.Deserialize<string[]>()! : [];
     string? refused = null;
     try
     {
@@ -46,21 +51,26 @@ foreach (var item in JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "m
         }
     }
     catch (Exception error) when (expected is null || step) { refused = error.Message; }
-    catch (Exception error) { failures.Add(name + " (" + older + "): " + error.Message); Console.WriteLine("FAIL " + name + ": " + error.Message); continue; }
+    catch (Exception error) { failures.Add(name + " (" + older + "): " + error.Message); Console.WriteLine("FAIL " + name + ": " + error.Message); return; }
     var now = store.Controls.Live;
     if (untouched.Any(store.Controls.Written.Contains))
     {
-        failures.Add(name + " (" + older + "): wrote a rebound device " + store.Controls.Show());
-        Console.WriteLine("FAIL " + name + " " + older + ": wrote a rebound device " + store.Controls.Show());
-        continue;
+        var trail = item.TryGetProperty("trail", out var steps) ? " after: " + steps.GetString() : "";
+        failures.Add(name + " (" + older + "): wrote a rebound device " + store.Controls.Show() + trail);
+        Console.WriteLine("FAIL " + name + " " + older + ": wrote a rebound device " + store.Controls.Show() + trail);
+        return;
     }
     if (expected is null ? refused is null : expected.Count > 0 && !expected.OrderBy(pair => pair.Key).SequenceEqual(now.OrderBy(pair => pair.Key)))
     {
-        failures.Add(name + " (" + older + "): devices ended as " + store.Controls.Show() + (refused is null ? "" : ", refused: " + refused));
-        Console.WriteLine("FAIL " + name + " " + older + ": " + store.Controls.Show());
-        continue;
+        var trail = item.TryGetProperty("trail", out var steps) ? " after: " + steps.GetString() : "";
+        failures.Add(name + " (" + older + "): devices ended as " + store.Controls.Show() + (refused is null ? "" : ", refused: " + refused) + trail);
+        Console.WriteLine("FAIL " + name + " " + older + ": " + store.Controls.Show() + trail);
+        return;
     }
-    Console.WriteLine("PASS " + name + " older PVU " + older + ": " + store.Controls.Show() + (refused is null ? "" : " (" + refused + ")"));
-}
+    var replaced = since.Any(store.Controls.Written.Contains) ? ", writing a device that was replaced after that save, as main does" : "";
+    if (step) tally.AddOrUpdate(name.Split('-')[0] + (refused is null ? " states undone" + replaced : " states refused: " + refused), 1, (_, count) => count + 1);
+    else Console.WriteLine("PASS " + name + " older PVU " + older + ": " + store.Controls.Show() + (refused is null ? "" : " (" + refused + ")"));
+});
+foreach (var (outcome, count) in tally.OrderBy(item => item.Key, StringComparer.Ordinal)) Console.WriteLine("PASS " + count + " generated " + outcome);
 Console.WriteLine("Older reader: " + failures.Count + " failures.");
 return failures.Count == 0 ? 0 : 1;

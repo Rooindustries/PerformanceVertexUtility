@@ -96,8 +96,12 @@ public static class ControlValues
         : now.Value.EnumerateObject().Select(device => device.Name).Where(device => saved.Value.TryGetProperty(device, out _) && Segment(saved.Binding, device) != Segment(now.Binding, device)).ToArray();
     public static JsonElement Join(JsonElement map, JsonElement from, IEnumerable<string> names) => From(map.EnumerateObject().Where(item => !names.Contains(item.Name))
         .Concat(Pick(from, names.Contains).EnumerateObject()).ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal));
-    public static JsonElement Mark(JsonElement applied, string binding, IEnumerable<string> devices) => From(applied.EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal)
-        .Concat(devices.Where(device => applied.TryGetProperty(device, out _)).Select(device => (Key: Segment(binding, device), Device: device)).Where(mark => mark.Key is not null && mark.Key != mark.Device)
+    public static string? Identity(IEnumerable<ControlClaim> claims, string device) =>
+        claims.Where(claim => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _)).Select(claim => Segment(claim.Target.Binding, device)).FirstOrDefault(found => found is not null);
+    public static string[] Moved(ControlClaim[] claims, TweakControlRead now) => now.Value.ValueKind != JsonValueKind.Object ? [] : now.Value.EnumerateObject().Select(device => device.Name)
+        .Where(device => claims.Any(claim => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _)) && Identity(claims, device) != Segment(now.Binding, device)).ToArray();
+    public static JsonElement Mark(JsonElement applied, Func<string, string?> identity, IEnumerable<string> devices) => From(applied.EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal)
+        .Concat(devices.Where(device => applied.TryGetProperty(device, out _)).Select(device => (Key: identity(device), Device: device)).Where(mark => mark.Key is not null && mark.Key != mark.Device)
             .Select(mark => KeyValuePair.Create(mark.Key!, applied.GetProperty(mark.Device)))).DistinctBy(item => item.Key).ToDictionary(StringComparer.Ordinal));
     public static JsonElement Pick(JsonElement map, Func<string, bool> keep) => From(map.EnumerateObject().Where(item => keep(item.Name)).ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal));
 }
@@ -143,7 +147,8 @@ public static class ControlPlanning
             {
                 if (!address.PerDevice || item.Applied.ValueKind != JsonValueKind.Object) return item;
                 var claimed = kept.SelectMany(claim => claim.Desired.EnumerateObject()).Select(device => device.Name).ToHashSet(StringComparer.Ordinal);
-                return item with { Applied = ControlValues.Mark(ControlValues.Pick(item.Applied, claimed.Contains), item.Original.Binding, claimed.Where(gone)) };
+                var claims = kept.ToArray();
+                return item with { Applied = ControlValues.Mark(ControlValues.Pick(item.Applied, claimed.Contains), device => ControlValues.Identity(claims, device), claimed.Where(gone)) };
             }
             (JsonElement Desired, JsonElement? Restore, string[]? LeftAsChanged, JsonElement? Applied) composed = default;
             try
@@ -154,7 +159,7 @@ public static class ControlPlanning
                     if (observed.Id != id) throw new InvalidDataException("A Windows control changed outside this profile: " + observed.Address.Target);
                     if (claims is not null && claims.Any(claim => !claim.Target.Same(observed) && !held.ContainsKey(id)))
                         throw new InvalidDataException("A Windows control changed during review: " + observed.Address.Target);
-                    moved = asks || original is null || !address.PerDevice ? [] : ControlValues.Moved(original.Original, observed);
+                    moved = asks || original is null || !address.PerDevice ? [] : ControlValues.Moved([.. before, .. claims ?? []], observed);
                     var seen = moved.Length == 0 ? observed : observed with { Value = ControlValues.Pick(observed.Value, device => !moved.Contains(device)) };
                     if (Residual(seen.Value) is { Length: > 0 } residual)
                     {
@@ -240,17 +245,17 @@ public static class ControlPlanning
             var at = held.FindIndex(item => item.Original.Id == id);
             var item = at >= 0 ? held[at] : new(change.Before with { Value = ControlValues.Pick(change.Before.Value, _ => false) }, ControlValues.Pick(change.After, _ => false));
             var original = ControlValues.Join(item.Original.Value, prior, fresh);
-            item = new(item.Original with { Value = original }, ControlValues.Mark(ControlValues.Join(item.Applied, change.After, devices), change.Before.Binding, devices),
+            item = new(item.Original with { Value = original }, ControlValues.Mark(ControlValues.Join(item.Applied, change.After, devices), device => ControlValues.Segment(change.Before.Binding, device), devices),
                 at >= 0 ? ControlValues.Join(item.RestoreValue ?? original, prior, planned is null ? fresh : devices) : null);
             if (at >= 0) held[at] = item; else held.Add(item);
-            var mine = profiles.Any(profile => profile.Id == plan.ProfileId && (profile.Controls ?? []).Any(claim => claim.Target.Id == id));
             profiles = profiles.Select(profile => profile with { Controls = profile.Controls?.Select(claim => claim.Target.Id != id ? claim
-                : claim with { Desired = ControlValues.Join(claim.Desired, change.After, devices.Where(device => claim.Desired.TryGetProperty(device, out _) || mine && profile.Id == plan.ProfileId)) }).ToArray() }).ToList();
-            if (fresh.Length == 0 || mine) continue;
+                : claim with { Desired = ControlValues.Join(claim.Desired, change.After, devices.Where(device => claim.Desired.TryGetProperty(device, out _))) }).ToArray() }).ToList();
+            if (fresh.Length == 0) continue;
             var owned = plan.Profiles.Single(profile => profile.Id == plan.ProfileId).Controls!.Where(claim => claim.Target.Id == id).Select(claim => claim with { Desired = ControlValues.Pick(change.After, fresh.Contains) }).ToArray();
             var owner = profiles.FirstOrDefault(profile => profile.Id == plan.ProfileId) ?? new(plan.ProfileId, plan.CatalogHash, [], []);
             profiles.Remove(owner);
-            profiles.Add(owner with { Selections = [.. owner.Selections, .. owned.Select(claim => new TweakSelection(claim.SettingId, claim.OptionId)).Distinct()], Controls = [.. owner.Controls ?? [], .. owned] });
+            profiles.Add(owner with { Selections = [.. owner.Selections, .. owned.Where(claim => owner.Selections.All(selection => selection.SettingId != claim.SettingId)).Select(claim => new TweakSelection(claim.SettingId, claim.OptionId)).Distinct()],
+                Controls = [.. owner.Controls ?? [], .. owned] });
         }
         var next = (state ?? new TweakState { SchemaVersion = 1, Context = plan.Context, Revision = "", Profiles = [], Held = [], CreatedKeys = [], History = [], Notices = [] }) with
             { Revision = Guid.NewGuid().ToString("N"), Profiles = [.. profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal)], Controls = [.. held] };
