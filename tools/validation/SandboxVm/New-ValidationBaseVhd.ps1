@@ -370,18 +370,20 @@ try {
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python: $LASTEXITCODE" }
         Set-Content -LiteralPath (Join-Path $work 'packages.py') -Encoding ASCII -Value @'
 import importlib.metadata as m, json, os, re, shutil, sys, sysconfig
+site = os.path.join(os.path.realpath(sysconfig.get_paths()['purelib']), '')
 name = lambda text: re.match(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)', text)
+inside = lambda path: [os.path.relpath(path, site)] if os.path.isfile(path) and os.path.normcase(path).startswith(os.path.normcase(site)) else []
 wanted, found = [line.group(1) for line in map(name, open(sys.argv[1])) if line], {}
 while wanted:
     try: dist = m.distribution(wanted.pop())
     except m.PackageNotFoundError: continue
     if dist.metadata['Name'] not in found:
         wanted += [name(need).group(1) for need in dist.requires or [] if not re.search(r'\bextra\s*==', need)]
-        found[dist.metadata['Name']] = [f for f in dist.files or [] if '..' not in f.parts and f.locate().is_file() and not f.locate().is_symlink()]
-for f in [f for files in found.values() for f in files]:
-    os.makedirs(os.path.dirname(os.path.join(sys.argv[2], f)), exist_ok=True)
-    shutil.copyfile(f.locate(), os.path.join(sys.argv[2], f))
-left = set(os.listdir(sysconfig.get_paths()['purelib'])) - {f.parts[0] for files in found.values() for f in files}
+        found[dist.metadata['Name']] = [part for f in dist.files or [] for part in inside(os.path.realpath(f.locate()))]
+for part in [part for files in found.values() for part in files]:
+    os.makedirs(os.path.dirname(os.path.join(sys.argv[2], part)), exist_ok=True)
+    shutil.copyfile(os.path.join(site, part), os.path.join(sys.argv[2], part))
+left = set(os.listdir(site)) - {part.split(os.sep)[0] for files in found.values() for part in files}
 print(json.dumps({'packages': sorted(found), 'left': sorted(left)}))
 '@
         $packages = (& (Join-Path $python 'python.exe') -I (Join-Path $work 'packages.py') $requirements (Join-Path $v 'Python\Lib\site-packages') | Out-String) | ConvertFrom-Json
