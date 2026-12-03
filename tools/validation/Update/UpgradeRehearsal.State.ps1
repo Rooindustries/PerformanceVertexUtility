@@ -69,7 +69,8 @@ function ConvertTo-RehearsalSecurityView([string]$Sddl){
  $view
 }
 function ConvertTo-RehearsalTaskView($Row){
- $document=[xml]::new();$document.LoadXml($Row.xml)
+ $document=[xml]::new();$document.PreserveWhitespace=$true;$document.LoadXml($Row.xml)
+ foreach($node in @($document.SelectNodes('//*'))+@(,$document)){if($node.SelectSingleNode('*')){foreach($space in @($node.ChildNodes|Where-Object {'Whitespace','SignificantWhitespace' -contains [string]$_.NodeType})){$null=$node.RemoveChild($space)}}}
  $names=[Xml.XmlNamespaceManager]::new($document.NameTable);$names.AddNamespace('t','http://schemas.microsoft.com/windows/2004/02/mit/task')
  $registration=@($document.SelectNodes('/t:Task/t:RegistrationInfo/t:SecurityDescriptor',$names));$read=ConvertTo-RehearsalSecurityView $Row.security
  if($registration.Count -eq 1){$descriptor=ConvertTo-RehearsalSecurityView $registration[0].InnerText;$null=$registration[0].ParentNode.RemoveChild($registration[0])}else{$descriptor=$read}
@@ -217,38 +218,60 @@ function Initialize-RehearsalRoots($Entry,[string]$ActiveRoot){
   Invoke-RehearsalMutation $Entry ('root-claim:'+ $i) {Move-RehearsalPath $row.staging $row.before.path}
  }
 }
-function Get-RehearsalTracedWriters($Entry,$Entries,$Live){
- $events=@($Entries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $Entry.nonce})
- $roots=@($Entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.identity.pid -ne $PID})
- $time={param($value) $parsed=0L;if([long]::TryParse([string]$value,[ref]$parsed)){$parsed}else{$null}}
- $before={param($earlier,$later) $a=& $time $earlier;$b=& $time $later;$null -eq $a -or $null -eq $b -or $a -le $b}
- foreach($process in @($Live)){
-  $born=$(if($process.CreationDate){$process.CreationDate.ToUniversalTime().ToFileTimeUtc()})
-  $event=@($events|Where-Object {$lag=$(if($null -ne $born){[long]$_.identity.timeCreatedFileTimeUtc-$born});$_.identity.processId -eq $process.ProcessId -and ($null -eq $lag -or ($lag -ge -10000000 -and $lag -le 100000000))})|Select-Object -Last 1
-  for($hop=0;$event -and $hop -lt 64;$hop++){
-   $parent=[int]$event.identity.parentProcessId;$at=$event.identity.timeCreatedFileTimeUtc
-   if(@($roots|Where-Object {$_.identity.pid -eq $parent -and (& $before $_.identity.creationTimeFileTimeUtc $at)}).Count){$process;break}
-   $event=@($events|Where-Object {$_.identity.processId -eq $parent -and (& $before $_.identity.timeCreatedFileTimeUtc $at)})|Select-Object -Last 1
-  }
+function Get-RehearsalWriters($Entry,$Entries,$Live){
+ $invocation=@(Invoke-HarnessLedger {param($ledger) @($ledger.invocations|Where-Object nonce -CEQ $Entry.nonce)} -NoWrite)
+ if($invocation.Count -ne 1){throw 'The run that changed this state is not in the ledger; teardown stopped; retained.'}
+ $start=([DateTime]$invocation[0].startedAtUtc).ToFileTimeUtc();$nodes=@{}
+ $add={param($id,$parent,$born,$process) if(-not$nodes.ContainsKey($id)){$nodes[$id]=[Collections.Generic.List[object]]::new()};$row=@{pid=$id;parent=$parent;born=$born;process=$process;receipts=@();role=$null};$nodes[$id].Add($row);$row}
+ foreach($process in @($Live)){$null=& $add ([int]$process.ProcessId) ([int]$process.ParentProcessId) $(if($process.CreationDate){$process.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{[long]::MaxValue}) $process}
+ foreach($receipt in @($Entries|Where-Object {$_.kind -eq 'process' -and $_.metadata.platform -ne 'linux'})){
+  $id=[int]$receipt.identity.pid;$born=[long]$receipt.identity.creationTimeFileTimeUtc
+  $row=@(if($nodes.ContainsKey($id)){$nodes[$id]|Where-Object {[Math]::Abs($_.born-$born) -le 10}})|Select-Object -First 1
+  if(-not$row){$row=& $add $id $null $born $null}
+  $row.receipts+=@($receipt)
  }
+ foreach($event in @($Entries|Where-Object kind -EQ 'trace')){
+  $id=[int]$event.identity.processId;$at=[long]$event.identity.timeCreatedFileTimeUtc
+  $row=@(if($nodes.ContainsKey($id)){$nodes[$id]|Where-Object {($_.process -or $_.receipts.Count) -and $at-$_.born -ge -10000000 -and $at-$_.born -le 100000000}})|Select-Object -First 1
+  if(-not$row){$null=& $add $id ([int]$event.identity.parentProcessId) $at $null}elseif($null -eq $row.parent){$row.parent=[int]$event.identity.parentProcessId}
+ }
+ foreach($row in @($nodes.Values|ForEach-Object {$_})){
+  $mine=@($row.receipts|Where-Object nonce -CEQ $Entry.nonce)
+  if(@($mine|Where-Object lifetime -EQ 'runner').Count){$row.role='runner'}
+  elseif($mine.Count -or ($Entry.metadata.image -and $row.process -and $row.process.ExecutablePath -ieq $Entry.metadata.image)){$row.role='run'}
+ }
+ $resolve={param($row)
+  if($row.role){return $row.role}
+  $row.role='other'
+  if($null -ne $row.parent -and $nodes.ContainsKey($row.parent)){
+   $up=@($nodes[$row.parent]|Where-Object {-not[object]::ReferenceEquals($_,$row) -and $_.born -le $row.born}|Sort-Object {$_.born} -Descending)|Select-Object -First 1
+   if($up){$kind=& $resolve $up;if($kind -in 'run','writer' -or ($kind -eq 'runner' -and $row.born -ge $start)){$row.role='writer'}}
+  }
+  $row.role
+ }
+ foreach($row in @($nodes.Values|ForEach-Object {$_}|Where-Object {$_.process -and $_.pid -ne $PID})){if((& $resolve $row) -in 'run','writer'){$row}}
 }
 function Stop-RehearsalWriters($Entry){
- $state=$Entry.metadata
- Receive-ProcessTrace
- $live=@(Get-CimInstance Win32_Process)
- foreach($process in @(if($state.image){$live|Where-Object ExecutablePath -IEQ $state.image})){
-  $receipt=Get-HarnessProcess ([int]$process.ProcessId)
-  if(-not$receipt -or $receipt.Nonce -cne $Entry.nonce){throw ('An unproved app writer (process '+$process.ProcessId+') is running; teardown stopped; retained.')}
+ for(;;){
+  Receive-ProcessTrace
+  $entries=@(Get-HarnessEntries);$live=@(Get-CimInstance Win32_Process)
+  $stop=@($entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID}|ForEach-Object id)
+  foreach($row in @(Get-RehearsalWriters $Entry $entries $live)){
+   $name=[string]$row.pid+' ('+$row.process.Name+')';$held=@($row.receipts|Where-Object state -In 'active','error')
+   if($Entry.metadata.image -and $row.process.ExecutablePath -ieq $Entry.metadata.image -and -not@($row.receipts|Where-Object nonce -CEQ $Entry.nonce).Count){throw ('An unproved app writer (process '+$row.pid+') is running; teardown stopped; retained.')}
+   if($held.Count){$stop+=@($held|ForEach-Object id);continue}
+   if($row.receipts.Count){throw ('Writer process '+$name+' remains; teardown stopped; retained.')}
+   $receipt=Test-OwnedDescendant $row.pid -PassThru
+   if(-not$receipt){throw ('Process '+$name+' descends from this run but has no ownership receipt; teardown stopped; retained.')}
+   $stop+=@($receipt.LedgerId)
+  }
+  $stop=@($stop|Select-Object -Unique)
+  if(-not$stop.Count){return}
+  foreach($id in $stop){
+   $process=Get-HarnessEntryById $id
+   try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
+  }
  }
- foreach($process in @(Get-RehearsalTracedWriters $Entry @(Get-HarnessEntries) $live)){
-  if(-not(Test-OwnedDescendant ([int]$process.ProcessId))){throw ('Process '+$process.ProcessId+' ('+$process.Name+') descends from this run but has no ownership receipt; teardown stopped; retained.')}
- }
- foreach($process in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID})){
-  try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $process.id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
- }
- $live=@(Get-CimInstance Win32_Process)
- $left=@(@(if($state.image){$live|Where-Object ExecutablePath -IEQ $state.image})+@(Get-RehearsalTracedWriters $Entry @(Get-HarnessEntries) $live)|ForEach-Object {[string]$_.ProcessId+' ('+$_.Name+')'}|Select-Object -Unique)
- if($left.Count){throw ('Writer process '+($left -join ', ')+' remains; teardown stopped; retained.')}
 }
 function Start-RehearsalApp($Entry){
  $index=@($Entry.metadata.operations|Where-Object {$_.name -like 'app-start:*'}).Count
@@ -424,10 +447,12 @@ function Restore-RehearsalPresetKey($Found){
  $now=Get-RehearsalPresetKey $Found.sid
  if(Test-RehearsalSnapshot $Found $now){return}
  if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
- $script:RehearsalKeyWrites++
- foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false}}}
- foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
- $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
+ $landed=$false
+ try{
+  foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false};$landed=$true}}
+  foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data};$landed=$true}
+  $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path;$landed=$true}}
+ }catch{throw ('The Windows settings recovery key could not be written back: '+$_.Exception.Message)}finally{if($landed){$script:RehearsalKeyWrites++}}
 }
 function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
 function Save-RehearsalPreset($Entry,$Preset){
@@ -446,9 +471,9 @@ function Restore-RehearsalPreset($Entry){
  for($i=0;$i -lt $targets.Count;$i++){
   $target=$targets[$i]
   if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){
-   $written++;$script:RehearsalValueWrites++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
-   Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original
-   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
+   Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
+   try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}
+   $written++;$script:RehearsalValueWrites++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
   }
  }
  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'

@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -33,7 +33,9 @@ function ConvertTo-FixtureWindowsTask([string]$Xml,[string]$Security){
   if($flags -cnotmatch 'AI'){$flags+='AI'}
   $Security=$head+$flags+(@($explicit)+@($inherited) -join '')+$tail
  }
- return @($Xml.Replace('</RegistrationInfo>','<SecurityDescriptor>'+$Security+'</SecurityDescriptor></RegistrationInfo>'),$Security)
+ $document=[xml]::new();$document.PreserveWhitespace=$true;$document.LoadXml($Xml)
+ $settings=[Xml.XmlWriterSettings]::new();$settings.Indent=$true;$settings.OmitXmlDeclaration=$true;$text=[IO.StringWriter]::new();$writer=[Xml.XmlWriter]::Create($text,$settings);$document.Save($writer);$writer.Dispose()
+ return @($text.ToString().Replace('</RegistrationInfo>','<SecurityDescriptor>'+$Security+'</SecurityDescriptor></RegistrationInfo>'),$Security)
 }
 function New-FixtureFolder([string]$Path){
  $folder=[pscustomobject]@{Path=$Path}
@@ -100,11 +102,26 @@ function Start-FixturePreset($Entry){
  Invoke-RehearsalMutation $Entry 'preset-apply' {Set-FixturePresetApplied}
 }
 function Start-FixtureJourney{$entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry;Start-RehearsalApp $entry;Start-FixturePreset $entry;return $entry}
-function Get-CimInstance([string]$Class){if($Class -cne 'Win32_Process'){throw 'Unexpected fixture query.'};if($script:FixtureCimDown){throw 'CIM query failed: RPC server is unavailable.'};@($script:FixtureProcesses|Where-Object {$_})}
-function Receive-ProcessTrace{}
-function Test-OwnedDescendant([int]$ProcessId){$false}
+$script:FixtureBase=[DateTime]::new(2026,1,1,0,0,0,[DateTimeKind]::Utc);$script:FixtureQueue=[Collections.Generic.List[object]]::new()
+function Get-FixtureBirth([int]$Seconds){$script:FixtureBase.AddSeconds($Seconds).ToFileTimeUtc().ToString()}
+function Get-FixtureProcessRows{if(Test-HarnessPath (Join-Path $OutRoot 'processes.json')){@((Read-Fixture 'processes.json').processes|Where-Object {$_})}}
+function Set-FixtureProcess([int]$Id,[int]$Parent,[string]$Name,[int]$Seconds){Write-Fixture 'processes.json' @{processes=@(@(Get-FixtureProcessRows)+@(@{id=$Id;parent=$Parent;name=$Name;born=(Get-FixtureBirth $Seconds)}))}}
+function Remove-FixtureProcess([int]$Id,[string]$Born){$rows=@(Get-FixtureProcessRows);if($rows.Count){Write-Fixture 'processes.json' @{processes=@($rows|Where-Object {-not($_.id -eq $Id -and (-not$Born -or $_.born -ceq $Born))})}}}
+function Get-CimInstance([string]$Class){
+ if($Class -cne 'Win32_Process'){throw 'Unexpected fixture query.'};if($script:FixtureCimDown){throw 'CIM query failed: RPC server is unavailable.'}
+ foreach($row in @(Get-FixtureProcessRows)){[pscustomobject]@{ProcessId=[int]$row.id;ParentProcessId=[int]$row.parent;Name=$row.name;ExecutablePath=$row.name;CreationDate=[DateTime]::FromFileTimeUtc([long]$row.born).ToLocalTime()}}
+}
+function Add-FixtureEvent([int]$Id,[int]$Parent,[string]$Name,[int]$Seconds,[int]$Wait=-1){
+ $event=[pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce=$script:Harness.Nonce;kind='trace';identity=[pscustomobject]@{eventNonce=[Guid]::NewGuid().ToString('N');traceNonce='fixture-trace';processId=$Id;parentProcessId=$Parent;processName=$Name;timeCreatedFileTimeUtc=(Get-FixtureBirth $Seconds)};purpose='process-start';lifetime='invocation';metadata=$null;state='active';cleanupError=$null}
+ if($Wait -lt 0){Invoke-HarnessLedger {param($ledger) $ledger.entries=@($ledger.entries)+@($event)}|Out-Null}else{$script:FixtureQueue.Add(@{wait=$Wait;event=$event})}
+}
+function Receive-ProcessTrace{
+ $ready=@($script:FixtureQueue|Where-Object {$_.wait -le 0});foreach($item in $script:FixtureQueue){$item.wait--};foreach($item in $ready){$null=$script:FixtureQueue.Remove($item)}
+ if($ready.Count){Invoke-HarnessLedger {param($ledger) $ledger.entries=@($ledger.entries)+@($ready|ForEach-Object {$_.event})}|Out-Null}
+}
+function Test-OwnedDescendant([int]$ProcessId,[switch]$PassThru){$false}
 function Launch{
- Add-HarnessEntry 'process' @{pid=999999;creationTimeFileTimeUtc='fixture-birth';imagePath='fixture-app'} 'app'|Out-Null
+ Add-HarnessEntry 'process' @{pid=999999;creationTimeFileTimeUtc=(Get-FixtureBirth 15);imagePath='fixture-app'} 'app'|Out-Null
  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/settings.json'),'generated app settings')
  [IO.File]::WriteAllText((Join-Path $OutRoot 'fresh/history.json'),'generated undo history')
  if($Case -eq 'JourneyEmpty'){
@@ -112,7 +129,7 @@ function Launch{
   $markers.values=@(@{name=(Join-Path $OutRoot 'data');kind='String';value='generated owner'});Write-Fixture 'markers.json' $markers
  }
 }
-function Remove-HarnessEntry($Entry){Set-HarnessEntryState $Entry.id 'absent'}
+function Remove-HarnessEntry($Entry){if($Entry.kind -eq 'process'){Remove-FixtureProcess $Entry.identity.pid $Entry.identity.creationTimeFileTimeUtc};Set-HarnessEntryState $Entry.id 'absent'}
 function Initialize-Fixture{
  if(Test-HarnessPath $OutRoot){throw 'Fixture output exists; retained.'}
  [IO.Directory]::CreateDirectory((Join-Path $OutRoot 'data/empty'))|Out-Null
@@ -127,7 +144,7 @@ function Initialize-Fixture{
  Undo-FixturePreset;Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='AQID'}
  Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE' 'fixture' @{exists=$true;type=4;data='AAAAAA=='};Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE' 'fixture' @{exists=$false}
  if($Case -eq 'JourneyEmpty'){Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$false};foreach($path in $tweakState,'SOFTWARE\RooIndustriesOptimizationSuite\Tweaks','SOFTWARE\RooIndustriesOptimizationSuite'){Remove-RehearsalRegistryKey 'LocalMachine' $path}}
- Write-Fixture 'ledger.json' @{frameId='fixture';manifestSha256='fixture-hash';machine=$env:COMPUTERNAME;entries=@();invocations=@()}
+ Write-Fixture 'ledger.json' @{frameId='fixture';manifestSha256='fixture-hash';machine=$env:COMPUTERNAME;entries=@();invocations=@(@{nonce='fixture';startedAtUtc=$script:FixtureBase.AddSeconds(10).ToString('o')})}
  Write-Fixture 'before.json' @{paths=@(foreach($name in 'data','fresh','shortcut.lnk'){Get-RehearsalPathState (Join-Path $OutRoot $name)});tasks=$tasks;markers=(Read-Fixture 'markers.json');registry=(Read-Fixture 'registry.json')}
 }
 function Assert-FixtureRestored{
@@ -150,7 +167,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','InstallerChild','DirectRestoreFails','KeyOnly','QueuedBeforeUninstall','QueuedAfterUninstall','RecoveryOrphan','RunnerChild','PidReuse','FailedWrite','TaskWhitespace'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -308,7 +325,7 @@ switch($Case){
  }
  'LateCommit'{
   $entry=Start-FixtureJourney;Undo-FixturePreset
-  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
+  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc=(Get-FixtureBirth 16);imagePath='fixture-host'} 'backend'|Out-Null
   function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){Set-FixturePresetApplied};Set-HarnessEntryState $Entry.id 'absent'}
   Restore-RehearsalState $entry
   Child 'Recover' $OutRoot;Assert-FixtureRestored
@@ -349,7 +366,7 @@ switch($Case){
  }
  'FailedStop'{
   $entry=Start-FixtureJourney
-  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
+  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc=(Get-FixtureBirth 16);imagePath='fixture-host'} 'backend'|Out-Null
   $script:FixtureStuck=$true;$script:FixtureInstalled=$true;$script:FixtureUninstalls=0
   function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend' -and $script:FixtureStuck){throw 'Fixture backend did not stop.'};Set-HarnessEntryState $Entry.id 'absent'}
   $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
@@ -376,19 +393,101 @@ switch($Case){
  }
  'InstallerChild'{
   $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
-  $born=[DateTime]::UtcNow;$script:FixtureInstalled=$true;$script:FixtureSawChild=$false
-  $script:FixtureProcesses=@([pscustomobject]@{ProcessId=999996;Name='candidate-setup.tmp';ExecutablePath='fixture-setup.tmp';CreationDate=$born;ParentProcessId=999995})
-  Invoke-HarnessLedger {param($ledger) $ledger.entries=@($ledger.entries)+@(foreach($event in @(@(999995,999999,'candidate-setup.exe'),@(999996,999995,'candidate-setup.tmp'))){[pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce='fixture';kind='trace';identity=[pscustomobject]@{eventNonce=[Guid]::NewGuid().ToString('N');processId=$event[0];parentProcessId=$event[1];processName=$event[2];timeCreatedFileTimeUtc=$born.ToFileTimeUtc().ToString()};purpose='trace';lifetime='invocation';state='active'}})}|Out-Null
-  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'descendant'){$script:FixtureProcesses=@($script:FixtureProcesses|Where-Object ProcessId -ne $Entry.identity.pid)};Set-HarnessEntryState $Entry.id 'absent'}
-  $uninstall={if(@($script:FixtureProcesses).Count){$script:FixtureSawChild=$true};$script:FixtureInstalled=$false}
+  $script:FixtureInstalled=$true;$script:FixtureSawChild=$false
+  Set-FixtureProcess 999996 999995 'candidate-setup.tmp' 21;Add-FixtureEvent 999995 999999 'candidate-setup.exe' 20;Add-FixtureEvent 999996 999995 'candidate-setup.tmp' 21
+  $uninstall={if(@(Get-FixtureProcessRows).Count){$script:FixtureSawChild=$true};$script:FixtureInstalled=$false}
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} $uninstall $result}catch{$halted=$_.Exception.Message}
   if($halted -notlike '*999996 (candidate-setup.tmp)*no ownership receipt*' -or -not$script:FixtureInstalled -or $script:FixtureSawChild){throw ('A traced installer child without a receipt did not halt teardown: '+$halted)}
-  function Test-OwnedDescendant([int]$ProcessId){Add-HarnessEntry 'process' @{pid=$ProcessId;creationTimeFileTimeUtc='fixture-child';imagePath='fixture-setup.tmp'} 'descendant'|Out-Null;$true}
+  function Test-OwnedDescendant([int]$ProcessId,[switch]$PassThru){$row=@(Get-FixtureProcessRows|Where-Object id -EQ $ProcessId)[0];[pscustomobject]@{LedgerId=(Add-HarnessEntry 'process' @{pid=$ProcessId;creationTimeFileTimeUtc=$row.born;imagePath=$row.name} 'descendant').id}}
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} $uninstall $result
-  if($script:FixtureSawChild -or $script:FixtureInstalled -or @($script:FixtureProcesses).Count){throw 'The uninstaller ran while a traced installer child was live.'}
+  if($script:FixtureSawChild -or $script:FixtureInstalled -or @(Get-FixtureProcessRows).Count){throw 'The uninstaller ran while a traced installer child was live.'}
   Assert-FixtureRestored
+ }
+ 'QueuedBeforeUninstall'{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  Add-HarnessEntry 'process' @{pid=999995;creationTimeFileTimeUtc=(Get-FixtureBirth 20);imagePath='candidate-setup.exe'} 'descendant'|Out-Null;Set-FixtureProcess 999995 999999 'candidate-setup.exe' 20
+  $script:FixtureInstalled=$true;$script:FixtureUninstalls=0;$remove=${function:Remove-HarnessEntry}
+  function Remove-HarnessEntry($Entry){if($Entry.identity.pid -eq 999995){Set-FixtureProcess 999996 999995 'candidate-setup.tmp' 21;Add-FixtureEvent 999996 999995 'candidate-setup.tmp' 21 1};& $remove $Entry}
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureUninstalls++;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
+  if($halted -notlike '*999996 (candidate-setup.tmp)*no ownership receipt*' -or $script:FixtureUninstalls -or -not$script:FixtureInstalled -or (Get-HarnessEntryById $entry.id).state -cne 'active' -or $script:FixtureQueue.Count -ne 1){throw ('A live installer child whose start event was still queued did not hold the uninstall: '+$halted)}
+ }
+ 'QueuedAfterUninstall'{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $script:FixtureInstalled=$true
+  $uninstall={
+   $setup=Add-HarnessEntry 'process' @{pid=999994;creationTimeFileTimeUtc=(Get-FixtureBirth 30);imagePath='unins000.exe'} 'uninstall'
+   Set-FixtureProcess 999993 999994 'unins000.tmp' 31;Add-FixtureEvent 999993 999994 'unins000.tmp' 31 1
+   Set-HarnessEntryState $setup.id 'removed';$script:FixtureInstalled=$false
+  }
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} $uninstall $result}catch{$halted=$_.Exception.Message}
+  $persisted=Get-HarnessEntryById $entry.id
+  if($halted -notlike '*999993 (unins000.tmp)*no ownership receipt*' -or $persisted.metadata.outputsReady -or $persisted.state -cne 'active'){throw ('A live uninstaller child whose start event was still queued did not halt teardown before the output snapshot: '+$halted)}
+  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/settings.json'),'final generated app settings');Remove-FixtureProcess 999993
+  Restore-RehearsalRecovery $entry {$script:FixtureInstalled};Assert-FixtureRestored
+  if([IO.File]::ReadAllText((Join-Path (Get-HarnessEntryById $entry.id).metadata.paths[0].generated 'settings.json')) -cne 'final generated app settings'){throw 'Recovery did not capture the output the writer left before it exited.'}
+ }
+ 'RecoveryOrphan'{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  Add-HarnessEntry 'process' @{pid=999986;creationTimeFileTimeUtc=(Get-FixtureBirth 20);imagePath='candidate-setup.exe'} 'descendant'|Out-Null;Set-FixtureProcess 999985 999986 'candidate-setup.tmp' 22
+  $script:Harness.Nonce='fixture-recovery';$registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
+  $halted='';try{Restore-RehearsalRecovery $entry {$false}}catch{$halted=$_.Exception.Message}
+  $persisted=Get-HarnessEntryById $entry.id
+  if($halted -notlike '*999985 (candidate-setup.tmp)*no ownership receipt*' -or $persisted.metadata.preset.restored -or $persisted.metadata.restored -or $persisted.metadata.outputsReady -or $persisted.state -cne 'active' -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json'))){throw ('Recovery repaired or completed while an orphaned installer child was live: '+$halted)}
+  Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AAAAAA=='};Remove-FixtureProcess 999985
+  Restore-RehearsalRecovery $entry {$false};Assert-FixtureRestored
+ }
+ 'RunnerChild'{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $runner=Add-HarnessEntry 'process' @{pid=999998;creationTimeFileTimeUtc=(Get-FixtureBirth 0);imagePath='fixture-runner'} 'interactive-child' 'runner'
+  Set-FixtureProcess 999998 4242 'fixture-runner' 0;Set-FixtureProcess 999984 999998 'conhost.exe' 1
+  $script:FixtureInstalled=$true
+  $uninstall={Set-FixtureProcess 999983 999998 'unins000.exe' 40;Add-FixtureEvent 999983 999998 'unins000.exe' 40;$script:FixtureInstalled=$false}
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} $uninstall $result}catch{$halted=$_.Exception.Message}
+  $persisted=Get-HarnessEntryById $entry.id
+  if($halted -notlike '*999983 (unins000.exe)*no ownership receipt*' -or $persisted.metadata.outputsReady -or $persisted.state -cne 'active'){throw ('A live child of the runner passed the writer gate: '+$halted)}
+  Remove-FixtureProcess 999983
+  Restore-RehearsalRecovery $entry {$script:FixtureInstalled};Assert-FixtureRestored
+  if((Get-HarnessEntryById $runner.id).state -cne 'active' -or @(Get-FixtureProcessRows|Where-Object {$_.id -in 999998,999984}).Count -ne 2){throw 'The writer gate stopped the runner or its console host.'}
+ }
+ 'PidReuse'{
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  foreach($retired in @(@(999982,20,'candidate-setup.exe'),@(999980,60,'unins000.exe'))){$receipt=Add-HarnessEntry 'process' @{pid=$retired[0];creationTimeFileTimeUtc=(Get-FixtureBirth $retired[1]);imagePath=$retired[2]} 'descendant';Set-HarnessEntryState $receipt.id 'removed'}
+  foreach($process in @(@(999982,4242,'foreign.exe',50),@(999981,999982,'foreign-child.exe',55),@(999979,999980,'unins000.tmp',61),@(999980,4242,'foreign-reuse.exe',70))){Set-FixtureProcess @process;Add-FixtureEvent @process}
+  $script:FixtureInstalled=$false
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {} $result}catch{$halted=$_.Exception.Message}
+  if($halted -notlike '*999979 (unins000.tmp)*no ownership receipt*' -or $halted -like '*999981*'){throw ('The gate matched a parent by PID without its birth: '+$halted)}
+  Remove-FixtureProcess 999979
+  $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {} $result
+  if(@(Get-FixtureProcessRows|Where-Object {$_.id -in 999982,999981,999980}).Count -ne 3){throw 'The writer gate stopped a process outside the run.'}
+  Assert-FixtureRestored
+ }
+ 'FailedWrite'{
+  $entry=Start-FixtureJourney
+  $script:FixtureInstalled=$true;$script:FixtureUninstalls=0;$write=${function:Write-RehearsalRegistryValue}
+  function Write-RehearsalRegistryValue{if($script:FixtureFault -in $args[0],$args[2]){throw 'Fixture registry write failed.'};& $write @args}
+  foreach($phase in @(@{fault='CurrentUser';written=0},@{fault='Hidden';written=1})){
+   $script:FixtureFault=$phase.fault
+   $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureUninstalls++;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
+   $claims=@($result.errors|Where-Object {$_ -like '*wrote*'})
+   if($halted -notlike '*could not be written back: Fixture registry write failed.' -or $script:FixtureUninstalls -or (Get-HarnessEntryById $entry.id).state -cne 'active' -or $result.early -ne $phase.written -or ($result.restoredBy -ceq 'harness') -ne [bool]$phase.written -or $claims.Count -ne $phase.written -or ($phase.written -and $claims[0] -notlike 'The harness wrote 1 original value(s) back*')){throw ('Repair evidence counted a write that did not land: '+$halted+' early='+$result.early+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
+  }
+ }
+ 'TaskWhitespace'{
+  $row=@((Read-Fixture 'scheduler.json').tasks)[0];$data='<Data><SecurityDescriptor>fixture payload</SecurityDescriptor></Data>'
+  $rows=@(foreach($xml in '<Data> </Data>','<Data></Data>'){$copy=$row|ConvertTo-Json -Depth 5|ConvertFrom-Json;$copy.xml=$row.xml.Replace($data,$xml);$copy})
+  if(-not(Test-RehearsalTasks @($rows[0]) @($rows[0])) -or (Test-RehearsalTasks @($rows[0]) @($rows[1]))){throw 'Task data holding a single space compared equal to empty task data.'}
+  $scheduler=Read-Fixture 'scheduler.json';$scheduler.tasks[0].xml=$rows[0].xml;Write-Fixture 'scheduler.json' $scheduler
+  $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Restore-RehearsalState $entry
+  $stored=@((Read-Fixture 'scheduler.json').tasks|Where-Object {$_.folder -ceq '\' -and $_.xml -clike '*<Data> </Data>*'})
+  if($stored.Count -ne 1 -or $stored[0].xml -cnotmatch '\n +<RegistrationInfo>' -or $stored[0].security -cnotlike '*D:AI(A;;*' -or (Get-HarnessEntryById $entry.id).state -cne 'restored'){throw 'A task with whitespace data was not restored in the form Windows stores it.'}
  }
  'DirectRestoreFails'{
   $entry=Start-FixtureJourney
@@ -396,7 +495,7 @@ switch($Case){
   function Write-RehearsalRegistryValue{if($script:FixtureWriteFault -and $args[0] -ceq 'CurrentUser'){throw 'Fixture registry write failed.'};& $write @args}
   $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureUninstalls++;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
-  if($halted -cne 'Fixture registry write failed.' -or $script:FixtureUninstalls -or -not$script:FixtureInstalled -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A failed direct restore did not hold the uninstall: '+$halted)}
+  if($halted -notlike '*could not be written back: Fixture registry write failed.' -or $script:FixtureUninstalls -or -not$script:FixtureInstalled -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A failed direct restore did not hold the uninstall: '+$halted)}
   $script:FixtureWriteFault=$false
   $refused=$false;try{Restore-RehearsalRecovery $entry {$script:FixtureInstalled}}catch{$refused=$_.Exception.Message -like 'Remove only the ledger-owned test installation*'}
   $persisted=Get-HarnessEntryById $entry.id
@@ -471,7 +570,7 @@ switch($Case){
  }
  'Runner'{
   $entry=Save-RehearsalState $paths $roots
-  $runner=Add-HarnessEntry 'process' @{pid=999998;creationTimeFileTimeUtc='fixture-runner';imagePath='fixture-wrapper'} 'interactive-wrapper' 'runner'
+  $runner=Add-HarnessEntry 'process' @{pid=999998;creationTimeFileTimeUtc=(Get-FixtureBirth 0);imagePath='fixture-wrapper'} 'interactive-wrapper' 'runner'
   Suspend-RehearsalState $entry;Restore-RehearsalState $entry
   if((Get-HarnessEntryById $runner.id).state -cne 'active'){throw 'Recovery stopped the supervising runner.'}
  }
