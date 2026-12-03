@@ -111,10 +111,10 @@ public partial class App : Application
         {
             // An open copy with administrator rights already turns saved launch settings on, so a sign-in start has nothing to add.
             // One without them can't, so the sign-in start keeps going and takes the single-window key once that copy closes.
-            if (savedSettings && ElevatedProcess(primary.ProcessId)) { Exit(); return; }
+            if (savedSettings && ElevatedProcess(primary.ProcessId)) { ExitApp(); return; }
             if (!savedSettings)
             {
-                if (await HandOverAsync(primary)) { await System.Threading.Tasks.Task.Delay(500); Exit(); return; }
+                if (await HandOverAsync(primary)) { await System.Threading.Tasks.Task.Delay(500); ExitApp(); return; }
                 AppLog.Write("start", "The open window did not take this launch; opening another window.");
             }
         }
@@ -132,12 +132,12 @@ public partial class App : Application
         if (savedSettings)
         {
             AppLog.Write("start", "Started at sign-in for saved launch settings, without a window.");
-            if (!IsAdministrator()) { Exit(); return; }
+            if (!IsAdministrator()) { ExitApp(); return; }
             if (primary is { IsCurrent: false }) TakeKeyWhenFree();
             if (!Operations.HasSavedLaunchSettings())
             {
                 await KeepSignInStartAsync();
-                Exit();
+                ExitApp();
                 return;
             }
         }
@@ -168,7 +168,7 @@ public partial class App : Application
             {
                 var key = AppInstance.FindOrRegisterForKey("RooIndustries.OptimizationSuite.Main");
                 if (key.IsCurrent) { timer.Stop(); key.Activated += OnRedirected; AppLog.Write("start", "The saved launch settings copy now takes new launches."); }
-                else if (ElevatedProcess(key.ProcessId)) { timer.Stop(); Closing.Cancel(); Current.Exit(); }
+                else if (ElevatedProcess(key.ProcessId)) { timer.Stop(); Closing.Cancel(); ExitApp(); }
             }
             catch (Exception error) { AppLog.Write("start", "Single-window check unavailable: " + error.Message); }
         };
@@ -225,8 +225,12 @@ public partial class App : Application
         }
         Updates.Stop();
         Closing.Cancel();
-        Current.Exit();
+        ExitApp();
     }
+
+    public static void ExitApp() => Current.Exit();
+
+    public static void CloseWindow(Window? window) => window?.Close();
 
 #if ROO_INDUSTRIES_TEST_HOOKS
     private static async System.Threading.Tasks.Task HoldChangeAsync(string flag)

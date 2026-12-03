@@ -390,7 +390,7 @@ public sealed class UpdateService
                     DownloadFailed(result.Failure == UpdateFileFailure.Canceled ? "The download timed out" : result.Reason);
                 return;
             }
-            File.Move(partial, installer, overwrite: true);
+            RooIndustriesFileReplace.Move(partial, installer);
             Set(State with { Ready = true, CanDownload = false, Status = "Version " + release.Version + " is ready to install", Banner = "Version " + release.Version + " is ready to install", BannerKind = "ready" });
             AppLog.Write("update", State.Status);
         }
@@ -448,8 +448,8 @@ public sealed class UpdateService
             _handoff = true;
             AppLog.Write("update", "Started installer PID " + setup.Id + " for " + release.Version + ". Setup log: " + log);
             Stop();
-            App.MainWindow?.Close();
-            Application.Current.Exit();
+            App.CloseWindow(App.MainWindow);
+            App.ExitApp();
         }
         catch (Exception error)
         {
