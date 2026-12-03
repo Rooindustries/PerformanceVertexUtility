@@ -127,6 +127,7 @@ try
         Console.WriteLine($"Completed {count} way-back checks.");
         return;
     }
+    if (args is [_, "--device-way-back-fixture"]) { DeviceWayBackChecks.Run(root, catalog, Check); Console.WriteLine($"Completed {count} device way back checks."); return; }
     if (args is [_, "--registry-fixture"]) { RegistryTweakChecks.Run(root, Check, Reject); Console.WriteLine($"Completed {count} native registry checks."); return; }
     if (args is [_, "--windows-default-fixture"]) { RegistryTweakChecks.WindowsDefaults(root, repo, catalog, Check, Reject); Console.WriteLine($"Completed {count} Windows default checks."); return; }
     catalog.Validate();
