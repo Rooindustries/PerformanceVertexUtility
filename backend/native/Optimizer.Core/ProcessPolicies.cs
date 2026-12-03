@@ -806,12 +806,8 @@ public sealed partial class ProcessPolicyHost
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
             _state.Errors.AddRange(unreadable);
-            if (Now - _rulesFailing < RuleReadGrace)
-            {
-                Save();
-                return _state;
-            }
         }
+        var holding = unreadable.Count > 0 && Now - _rulesFailing < RuleReadGrace;
 #if GOVERNOR_TEST_HOOKS
         var tickPause = Path.Combine(_store.Root, "tick-pause.request");
         if (File.Exists(tickPause) && int.TryParse(File.ReadAllText(tickPause), out var pause) && pause > 0)
@@ -823,7 +819,7 @@ public sealed partial class ProcessPolicyHost
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
         Seen(enabled, processes);
-        Maintain(enabled, processes);
+        Maintain(enabled, processes, holding);
         CaptureRecords(enabled, processes);
         Forget(processes);
         _enabledRules = enabled.Length;
@@ -833,7 +829,7 @@ public sealed partial class ProcessPolicyHost
         return _state;
     }
 
-    private void Maintain((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
+    private void Maintain((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes, bool holding)
     {
         var watched = new List<(PolicyInstance Instance, SnapshotProcess Process)>();
         foreach (var instance in _state.Instances.Where(instance => !Terminal(instance)).ToList())
@@ -847,6 +843,7 @@ public sealed partial class ProcessPolicyHost
             }
             var owner = enabled.FirstOrDefault(pair => pair.Rule.RuleId == instance.RuleId && pair.Hash == instance.RuleHash).Rule;
             if (owner is not null && instance.Status == "conflict" && instance.ErrorKind == "keepsChanging") continue;
+            if (owner is null && holding) continue;
             if (owner is null || instance.Status == "conflict")
             {
                 if (Due("restore|" + instance.JournalPath, Key(running))) Restore(instance, processes);

@@ -610,6 +610,11 @@ function Test-ScenarioRuleFileUnreadable {
     $file=Join-Path $script:policyRoot ('rules\'+$ruleB.ruleId+'.json')
     $good=[IO.File]::ReadAllBytes($file)
     [IO.File]::WriteAllText($file,'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
+    $damaged={@((Get-GovernorState).errors|Where-Object {Test-HasText $_ ($ruleB.ruleId+'.json')}).Count -gt 0}
+    Assert ($null -ne (Wait-Until $damaged 10 200)) 'The governor reports the damaged rule file'
+    $early=Start-Probe $pathA
+    $earlyApplied=$null -ne (Wait-Field $early 'cpuPriority' 'AboveNormal')
+    Assert ($earlyApplied -and (Read-Field $b 'cpuPriority') -eq 'BelowNormal') 'Within the read grace period a new app for the readable rule gets its settings'
     $lost=New-Object System.Collections.Generic.List[string]
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while($clock.Elapsed.TotalSeconds -lt 18){
