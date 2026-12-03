@@ -152,7 +152,7 @@ function Get-Process{
         $closing='closed','short name','substituted drive','short name, ends after the check','ends after the check',
             'replaced after the check'
         $orders=$closing+@('visible','outside','ends before the check','windowless, ends while setup reads its window',
-            'windowed, ends while setup reads its window','helper cannot load')
+            'windowed, ends while setup reads its window','helper cannot load','stop refused')
         $windowed='visible','windowed, ends while setup reads its window'
         foreach($order in $orders){
             $image=switch -Wildcard ($order){
@@ -163,16 +163,20 @@ function Get-Process{
             }
             $copy=if($order -in $windowed){Start-Windowed $image}else{Start-Held $image @('wait')}
             $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
+            if($order -eq 'stop refused'){Deny $copy 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
             $payload=$command.Replace('SAVED-STOP',$stopFile)
             Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
             $otherId=if($other){$other.Id}else{0}
             $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks)
-            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
-            $code=$LASTEXITCODE
+            try{
+                & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
+                $code=$LASTEXITCODE
+            }
+            finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
             $wanted=$order -in $closing
             $kept=switch($order){
-                {$_ -in 'visible','outside','helper cannot load'} {$copy}
+                {$_ -in 'visible','outside','helper cannot load','stop refused'} {$copy}
                 'replaced after the check' {$other}
             }
             $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)

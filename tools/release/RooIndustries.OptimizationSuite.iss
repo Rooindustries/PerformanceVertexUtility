@@ -246,12 +246,14 @@ begin
     StopSource := ExpandConstant('{tmp}\RooIndustriesProcessStop.cs');
     StringChangeEx(StopSource, '''', '''''', True);
     RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
+      '$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
       'foreach($p in @(Get-Process -Name ''' + ChangeFileExt('{#AppExe}', '') + ''' -ErrorAction SilentlyContinue)){' +
       'if(-not ($t -as [type])){Add-Type -Path ''' + StopSource + '''};$s=$t -as [type];' +
       'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
       'if($s::Open($p.Id,$c,1,''' + AppPath + ''',[ref]$h,[ref]$e) -ne ''Running''){continue};' +
-      'if($w -eq 0){[void]$s::Terminate($p.Id,$h,15000,[ref]$e);$n++};$h.Dispose()};exit (4096+[int]($n -gt 0))"',
+      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
+      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
       ExpandConstant('{tmp}'), 60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
