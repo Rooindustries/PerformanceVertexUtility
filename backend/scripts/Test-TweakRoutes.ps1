@@ -128,15 +128,22 @@ try {
     }
     $preview=Join-Path $work 'preview.json';$request=Join-Path $work 'request.json'
     Save $request @{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;profileId='route-test';presetId='explorer-details';outputPath=$preview}
-    $planned=Read-Json (& $router -CapabilityId $capability -Action preview -RequestPath $request)
+    $carried=try {
+        $null=& $requestScript -Action Preview -RequestPath $request -DotNetPath $DotNetPath
+        $true
+    } catch {$false}
+    Assert (-not $carried -and -not (Test-Path $preview)) 'A fixture path inside the request is refused'
+    Save $request @{schemaVersion=1;repoRoot=$root;profileId='route-test';presetId='explorer-details';outputPath=$preview}
+    $route=@{CapabilityId=$capability;FixtureRoot=$fixture;RequestPath=$request}
+    $planned=Read-Json (& $router @route -Action preview)
     Assert ($planned.status -eq 'completed' -and (Test-Path $preview)) 'Capability request creates a reviewed profile plan'
     $hash=(Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash
-    Save $request @{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;previewPath=$preview;reviewHash=$hash;confirm=$true}
-    $without=Read-Json (& $router -CapabilityId $capability -Action apply -RequestPath $request)
+    Save $request @{schemaVersion=1;repoRoot=$root;previewPath=$preview;reviewHash=$hash;confirm=$true}
+    $without=Read-Json (& $router @route -Action apply)
     Assert ($without.status -eq 'approval-required') 'A true confirmation in the payload cannot bypass the router approval gate'
-    $applied=Read-Json (& $router -CapabilityId $capability -Action apply -RequestPath $request -ConfirmApply)
+    $applied=Read-Json (& $router @route -Action apply -ConfirmApply)
     Assert ($applied.status -eq 'completed' -and $applied.changed -and $applied.evidence.data.state.profiles.Count -eq 1) 'Capability apply dispatches the real shared planner against its isolated file fixture'
-    $replayed=Read-Json (& $router -CapabilityId $capability -Action apply -RequestPath $request -ConfirmApply)
+    $replayed=Read-Json (& $router @route -Action apply -ConfirmApply)
     Assert ($replayed.status -eq 'completed' -and -not $replayed.changed -and $replayed.evidence.data.replayed) 'Capability retry reports that it did not write settings again'
     $empty=Join-Path $work 'empty.json';[IO.File]::WriteAllText($empty,'[]')
     $restore=Join-Path $work 'restore.json'

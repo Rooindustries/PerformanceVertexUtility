@@ -310,8 +310,10 @@
         "args": [
           "-Action",
           "Apply",
-          "-ConfirmApply"
+          "-ConfirmApply",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600,
         "changedEvidencePath": "data.changed",
@@ -322,8 +324,10 @@
         "args": [
           "-Action",
           "Restore",
-          "-ConfirmApply"
+          "-ConfirmApply",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600,
         "changedEvidencePath": "data.changed",
