@@ -717,6 +717,13 @@ function Enter-RooIndustriesSaveMode([ValidateSet('Wait', 'FailAtOnce', 'Defer',
     return [RooIndustriesFileReplace]::$Mode()
 }
 
+function Test-RooIndustriesSaveDeferred($ErrorRecord) {
+    for ($cause = $ErrorRecord.Exception; $cause; $cause = $cause.InnerException) {
+        if ($cause -is [RooIndustriesFileReplace+Deferred]) { return $true }
+    }
+    return $false
+}
+
 function New-RooIndustriesTemporaryFile([string]$Path) {
     Initialize-RooIndustriesFileTypes
     $full = [IO.Path]::GetFullPath($Path)

@@ -268,6 +268,8 @@ $liveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-process-
 $cleanupDone = $false
 $busyProbe = $null
 $protectedProbe = $null
+$lockSessionProc = $null
+$orderProbe = $null
 $calmProbe = $null
 try {
     New-Item -ItemType Directory -Path $liveRoot -Force | Out-Null
@@ -404,6 +406,109 @@ try {
         }
     }
 
+    $lockProfile = Join-Path $liveRoot 'lock-profile.json'
+    $lockState = Join-Path $liveRoot 'lock-state'
+    $lockOutput = Join-Path $liveRoot 'lock-session-output.json'
+    Write-GovernorValidationProfile -Path $lockProfile -CandidateNames @('RooIndustriesGovernorAbsentProbe.exe') -ProtectedName 'RooIndustriesGovernorProtectedProbe.exe' -MaxDurationSeconds 20
+    $lockArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'), '-ProfilePath', $lockProfile, '-SampleIntervalMilliseconds', '200', '-PollIntervalSeconds', '1', '-MaxDurationSeconds', '20', '-StateRoot', $lockState, '-OutputPath', $lockOutput, '-ConfirmApply')
+    $lockSessionProc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList (Join-RooIndustriesWindowsArguments $lockArgs) -WindowStyle Hidden -PassThru
+    $lockClock = [Diagnostics.Stopwatch]::StartNew()
+    $lockedSession = $null
+    $saves = New-Object System.Collections.Generic.List[DateTime]
+    $lastWrite = $null
+    while ($saves.Count -lt 3 -and $lockClock.Elapsed.TotalSeconds -lt 60) {
+        $lockedSession = Get-ChildItem -LiteralPath $lockState -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($lockedSession -and $lockedSession.LastWriteTimeUtc -ne $lastWrite) { $lastWrite = $lockedSession.LastWriteTimeUtc; $saves.Add([DateTime]::UtcNow) }
+        else { Start-Sleep -Milliseconds 10 }
+    }
+    $savePeriod = [int]($saves[2] - $saves[1]).TotalMilliseconds
+    $heldSession = [IO.File]::Open($lockedSession.FullName, 'Open', 'Read', 'ReadWrite')
+    $refusedWrite = $false
+    try {
+        $holdClock = [Diagnostics.Stopwatch]::StartNew()
+        while ($holdClock.ElapsedMilliseconds -lt $savePeriod + 1000) {
+            if (@(Get-ChildItem -LiteralPath $lockedSession.DirectoryName -Filter '*.tmp' -ErrorAction SilentlyContinue).Count) { $refusedWrite = $true }
+            Start-Sleep -Milliseconds 10
+        }
+    } finally { $heldSession.Dispose() }
+    Wait-RooIndustriesValidationProcess $lockSessionProc 60
+    $lockSessionProc.Refresh()
+    $lockSession = Get-Content -LiteralPath $lockOutput -Raw | ConvertFrom-Json
+    $pollTimes = @($lockSession.polls | ForEach-Object { [DateTime]::Parse([string]$_.capturedAtUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) })
+    $pollGaps = @(for ($index = 2; $index -lt $pollTimes.Count; $index++) { [int]($pollTimes[$index] - $pollTimes[$index - 1]).TotalMilliseconds })
+    $sortedGaps = @($pollGaps | Sort-Object)
+    $typicalGap = if ($sortedGaps.Count) { $sortedGaps[[int][math]::Floor($sortedGaps.Count / 2)] } else { 0 }
+    $longestGap = if ($sortedGaps.Count) { $sortedGaps[-1] } else { 0 }
+    $savedSession = Get-Content -LiteralPath $lockedSession.FullName -Raw | ConvertFrom-Json
+    if ($refusedWrite -and $lockSessionProc.ExitCode -eq 0 -and $lockSession.status -eq 'completed' -and $pollGaps.Count -ge 4 -and $longestGap -lt $typicalGap + 600 -and $savedSession.pollCount -eq $lockSession.pollCount) {
+        Add-Pass "Governor session kept its poll cadence while another program held session.json for one save period plus 1 s ($savePeriod + 1000 ms) and refused its save: gaps=$($pollGaps -join ',') ms"
+    } else {
+        Add-Failure "Governor session lost its poll cadence or its session under a held session.json: refused=$refusedWrite exit=$($lockSessionProc.ExitCode) status=$($lockSession.status) gaps=$($pollGaps -join ',') saved=$($savedSession.pollCount)/$($lockSession.pollCount)"
+    }
+
+    $heldProfile = Join-Path $liveRoot 'held-profile.json'
+    $heldState = Join-Path $liveRoot 'held-state'
+    $heldOutput = Join-Path $liveRoot 'held-session-output.json'
+    Write-GovernorValidationProfile -Path $heldProfile -CandidateNames @('RooIndustriesGovernorAbsentProbe.exe') -ProtectedName 'RooIndustriesGovernorProtectedProbe.exe' -MaxDurationSeconds 20
+    $heldArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'), '-ProfilePath', $heldProfile, '-SampleIntervalMilliseconds', '200', '-PollIntervalSeconds', '1', '-MaxDurationSeconds', '20', '-StateRoot', $heldState, '-OutputPath', $heldOutput, '-ConfirmApply')
+    $lockSessionProc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList (Join-RooIndustriesWindowsArguments $heldArgs) -WindowStyle Hidden -PassThru
+    $heldClock = [Diagnostics.Stopwatch]::StartNew()
+    $heldFile = $null
+    while (-not $heldFile -and $heldClock.Elapsed.TotalSeconds -lt 60) {
+        $heldFile = Get-ChildItem -LiteralPath $heldState -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $heldFile) { Start-Sleep -Milliseconds 20 }
+    }
+    $heldBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($heldFile.FullName))
+    $heldStream = [IO.File]::Open($heldFile.FullName, 'Open', 'Read', 'ReadWrite')
+    try { Wait-RooIndustriesValidationProcess $lockSessionProc 60 } finally { $heldStream.Dispose() }
+    $heldResult = Get-Content -LiteralPath $heldOutput -Raw
+    $heldWhole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($heldFile.FullName)) -eq $heldBefore
+    if (($heldResult | ConvertFrom-Json).status -eq 'failed' -and $heldResult.Contains('Another program kept') -and $heldWhole) {
+        Add-Pass 'Governor session ends with the real error naming the lock when session.json stays held past about 2 s, leaving the saved file whole'
+    } else {
+        Add-Failure "Governor session did not report a session.json held past the limit: whole=$heldWhole output=$heldResult"
+    }
+
+    $orderProbe = Start-Process -FilePath "$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n 300 127.0.0.1' -WindowStyle Hidden -PassThru
+    $sessionScript = Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'
+    $sessionAst = [Management.Automation.Language.Parser]::ParseFile($sessionScript, [ref]$null, [ref]$null)
+    $isControls = { param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-GovernorControls' }
+    . ([scriptblock]::Create($sessionAst.Find($isControls, $true).Extent.Text))
+    $orderAffinity = [int64]$orderProbe.ProcessorAffinity
+    $orderFailures = New-Object System.Collections.Generic.List[string]
+    foreach ($first in 'allowed', 'denied') {
+        for ($refuse = 0; $refuse -lt 3; $refuse++) {
+            $orderProbe.PriorityClass = 'Normal'
+            $orderProbe.ProcessorAffinity = [IntPtr]$orderAffinity
+            Set-RooIndustriesProcessMemoryPriority $orderProbe 5
+            $priority = if ($first -eq 'denied') { 'RealTime' } else { 'BelowNormal' }
+            $changes = @(
+                [pscustomobject]@{ control = 'priorityClass'; proposedValue = $priority; currentValue = 'Normal' }
+                [pscustomobject]@{ control = 'memoryPriority'; proposedValue = 2; currentValue = 5 }
+                [pscustomobject]@{ control = 'affinityMask'; proposedValue = 1; currentValue = $orderAffinity }
+            )
+            $script:checkpoints = 0
+            $outcome = Invoke-GovernorControls $orderProbe $changes { $script:checkpoints += 1; $script:checkpoints -ne $refuse + 1 }
+            $order = "$first first control, checkpoint $refuse refused"
+            if (-not $outcome.pending) { $orderFailures.Add("$($order): the refused checkpoint was not reported") | Out-Null }
+            if ($script:checkpoints -ne $refuse + 1) { $orderFailures.Add("$($order): $($script:checkpoints) checkpoints ran") | Out-Null }
+            for ($index = $refuse + 1; $index -lt $changes.Count; $index++) {
+                $control = $changes[$index].control
+                $live = Get-RooIndustriesProcessControlReadback $orderProbe $control
+                if (-not (Test-RooIndustriesControlValueEqual $control $live $changes[$index].currentValue)) {
+                    $orderFailures.Add("$($order): $control changed to $live after the refused checkpoint") | Out-Null
+                }
+            }
+        }
+    }
+    Stop-RooIndustriesValidationProcess $orderProbe
+    $orderProbe = $null
+    if ($orderFailures.Count -eq 0) {
+        Add-Pass 'Governor session stops a restraint at a refused checkpoint and changes nothing after it, in every order'
+    } else {
+        Add-Failure "Governor session changed a control after a refused checkpoint: $($orderFailures -join ' | ')"
+    }
+
     $fullStateRoot = [System.IO.Path]::GetFullPath($stateRoot)
     $fullLiveRoot = [System.IO.Path]::GetFullPath($liveRoot)
     if ($session.sessionPath -like "$fullStateRoot*" -and $calmSession.sessionPath -like "$fullStateRoot*") {
@@ -433,7 +538,7 @@ try {
 } catch {
     Add-Failure "Live process governor validation failed: $($_.Exception.Message)"
 } finally {
-    foreach ($probe in @($busyProbe, $protectedProbe, $calmProbe)) {
+    foreach ($probe in @($busyProbe, $protectedProbe, $calmProbe, $lockSessionProc, $orderProbe)) {
         if ($probe -and -not $probe.HasExited) {
             Stop-RooIndustriesValidationProcess $probe
         }
