@@ -11,28 +11,55 @@ NEVER_IN_FPS_PRESET = {'windows.6ae403065279ea14'}
 WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
 
 
-def without_releases(spans, windows):
-    for low, high in windows:
-        spans = [piece for start, end in spans for piece in ((start, min(end, low - 1)), (max(start, high + 1), end)) if piece[0] <= piece[1]]
-    return spans
+TOP = float('inf')
+EDITION_GROUPS = {
+    'Pro': ['Professional', 'ProfessionalN', 'ProfessionalEducation', 'ProfessionalEducationN',
+            'ProfessionalWorkstation', 'ProfessionalWorkstationN'],
+    'Enterprise': ['Enterprise', 'EnterpriseS', 'EnterpriseN', 'EnterpriseSN'],
+    'Education': ['Education', 'EducationN'],
+    'IoT': ['IoTEnterprise', 'IoTEnterpriseS'],
+    'Server': ['ServerStandard', 'ServerDatacenter'],
+}
+HIVES = {'HKLM': 'localmachine', 'HKCU': 'currentuser', 'HKU': 'users'}
 
 
-def spans_cover(spans, start, end):
-    for first, last in sorted(spans):
-        if first > start:
-            return False
-        if last >= end:
-            return True
-        start = max(start, last + 1)
-    return False
+def gate_tuple(gate, needs=None):
+    if needs is None:
+        needs = [text.split(':')[0] for text in gate.get('requirements', [])]
+    end = TOP if gate['maximumBuild'] is None else gate['maximumBuild']
+    return (gate['minimumBuild'], end, tuple(gate['editions']), frozenset(needs))
 
 
-def excluded_windows_failures(root, catalog, coverage):
+def cut(gates, names):
+    for name in sorted(names):
+        low, high = WINDOWS_RELEASES[name]
+        high = TOP if high is None else high
+        pieces = []
+        for start, end, editions, needs in gates:
+            pieces.append((start, min(end, low - 1), editions, needs))
+            if high < TOP:
+                pieces.append((max(start, high + 1), end, editions, needs))
+        gates = [piece for piece in pieces if piece[0] <= piece[1]]
+    return gates
+
+
+def record_needs(record):
+    constraints = record.get('sourceConstraints', {})
+    extra = constraints.get('additionalGate', {})
+    found = [
+        ('edge', constraints.get('requiresInstalledProduct') == 'Microsoft Edge'),
+        ('legacy-edge', constraints.get('excludedWhenChromiumEdgeInstalled')),
+        ('local-session', constraints.get('excludedInRemoteSession')),
+        ('edge-profile', extra.get('minimumMajorVersion')),
+        ('office16', extra.get('contains') == 'Office16'),
+    ]
+    return [token for token, present in found if present]
+
+
+def source_regions(root):
     sys.path.insert(0, str(root / 'tools/catalogs'))
     from compile_windows_tweaks import source_inputs
-    top = float('inf')
-    failures = []
-    sources = {}
+    regions, failures = {}, []
     for _, source in source_inputs(root):
         for index, record in enumerate(source['records']):
             fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
@@ -40,34 +67,156 @@ def excluded_windows_failures(root, catalog, coverage):
             unknown = sorted(names - set(WINDOWS_RELEASES))
             if unknown:
                 failures.append('Unknown excluded Windows release ' + ', '.join(unknown) + ': ' + record['id'])
-                names -= set(unknown)
-            windows = {name: (low, high or top) for name, (low, high) in WINDOWS_RELEASES.items() if name in names}
-            spans = without_releases([(gate['minimumBuild'], gate['maximumBuild'] or top) for gate in record['availability']], windows.values())
-            sources[(source['product'], record['id'], index)] = (windows, spans)
-    chosen, rows = {}, {}
+            raw = [gate_tuple(gate, record_needs(record)) for gate in record['availability']]
+            names -= set(unknown)
+            gates = cut([gate for gate in raw if gate[0] <= gate[1]], names)
+            regions[(source['product'], record['id'], index)] = {'record': record, 'names': names, 'gates': gates}
+    return regions, failures
+
+
+def same_address(identity, address):
+    return (HIVES.get(identity.get('hive')) == address.get('hive', '').casefold() and
+            identity.get('path', '').casefold() == address.get('keyPath', '').casefold() and
+            identity.get('name', '').casefold() == address.get('valueName', '').casefold())
+
+
+def contribution(region, option):
+    gates = region['gates']
+    for item in region['record'].get('effectConstraints', []):
+        if 'All' in item['supportedEditions']:
+            continue
+        if not any(same_address(item['identity'], change['address']) for change in option['changes']):
+            continue
+        allowed = [edition for group in item['supportedEditions'] for edition in EDITION_GROUPS.get(group, [group])]
+        limited = []
+        for start, end, editions, needs in gates:
+            kept = tuple(allowed) if '*' in editions else tuple(sorted(set(editions) & set(allowed)))
+            limited.append((start, end, kept, needs))
+        gates = [gate for gate in limited if gate[2]]
+    return gates
+
+
+def removes(option):
+    values = ('dword', 'value', 'token', 'bits', 'formula', 'selector')
+    return bool(not option.get('controls') and option['changes'] and all(
+        not any(change.get(key) is not None for key in values) and '{' not in change['address']['keyPath']
+        for change in option['changes']))
+
+
+def writes_to(option, path, name):
+    return any(change['address'].get('keyPath', '').casefold().endswith(path) and
+               change['address'].get('valueName', '').casefold() == name for change in option['changes'])
+
+
+def policy_limited(gates, policy):
+    limited = []
+    for start, end, editions, needs in gates:
+        if '*' in editions:
+            kept = tuple(policy['editions'])
+        else:
+            kept = tuple(edition for edition in editions if edition_allowed(edition, policy['editions']))
+        limited.append((max(start, policy.get('minimumBuild', 0)), end, kept, needs))
+    return [gate for gate in limited if gate[2] and gate[0] <= gate[1]]
+
+
+def admits(gates, point, project):
+    build, edition, profile = point
+    for start, end, editions, needs in gates:
+        if not start <= build <= end:
+            continue
+        if project is None and '*' not in editions and not edition_allowed(edition, editions):
+            continue
+        if project != 'all' and not needs <= profile:
+            continue
+        return True
+    return False
+
+
+def first_difference(emitted, expected, project):
+    gates = emitted + expected
+    builds = {gate[0] for gate in gates} | {gate[1] + 1 for gate in gates if gate[1] < TOP}
+    builds |= {low for low, _ in WINDOWS_RELEASES.values()}
+    named = {edition for gate in gates for edition in gate[2]} - {'*'}
+    editions = sorted({edition[:-1] + '~' if edition.endswith('*') else edition for edition in named} | {'~other'})
+    profiles = {gate[3] for gate in gates} | {frozenset()}
+    points = ((build, edition, profile) for build in sorted(builds) for edition in editions for profile in profiles)
+    for point in points:
+        offered = admits(emitted, point, project)
+        if offered != admits(expected, point, project):
+            return offered, point
+    return None
+
+
+def source_gate_failures(root, catalog, coverage, policies):
+    regions, failures = source_regions(root)
+    path = root / 'backend/catalogs/sources/verified-settings.json'
+    verified = {setting['id']: setting for setting in json.loads(path.read_text(encoding='utf-8'))['settings']}
+    chosen = {}
     for record in coverage['records'] + coverage.get('additionalSettings', []):
-        contributor = sources.get((record['product'], record['sourceId'], record['variant']))
-        if contributor is None:
+        region = regions.get((record['product'], record['sourceId'], record['variant']))
+        if region is None:
             failures.append('A covered record has no source record: ' + record['sourceId'])
             continue
-        for selection in (item for option in record['options'] for item in option.get('selections', [])):
-            chosen.setdefault((selection['settingId'], selection['optionId']), []).append(contributor)
-            rows.setdefault(selection['settingId'], []).append(contributor)
+        selected = [item for option in record['options'] for item in option.get('selections', [])]
+        statuses = {option['status'] for option in record['options']}
+        if not region['gates'] and (selected or statuses - {'outside-supported-windows-range'}):
+            name = record['product'] + '/' + record['sourceId'] + '/' + str(record['variant'])
+            failures.append('A source with no supported build left still adds choices: ' + name)
+        for item in selected:
+            chosen.setdefault((item['settingId'], item['optionId']), []).append(region)
     for setting in catalog['settings']:
         by_id = {option['id']: option for option in setting['options']}
+        curated = verified.get(setting['id'], {'options': []})
+
+        def contributors(option):
+            twin = by_id.get(option.get('sameAs'), option)
+            if any(item['id'] == twin['id'] for item in curated['options']):
+                return [(set(), [gate_tuple(curated, [])])]
+            regions = chosen.get((setting['id'], twin['id']), [])
+            found = [(region['names'], contribution(region, twin)) for region in regions]
+            return [(names, gates) for names, gates in found if gates]
+
+        def widened(option):
+            every = [(WINDOWS_RELEASES['Win10'][0], TOP, ('*',), frozenset())]
+            return [gate for names, _ in contributors(option) for gate in cut(every, names)]
+
+        def sourced(option):
+            gates = [gate for _, found in contributors(option) for gate in found]
+            for policy in policies:
+                if any(policy_matches(change, policy) for change in option['changes']):
+                    gates = policy_limited(gates, policy)
+            if writes_to(option, 'policies\\microsoft\\dsh', 'allownewsandinterests'):
+                gates = [(22000, end, editions, needs) for _, end, editions, needs in gates if end >= 22000]
+            if writes_to(option, 'policies\\microsoft\\edge', 'diagnosticdata'):
+                gates = [(start, end, editions, needs | {'edge'}) for start, end, editions, needs in gates]
+            return gates
+
         for option in setting['options']:
-            linked, seen = option, set()
-            while (setting['id'], linked['id']) not in chosen and (linked.get('replaces') or linked.get('sameAs')) in by_id and linked['id'] not in seen:
-                seen.add(linked['id'])
-                linked = by_id[linked.get('replaces') or linked.get('sameAs')]
-            plan = chosen.get((setting['id'], linked['id']), rows.get(setting['id'], []))
-            windows = {name: span for names, _ in plan for name, span in names.items()}
-            spans = [span for _, spans in plan for span in spans]
-            for name, (low, high) in sorted(windows.items()):
-                for gate in option.get('availability', [setting]):
-                    start, end = max(gate['minimumBuild'], low), min(gate['maximumBuild'] or top, high)
-                    if start <= end and not spans_cover(spans, start, end):
-                        failures.append('A choice its sources leave out of ' + name + ' is offered on it: ' + setting['id'] + '/' + option['id'])
+            target = by_id.get(option.get('replaces'))
+            if target is not None:
+                project = 'editions'
+                if removes(target):
+                    expected = widened(target)
+                else:
+                    expected = [gate for _, found in contributors(target) for gate in found]
+            elif removes(option):
+                expected, project = widened(option), 'all'
+            else:
+                expected, project = sourced(option), None
+            if not expected:
+                failures.append('A choice has no source that allows it anywhere: ' + setting['id'] + '/' + option['id'])
+                continue
+            emitted = [gate_tuple(gate) for gate in option.get('availability', [dict(setting, requirements=[])])]
+            difference = first_difference(emitted, expected, project)
+            if difference is None:
+                continue
+            offered, (build, edition, profile) = difference
+            needs = ', '.join(sorted(profile)) or 'no app requirement'
+            where = setting['id'] + '/' + option['id'] + ' (build ' + str(build) + ', ' + edition + ', ' + needs + ')'
+            if offered:
+                failures.append('A choice is offered where none of its sources allows it: ' + where)
+            else:
+                failures.append('A choice leaves out builds its sources allow: ' + where)
     return failures
 
 
@@ -440,14 +589,21 @@ def check(root):
         if validator.is_valid(invalid):
             failures.append('Catalog negative control accepted ' + name)
     coverage = json.loads((root / 'backend/catalogs/windows-tweak-coverage.json').read_text(encoding='utf-8'))
-    failures.extend(excluded_windows_failures(root, catalog, coverage))
+    failures.extend(source_gate_failures(root, catalog, coverage, policy_editions['policies']))
     unbounded = copy.deepcopy(catalog)
     for setting in unbounded['settings']:
         setting['maximumBuild'] = None
         for gate in (gate for option in setting['options'] for gate in option.get('availability', [])):
             gate['maximumBuild'] = None
-    if not excluded_windows_failures(root, unbounded, coverage):
+    if not source_gate_failures(root, unbounded, coverage, policy_editions['policies']):
         failures.append('Excluded Windows check must reject a Windows 11 excluded record with no build limit.')
+    for name, change in (('one edition', {'editions': ['Enterprise']}), ('no app requirement', {'requirements': []})):
+        edited = copy.deepcopy(catalog)
+        for option in (option for setting in edited['settings'] for option in setting['options']):
+            for gate in option.get('availability', []):
+                gate.update(change)
+        if not source_gate_failures(root, edited, coverage, policy_editions['policies']):
+            failures.append('Source gate check must reject every choice limited to ' + name + '.')
     expected = {'O&O ShutUp10': 376, 'WPD': 110, 'Gaming toggles': 79, 'Chris Titus Tech WinUtil': 67}
     actual = {product: sum(record['product'] == product for record in coverage['records']) for product in expected}
     if actual != expected:
