@@ -39,9 +39,12 @@ public sealed record RegistryAddress([property: JsonRequired] string Hive, [prop
     }
 }
 
-public sealed record RegistryValueData([property: JsonRequired] string Name, [property: JsonRequired] uint Type, [property: JsonRequired] byte[] Bytes)
+public sealed record RegistryValueData(
+    [property: JsonRequired] string Name, [property: JsonRequired] uint Type, [property: JsonRequired] byte[] Bytes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null)
 {
-    [JsonIgnore] public bool Recoverable => Bytes is not null && RegistryAddress.SerializableName(Name) && Type switch
+    [JsonIgnore] public bool Recoverable => Sha256 is null && Bytes is not null && RegistryAddress.SerializableName(Name) &&
+        Type switch
     {
         0 or 3 => true,
         4 or 5 => Bytes.Length == 4,

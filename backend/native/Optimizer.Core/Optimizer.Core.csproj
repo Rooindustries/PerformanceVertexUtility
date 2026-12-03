@@ -17,5 +17,6 @@
     <EmbeddedResource Include="../../../tools/release/update-keys.json" LogicalName="Optimizer.Core.UpdateKeys.json" />
     <Compile Include="../CpuSets/RooIndustriesCpuSets.cs" Link="Interop/CpuSets.cs" />
     <Compile Remove="GovernorRunRecord.cs" Condition="'$(GovernorTestHooks)' != 'true'" />
+    <Compile Include="../ProcessOutput/RooIndustriesProcessStop.cs" Link="Interop/ProcessStop.cs" />
   </ItemGroup>
 </Project>

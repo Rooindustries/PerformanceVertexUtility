@@ -224,7 +224,21 @@ sealed class FixtureProcess : IDisposable
         var wait=WaitForSingleObject(handle,0);if(wait==uint.MaxValue)throw new Win32Exception(Marshal.GetLastWin32Error());if(wait!=0)throw new InvalidOperationException("An exact native fixture game actor is still running.");
     }
     internal bool Wait(int milliseconds) { var result = WaitForSingleObject(handle, checked((uint)milliseconds)); if (result == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error()); return result == 0; }
-    internal void Stop() { if (Wait(0)) return; Check(GetProcessTimes(handle, out var created, out _, out _, out _)); if (created != Creation || Command(handle) != command) throw new InvalidDataException("Held fixture identity changed."); Check(TerminateProcess(handle, 1)); if (!Wait(10000)) throw new TimeoutException("Owned fixture did not stop."); }
+    internal static Action<int>? StopStepForTests;
+    internal void Stop()
+    {
+        Check(GetProcessTimes(handle, out var created, out _, out _, out _));
+        if (created != Creation) throw new InvalidDataException("Held fixture identity changed.");
+        try
+        {
+            StopStepForTests?.Invoke(0);
+            if (Command(handle) != command) throw new InvalidDataException("Held fixture identity changed.");
+            StopStepForTests?.Invoke(1);
+            Check(TerminateProcess(handle, 1));
+        }
+        catch when (Wait(0)) { }
+        if (!Wait(10000)) throw new TimeoutException("Owned fixture did not stop.");
+    }
     internal static long Created(Process process) { Check(GetProcessTimes(process.SafeHandle, out var created, out _, out _, out _)); return created; }
     static string Command(SafeProcessHandle handle)
     {

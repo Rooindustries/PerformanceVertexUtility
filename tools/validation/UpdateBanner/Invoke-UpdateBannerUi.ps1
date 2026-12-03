@@ -108,6 +108,7 @@ function Launch([hashtable]$extra){
  $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$version;$env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag;$env:ROO_INDUSTRIES_INITIAL_NAV='tools'
  foreach($key in $extra.Keys){Set-Item -Path ('Env:\'+$key) -Value $extra[$key]}
  $script:app=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+ [void]$script:app.get_Handle()
  $script:window=Poll {
   if($script:app.HasExited){throw ('The app exited during startup with code '+$script:app.ExitCode)}
   $w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:app.Id))
@@ -122,7 +123,7 @@ function CloseApp{
  Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue
  Start-Sleep -Milliseconds 600
  try{$script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}catch{}
- if(-not$script:app.WaitForExit(20000)){Stop-Process -Id $script:app.Id -Force}
+ if(-not$script:app.WaitForExit(20000)){try{$script:app.Kill()}catch{if(-not$script:app.HasExited){throw}};if(-not$script:app.WaitForExit(10000)){throw 'The app did not close.'}}
 }
 function AfterClick{
  Start-Sleep -Milliseconds 700

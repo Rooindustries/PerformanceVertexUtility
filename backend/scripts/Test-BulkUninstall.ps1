@@ -3,6 +3,18 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
+$treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
+$shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+$reflect="Add-Type -Path '$treeSource';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
+$shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
+Assert ($shipped.Count -gt 0 -and @($shipped -match 'NeverRan.*(Hook|ForTests)').Count -eq 0) 'The remover tree loads with no never-ran test hooks the way the app loads it'
+$stopSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'
+if(Test-Path -LiteralPath $stopSource){
+    $reflect="Add-Type -Path '$stopSource';[RooIndustries.Optimization.ProcessOutput.ProcessStop].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
+    $shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
+    Assert ($shipped.Count -gt 0 -and @($shipped -match 'Hook|ForTests').Count -eq 0) 'The shared process stop loads with no test hooks the way the app loads it'
+}
+Add-Type -Path @($treeSource,(Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput\RooIndustriesProcessTreeHooks.cs'))
 function Read-Result($Lines){return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
 function Get-Refusal([scriptblock]$Call){
     try {$first=@((Read-Result (& $Call)).errors)[0]} catch {return $_.Exception.Message}
@@ -358,6 +370,23 @@ public class RooIndustriesBulkFixture {
     Assert ($deniedReconcile.status -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].state -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].error -like "*still running or can't be checked*" -and -not $deniedReconcile.data.entries[0].registrationAbsent) 'Check state reports an unreadable remover as still running or unchecked instead of removed'
     Assert ($deniedDismiss.status -eq 'failed' -and $deniedDismiss.errors[0].message -like "*still running or can't be checked*" -and (Test-Path -LiteralPath $deniedClaim) -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -ne 'dismissed') 'Start over refuses while a remover cannot be checked and keeps its claim'
     $denied.Kill();Assert ($denied.WaitForExit(10000)) 'Disposable unreadable remover is explicitly stopped and its exit verified'
+    $tree=[RooIndustries.Optimization.ProcessOutput.Tree]
+    $tree::NeverRanGraceSeconds=0
+    $probeFailures=@()
+    try {
+        foreach($step in 'check','stop'){
+            $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+            $suspended=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
+            $end=[Diagnostics.Process]::GetProcessById($suspended.Id)
+            $ending=[Action]{$end.Kill();$end.WaitForExit()}.GetNewClosure()
+            if($step -eq 'check'){$tree::BeforeNeverRanCheckForTests=$ending}else{$tree::BeforeNeverRanStopForTests=$ending}
+            try {$state=$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc)}
+            finally {$tree::BeforeNeverRanCheckForTests=$null;$tree::BeforeNeverRanStopForTests=$null;$suspended.Dispose();$end.Dispose()}
+            $message="A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
+            if($state -eq 0){Write-Host ('PASS '+$message)}else{Write-Host ('FAIL '+$message);$probeFailures+=$step}
+        }
+    } finally {$tree::NeverRanGraceSeconds=60}
+    Assert ($probeFailures.Count -eq 0) ('Every never-ran stop order counts a remover that ended as stopped (failed: '+($probeFailures -join ', ')+')')
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {

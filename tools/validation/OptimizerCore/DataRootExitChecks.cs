@@ -197,6 +197,281 @@ static partial class DataFolderChecks
         finally { H.Forget(root); H.Delete(root); H.Sweep(id); }
     }
 
+    private static string ScenarioTaskXml(WindowsIdentity identity) => "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>data folder scenario</Description></RegistrationInfo><Triggers><TimeTrigger><StartBoundary>2030-12-31T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>" + identity.User!.Value + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions></Task>";
+
+    private static void TimerRefused(Action<bool, string> check)
+    {
+        var id = H.Name("refused");
+        var root = Path.Combine(H.Local, id);
+        var operations = Path.Combine(root, "operations");
+        var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+        var prefix = "RooIndustriesDfScratch.Refused.";
+        using var identity = WindowsIdentity.GetCurrent();
+        var rules = new ProcessPolicyStore(Path.Combine(root, "process-rules"));
+        var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity.User!.Value + "|" + rules.Root.ToUpperInvariant())))[..20];
+        var task = prefix + suffix;
+        var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
+        var state = Path.Combine(H.Local, H.Name("refusedstate"));
+        using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        var debug = -1;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", prefix);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", "1");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", state);
+        try
+        {
+            var session = WorkerState(PolicyRootSecurity.Normalize(timer), worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
+            Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"), (@"operations\windows-timer\session.json", session));
+            File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
+            check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
+            RooIndustriesProcessFixture.Allow(worker.Handle, 0);
+            debug = RooIndustriesProcessFixture.SetDebug(false);
+            Exception? legacy = null;
+            try { TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { legacy = error; }
+            check(legacy is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } && !worker.HasExited, "A timer worker that cannot be opened is reported with its Windows error and left running: " + legacy?.Message);
+            Exception? failure = null;
+            try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
+            RooIndustriesProcessFixture.RestoreDebug(debug);
+            debug = -1;
+            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 5 }, "A data folder move that cannot end the old timer worker stops with its Windows error: " + failure?.Message);
+            check(Enabled(task), "The governor task that move disabled is turned back on");
+            var load = typeof(DataFolder).GetMethod("Load", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            check(load.Invoke(null, [PolicyRootSecurity.MarkerName(root)]) is null, "That move leaves no suspension record behind");
+        }
+        finally
+        {
+            if (debug >= 0) RooIndustriesProcessFixture.RestoreDebug(debug);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
+            if (!worker.HasExited) worker.Kill(true);
+            H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
+            File.Delete(xml); H.Forget(root); H.Delete(root); H.Delete(state); H.Sweep(id);
+        }
+    }
+
+    private static void TimerLateExit(Action<bool, string> check)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var control = Path.Combine(H.Local, H.Name("lateexit"));
+        Directory.CreateDirectory(control);
+        using var worker = H.Start(["--timer-worker-fake", "--timer-worker", "--exit-on-stop", control]);
+        try
+        {
+            var roots = TimerControl.RootsOf(control);
+            File.WriteAllText(Path.Combine(roots.State, "session.json"), WorkerState(roots.Control, worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            Exception? failure = null;
+            try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [roots]); }
+            catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+            var retired = File.Exists(Path.Combine(control, "retired.json")) && !File.Exists(Path.Combine(control, "stop.json"));
+            check(failure is null && worker.HasExited && retired, "A timer worker that ends before it releases is retired like one already gone: " + failure?.Message);
+        }
+        finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
+        var refusedControl = Path.Combine(H.Local, H.Name("releasefail"));
+        Directory.CreateDirectory(refusedControl);
+        var refusedRoots = TimerControl.RootsOf(refusedControl);
+        var refusedState = Path.Combine(refusedRoots.State, "session.json");
+        using var refusing = H.Start(["--timer-worker-fake", "--timer-worker", "--exit-on-stop", refusedControl, refusedState]);
+        try
+        {
+            File.WriteAllText(refusedState, WorkerState(refusedRoots.Control, refusing.Id, refusing.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            Exception? failure = null;
+            try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [refusedRoots]); }
+            catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+            check(failure is IOException && !File.Exists(Path.Combine(refusedControl, "retired.json")), "A timer worker that records a failed release is not retired: " + failure?.Message);
+        }
+        finally { if (!refusing.HasExited) refusing.Kill(); H.Delete(refusedControl); }
+        var opened = typeof(TimerControl).GetProperty("StateReadForTest", flags);
+        foreach (var fails in new[] { true, false })
+        {
+            var goneControl = Path.Combine(H.Local, H.Name("goneatopen"));
+            Directory.CreateDirectory(goneControl);
+            var goneRoots = TimerControl.RootsOf(goneControl);
+            var goneState = Path.Combine(goneRoots.State, "session.json");
+            using var ending = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(goneState, WorkerState(goneRoots.Control, ending.Id, ending.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+                opened?.SetValue(null, (Action<int>)(id =>
+                {
+                    if (id != ending.Id) return;
+                    if (fails)
+                    {
+                        var state = JsonSerializer.Deserialize<TimerWorkerState>(File.ReadAllText(goneState), OperationFiles.Json)!;
+                        File.WriteAllText(goneState, JsonSerializer.Serialize(state with { ReleaseStatus = unchecked((int)0xC0000245), Error = "release refused by the fake worker" }, OperationFiles.Json));
+                    }
+                    ending.Kill();
+                    ending.WaitForExit();
+                }));
+                Exception? failure = null;
+                try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [goneRoots]); }
+                catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+                finally { opened?.SetValue(null, null); }
+                var retired = File.Exists(Path.Combine(goneControl, "retired.json"));
+                if (fails) check(opened is not null && failure is IOException && !retired && File.Exists(goneState), "A timer worker that records a failed release and ends before it is opened keeps its state: " + failure?.Message);
+                else check(opened is not null && failure is null && retired, "A timer worker that ends before it is opened with no failed release is retired: " + failure?.Message);
+            }
+            finally { if (!ending.HasExited) ending.Kill(); H.Delete(goneControl); }
+        }
+        var timeout = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("TimeoutForTest", flags);
+        var exitOperations = Path.Combine(H.Local, H.Name("timeoutexit"));
+        var exitTimer = Path.Combine(exitOperations, OperationsFolder.TimerFolder);
+        Directory.CreateDirectory(exitTimer);
+        using var exiting = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        try
+        {
+            File.WriteAllText(Path.Combine(exitTimer, "session.json"), WorkerState(PolicyRootSecurity.Normalize(exitTimer), exiting.Id, exiting.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            timeout?.SetValue(null, exiting.Id);
+            Exception? failure = null;
+            var ended = false;
+            try { ended = TimerControl.EndLegacyWorker(exitOperations, null); } catch (Exception error) { failure = error; }
+            finally { timeout?.SetValue(null, 0); }
+            check(failure is null && ended && exiting.HasExited, "A legacy timer worker that exits after its stop wait times out still counts as ended: " + failure?.Message);
+        }
+        finally { if (!exiting.HasExited) exiting.Kill(); H.Delete(exitOperations); }
+        var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
+        foreach (var live in new[] { true, false })
+        {
+            var operations = Path.Combine(H.Local, H.Name("cmdline"));
+            var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+            Directory.CreateDirectory(timer);
+            using var legacy = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                var session = WorkerState(PolicyRootSecurity.Normalize(timer), legacy.Id, legacy.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
+                File.WriteAllText(Path.Combine(timer, "session.json"), session);
+                hook?.SetValue(null, (Func<int>)(() => { if (!live) { legacy.Kill(); legacy.WaitForExit(); } return 299; }));
+                Exception? failure = null;
+                var ended = false;
+                try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
+                finally { hook?.SetValue(null, null); }
+                if (live) check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 299 } && !legacy.HasExited, "A timer worker whose command line cannot be read keeps that Windows error and keeps running: " + failure?.Message);
+                else check(failure is null && !ended, "A timer worker that ends while its command line is read counts as gone: " + failure?.Message);
+            }
+            finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
+        }
+    }
+
+    private static void StopIdentity(Action<bool, string> check)
+    {
+        var stop = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop");
+        var failure = stop?.GetProperty("IdentityFailureForTest", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var copy = Path.Combine(H.Local, H.Name("identity") + Path.GetExtension(Environment.ProcessPath));
+        File.Copy(Environment.ProcessPath!, copy);
+        using var live = H.Start(["--timer-worker-fake"]);
+        var created = live.StartTime.ToUniversalTime().ToFileTimeUtc();
+        string Open(string image)
+        {
+            if (stop is null) return "no shared stop";
+            object?[] arguments = [live.Id, created, 1L, image, null, 0];
+            var result = stop.GetMethod("Open")!.Invoke(null, arguments);
+            (arguments[4] as IDisposable)?.Dispose();
+            return result + " " + arguments[5];
+        }
+        try
+        {
+            var different = Open(copy);
+            check(different == "Different 0" && !live.HasExited, "A live process whose image is a different file is reported as a different process: " + different);
+            failure?.SetValue(null, 13);
+            string failed;
+            try { failed = Open(@"\\?\" + Environment.ProcessPath); }
+            finally { failure?.SetValue(null, 0); }
+            check(failure is not null && failed == "Error 13" && !live.HasExited, "A file identity read that fails with Windows error 13 stays that error: " + failed);
+            var same = Open(@"\\?\" + Environment.ProcessPath);
+            check(same == "Running 0", "The same file under another spelling is the same process: " + same);
+        }
+        finally { if (!live.HasExited) live.Kill(); File.Delete(copy); }
+    }
+
+    private static void TimerUnverified(Action<bool, string> check)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        static string Receipt(string folder, int processId, string start)
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(WorkerState(folder, processId, start == "zero" ? 0 : -1, Environment.ProcessPath!))!.AsObject();
+            if (start == "omitted") foreach (var name in node.Select(pair => pair.Key).Where(key => key.Equals("CreationTime", StringComparison.OrdinalIgnoreCase)).ToArray()) node.Remove(name);
+            return node.ToJsonString();
+        }
+        foreach (var start in new[] { "negative", "zero", "omitted" })
+        {
+            var control = Path.Combine(H.Local, H.Name("unverified"));
+            Directory.CreateDirectory(control);
+            var roots = TimerControl.RootsOf(control);
+            var stateFile = Path.Combine(roots.State, "session.json");
+            using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(stateFile, Receipt(roots.Control, worker.Id, start));
+                Exception? failure = null;
+                try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [roots]); }
+                catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+                var retired = File.Exists(Path.Combine(control, "retired.json"));
+                check(failure is not null && !retired && File.Exists(stateFile) && !worker.HasExited, "A timer worker recorded with a " + start + " start time is not treated as stopped: " + failure?.Message);
+            }
+            finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
+            var operations = Path.Combine(H.Local, H.Name("unverifiedlegacy"));
+            var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+            Directory.CreateDirectory(timer);
+            using var legacy = H.Start(["--timer-worker-fake", "--timer-worker"]);
+            try
+            {
+                File.WriteAllText(Path.Combine(timer, "session.json"), Receipt(PolicyRootSecurity.Normalize(timer), legacy.Id, start));
+                Exception? failure = null;
+                var ended = false;
+                try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
+                check(failure is not null && !ended && !legacy.HasExited, "A legacy timer worker recorded with a " + start + " start time stops the move and keeps running: " + failure?.Message);
+            }
+            finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
+        }
+    }
+
+    private static void TimerUnwind(Action<bool, string> check)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var id = H.Name("unwind");
+        var root = Path.Combine(H.Local, id);
+        var timer = Path.Combine(root, "operations", OperationsFolder.TimerFolder);
+        var prefix = "RooIndustriesDfScratch.Unwind.";
+        using var identity = WindowsIdentity.GetCurrent();
+        var rules = new ProcessPolicyStore(Path.Combine(root, "process-rules"));
+        var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity.User!.Value + "|" + rules.Root.ToUpperInvariant())))[..20];
+        var task = prefix + suffix;
+        var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
+        var state = Path.Combine(H.Local, H.Name("unwindstate"));
+        var started = typeof(TimerControl).GetProperty("WorkerStartedForTest", flags);
+        using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        int? debug = null;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", prefix);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", "1");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", state);
+        try
+        {
+            var session = WorkerState(PolicyRootSecurity.Normalize(timer), worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
+            Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"), (@"operations\windows-timer\session.json", session));
+            File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
+            check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
+            RooIndustriesProcessFixture.Allow(worker.Handle, 0x101000);
+            debug = RooIndustriesProcessFixture.SetDebug(false);
+            started?.SetValue(null, (Func<Microsoft.Win32.SafeHandles.SafeProcessHandle, int, int>)((_, _) => throw new InvalidOperationException("The timer restart was attempted.")));
+            Exception? failure = null;
+            try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
+            finally { RooIndustriesProcessFixture.RestoreDebug(debug.Value); debug = null; started?.SetValue(null, null); }
+            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } && !worker.HasExited, "A data folder move whose timer worker cannot be ended stops with that error: " + failure?.Message);
+            check(Enabled(task), "The governor task that move disabled is turned back on");
+            var record = typeof(DataFolder).GetMethod("Load", flags)!.Invoke(null, [PolicyRootSecurity.MarkerName(root)]);
+            check(record?.GetType().GetProperty("Timer")?.GetValue(record) is true, "That move keeps a record to start the timer again, because the worker it ended stops later");
+        }
+        finally
+        {
+            if (debug is { } attributes) RooIndustriesProcessFixture.RestoreDebug(attributes);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
+            if (!worker.HasExited) worker.Kill(true);
+            H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
+            File.Delete(xml); H.Forget(root); H.Delete(root); H.Delete(state); H.Sweep(id);
+        }
+    }
+
     private static void SuspendResume(Action<bool, string> check)
     {
         var id = H.Name("suspend");
@@ -210,7 +485,7 @@ static partial class DataFolderChecks
         try
         {
             Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"));
-            File.WriteAllText(xml, "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>data folder scenario</Description></RegistrationInfo><Triggers><TimeTrigger><StartBoundary>2030-12-31T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>" + identity.User.Value + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments></Exec></Actions></Task>", System.Text.Encoding.Unicode);
+            File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
             check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached" };
             using var child = H.Start(["--child-secure-data", root], env);

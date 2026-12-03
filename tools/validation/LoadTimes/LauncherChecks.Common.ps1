@@ -75,15 +75,7 @@ function Check-Chain([string]$label, $worker, [string]$actionArguments) {
 }
 
 function Stop-ProcessRow($row) {
-    if(-not $row -or -not $row.CreationDate){throw 'Refusing to stop a process without its creation time.'}
-    $process=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
-    if(-not $process){return}
-    try {
-        $null=$process.Handle
-        $current=Process-Row $row.ProcessId
-        if($current -and $current.CreationDate -eq $row.CreationDate -and $current.ExecutablePath -ieq $row.ExecutablePath -and $current.CommandLine -ceq $row.CommandLine){$process.Kill()}
-        elseif($current){throw ('Process identity changed; kept pid '+$row.ProcessId)}
-    } finally {$process.Dispose()}
+    Stop-OwnedRow $row
 }
 function Child-Rows($parent) {
     if(-not $parent -or $parent.HasExited){return @()}

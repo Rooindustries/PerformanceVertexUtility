@@ -22,6 +22,7 @@ public static class RooIndustriesOtherUserOracle {
 }
 '@
 [Diagnostics.Process]::EnterDebugMode()
+. (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 function Read-Probe{
     $probe=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustriesGovernorProbe.exe'"|Where-Object {$_.ExecutablePath -eq $probeExe})[0]
     if(-not $probe){return $null}
@@ -136,7 +137,8 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
             $out.taskErrors=$taskErrors;$out.left=[ordered]@{account=($currentUser.Count -gt 0);work=(Test-Path -LiteralPath $work);tasksRemaining=$remainingTasks;tasksKept=@($keptTasks|Select-Object -Unique)}
             Check $false ('Task cleanup could not be verified, so cleanup kept the account, profile, test folder and setup record: '+(@($taskErrors)+@($remainingTasks)+@($keptTasks|Select-Object -Unique) -join '; '));break
         }
-        Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -eq $probeExe -or ($sid -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid)}|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}
+        $stopErrors=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -eq $probeExe -or ($sid -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid)}|ForEach-Object {try{Stop-OwnedRow $_}catch{$_.Exception.Message}})
+        Check ($stopErrors.Count -eq 0) ('Cleanup ends the test processes: '+($stopErrors -join '; '))
         Start-Sleep -Seconds 3
         if($sid){
             $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue

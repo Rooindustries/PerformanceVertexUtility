@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+. (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 $nonce=Initialize-HarnessInvocation ('row-apply-'+$Label) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
@@ -51,8 +52,14 @@ function SettingsToggle([string]$Stage){
  if(-not$SettingsUri){return $null}
  if(@(Get-Process -Name 'SystemSettings' -ErrorAction SilentlyContinue).Count){throw 'Windows Settings is already open; this capture does not take over another window.'}
  # Settings starts through the shell rather than as a child of this script, so every SystemSettings that starts after the launch belongs to this capture.
- $opened=[DateTime]::Now;$owned=@{};$settingsWindow=$null;$state=$null;$popups=@()
- function Own{foreach($process in @(Get-Process -Name 'SystemSettings' -ErrorAction SilentlyContinue|Where-Object {$_.StartTime -ge $opened})){$owned[$process.Id]=$process}}
+ $opened=[DateTime]::Now;$owned=@{};$ownedRows=@{};$settingsWindow=$null;$state=$null;$popups=@();$stopErrors=@()
+ function Own{
+  foreach($row in @(Get-CimInstance Win32_Process -Filter "Name='SystemSettings.exe'")){
+   if($owned.ContainsKey([int]$row.ProcessId) -or $row.CreationDate -lt $opened){continue}
+   $process=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+   if($process){$owned[[int]$row.ProcessId]=$process;$ownedRows[[int]$row.ProcessId]=$row}
+  }
+ }
  try{
   Start-Process $SettingsUri
   $settingsWindow=WaitFor {Own;$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ApplicationFrameWindow'),[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Settings')))} 60 'Windows Settings'
@@ -76,14 +83,15 @@ function SettingsToggle([string]$Stage){
   Own
   if($settingsWindow){try{$settingsWindow.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}catch{}}
   $deadline=[DateTime]::UtcNow.AddSeconds(20);while(@($owned.Values|Where-Object {-not$_.HasExited}).Count -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
-  foreach($process in @($owned.Values|Where-Object {-not$_.HasExited})){Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue}
+  $stopErrors+=@(foreach($id in @($owned.Keys)){if(-not $owned[$id].HasExited){try{Stop-OwnedRow $ownedRows[$id]}catch{$_.Exception.Message}}})
   $reports=@(if($owned.Count){Get-CimInstance Win32_Process -Filter "Name='WerFault.exe' or Name='WerFaultSecure.exe'"|Where-Object {$_.CommandLine -match ('\s-p\s+('+(@($owned.Keys) -join '|')+')(\s|$)')}})
-  foreach($report in $reports){Stop-Process -Id $report.ProcessId -Force -ErrorAction SilentlyContinue}
+  $stopErrors+=@(foreach($report in $reports){try{Stop-OwnedRow $report}catch{$_.Exception.Message}})
   # Windows itself (csrss) shows a system error that Settings raises, and this capture can't close it, so the run reports it and fails.
   $popups=@(SettingsPopups $opened)
   $evidence.settings[$Stage+'-cleanup']=[ordered]@{processes=@($owned.Keys);errorReports=@($reports|ForEach-Object {$_.ProcessId});systemErrors=$popups}
  }
  Check (-not$popups.Count) ('Windows Settings opens without a system error, saw: '+($popups -join '; '))|Out-Host
+ Check (-not$stopErrors.Count) ('Windows Settings and its error reports close: '+($stopErrors -join '; '))|Out-Host
  return $state
 }
 $catalog=Get-Content -Raw -LiteralPath (Join-Path $Source 'backend\catalogs\windows-tweaks.json')|ConvertFrom-Json
