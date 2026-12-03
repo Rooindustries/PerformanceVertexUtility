@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
-$writer=$null;$holder=$null;$watcher=$null
+$writer=$null;$holder=$null;$watcher=$null;$lockHolder=$null
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
@@ -141,6 +141,66 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $locked=Join-Path $root 'locked.json'
+    Write-RooIndustriesOperationJson @{generation=1} $locked
+    $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $quoted=$locked.Replace("'","''")
+    $held=@{}
+    $cases=@(
+        @{generation=2;hold=700}
+        @{generation=3;hold=5000}
+        @{generation=3;hold=1500;mode='FailAtOnce'}
+    )
+    foreach($case in $cases){
+        $code="`$s=[IO.File]::Open('$quoted','Open','Read','ReadWrite');[Console]::Out.WriteLine('held')"
+        $code+=";Start-Sleep -Milliseconds $($case.hold);`$s.Dispose()"
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
+        $start.UseShellExecute=$false
+        $start.RedirectStandardOutput=$true
+        $start.CreateNoWindow=$true
+        $lockHolder=[Diagnostics.Process]::Start($start)
+        if($lockHolder.StandardOutput.ReadLine() -ne 'held'){throw 'The lock holder never held the file'}
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $failure=$null
+        $saveMode=if($case.mode){Enter-RooIndustriesSaveMode $case.mode}
+        try{Write-RooIndustriesOperationJson @{generation=$case.generation} $locked}
+        catch{$failure=$_.Exception.Message}
+        finally{if($saveMode){$saveMode.Dispose()}}
+        $elapsed=$clock.Elapsed
+        $saved=(Read-RooIndustriesJsonFile $locked).generation
+        $left=@(Get-RooIndustriesOperationTemporaries $locked).Count
+        $held[$case.hold]=@{elapsed=$elapsed;failure=$failure;saved=$saved;left=$left}
+        $lockHolder.WaitForExit()
+        $lockHolder.Dispose()
+        $lockHolder=$null
+        Write-Output ('Locked replace, held '+$case.hold+' ms: '+[int]$elapsed.TotalMilliseconds+' ms '+$failure)
+    }
+    $brief=$held[700]
+    $whole=$brief.saved -eq 2 -and $brief.left -eq 0
+    $waited=$null -eq $brief.failure -and $brief.elapsed.TotalMilliseconds -ge 500
+    $message='A PowerShell save waits for another program''s brief hold on the file and then replaces it'
+    Assert ($whole -and $waited) $message
+    $long=$held[5000]
+    $named=$long.failure -like ('*Another program kept '+$locked+' open*')
+    $bounded=$long.elapsed.TotalSeconds -ge 1.9 -and $long.elapsed.TotalSeconds -lt 4
+    $whole=$long.saved -eq 2 -and $long.left -eq 0
+    $message='A PowerShell save held past about 2 s fails with the real error and names the lock: '+$long.failure
+    Assert ($named -and $bounded -and $whole) $message
+    $once=$held[1500]
+    $sharing=$once.failure -and $once.failure -notlike '*Another program kept*'
+    $whole=$once.saved -eq 2 -and $once.left -eq 0
+    $message='A PowerShell loop that must not wait fails a held save at once: '+$once.failure
+    Assert ($sharing -and $whole -and $once.elapsed.TotalMilliseconds -lt 500) $message
+    [IO.File]::SetAttributes($locked,'ReadOnly')
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $failure=$null
+    try{Write-RooIndustriesOperationJson @{generation=4} $locked}catch{$failure=$_.Exception.Message}
+    $clock.Stop()
+    [IO.File]::SetAttributes($locked,'Normal')
+    $kept=(Read-RooIndustriesJsonFile $locked).generation -eq 2
+    $message='A PowerShell save denied access is never retried ('+$clock.ElapsedMilliseconds+' ms): '+$failure
+    Assert ($failure -and $kept -and $clock.ElapsedMilliseconds -lt 500) $message
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
@@ -152,6 +212,7 @@ try {
 } finally {
     if($writer){$writer.Dispose()}
     foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
+    if($lockHolder){if(-not $lockHolder.HasExited){$lockHolder.Kill()};$lockHolder.WaitForExit();$lockHolder.Dispose()}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'Operation-state validation removes its fixture'
