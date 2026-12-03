@@ -177,10 +177,12 @@ function Test-RooIndustriesProcessMatch {
         if (Test-RooIndustriesAnyWildcardMatch $processPath $pathPatterns) { $matched = $true }
     }
 
+    $unknown = $false
     $commandLinePatterns = Get-RooIndustriesPropertyArray $Match 'commandLinePatterns'
     if ($commandLinePatterns.Count -gt 0) {
         $hasPositiveSelector = $true
-        if (Test-RooIndustriesAnyWildcardMatch $commandLine $commandLinePatterns) { $matched = $true }
+        if ([string]::IsNullOrWhiteSpace($commandLine)) { $unknown = $true }
+        elseif (Test-RooIndustriesAnyWildcardMatch $commandLine $commandLinePatterns) { $matched = $true }
     }
 
     $categories = Get-RooIndustriesPropertyArray $Match 'processCategories'
@@ -191,7 +193,7 @@ function Test-RooIndustriesProcessMatch {
         }
     }
 
-    if (-not $hasPositiveSelector -or -not $matched) { return $false }
+    if (-not $hasPositiveSelector -or -not ($matched -or $unknown)) { return $false }
 
     $excludeNames = Get-RooIndustriesPropertyArray $Match 'excludeProcessNames'
     if ($excludeNames.Count -gt 0 -and (Test-RooIndustriesAnyNameMatch $processName $excludeNames)) { return $false }
@@ -204,6 +206,7 @@ function Test-RooIndustriesProcessMatch {
         if ($category -eq [string]$candidate) { return $false }
     }
 
+    if (-not $matched) { return $null }
     return $true
 }
 
@@ -300,9 +303,9 @@ function Get-RooIndustriesRuleMatch {
         $action = Get-RooIndustriesPropertyValue $rule 'action' $null
         $actionType = [string](Get-RooIndustriesPropertyValue $action 'actionType' '')
         if ($ActionTypes.Count -gt 0 -and $actionType -notin $ActionTypes) { continue }
-        if (Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)) {
-            return [pscustomobject]@{ matched = $true; rule = $rule }
-        }
+        $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)
+        if ($null -eq $found) { break }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
     }
     return [pscustomobject]@{ matched = $false; rule = $null }
 }
@@ -313,9 +316,9 @@ function Get-RooIndustriesSafeCandidateMatch {
         [object]$Profile
     )
     foreach ($rule in @(Get-RooIndustriesPropertyArray $Profile 'safeCandidates')) {
-        if (Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)) {
-            return [pscustomobject]@{ matched = $true; rule = $rule }
-        }
+        $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)
+        if ($null -eq $found) { break }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
     }
     return [pscustomobject]@{ matched = $false; rule = $null }
 }

@@ -499,7 +499,7 @@ function Get-Workers {
     catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
     return @($all|Where-Object {
         $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
-        $_.ExecutablePath -ieq $hostExe -and $parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'
+        $_.ExecutablePath -ieq $hostExe -and (-not $_.CommandLine -or ($parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'))
     })
 }
 
@@ -518,6 +518,8 @@ function Stop-Leftovers($Tasks){
         return
     }
     $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(@($workers|Where-Object {-not $_.CommandLine}).Count -and $script:WorkersKnown -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200;$workers=@(Get-Workers)}
+    $workers=@($workers|Where-Object {$_.CommandLine})
     $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
     $failed=@()
     if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
@@ -557,7 +559,7 @@ function Test-Alive($Identity,[string]$OwnerSid){
     if(-not $process){return $false}
     try {if($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -ne [string]$Identity.creationTimeFileTimeUtc){return $false}} catch {return $false}
     try {$details=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Identity.processId) -ErrorAction Stop} catch {return $true}
-    if(-not $details -or [string]$details.CommandLine -notmatch 'policy-run'){return $false}
+    if(-not $details -or ($details.CommandLine -and [string]$details.CommandLine -notmatch 'policy-run')){return $false}
     try {return -not $OwnerSid -or (Invoke-CimMethod -InputObject $details -MethodName GetOwnerSid -ErrorAction Stop).Sid -eq $OwnerSid} catch {return $true}
 }
 

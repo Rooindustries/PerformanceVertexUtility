@@ -314,10 +314,9 @@ function Get-RooIndustriesProcessGovernorCandidateMatch {
     foreach ($rule in @(Get-RooIndustriesProcessGovernorRules $Profile)) {
         $enabled = [bool](Get-RooIndustriesPropertyValue $rule 'enabled' $true)
         if (-not $enabled) { continue }
-        $match = Get-RooIndustriesPropertyValue $rule 'match' $rule
-        if (Test-RooIndustriesProcessMatch $Process $match) {
-            return [pscustomobject]@{ matched = $true; rule = $rule }
-        }
+        $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $rule)
+        if ($null -eq $found) { break }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
     }
     return [pscustomobject]@{ matched = $false; rule = $null }
 }

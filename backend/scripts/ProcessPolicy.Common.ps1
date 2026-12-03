@@ -374,10 +374,12 @@ function Test-RooIndustriesProcessPolicyRuleMatch {
         if (-not (Test-RooIndustriesProcessPolicyAnyWildcard $publisher $publisherPatterns)) { return $false }
     }
 
+    $unknown = $false
     $commandLinePatterns = Get-RooIndustriesPropertyArray $Match 'commandLinePatterns'
     if ($commandLinePatterns.Count -gt 0) {
         $hasSelector = $true
-        if (-not (Test-RooIndustriesProcessPolicyAnyWildcard $commandLine $commandLinePatterns)) { return $false }
+        if ([string]::IsNullOrWhiteSpace($commandLine)) { $unknown = $true }
+        elseif (-not (Test-RooIndustriesProcessPolicyAnyWildcard $commandLine $commandLinePatterns)) { return $false }
     }
 
     $categories = @()
@@ -414,12 +416,16 @@ function Test-RooIndustriesProcessPolicyRuleMatch {
     if ($excludePublisherPatterns.Count -gt 0 -and (Test-RooIndustriesProcessPolicyAnyWildcard $publisher $excludePublisherPatterns)) { return $false }
 
     $excludeCommandLinePatterns = Get-RooIndustriesPropertyArray $Match 'excludeCommandLinePatterns'
-    if ($excludeCommandLinePatterns.Count -gt 0 -and (Test-RooIndustriesProcessPolicyAnyWildcard $commandLine $excludeCommandLinePatterns)) { return $false }
+    if ($excludeCommandLinePatterns.Count -gt 0) {
+        if ([string]::IsNullOrWhiteSpace($commandLine)) { $unknown = $true }
+        elseif (Test-RooIndustriesProcessPolicyAnyWildcard $commandLine $excludeCommandLinePatterns) { return $false }
+    }
 
     $excludeCategories = Get-RooIndustriesPropertyArray $Match 'excludeProcessCategories'
     foreach ($candidate in $excludeCategories) {
         if ($category -eq [string]$candidate) { return $false }
     }
+    if ($unknown) { return $null }
     return $true
 }
 
@@ -439,12 +445,11 @@ function Get-RooIndustriesProcessPolicyRuleMatch {
     foreach ($rule in @(Get-RooIndustriesProcessPolicyRules $Profile)) {
         $enabled = [bool](Get-RooIndustriesPropertyValue $rule 'enabled' $true)
         if (-not $enabled) { continue }
-        $match = Get-RooIndustriesPropertyValue $rule 'match' $rule
-        if (Test-RooIndustriesProcessPolicyRuleMatch $Process $match) {
-            return [pscustomobject]@{ matched = $true; rule = $rule }
-        }
+        $found = Test-RooIndustriesProcessPolicyRuleMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $rule)
+        if ($null -eq $found) { return [pscustomobject]@{ matched = $false; rule = $null; unknown = $true } }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule; unknown = $false } }
     }
-    return [pscustomobject]@{ matched = $false; rule = $null }
+    return [pscustomobject]@{ matched = $false; rule = $null; unknown = $false }
 }
 
 function Get-RooIndustriesProcessPolicyRuleById {
@@ -484,11 +489,11 @@ function Get-RooIndustriesProcessPolicyProfileProtectedMatch {
                 commandLinePatterns = @(Get-RooIndustriesPropertyArray $item 'commandLinePatterns')
             }
         }
-        if (Test-RooIndustriesProcessPolicyRuleMatch $Process $match) {
-            return [pscustomobject]@{ matched = $true; item = $item }
-        }
+        $found = Test-RooIndustriesProcessPolicyRuleMatch $Process $match
+        if ($null -eq $found) { return [pscustomobject]@{ matched = $false; item = $null; unknown = $true } }
+        if ($found) { return [pscustomobject]@{ matched = $true; item = $item; unknown = $false } }
     }
-    return [pscustomobject]@{ matched = $false; item = $null }
+    return [pscustomobject]@{ matched = $false; item = $null; unknown = $false }
 }
 
 function Add-RooIndustriesProcessPolicyReason {
@@ -546,6 +551,7 @@ function Get-RooIndustriesProcessPolicyProtection {
         blocked = ($reasons.Count -gt 0)
         profileProtected = [bool]$profileProtected.matched
         catalogProtected = [bool]$catalogProtected.matched
+        unknown = [bool]$profileProtected.unknown
         reasonCodes = @($reasons.ToArray())
         reason = ($messages.ToArray() -join ' ')
     }
@@ -628,6 +634,7 @@ function New-RooIndustriesProcessPolicyPreviewEntry {
     )
     $ruleMatch = Get-RooIndustriesProcessPolicyRuleMatch $Process $Profile
     $protection = Get-RooIndustriesProcessPolicyProtection $Process $Profile $ProtectedCatalog
+    if ($ruleMatch.unknown -or $protection.unknown) { return $false }
     if (-not $ruleMatch.matched -and -not $protection.profileProtected) { return $null }
 
     $processId = [int](Get-RooIndustriesPropertyValue $Process 'pid' 0)
@@ -765,9 +772,13 @@ function Get-RooIndustriesProcessPolicyPreview {
     )
     $processes = @(Get-RooIndustriesProcessPolicySnapshot -IncludeCommandLine:$IncludeCommandLine)
     $preview = New-Object System.Collections.Generic.List[object]
+    $undecided = New-Object System.Collections.Generic.List[string]
     foreach ($proc in $processes) {
         $entry = New-RooIndustriesProcessPolicyPreviewEntry $proc $Profile $ProtectedCatalog
-        if ($null -ne $entry) { $preview.Add($entry) | Out-Null }
+        if ($entry -is [bool]) {
+            $row = [pscustomobject]@{ processId = $proc.pid; processName = $proc.name; executablePath = $proc.executablePath; currentState = [pscustomobject]@{ startTimeUtc = $proc.startTimeUtc } }
+            $undecided.Add((Get-RooIndustriesProcessPolicyEntryKey $row)) | Out-Null
+        } elseif ($null -ne $entry) { $preview.Add($entry) | Out-Null }
     }
     return [pscustomobject]@{
         profileId = [string](Get-RooIndustriesPropertyValue $Profile 'profileId' '')
@@ -775,6 +786,7 @@ function Get-RooIndustriesProcessPolicyPreview {
         capturedAtUtc = Get-RooIndustriesUtcStamp
         processCount = $processes.Count
         preview = @($preview.ToArray())
+        undecided = @($undecided.ToArray())
     }
 }
 

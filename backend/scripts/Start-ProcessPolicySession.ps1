@@ -178,6 +178,7 @@ try {
         $pollSkipped = New-Object System.Collections.Generic.List[object]
         $pollNoOp = New-Object System.Collections.Generic.List[object]
         $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($undecidedKey in @(Get-RooIndustriesPropertyArray $previewState 'undecided')) { $seenKeys.Add([string]$undecidedKey) | Out-Null }
 
         $gate = Enter-RooIndustriesGovernorGate
         if ($null -eq $gate) {
