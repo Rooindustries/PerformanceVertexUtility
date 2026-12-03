@@ -202,6 +202,7 @@ function Save-RehearsalOutputs($Entry){
  }
 }
 function Assert-RehearsalRestored($Entry){
+ if($Entry.metadata.preset){Assert-RehearsalPreset $Entry.metadata.preset}
  foreach($row in $Entry.metadata.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $saved=$Entry.metadata.markers
  if(-not(Test-RehearsalSnapshot @{parents=$saved.parents;values=@($saved.values|Sort-Object {$_.name})} (Get-RehearsalMarkers $Entry.metadata.roots))){throw 'Protected-folder registration restore differs; retained.'}
@@ -210,6 +211,7 @@ function Assert-RehearsalRestored($Entry){
 function Restore-RehearsalState($Entry){
  $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
  if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry;return}
+ $null=Restore-RehearsalPreset $Entry
  if($state.started){
   Stop-RehearsalWriters $Entry
   Restore-RehearsalPaths $Entry
@@ -255,4 +257,98 @@ function Restore-RehearsalPaths($Entry){
   Assert-RehearsalPathState $row.before $path
  }
  foreach($row in $state.paths){if($row.archivePlanned){Assert-RehearsalPathState $row.output $row.generated}}
+}
+function Get-RehearsalRegistryNative{
+ if(-not('PerformanceVertexRehearsalRegistry' -as [type])){Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+public static class PerformanceVertexRehearsalRegistry {
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out uint type,byte[] data,ref uint size);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegSetValueExW(SafeRegistryHandle key,string name,int reserved,uint type,byte[] data,uint size);
+ public static object[] Read(RegistryKey key,string name){
+  uint type;uint size=0;
+  int result=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out type,null,ref size);
+  if(result==2)return null;
+  if(result!=0)throw new Win32Exception(result);
+  byte[] data=new byte[size];
+  result=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out type,data,ref size);
+  if(result!=0)throw new Win32Exception(result);
+  Array.Resize(ref data,(int)size);
+  return new object[]{type,data};
+ }
+ public static void Write(RegistryKey key,string name,uint type,byte[] data){
+  int result=RegSetValueExW(key.Handle,name,0,type,data,(uint)data.Length);
+  if(result!=0)throw new Win32Exception(result);
+ }
+}
+'@}
+ [PerformanceVertexRehearsalRegistry]
+}
+function Read-RehearsalRegistryKey([string]$Hive,[string]$Path){
+ $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
+ try{
+  $key=$base.OpenSubKey($Path);if(-not$key){return $null}
+  try{
+   $native=Get-RehearsalRegistryNative
+   @{values=@(foreach($name in @($key.GetValueNames()|Sort-Object)){$raw=$native::Read($key,$name);if($null -ne $raw){@{name=$name;type=[int]$raw[0];data=[Convert]::ToBase64String([byte[]]$raw[1])}}});subkeys=@($key.GetSubKeyNames()|Sort-Object)}
+  }finally{$key.Dispose()}
+ }finally{$base.Dispose()}
+}
+function Write-RehearsalRegistryValue([string]$Hive,[string]$Path,[string]$Name,$Value){
+ $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
+ try{
+  if($Value.exists){$key=$base.CreateSubKey($Path);try{(Get-RehearsalRegistryNative)::Write($key,$Name,[uint32]$Value.type,[Convert]::FromBase64String($Value.data))}finally{$key.Dispose()}}
+  else{$key=$base.OpenSubKey($Path,$true);if($key){try{$key.DeleteValue($Name,$false)}finally{$key.Dispose()}}}
+ }finally{$base.Dispose()}
+}
+function Remove-RehearsalRegistryKey([string]$Hive,[string]$Path){
+ $key=Read-RehearsalRegistryKey $Hive $Path
+ if(-not$key -or @($key.values).Count -or @($key.subkeys).Count){return}
+ $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
+ try{$base.DeleteSubKey($Path,$false)}finally{$base.Dispose()}
+}
+function Read-RehearsalPresetValue($Address){
+ $value=@(@((Read-RehearsalRegistryKey $Address.hive $Address.keyPath).values)|Where-Object {$_ -and $_.name -ieq $Address.valueName})
+ if($value.Count -ne 1){return @{exists=$false;type=$null;data=$null}}
+ @{exists=$true;type=[int]$value[0].type;data=[string]$value[0].data}
+}
+function Get-RehearsalPresetKey([string]$Sid){
+ $product='SOFTWARE\RooIndustriesOptimizationSuite';$tweaks=$product+'\Tweaks';$path=$tweaks+'\'+$Sid
+ $key=Read-RehearsalRegistryKey 'LocalMachine' $path
+ @{sid=$Sid;path=$path;parents=@(foreach($name in $product,$tweaks,$path){@{path=$name;exists=($null -ne (Read-RehearsalRegistryKey 'LocalMachine' $name))}});subkeys=@(@($key.subkeys)|Where-Object {$_});values=@(@($key.values)|Where-Object {$_})}
+}
+function Restore-RehearsalPresetKey($Found){
+ $now=Get-RehearsalPresetKey $Found.sid
+ if(Test-RehearsalSnapshot $Found $now){return}
+ if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
+ foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false}}}
+ foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
+ $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
+}
+function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
+function Save-RehearsalPreset($Entry,$Preset){
+ $state=$Entry.metadata
+ if($state -is [Collections.IDictionary]){$state['preset']=$Preset}else{$state|Add-Member -Force preset $Preset}
+ Set-RehearsalJournal $Entry $state
+}
+function Assert-RehearsalPreset($Preset){
+ foreach($target in @($Preset.targets)){if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){throw ('Preset value '+$target.address.valueName+' differs from as found; retained.')}}
+ if(-not(Test-RehearsalSnapshot $Preset.key (Get-RehearsalPresetKey $Preset.key.sid))){throw 'Windows settings recovery differs from as found; retained.'}
+}
+function Restore-RehearsalPreset($Entry){
+ $preset=$Entry.metadata.preset
+ if(-not$preset){return 0}
+ if($preset.restored){Assert-RehearsalPreset $preset;return 0}
+ $targets=@($preset.targets);$written=0
+ for($i=0;$i -lt $targets.Count;$i++){
+  $target=$targets[$i]
+  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){$written++;$null=Invoke-RehearsalMutation $Entry ('preset-value:'+ $i) {Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}}
+ }
+ $null=Invoke-RehearsalMutation $Entry 'preset-key' {Restore-RehearsalPresetKey $preset.key}
+ Assert-RehearsalPreset $preset
+ $preset.restored=$true;Set-RehearsalJournal $Entry $Entry.metadata
+ return $written
 }

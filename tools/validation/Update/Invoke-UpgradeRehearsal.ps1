@@ -57,72 +57,43 @@ function Stop-Recording{
  $script:recording=$null
  Check 'app-only recording has at least five seconds' $recorded ($recorded.frames -ge 25 -and -not$recorded.error)
 }
-function PresetRead($address){
- $root=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
- try{$key=$root.OpenSubKey($address.keyPath);try{if($key -and @($key.GetValueNames()) -icontains $address.valueName){@{exists=$true;kind=[string]$key.GetValueKind($address.valueName);data=$key.GetValue($address.valueName,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}}else{@{exists=$false;kind=$null;data=$null}}}finally{if($key){$key.Dispose()}}}finally{$root.Dispose()}
-}
-function PresetData($value){
- if(-not$value){return @{exists=$false;kind=$null;data=$null}}
- if($value.type -ne 4){throw ('Unsupported preset value type '+$value.type+'.')}
- @{exists=$true;kind='DWord';data=[BitConverter]::ToInt32([Convert]::FromBase64String($value.bytes),0)}
-}
-function PresetChoices($selections){(@($selections|Where-Object {$_}|ForEach-Object {$_.settingId+'='+$_.optionId})|Sort-Object) -join ','}
-function PresetAt($items,$address){@($items|Where-Object {$_ -and $_.address.keyPath -ieq $address.keyPath -and $_.address.valueName -ieq $address.valueName})}
-function PresetState{
- $product='SOFTWARE\RooIndustriesOptimizationSuite';$tweaks=$product+'\Tweaks';$path=$tweaks+'\'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
- $machine=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
- try{
-  $parents=@(foreach($name in $product,$tweaks,$path){$key=$machine.OpenSubKey($name);try{@{path=$name;exists=($null -ne $key)}}finally{if($key){$key.Dispose()}}})
-  $key=$machine.OpenSubKey($path)
-  try{
-   $values=@(if($key){foreach($name in @($key.GetValueNames()|Sort-Object)){
-    if($key.GetValueKind($name) -ne [Microsoft.Win32.RegistryValueKind]::Binary){throw 'Windows settings recovery holds an unexpected value kind; retained.'}
-    $bytes=[byte[]]$key.GetValue($name);$sha=[Security.Cryptography.SHA256]::Create()
-    try{@{name=$name;kind='Binary';sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','');bytes=$bytes}}finally{$sha.Dispose()}
-   }})
-   @{path=$path;parents=$parents;subkeys=@(if($key){$key.GetSubKeyNames()|Sort-Object});values=$values}
-  }finally{if($key){$key.Dispose()}}
- }finally{$machine.Dispose()}
-}
-function PresetStateView($state){@{parents=$state.parents;subkeys=$state.subkeys;values=@($state.values|ForEach-Object {@{name=$_.name;kind=$_.kind;sha256=$_.sha256}})}}
-function Restore-PresetState($found){
- $now=PresetState
- if(Test-RehearsalSnapshot (PresetStateView $found) (PresetStateView $now)){return $true}
- if(-not(Test-RehearsalSnapshot $found.subkeys $now.subkeys)){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
- $machine=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
- try{
-  if($found.parents[2].exists){
-   $key=$machine.CreateSubKey($found.path)
-   try{
-    foreach($value in $now.values){if(-not@($found.values|Where-Object {$_.name -ceq $value.name}).Count){$key.DeleteValue($value.name,$false)}}
-    foreach($value in $found.values){$key.SetValue($value.name,[byte[]]$value.bytes,[Microsoft.Win32.RegistryValueKind]::Binary)}
-   }finally{$key.Dispose()}
-  }elseif($now.parents[2].exists){$machine.DeleteSubKey($found.path,$false)}
- }finally{$machine.Dispose()}
- foreach($parent in $found.parents[1],$found.parents[0]){if(-not$parent.exists){Remove-RehearsalEmptyMarkerParent $parent.path}}
- Test-RehearsalSnapshot (PresetStateView $found) (PresetStateView (PresetState))
-}
+function PresetData($value){if($null -eq $value){@{exists=$false;type=$null;data=$null}}else{@{exists=$true;type=[int]$value.type;data=[string]$value.bytes}}}
+function PresetChoices($selections){(@(@($selections)|Where-Object {$_}|ForEach-Object {$_.settingId+'='+$_.optionId})|Sort-Object) -join ','}
+function PresetSame($a,$b){$a.hive -ceq $b.hive -and $a.view -ceq $b.view -and $a.kind -ceq $b.kind -and $a.keyPath -ieq $b.keyPath -and $a.valueName -ieq $b.valueName}
+function PresetAt($items,$address){@(@($items)|Where-Object {$_ -and (PresetSame $_.address $address)})}
+function PresetOwn($profiles){@(@($profiles)|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
 function PresetEvidence{
- if(-not$script:preset){return $null};$p=$script:preset
- @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restored=$p.restored;stateRestored=$p.stateRestored;stateAsFound=(PresetStateView $p.stateFound);settings=@($p.rows|ForEach-Object {@{setting=$_.setting;option=$_.option;hive=$_.address.hive;keyPath=$_.address.keyPath;valueName=$_.address.valueName;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
+ if(-not$script:preset){return $null};$p=$script:preset;$saved=$stateEntry.metadata.preset
+ @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restoredBy=$p.restoredBy;restored=$(if($saved){$saved.restored});stateAsFound=$(if($saved){@{parents=$saved.key.parents;subkeys=$saved.key.subkeys;values=@(@($saved.key.values)|Where-Object {$_}|ForEach-Object {@{name=$_.name;type=$_.type;bytes=([Convert]::FromBase64String($_.data)).Length}})}});settings=@(@($p.rows)|ForEach-Object {@{setting=$_.setting;option=$_.option;address=$_.address;desired=$_.desired;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
 }
-function PresetProfile($status){@($status.state.profiles|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
+function Test-PresetUndo($plan){
+ $changes=@(@($plan.changes)|Where-Object {$_});$rows=@($script:preset.rows)
+ if(@(@($plan.selections)|Where-Object {$_}).Count -or @(@($plan.kept)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or @(PresetOwn $plan.profiles).Count -or $changes.Count -ne $rows.Count){return $false}
+ -not@($rows|Where-Object {$wanted=$_;@($changes|Where-Object {(PresetSame $_.before.address $wanted.address) -and (Test-RehearsalSnapshot (PresetData $_.after) $wanted.original)}).Count -ne 1}).Count
+}
 function PresetUndo([string]$name){
  $path=Join-Path $script:preset.root ($name+'-'+[Guid]::NewGuid().ToString('N')+'.json')
  @{path=$path;plan=(Core 'tweak-preview' @{profileId=$script:preset.profileId;selections=@();outputPath=$path})}
 }
 function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=(Get-HarnessFileSha256 $undo.path)}|Out-Null;$script:preset.undone=$true}
 function PresetCleanup{
- $p=$script:preset
+ $p=$script:preset;$errors=[Collections.Generic.List[string]]::new()
  if(-not$p.undone){
-  if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version can undo the preset; its original values are in end-state.json.'}
-  if((PresetProfile (Core 'tweak-status' @{})).Count){PresetRestore (PresetUndo 'cleanup-undo')}
+  try{
+   if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version answers.'}
+   if(@(PresetOwn (Core 'tweak-status' @{}).state.profiles).Count){
+    $undo=PresetUndo 'cleanup-undo'
+    if(-not(Test-PresetUndo $undo.plan)){throw 'Its Undo plan is not exactly the preset restore.'}
+    Invoke-RehearsalMutation $stateEntry 'preset-cleanup-undo' {PresetRestore $undo}
+   }
+  }catch{$errors.Add('Product Undo was not used: '+$_.Exception.Message)}
  }
- foreach($row in $p.rows){$row.final=PresetRead $row.address}
- $p.restored=@($p.rows|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count -eq 0
- if(-not$p.restored){throw 'Preset values were not restored; Windows settings recovery kept for Undo.'}
- $p.stateRestored=Restore-PresetState $p.stateFound
- if(-not$p.stateRestored){throw 'Windows settings recovery differs from as found; retained.'}
+ $written=0
+ try{$written=Restore-RehearsalPreset $stateEntry}catch{$errors.Add($_.Exception.Message)}
+ foreach($row in @($p.rows)){try{$row.final=Read-RehearsalPresetValue $row.address}catch{$row.final=$_.Exception.Message}}
+ $p.restoredBy=$(if($written){'harness'}elseif($p.undone){'product'}else{'unchanged'})
+ if($written){$errors.Add('The harness wrote '+$written+' original value(s) back that the product Undo did not restore.')}
+ if($errors.Count){throw ($errors -join ' ')}
 }
 $paths=@(foreach($name in 'RooOptimizationSuite','RooIndustriesOptimizationSuite'){Join-Path (Get-RooIndustriesLocalAppData) $name})
 $roots=@($paths)
@@ -205,23 +176,27 @@ try{
   $restoredPriority=(Core 'process-status' @{processId=$process.Identity.pid}).controls.cpuPriority.value
   Check 'owned probe applies and restores its priority' @{original=$originalPriority;applied=$appliedPriority;restored=$restoredPriority} ($appliedPriority -ceq 'BelowNormal' -and $restoredPriority -ceq $originalPriority)
  }finally{Stop-HarnessProcess $process}
- $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$presetState=PresetState;$chosen=$null
+ $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$chosen=$null
+ $oldStatus=Core 'tweak-status' @{}
+ $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})
  foreach($candidate in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){
   $preview=Join-Path $presetRoot ($candidate+'.json')
   try{$plan=Core 'tweak-preview' @{profileId=$presetProfile;presetId=$candidate;outputPath=$preview}}catch{$rejected.Add(@{preset=$candidate;reason=$_.Exception.Message});continue}
-  $mine=@($plan.profiles|Where-Object {$_ -and $_.id -ceq $presetProfile});$changes=@($plan.changes|Where-Object {$_})
-  $rows=@(foreach($claim in @($mine|ForEach-Object {$_.claims}|Where-Object {$_})){@{setting=$claim.settingId;option=$claim.optionId;address=$claim.target.address;desired=$claim.desired;changes=@(PresetAt @($changes|ForEach-Object {$_.before}) $claim.target.address)}})
-  $reason=if(@($plan.skipped|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @($mine[0].controls|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.kind -cne 'value' -or -not$_.desired -or $_.desired.type -ne 4}).Count){'Touches more than current-user values.'}elseif(@($rows|Where-Object {$_.changes.Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}else{$null}
+  $mine=@(@($plan.profiles)|Where-Object {$_ -and $_.id -ceq $presetProfile});$changes=@(@($plan.changes)|Where-Object {$_})
+  $others=$owned+@(@($plan.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)}|Where-Object {$_}|ForEach-Object {$_.target})
+  $rows=@(foreach($claim in @(@($mine)|ForEach-Object {@($_.claims)}|Where-Object {$_})){$a=$claim.target.address;@{setting=$claim.settingId;option=$claim.optionId;keyExists=$claim.target.keyExists;address=@{hive=$a.hive;view=$a.view;kind=$a.kind;keyPath=$a.keyPath;valueName=$a.valueName};desired=(PresetData $claim.desired)}})
+  $reason=if(@(@($plan.skipped)|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @(@($mine[0].controls)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or -not$_.keyExists -or -not$_.desired.exists}).Count){'Touches more than existing current-user values.'}elseif(@($rows|Where-Object {@(PresetAt $others $_.address).Count}).Count){'Another Windows settings profile owns one of its values.'}elseif(@($rows|Where-Object {@(PresetAt @($changes|ForEach-Object {$_.before}) $_.address).Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}else{$null}
   if($reason){$rejected.Add(@{preset=$candidate;reason=$reason});continue}
   $chosen=@{id=$candidate;preview=$preview;rows=$rows;selections=(PresetChoices $plan.selections)};break
  }
  Check 'a small current-user preset would change this PC' @{chosen=$(if($chosen){$chosen.id});rejected=@($rejected)} ($null -ne $chosen)
- foreach($row in $chosen.rows){$row.original=PresetRead $row.address}
- $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);stateFound=$presetState;undone=$false;restored=$null;stateRestored=$null}
- Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=(Get-HarnessFileSha256 $chosen.preview)}|Out-Null
- foreach($row in $script:preset.rows){$row.applied=PresetRead $row.address}
+ foreach($row in $chosen.rows){$row.original=Read-RehearsalPresetValue $row.address}
+ $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
+ Save-RehearsalPreset $stateEntry (New-RehearsalPreset ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original}}))
+ Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=(Get-HarnessFileSha256 $chosen.preview)}}
+ foreach($row in @($script:preset.rows)){$row.applied=Read-RehearsalPresetValue $row.address}
  Save 'preset-applied.json' (PresetEvidence)
- Check 'old version applies the preset to current-user values' (PresetEvidence) (@($script:preset.rows|Where-Object {-not(Test-RehearsalSnapshot $_.applied (PresetData $_.desired)) -or (Test-RehearsalSnapshot $_.applied $_.original)}).Count -eq 0)
+ Check 'old version applies the preset to current-user values' (PresetEvidence) (-not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.applied $_.desired) -or (Test-RehearsalSnapshot $_.applied $_.original)}).Count)
  $rule=@{schemaVersion=1;ruleId=([Guid]::NewGuid().ToString('N'));owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Upgrade rehearsal';enabled=$false;matchMode='path';executablePath=$fixture;executableHash=$null;cpuSelection=$null;controls=@{cpuPriority='BelowNormal'}}
  $savedRule=Core 'rule-save' @{policyRoot=$ruleRoot;rule=$rule}
  $seed=@(DataFiles);Save 'seed-preservation.json' @{files=$seed;ruleId=$savedRule.ruleId;journal=$journal}
@@ -273,18 +248,18 @@ try{
  Click 'UpdateCheckButton';$live=WaitStatus 'You have the latest version' 60;Shot 'after-live-check'
  Check 'new version treats the live feed as current' @{status=$live} ($live -ceq 'You have the latest version')
  Save 'app-log.json' @{log=(Read-ShippedLog $script:appLogCursor)}
- $presetStatus=Core 'tweak-status' @{};$kept=PresetProfile $presetStatus
- foreach($row in $script:preset.rows){$setting=@($presetStatus.settings|Where-Object {$_ -and $_.id -ceq $row.setting})|Select-Object -First 1;$seen=PresetAt $setting.observations $row.address;$row.reported=@{configured=@($setting.configuredChoices|Where-Object {$_});value=$(if($seen.Count -eq 1){PresetData $seen[0].value}else{'unreported'});current=(PresetRead $row.address)}}
- $undo=PresetUndo 'undo'
- $offered=-not@($undo.plan.selections|Where-Object {$_}).Count -and -not@($script:preset.rows|Where-Object {$wanted=$_;@($undo.plan.changes|Where-Object {$_ -and $_.before.address.keyPath -ieq $wanted.address.keyPath -and $_.before.address.valueName -ieq $wanted.address.valueName -and (Test-RehearsalSnapshot (PresetData $_.after) $wanted.original)}).Count -ne 1}).Count
- $reported=-not@($script:preset.rows|Where-Object {$_.reported.configured -cnotcontains $_.option -or -not(Test-RehearsalSnapshot $_.reported.value $_.applied) -or -not(Test-RehearsalSnapshot $_.reported.current $_.applied)}).Count
+ $presetStatus=Core 'tweak-status' @{};$kept=@(PresetOwn $presetStatus.state.profiles)
+ foreach($row in @($script:preset.rows)){$setting=@(@($presetStatus.settings)|Where-Object {$_ -and $_.id -ceq $row.setting});$seen=@(if($setting.Count -eq 1){PresetAt $setting[0].observations $row.address});$row.reported=@{configured=@(if($setting.Count -eq 1){@($setting[0].configuredChoices)|Where-Object {$_}});value=$(if($seen.Count -eq 1){PresetData $seen[0].value}else{'unreported'});current=(Read-RehearsalPresetValue $row.address)}}
+ $undo=PresetUndo 'undo';$offered=Test-PresetUndo $undo.plan
+ $reported=-not@(@($script:preset.rows)|Where-Object {@($_.reported.configured) -cnotcontains $_.option -or -not(Test-RehearsalSnapshot $_.reported.value $_.applied) -or -not(Test-RehearsalSnapshot $_.reported.current $_.applied)}).Count
  $selections=$(if($kept.Count -eq 1){PresetChoices $kept[0].selections})
  Check 'new version reports the preset still applied with Undo offered' @{profiles=$kept.Count;selections=$selections;expected=$script:preset.selections;undoOffered=$offered;settings=(PresetEvidence).settings} ($kept.Count -eq 1 -and $selections -ceq $script:preset.selections -and $reported -and $offered)
- PresetRestore $undo
+ Invoke-RehearsalMutation $stateEntry 'preset-undo' {PresetRestore $undo}
  $presetAfter=Core 'tweak-status' @{}
- foreach($row in $script:preset.rows){$row.final=PresetRead $row.address}
- $held=@($script:preset.rows|Where-Object {(PresetAt @($presetAfter.state.held|Where-Object {$_}|ForEach-Object {$_.original}) $_.address).Count})
- Check 'new version Undo restores every original value' @{profiles=(PresetProfile $presetAfter).Count;held=$held.Count;settings=(PresetEvidence).settings} ((PresetProfile $presetAfter).Count -eq 0 -and $held.Count -eq 0 -and -not@($script:preset.rows|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
+ foreach($row in @($script:preset.rows)){$row.final=Read-RehearsalPresetValue $row.address}
+ $held=@(@($script:preset.rows)|Where-Object {@(PresetAt @(@($presetAfter.state.held)|Where-Object {$_}|ForEach-Object {$_.original}) $_.address).Count})
+ $left=@(PresetOwn $presetAfter.state.profiles).Count
+ Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
  $status='pass'
 }finally{
  $cleanup=[Collections.Generic.List[string]]::new()

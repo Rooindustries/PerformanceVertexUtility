@@ -57,6 +57,34 @@ function Remove-RehearsalEmptyMarkerParent([string]$Path){
  foreach($parent in $markers.parents){if($parent.path -ceq $Path){$parent.exists=$false}}
  Write-Fixture 'markers.json' $markers
 }
+function Read-RehearsalRegistryKey([string]$Hive,[string]$Path){
+ $id=$Hive+'\'+$Path;$keys=@(@((Read-Fixture 'registry.json').keys)|Where-Object {$_})
+ $row=@($keys|Where-Object {$_.id -ceq $id});if(-not$row.Count){return $null}
+ @{values=@(@($row[0].values)|Where-Object {$_}|Sort-Object name);subkeys=@($keys|Where-Object {$_.id.StartsWith($id+'\') -and $_.id.Substring($id.Length+1) -notlike '*\*'}|ForEach-Object {$_.id.Substring($id.Length+1)}|Sort-Object)}
+}
+function Write-RehearsalRegistryValue([string]$Hive,[string]$Path,[string]$Name,$Value){
+ $registry=Read-Fixture 'registry.json';$keys=[Collections.Generic.List[object]]::new();foreach($key in @(@($registry.keys)|Where-Object {$_})){$keys.Add($key)}
+ if($Value.exists){$parts=$Path.Split('\');for($i=1;$i -le $parts.Count;$i++){$ancestor=$Hive+'\'+($parts[0..($i-1)] -join '\');if(-not@($keys|Where-Object {$_.id -ceq $ancestor}).Count){$keys.Add([pscustomobject]@{id=$ancestor;values=@()})}}}
+ $row=@($keys|Where-Object {$_.id -ceq ($Hive+'\'+$Path)})
+ if($row.Count){$row[0].values=@(@(@($row[0].values)|Where-Object {$_ -and $_.name -cne $Name})+@($(if($Value.exists){[pscustomobject]@{name=$Name;type=[int]$Value.type;data=[string]$Value.data}}))|Sort-Object name)}
+ $registry.keys=@($keys|Sort-Object id);Write-Fixture 'registry.json' $registry
+}
+function Remove-RehearsalRegistryKey([string]$Hive,[string]$Path){
+ $key=Read-RehearsalRegistryKey $Hive $Path
+ if(-not$key -or @($key.values).Count -or @($key.subkeys).Count){return}
+ $registry=Read-Fixture 'registry.json';$registry.keys=@(@($registry.keys)|Where-Object {$_ -and $_.id -cne ($Hive+'\'+$Path)});Write-Fixture 'registry.json' $registry
+}
+$explorer='Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';$tweakState='SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\fixture-user'
+function Set-FixturePresetApplied{
+ Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AAAAAA=='}
+ Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' @{exists=$true;type=4;data='AQAAAA=='}
+ Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BAUG'}
+}
+function Undo-FixturePreset{
+ Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AQAAAA=='}
+ Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' @{exists=$true;type=1;data='MQAAAA=='}
+ Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'}
+}
 function Get-CimInstance([string]$Class){if($Class -cne 'Win32_Process'){throw 'Unexpected fixture query.'};@()}
 function Launch{
  Add-HarnessEntry 'process' @{pid=999999;creationTimeFileTimeUtc='fixture-birth';imagePath='fixture-app'} 'app'|Out-Null
@@ -78,8 +106,12 @@ function Initialize-Fixture{
  Write-Fixture 'scheduler.json' @{tasks=$tasks;folders=@('\')}
  Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$true});values=@(@{name=(Join-Path $OutRoot 'data');kind='String';value='fixture-user'},@{name=((Join-Path $OutRoot 'data')+'|binary');kind='Binary';value=@(0,255,7)})}
  if($Case -eq 'JourneyEmpty'){Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$false});values=@()}}
+ Write-Fixture 'registry.json' @{keys=@()}
+ Undo-FixturePreset;Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='AQID'}
+ Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE' 'fixture' @{exists=$true;type=4;data='AAAAAA=='};Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE' 'fixture' @{exists=$false}
+ if($Case -eq 'JourneyEmpty'){Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$false};foreach($path in $tweakState,'SOFTWARE\RooIndustriesOptimizationSuite\Tweaks','SOFTWARE\RooIndustriesOptimizationSuite'){Remove-RehearsalRegistryKey 'LocalMachine' $path}}
  Write-Fixture 'ledger.json' @{frameId='fixture';manifestSha256='fixture-hash';machine=$env:COMPUTERNAME;entries=@();invocations=@()}
- Write-Fixture 'before.json' @{paths=@(foreach($name in 'data','fresh','shortcut.lnk'){Get-RehearsalPathState (Join-Path $OutRoot $name)});tasks=$tasks;markers=(Read-Fixture 'markers.json')}
+ Write-Fixture 'before.json' @{paths=@(foreach($name in 'data','fresh','shortcut.lnk'){Get-RehearsalPathState (Join-Path $OutRoot $name)});tasks=$tasks;markers=(Read-Fixture 'markers.json');registry=(Read-Fixture 'registry.json')}
 }
 function Assert-FixtureRestored{
  $before=Read-Fixture 'before.json'
@@ -88,6 +120,7 @@ function Assert-FixtureRestored{
  if(-not(Test-RehearsalSnapshot @($before.tasks|Sort-Object name) $tasks)){throw 'Original fixture tasks differ.'}
  $markers=Read-Fixture 'markers.json'
  if(-not(Test-RehearsalSnapshot $before.markers $markers)){throw 'Original fixture markers differ.'}
+ if(-not(Test-RehearsalSnapshot $before.registry (Read-Fixture 'registry.json'))){throw 'Original fixture registry differs.'}
  foreach($entry in @((Read-Fixture 'ledger.json').entries|Where-Object kind -EQ 'rehearsal-state')){if($entry.state -cne 'restored' -or -not$entry.metadata.restored){throw 'Recovery reported success without persisted completion.'}}
 }
 function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
@@ -118,9 +151,9 @@ if($Case -eq 'All'){
     if(@([IO.File]::ReadAllLines((Join-Path $root 'checkpoints.txt'))).Count -ne $index){throw ($stdout.Result+$stderr.Result+'; wrong termination boundary.')}
     [IO.File]::ReadAllText((Join-Path $root 'ledger.json'))|ConvertFrom-Json|Out-Null
     Child 'Recover' $root
-    $ledger=Get-HarnessFileSha256 (Join-Path $root 'ledger.json');$scheduler=Get-HarnessFileSha256 (Join-Path $root 'scheduler.json');$markers=Get-HarnessFileSha256 (Join-Path $root 'markers.json')
+    $ledger=Get-HarnessFileSha256 (Join-Path $root 'ledger.json');$scheduler=Get-HarnessFileSha256 (Join-Path $root 'scheduler.json');$markers=Get-HarnessFileSha256 (Join-Path $root 'markers.json');$registry=Get-HarnessFileSha256 (Join-Path $root 'registry.json')
     Child 'Recover' $root
-    if($ledger -cne (Get-HarnessFileSha256 (Join-Path $root 'ledger.json')) -or $scheduler -cne (Get-HarnessFileSha256 (Join-Path $root 'scheduler.json')) -or $markers -cne (Get-HarnessFileSha256 (Join-Path $root 'markers.json'))){throw 'Second recovery wrote state.'}
+    if($ledger -cne (Get-HarnessFileSha256 (Join-Path $root 'ledger.json')) -or $scheduler -cne (Get-HarnessFileSha256 (Join-Path $root 'scheduler.json')) -or $markers -cne (Get-HarnessFileSha256 (Join-Path $root 'markers.json')) -or $registry -cne (Get-HarnessFileSha256 (Join-Path $root 'registry.json'))){throw 'Second recovery wrote state.'}
     $results.Add(@{check=($journey+'-kill-'+$index);boundary=$steps[$index-1];status='pass'})
    }catch{$results.Add(@{check=($journey+'-kill-'+$index);boundary=$steps[$index-1];status='fail';error=$_.Exception.Message})}
    if($index%20 -eq 0){Write-Output ('Checked '+$index+'/'+$steps.Count+' termination boundaries')}
@@ -246,7 +279,11 @@ switch($Case){
  {$_ -in 'Journey','JourneyEmpty'}{
   $entry=Save-RehearsalState $paths $roots
   Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry
-  Start-RehearsalApp $entry;Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry
+  Start-RehearsalApp $entry
+  Save-RehearsalPreset $entry (New-RehearsalPreset 'fixture-user' @(foreach($name in 'HideFileExt','Hidden'){$address=@{hive='CurrentUser';view='Registry64';kind='value';keyPath=$explorer;valueName=$name};@{address=$address;original=(Read-RehearsalPresetValue $address)}}))
+  Invoke-RehearsalMutation $entry 'preset-apply' {Set-FixturePresetApplied}
+  Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry
   Restore-RehearsalState $entry;Assert-FixtureRestored
  }
  'Recover'{
