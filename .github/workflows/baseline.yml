@@ -83,9 +83,10 @@ jobs:
           [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\RooIndustriesSeededKept.exe').SetValue('', 'C:\Windows\System32\cmd.exe')
           $denied = $classes.CreateSubKey('RooIndustriesSeededDenied')
           $denied.CreateSubKey('shell\open\command').SetValue('', '"C:\Program Files\RooIndustriesSeeded\denied.exe" "%1"')
-          $acl = Get-Acl -LiteralPath HKLM:\SOFTWARE\Classes\RooIndustriesSeededDenied
+          $denied = $classes.OpenSubKey('RooIndustriesSeededDenied', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions')
+          $acl = $denied.GetAccessControl()
           $acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')), 'ReadKey', 'None', 'None', 'Deny')))
-          Set-Acl -LiteralPath HKLM:\SOFTWARE\Classes\RooIndustriesSeededDenied -AclObject $acl
+          $denied.SetAccessControl($acl)
           $python = & python -c 'import sys; print(sys.base_prefix)'
           New-Item -ItemType Directory -Path (Join-Path $python 'Lib\site-packages\rooindustriesseeded') | Out-Null
           foreach ($to in (Join-Path $python 'DLLs\RooIndustriesSeeded.pyd'), (Join-Path $python 'Lib\site-packages\rooindustriesseeded\seeded.pyd'), (Join-Path (Split-Path -Parent (Get-Command dotnet.exe).Source) 'RooIndustriesSeeded.dll')) { Copy-Item -LiteralPath C:\Windows\System32\RooIndustriesSeeded.exe -Destination $to }
