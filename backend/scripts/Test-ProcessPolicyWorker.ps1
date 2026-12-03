@@ -72,22 +72,57 @@ function Fill([string]$Template,[hashtable]$Values){
 function Start-Limited([string]$Script){
     $marker=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-limited-'+[Guid]::NewGuid().ToString('N'))
     $announce=@'
+trap {[IO.File]::AppendAllText('ERRORS',($_|Out-String));break}
 try {& {
     $ErrorActionPreference='Stop'
     [IO.File]::WriteAllText('MARKER.tmp',[string]$PID+' '+[Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc())
     [IO.File]::Move('MARKER.tmp','MARKER')
-}} catch {exit 1}
+}} catch {[IO.File]::AppendAllText('ERRORS',($_|Out-String));exit 1}
 '@
-    $Script=(Fill $announce @{MARKER=$marker})+"`n"+$Script
+    $Script=(Fill $announce @{MARKER=$marker;ERRORS=$marker+'.errors'})+"`n"+$Script
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $runasStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'),('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"'))
     $runas=[RooIndustriesJobChild]::Start($runasStart)
-    $launch=[pscustomobject]@{runas=$runas;command=$encoded;marker=$marker}
+    $launch=[pscustomobject]@{runas=$runas;command=$encoded;marker=$marker;errors=$marker+'.errors'}
     $limitedLaunches.Add($launch)
     if(-not $runas.WaitForExit(60000)){$runas.Stop('runas /trustlevel did not finish')}
-    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode+': '+$runas.Output+$runas.Error)}
-    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw ('The non-elevated process did not start: '+$runas.Output+$runas.Error)}
+    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode+': '+(Get-LaunchSaid $launch))}
+    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw ('The non-elevated process did not start: '+(Get-LaunchSaid $launch))}
     return $launch
+}
+function Get-LaunchSaid($Launch){
+    $said=$Launch.runas.Output+$Launch.runas.Error
+    try {
+        $failed=if(Test-Path -LiteralPath $Launch.errors){[IO.File]::ReadAllText($Launch.errors)}
+        if($failed){$said+="`nThe non-elevated process failed: "+$failed}
+    } catch {$said+="`nThe non-elevated process's errors could not be read: "+$_.Exception.Message}
+    return $said
+}
+function Stop-Launch($Launch){
+    $rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
+    $identity=Read-LaunchMarker $Launch.marker
+    $tree=[Collections.Generic.List[object]]::new()
+    if($identity){
+        $started=[DateTime]::FromFileTime($identity.started)
+        $image=Join-Path $PSHOME 'powershell.exe'
+        $tree.Add([pscustomobject]@{ProcessId=$identity.id;CreationDate=$started;ExecutablePath=$image})
+    } else {
+        $named=@($rows|Where-Object {$_.Name -in @('conhost.exe','powershell.exe') -and $_.CommandLine})
+        foreach($row in @($named|Where-Object {$_.CommandLine.Contains($Launch.command)})){$tree.Add($row)}
+    }
+    for($i=0;$i -lt $tree.Count;$i++){
+        $parent=$tree[$i]
+        foreach($row in @($rows|Where-Object {$_.ParentProcessId -eq $parent.ProcessId})){
+            if($row.CreationDate -and $row.CreationDate -gt $parent.CreationDate){$tree.Add($row)}
+        }
+    }
+    $targets=@($tree|ForEach-Object {
+        [pscustomobject]@{processId=$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}
+    })
+    foreach($outcome in @(Stop-RooIndustriesProcesses $targets 15000)){
+        if($outcome.result -in 'Stopped','Gone'){continue}
+        'process '+$outcome.target.processId+' was not stopped: '+$outcome.result+' '+$outcome.code+' '+$outcome.exception
+    }
 }
 function Read-LaunchMarker([string]$Path){
     if(-not (Test-Path -LiteralPath $Path)){return $null}
@@ -175,7 +210,7 @@ function Invoke-Limited([string]$Script){
     Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
     $launch=Start-Limited $Script
     try {
-        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+$launch.runas.Output+$launch.runas.Error)}
+        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+(Get-LaunchSaid $launch))}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
     } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
@@ -584,7 +619,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
 '@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady})
-    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+$watchLaunch.runas.Output+$watchLaunch.runas.Error)}
+    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+(Get-LaunchSaid $watchLaunch))}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
     Worker 'Sync'|Out-Null
@@ -594,7 +629,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Worker 'Sync'|Out-Null
     $decoy=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-decoy-'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($decoy,'{"policyRoot":"decoy","paused":false}',[Text.UTF8Encoding]::new($false))
-    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+$watchLaunch.runas.Output+$watchLaunch.runas.Error)}
+    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+(Get-LaunchSaid $watchLaunch))}
     $decoyText=[IO.File]::ReadAllText($decoy);Remove-Item -LiteralPath $decoy -Force
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force
@@ -643,10 +678,13 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     $cleanupClock=[Diagnostics.Stopwatch]::StartNew()
     foreach($launch in $limitedLaunches){
         $ended=Wait-Until {Test-LaunchEnded $launch} (150-$cleanupClock.Elapsed.TotalSeconds) 500
-        if($null -eq $ended){$cleanupProblems.Add('a non-elevated test process could not be shown to have exited')}
+        if($null -ne $ended){continue}
+        $cleanupProblems.Add('a non-elevated test process had not exited, so it was stopped with its children')
+        try {foreach($left in @(Stop-Launch $launch)){$cleanupProblems.Add($left)}}
+        catch {$cleanupProblems.Add('a non-elevated test process could not be stopped: '+$_.Exception.Message)}
     }
     foreach($launch in $limitedLaunches){$launch.runas.Dispose()}
-    $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker;$_.marker+'.tmp'})|Where-Object {$_})
+    $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker;$_.marker+'.tmp';$_.errors})|Where-Object {$_})
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
