@@ -42,6 +42,7 @@ exit 0
     $installerPath=Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss'
     $helperPath=Join-Path $Source 'tools\release\SetupProcess.iss'
     $installer=[IO.File]::ReadAllText($installerPath);$helper=[IO.File]::ReadAllText($helperPath)
+    $setupFiles=@([regex]::Matches($installer,'(?m)^Source: .*; Flags: dontcopy\r?$')|ForEach-Object {$_.Value.TrimEnd()}) -join "`n"
     Compile $installerPath 'ProductInstallerCompileOnly'
     $code=$installer.Substring($installer.IndexOf('[Code]')+6)
     $code=$code.Replace('function InitializeSetup(): Boolean;','function ProductInitializeSetup(): Boolean;').Replace('procedure DeinitializeSetup();','procedure ProductDeinitializeSetup();')
@@ -103,8 +104,7 @@ DisableDirPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=SetupEventProof
 [Files]
-Source: "{#SourceDir}\backend\scripts\Invoke-GovernorSetup.ps1"; Flags: dontcopy
-Source: "{#SourceDir}\backend\scripts\BrandCompatibility.Common.ps1"; Flags: dontcopy
+$setupFiles
 Source: "{#SourceDir}\proof-payload.txt"; DestDir: "{app}"; Flags: ignoreversion
 [Code]
 $code
