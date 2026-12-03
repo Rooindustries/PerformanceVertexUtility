@@ -128,6 +128,9 @@ public static class PolicyRootSecurity
     private static bool Secure(string root, ProtectedFolder kind, string? userSid, bool repairMarked)
     {
         root = Normalize(root);
+#if GOVERNOR_TEST_HOOKS
+        if (TestStorage.DataRoot is not null) TestStorage.UnlinkedTree(TestStorage.Data(root));
+#endif
         var parent = Path.GetDirectoryName(root) ?? throw new InvalidDataException("The " + kind.Label + " needs a parent folder.");
         var name = Path.GetFileName(root);
         RequireElevated(kind);

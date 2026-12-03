@@ -1,6 +1,7 @@
 #if GOVERNOR_TEST_HOOKS
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
 static class TestStorageExitChecks
@@ -69,11 +70,35 @@ static class TestStorageExitChecks
                 var markRefused = Stopped(Path.Combine(marked, "data"), markedPolicy);
                 var markUntouched = !Directory.Exists(Path.Combine(markedPolicy, "logs"));
                 check(markRefused && markUntouched, "A folder whose marker is a link is not a test fixture");
+                File.Delete(Path.Combine(marked, "roo-industries-fixture.marker"));
+                File.WriteAllText(Path.Combine(marked, "roo-industries-fixture.marker"), "");
+                var storeRefused = Stopped(data, Path.Combine(marked, "fixture.json"), "--fixture-store-child");
+                var storeName = "Custom settings in another marked fixture are refused before they are read";
+                check(storeRefused && !Directory.Exists(Path.Combine(marked, "settings")), storeName);
             }
             finally
             {
                 if (Directory.Exists(marked)) Directory.Delete(marked, true);
             }
+            var operations = Path.Combine(data, "operations");
+            var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
+            Directory.CreateDirectory(operations);
+            Directory.CreateSymbolicLink(timer, outside);
+            var timerRefused = Stopped(data, operations, "--timer-link-child");
+            var timerKept = new DirectoryInfo(timer).Attributes.HasFlag(FileAttributes.ReparsePoint);
+            var timerName = "A linked timer folder in the test data is refused, not moved aside and replaced";
+            check(timerRefused && timerKept && !Directory.EnumerateFileSystemEntries(outside).Any(), timerName);
+            Directory.Delete(timer);
+            var rules = Path.Combine(data, "linked-rules");
+            Directory.CreateSymbolicLink(rules, outside);
+            using (OwnedRegistryKey.Create(Registry.LocalMachine, Markers))
+            {
+                var rootRefused = Stopped(data, rules, "--secure-link-child");
+                var rootKept = new DirectoryInfo(rules).Attributes.HasFlag(FileAttributes.ReparsePoint);
+                var rootName = "A linked protected folder in the test data is refused, not moved aside and replaced";
+                check(rootRefused && rootKept && !Directory.EnumerateFileSystemEntries(outside).Any(), rootName);
+            }
+            Directory.Delete(rules);
         }
         finally
         {
@@ -89,9 +114,24 @@ static class TestStorageExitChecks
         }
     }
 
-    public static void Child(string policy)
+    public static readonly string[] Modes =
+        ["--log-link-child", "--fixture-store-child", "--timer-link-child", "--secure-link-child"];
+    private static readonly string Markers = "Software\\RooIndustriesStorageFixture-" + Guid.NewGuid().ToString("N");
+
+    public static void Child(string mode, string path)
     {
-        try { Console.WriteLine("continued " + new ProcessPolicyStore(policy).ReadRules().Length); }
+        try
+        {
+            if (mode == "--fixture-store-child") CustomTweaks.UseCustomSettingsFixture(path);
+            var empty = new TweakCatalog(1, "test", [], []);
+            Console.WriteLine("continued " + (mode switch
+            {
+                "--fixture-store-child" => CustomTweaks.Merge(empty).Settings.Length.ToString(),
+                "--timer-link-child" => OperationsFolder.EnsureTimerFolder(path),
+                "--secure-link-child" => PolicyRootSecurity.Secure(path, OperationsFolder.Kind).ToString(),
+                _ => new ProcessPolicyStore(path).ReadRules().Length.ToString(),
+            }));
+        }
         catch (Exception error) { Console.WriteLine("continued after " + error.GetType().Name); }
     }
 
@@ -102,13 +142,14 @@ static class TestStorageExitChecks
         return policy;
     }
 
-    private static bool Stopped(string data, string policy)
+    private static bool Stopped(string data, string policy, string mode = "--log-link-child")
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!);
         start.RedirectStandardOutput = true;
-        start.ArgumentList.Add("--log-link-child");
+        start.ArgumentList.Add(mode);
         start.ArgumentList.Add(policy);
         start.Environment["ROO_INDUSTRIES_TEST_DATA_ROOT"] = data;
+        start.Environment["ROO_INDUSTRIES_TEST_REGISTRY_ROOT"] = Markers;
         using var child = Process.Start(start)!;
         var output = child.StandardOutput.ReadToEnd();
         child.WaitForExit();

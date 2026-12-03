@@ -38,7 +38,7 @@ if (args is ["--mitigation-rows", var mitigationRepo, var mitigationEvidence]) {
 if (args is ["--security-rows", var securityRepo, var securityEvidence]) { MissingCommandChecks.RunReal(Check, securityRepo, securityEvidence); return; }
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
 #if GOVERNOR_TEST_HOOKS
-if (args is ["--log-link-child", var linkedPolicy]) { TestStorageExitChecks.Child(linkedPolicy); return; }
+if (args is [var childMode, var childPath] && TestStorageExitChecks.Modes.Contains(childMode)) { TestStorageExitChecks.Child(childMode, childPath); return; }
 #endif
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }

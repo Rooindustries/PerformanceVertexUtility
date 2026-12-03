@@ -13,7 +13,7 @@ public static class CustomTweaks
     private static string? fixtureStore;
     public static void UseCustomSettingsFixture(string fixture) =>
         fixtureStore = Path.Combine(TestStorage.Folder(Path.GetDirectoryName(Path.GetFullPath(fixture))!), "settings", "custom-windows-settings.json");
-    private static string Store => fixtureStore is { } store ? TestStorage.Folder(store)
+    private static string Store => fixtureStore is { } store ? TestStorage.Data(TestStorage.Folder(store))
         : TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json"));
 #else
     private static string Store => Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json");
