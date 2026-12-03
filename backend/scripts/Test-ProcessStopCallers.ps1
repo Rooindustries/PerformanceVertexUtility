@@ -17,8 +17,7 @@ $stopHooks=Join-Path $validation 'RooIndustriesProcessStopHooks.cs'
 if(-not (Test-Path -LiteralPath $stopSource)){$stopSource=''}
 if(-not ('RooIndustriesProcessFixture' -as [type])){Add-Type -Path $fixture}
 if($stopSource){Add-Type -Path $stopSource,$stopHooks}
-$helpers=[IO.File]::ReadAllText((Join-Path $validation 'ProcessStopTest.Common.ps1'))
-. ([scriptblock]::Create($helpers))
+. (Join-Path $validation 'ProcessStopTest.Common.ps1')
 $job=[RooIndustriesProcessFixture]::Job()
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
 function Start-Held([string]$File,[string[]]$Arguments){
