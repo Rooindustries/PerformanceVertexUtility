@@ -42,16 +42,20 @@ function Errors {
 
 function Open-App {
     if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) } else { [IO.File]::WriteAllText($settings, '{}') }
-    $env:ROO_INDUSTRIES_INITIAL_NAV = 'settings'
     $script:app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
     $script:window = Poll {
         if ($script:app.HasExited) { throw ('The app exited during startup with code ' + $script:app.ExitCode) }
         $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:app.Id)
-        $candidate = $A::RootElement.FindFirst($TS::Children, $mine)
-        $effects = [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'EffectsToggle')
-        if ($candidate -and $candidate.FindFirst($TS::Descendants, $effects)) { $candidate }
+        $A::RootElement.FindFirst($TS::Children, $mine)
     } 120
-    if (-not $script:window) { throw 'The app window with Settings did not appear.' }
+    if (-not $script:window) { throw 'The app window did not appear.' }
+    $named = [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Settings')
+    $listItem = [Windows.Automation.ControlType]::ListItem
+    $isItem = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $listItem)
+    $item = Poll { $script:window.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new($named, $isItem)) } 60
+    if (-not $item) { throw 'The Settings item did not appear.' }
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    if (-not (Poll { Find 'EffectsToggle' } 30)) { throw 'The Settings page did not open.' }
     $script:held = [IO.FileStream]::new($settings, 'Open', 'Read', 'ReadWrite')
 }
 
