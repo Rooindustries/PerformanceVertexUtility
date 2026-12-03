@@ -142,10 +142,11 @@ try {
     foreach ($name in 'Invoke-HardwareSuite.ps1', 'SandboxVm.Common.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $tools }
     Set-Content -LiteralPath (Join-Path $tools 'hardware-list.json') -Value '{"suites":[{"suite":"backend/scripts/Exit-AfterOutput.ps1","hardware":"none"}]}'
     Set-Content -LiteralPath (Join-Path $copy 'backend\scripts\Exit-AfterOutput.ps1') -Value @'
-Add-Type -Name StdHandles -Namespace RooIndustries -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);'
-foreach ($which in -11, -12) { [void][RooIndustries.StdHandles]::CloseHandle([RooIndustries.StdHandles]::GetStdHandle($which)) }
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -Name Pipes -Namespace RooIndustries -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint GetFileType(IntPtr handle); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle); [DllImport("kernel32.dll")] public static extern void ExitProcess(uint code);'
+for ($handle = 4; $handle -lt 65536; $handle += 4) { if ([RooIndustries.Pipes]::GetFileType([IntPtr]$handle) -eq 3) { [void][RooIndustries.Pipes]::CloseHandle([IntPtr]$handle) } }
 Start-Sleep -Seconds 5
-exit 7
+[RooIndustries.Pipes]::ExitProcess(7)
 '@
     $late = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tools 'Invoke-HardwareSuite.ps1') -Suite 'backend/scripts/Exit-AfterOutput.ps1' -OutRoot (Join-Path $out 'late') 2>&1 | Out-String }; $lateCode = $LASTEXITCODE
     $recorded = try { (Get-Content -LiteralPath (Join-Path $out 'late\hardware-run.json') -Raw | ConvertFrom-Json).exitCode } catch { $null }
