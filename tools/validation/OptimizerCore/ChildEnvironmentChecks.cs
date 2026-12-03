@@ -342,15 +342,15 @@ static class ChildEnvironmentChecks
             var selected = Path.Combine(root, "O\u2019Neil caf\u00e9");
             Directory.CreateDirectory(selected);
             foreach (var file in Directory.GetFiles(fixture)) File.Copy(file, Path.Combine(selected, Path.GetFileName(file)));
-            var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["TEMP"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
-            var crafted = "x\u2019; New-Item -ItemType File -Path $env:TEMP -Name " + Path.GetFileName(marker) + "; \u2019.dll";
+            var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+            var crafted = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019.dll";
             File.WriteAllText(Path.Combine(selected, crafted), "fixture");
             try
             {
                 var inspected = ScewinProvider.Inspect(selected);
                 check(!File.Exists(marker), "A package file named with a typographic apostrophe runs no command during the signature check");
                 check(inspected.Files.Select(file => file.Name).Order(StringComparer.Ordinal).SequenceEqual(new[] { "SCEWIN64.exe", crafted }.Order(StringComparer.Ordinal)),
-                    "The signature check reads every package file byte for byte from a folder named with a typographic apostrophe");
+                    "The signature check reads every package file byte for byte from a folder named with a typographic apostrophe: " + string.Join(" | ", inspected.Files.Select(file => file.Name)));
             }
             finally { File.Delete(marker); }
             var package = ScewinProvider.Inspect(fixture);
