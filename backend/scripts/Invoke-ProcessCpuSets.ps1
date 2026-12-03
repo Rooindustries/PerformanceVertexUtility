@@ -15,7 +15,7 @@ $result=[pscustomobject]@{
     schemaVersion=1; actionId='performance.cpuSets.'+$Action.ToLowerInvariant(); status='failed'; dryRun=$true
     capturedAtUtc=Get-RooIndustriesUtcStamp; data=$null; journalPath=$null; changed=$false; restoreAvailable=$false; errors=@()
 }
-$target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
+$target=$null; $lease=$null; $gate=$null; $processLease=$null; $journal=$null
 $outputSafe=$false
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
@@ -62,9 +62,8 @@ try {
                 $preview=$journal.preview
                 Assert-RooIndustriesOperationOwner $preview.owner
             } elseif ($Action -eq 'Restore') { throw 'Restore journal no longer exists.' }
-            $processLease=[Threading.Mutex]::new($false,('Local\RooIndustriesCpuSets-'+$preview.identity.processId+'-'+$preview.identity.creationTimeFileTimeUtc))
-            try { $processLocked=$processLease.WaitOne(0) } catch [Threading.AbandonedMutexException] { $processLocked=$true }
-            if (-not $processLocked) { throw 'Another CPU Set operation is controlling this process.' }
+            $created=[long]$preview.identity.creationTimeFileTimeUtc
+            $processLease=Enter-RooIndustriesProcessInstanceLock ([int]$preview.identity.processId) ([Diagnostics.Stopwatch]::new()) $created
             $target=[RooIndustries.Optimization.CpuSets.Target]::new([int]$preview.identity.processId,$true)
             $identity=$target.Identity()
             Assert-RooIndustriesCpuSetIdentity $preview.identity $identity
@@ -113,9 +112,8 @@ try {
     $result.data=$journal
 } finally {
     if ($null -ne $target) { $target.Dispose() }
-    if ($processLocked) { $processLease.ReleaseMutex() }
+    Exit-RooIndustriesProcessInstanceLock $processLease
     Exit-RooIndustriesGovernorGate $gate
-    if ($null -ne $processLease) { $processLease.Dispose() }
     if ($null -ne $lease) { $lease.Dispose() }
 }
 $result.restoreAvailable=($null -ne $journal -and $journal.status -in @('applied','apply-intent','restore-intent','needs-reconciliation'))

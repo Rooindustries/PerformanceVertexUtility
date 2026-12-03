@@ -298,6 +298,65 @@ function Exit-RooIndustriesGovernorGate($Gate) {
     try {$Gate.ReleaseMutex()} finally {$Gate.Dispose()}
 }
 
+function Wait-RooIndustriesMutex([Threading.Mutex]$Mutex,[int]$Milliseconds) {
+    try {return $Mutex.WaitOne($Milliseconds)}
+    catch {
+        $failure=$_.Exception
+        while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){
+            $failure=$failure.InnerException
+        }
+        if($failure -isnot [Threading.AbandonedMutexException]){throw}
+        return $true
+    }
+}
+
+function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created=0) {
+    $hooks=Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf
+    if($Created -le 0){
+        $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if($null -eq $process){return $null}
+        $handle=Open-RooIndustriesProcessControlHandle $process 0x1000
+        [long]$exited=0;[long]$kernel=0;[long]$user=0
+        $native=[RooIndustriesNativeProcessControl]
+        try {$read=$native::GetProcessTimes($handle,[ref]$Created,[ref]$exited,[ref]$kernel,[ref]$user)}
+        finally {[void]$native::CloseHandle($handle)}
+        if(-not $read -or $Created -le 0){throw 'Windows could not read when this process started.'}
+    }
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    $name='Local\RooProcessControls-'+$ProcessId.ToString($invariant)+'-'+$Created.ToString($invariant)
+    $mutex=[Threading.Mutex]::new($false,$name)
+    $held=$false
+    try {
+        $held=Wait-RooIndustriesMutex $mutex 0
+        if(-not $held){
+            $marker=$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER
+            if($hooks -and $marker){[IO.File]::WriteAllText($marker,'')}
+            $left=[Math]::Max(0,3000-[int]$LockWait.ElapsedMilliseconds)
+            $LockWait.Start()
+            try {$held=Wait-RooIndustriesMutex $mutex $left} finally {$LockWait.Stop()}
+        }
+        if(-not $held){throw 'Another operation controls this process instance.'}
+        $gate=$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD
+        if($hooks -and $gate){
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while(-not (Test-Path -LiteralPath $gate)){
+                if($clock.ElapsedMilliseconds -gt 60000){throw ('The test gate '+$gate+' did not open within 60 s.')}
+                Start-Sleep -Milliseconds 20
+            }
+        }
+        return $mutex
+    } catch {
+        if($held){$mutex.ReleaseMutex()}
+        $mutex.Dispose()
+        throw
+    }
+}
+
+function Exit-RooIndustriesProcessInstanceLock($Lock) {
+    if($null -eq $Lock){return}
+    try {$Lock.ReleaseMutex()} finally {$Lock.Dispose()}
+}
+
 function Get-RooIndustriesGovernorOwnedControls {
     param([int]$ProcessId,[string]$ExecutablePath,[string]$ImageName,[string]$CreationTimeFileTimeUtc)
     $ownership=Get-RooIndustriesGovernorOwnership

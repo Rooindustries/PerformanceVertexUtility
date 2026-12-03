@@ -123,6 +123,7 @@ function New-BackupMetadata {
 }
 
 $journalLock = $null
+$instanceLocks = New-Object System.Collections.Generic.List[object]
 try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
@@ -212,9 +213,18 @@ try {
     }
 
     $snapshots = New-Object System.Collections.Generic.List[object]
+    $lockWait = [System.Diagnostics.Stopwatch]::new()
     foreach ($entry in @($candidateEntries.ToArray())) {
         $entryChanges = @(Get-RooIndustriesPreviewControlChanges $entry | Where-Object { -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) })
 
+        $lockError = $null
+        $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
+        try { $instanceLocks.Add((Enter-RooIndustriesProcessInstanceLock $processId $lockWait)) }
+        catch { $lockError = $_.Exception.Message }
+        if ($lockError) {
+            $skipped.Add((New-ApplySkippedItem $entry $lockError $entryChanges)) | Out-Null
+            continue
+        }
         $identity = Get-LiveProcessIdentity $entry
         if (-not $identity.exists -or -not $identity.matches) {
             $skipped.Add((New-ApplySkippedItem $entry $identity.reason $entryChanges @() 'identity-mismatch')) | Out-Null
@@ -387,5 +397,6 @@ try {
     Write-RooIndustriesJsonOutput $envelope $OutputPath
     exit 1
 } finally {
+    foreach ($instanceLock in $instanceLocks) { Exit-RooIndustriesProcessInstanceLock $instanceLock }
     if ($journalLock) { $journalLock.Dispose() }
 }

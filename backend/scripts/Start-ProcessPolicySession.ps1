@@ -186,8 +186,12 @@ try {
             Start-Sleep -Seconds ([int]$config.pollIntervalSeconds)
             continue
         }
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         try {
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
                 $seenKeys.Add($entryKey) | Out-Null
                 if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -238,6 +242,15 @@ try {
 
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                 $processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
+                $lockError = $null
+                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
+                catch { $lockError = $_.Exception.Message }
+                if ($lockError) {
+                    $skip = New-RooIndustriesProcessPolicySkippedItem $entry $lockError $pollIndex
+                    $skipped.Add($skip) | Out-Null
+                    $pollSkipped.Add($skip) | Out-Null
+                    continue
+                }
                 $originalState = Get-RooIndustriesProcessControlState $processId $null
                 $snapshot = [pscustomobject]@{
                     processId = $processId
@@ -307,6 +320,7 @@ try {
                 }
             }
         } finally {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
             Exit-RooIndustriesGovernorGate $gate
         }
 

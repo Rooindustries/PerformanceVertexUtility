@@ -353,7 +353,12 @@ public sealed class ProcessControlEngine
                     change.Status = "restoreIntent";
                     Save(journalPath, journal);
 #if GOVERNOR_TEST_HOOKS
-                    if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS"), out var intentPause) && intentPause > 0) Thread.Sleep(Math.Min(intentPause, 10000));
+                    var intentGate = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE");
+                    for (var waited = 0; !string.IsNullOrEmpty(intentGate) && !File.Exists(intentGate); waited += 20)
+                    {
+                        if (waited >= 60000) throw new TimeoutException($"The test gate {intentGate} did not open within 60 s.");
+                        Thread.Sleep(20);
+                    }
 #endif
                     if (!overwrite)
                     {
@@ -481,7 +486,18 @@ public sealed class ProcessControlEngine
         var left = waited is null || waited.Elapsed >= _instanceWait ? TimeSpan.Zero : _instanceWait - waited.Elapsed;
         bool held;
         waited?.Start();
+#if GOVERNOR_TEST_HOOKS
+        try
+        {
+            held = mutex.WaitOne(0);
+            var marker = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER");
+            if (!held && !string.IsNullOrEmpty(marker)) File.WriteAllText(marker, "");
+            held = held || mutex.WaitOne(left);
+        }
+        catch (AbandonedMutexException) { held = true; }
+#else
         try { held = mutex.WaitOne(left); } catch (AbandonedMutexException) { held = true; }
+#endif
         finally { waited?.Stop(); }
         if (!held) { mutex.Dispose(); throw new InstanceBusyException(); }
         return new MutexLease(mutex);

@@ -38,6 +38,17 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
 }
 
+function Invoke-HostAtGate([string]$CoreAction,[hashtable]$Values,[string]$GateVariable){
+    $gate=Join-Path $script:scenarioRoot ('gate-'+[Guid]::NewGuid().ToString('N'))
+    $call=Invoke-HostLater $CoreAction $Values @{$GateVariable=$gate}
+    return [pscustomobject]@{process=$call.process;output=$call.output;gate=$gate}
+}
+
+function Read-HostAfterGate($Call){
+    [IO.File]::WriteAllText($Call.gate,'open')
+    return Read-HostLater $Call
+}
+
 function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}
 
 function Test-SameText($Left,$Right){

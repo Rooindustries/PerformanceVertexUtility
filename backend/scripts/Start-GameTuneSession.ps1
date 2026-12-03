@@ -193,6 +193,8 @@ try {
 
         $gate = $null
         $gateMissed = $false
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         if ($ConfirmApply) {
             $gate = Enter-RooIndustriesGovernorGate
             if ($null -eq $gate) {
@@ -207,6 +209,8 @@ try {
                 if ($interrupted) { break }
             }
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
                 if ($null -ne $review) { $entryControlChanges = @(Select-RooIndustriesGameTuneReviewedChanges $review $entry $entryControlChanges) }
                 if ($entryControlChanges.Count -eq 0) { continue }
@@ -244,6 +248,16 @@ try {
                     continue
                 }
 
+                $lockError = $null
+                $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
+                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
+                catch { $lockError = $_.Exception.Message }
+                if ($lockError) {
+                    $skip = New-RooIndustriesGameTuneSkippedItem $entry $lockError $pollIndex
+                    $skipped.Add($skip) | Out-Null
+                    $pollSkipped.Add($skip) | Out-Null
+                    continue
+                }
                 $identity = Get-RooIndustriesGameTuneLiveProcessIdentity $entry
                 if (-not $identity.exists -or -not $identity.matches) {
                     $skip = New-RooIndustriesGameTuneSkippedItem $entry $identity.reason $pollIndex
@@ -378,6 +392,8 @@ try {
                     $skipped.Add($skip) | Out-Null
                     $pollSkipped.Add($skip) | Out-Null
                 }
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 if ($reviewStale) { break }
             }
 
@@ -405,6 +421,7 @@ try {
                 Write-SessionState $state $sessionDirectory
             }
         } finally {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
             Exit-RooIndustriesGovernorGate $gate
         }
 

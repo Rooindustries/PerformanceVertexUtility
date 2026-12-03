@@ -219,11 +219,11 @@ function Test-ScenarioClaimsApplyOnceUndoRace {
     $probe=Start-Probe $path
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
-    $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='4000'}
+    $call=Invoke-HostAtGate 'process-restore' @{journalPath=$applied.journal} 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Undo saved its intent and paused before writing'
     Set-Field $probe 'cpuPriority' 'Idle'
-    $undo=Read-HostLater $call
+    $undo=Read-HostAfterGate $call
     $kept=@(Get-ClaimsChange $undo.data 'cpuPriority')
     Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
     Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and $kept.Count -eq 1 -and $kept[0].status -eq 'leftAsSet' -and [string]$kept[0].observed -eq 'Idle') 'A value another program sets just before Undo writes is named and Undo finishes'
@@ -338,25 +338,6 @@ function Test-ScenarioClaimsUndoUnsureKeepsPending {
     ([ordered]@{sessionId=$id;snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'backup.json') -Encoding UTF8
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     Assert ($undo.status -eq 'restored' -and (Get-ClaimsChange $undo 'cpuPriority')[0].status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'When the older record says it set that value, Undo puts the original back'
-}
-
-function Test-ScenarioClaimsApplyOnceUndoOwnRace {
-    $name='ClaimsUndoGameRace.exe'
-    $probe=Start-Probe (Copy-Probe $name)
-    $repo=New-ClaimsRepo
-    $state=Join-Path $repo 'backend\state'
-    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
-    Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
-    $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='10000'}
-    $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
-    Assert ($null -ne $paused -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Undo saved its intent and paused before writing'
-    $session=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Start-GameTuneSession.ps1') -ProfilePath (New-ClaimsProfile $name 'game') -StateRoot $state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)
-    Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority while Undo was paused'
-    $undo=Read-HostLater $call
-    Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
-    Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo still puts the original back when Game priority set the value just before Undo wrote'
-    $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-GameTuneSession.ps1') -SessionPath $session.sessionPath -BackupPath $session.backupManifestPath -StateRoot $state -ConfirmApply)
-    Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Game priority Stop then closes and leaves the original in place'
 }
 
 function Show-ClaimsJournal([string]$Name,$Journal){
@@ -602,11 +583,11 @@ function Test-ScenarioClaimsUndoUnconfirmedRace {
     Set-ClaimsChangeStatus $applied.journal 'cpuPriority' 'applyIntent'
     $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
     Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority over an Apply once write that was never confirmed'
-    $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='6000'}
+    $call=Invoke-HostAtGate 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused) 'Undo saved its intent and paused before writing'
     Set-Field $probe 'cpuPriority' 'Idle'
-    $undo=Read-HostLater $call
+    $undo=Read-HostAfterGate $call
     Show-ClaimsJournal 'undo' $undo.data
     $change=(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0]
     Assert ($change.status -ne 'leftAsSet' -and (Read-RooIndustriesOperationJson $applied.journal).data.status -ne 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Idle') 'An unconfirmed Apply once write keeps recovery pending when another program changes the value just before Undo writes'
@@ -618,11 +599,11 @@ function Test-ScenarioClaimsUndoRaceOriginal {
     $repo=New-ClaimsRepo
     $probe=Start-Probe (Copy-Probe 'ClaimsRaceOriginal.exe')
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
-    $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='4000'}
+    $call=Invoke-HostAtGate 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused) 'Undo saved its intent and paused before writing'
     Set-Field $probe 'cpuPriority' 'Normal'
-    $undo=Read-HostLater $call
+    $undo=Read-HostAfterGate $call
     Show-ClaimsJournal 'undo' $undo.data
     $change=(Get-ClaimsChange $undo.data 'cpuPriority')[0]
     Assert ($undo.data.status -eq 'restored' -and $change.status -eq 'restored' -and $null -eq $change.error -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'When the original comes back just before Undo writes, Undo reports it restored instead of left as another program set it'

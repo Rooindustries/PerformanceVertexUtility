@@ -407,6 +407,8 @@ try {
         $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]'
         $pollPressureCandidateSeen = $false
 
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         $gate = Enter-RooIndustriesGovernorGate
         if ($null -eq $gate) {
             $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy, so this poll changed nothing.' 'warning' 'performance.governor' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
@@ -415,6 +417,8 @@ try {
             if ($null -ne $gate) {
                 $pollDecisions = @{}
                 foreach ($proc in @(Get-RooIndustriesPropertyArray $sample 'processes')) {
+                    Exit-RooIndustriesProcessInstanceLock $instanceLock
+                    $instanceLock = $null
                     $processId = [int](Get-RooIndustriesPropertyValue $proc 'pid' 0)
                     $processName = [string](Get-RooIndustriesPropertyValue $proc 'name' '')
                     $key = Get-GovernorProcessKey $proc
@@ -488,6 +492,15 @@ try {
                         continue
                     }
                     $pollWouldRestrain.Add($entryToApply) | Out-Null
+                    $lockError = $null
+                    try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
+                    catch { $lockError = $_.Exception.Message }
+                    if ($lockError) {
+                        $skip = New-GovernorSkippedItem $entryToApply $lockError $pollIndex
+                        $skipped.Add($skip) | Out-Null
+                        $pollSkipped.Add($skip) | Out-Null
+                        continue
+                    }
                     $identity = Get-RooIndustriesProcessGovernorLiveIdentity $entryToApply
                     if (-not $identity.exists -or -not $identity.matches) {
                         $skip = New-GovernorSkippedItem $entryToApply $identity.reason $pollIndex
@@ -622,6 +635,7 @@ try {
                 Write-GovernorSessionState $state $sessionDirectory
             }
         } finally {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
             Exit-RooIndustriesGovernorGate $gate
         }
 

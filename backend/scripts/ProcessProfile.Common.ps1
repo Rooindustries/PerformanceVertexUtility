@@ -1464,19 +1464,8 @@ function Confirm-RooIndustriesRestoreControl {
                     throw $script:RooIndustriesLeftAsSetChangedBack
                 }
                 if ($pass -eq 1) {
-                    $name = 'Local\RooProcessControls-' + $Process.Id.ToString([Globalization.CultureInfo]::InvariantCulture) + '-' + $created.ToString([Globalization.CultureInfo]::InvariantCulture)
-                    $instanceMutex = [Threading.Mutex]::new($false, $name)
-                    $left = [Math]::Max(0, 3000 - [int]$LockWait.ElapsedMilliseconds)
-                    $LockWait.Start()
-                    try { $instanceHeld = $instanceMutex.WaitOne($left) }
-                    catch {
-                        $failure = $_.Exception
-                        while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
-                        if ($failure -isnot [Threading.AbandonedMutexException]) { throw }
-                        $instanceHeld = $true
-                    }
-                    finally { $LockWait.Stop() }
-                    if (-not $instanceHeld) { throw 'Another operation controls this process instance.' }
+                    $instanceMutex = Enter-RooIndustriesProcessInstanceLock $Process.Id $LockWait $created
+                    $instanceHeld = $true
                 }
             }
             if (-not $candidateEnded) {
