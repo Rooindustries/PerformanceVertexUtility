@@ -301,13 +301,13 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         $outcome
     })
     $refusals=[Diagnostics.Stopwatch]::StartNew()
+    foreach($outcome in @($outcomes|Where-Object {$_.refused})){
+        $left=1000-$refusals.ElapsedMilliseconds;$code=0
+        try {if($left -gt 0 -and [string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int]$left,[ref]$code) -eq 'Stopped'){$outcome.result='Gone';$outcome.code=0}} catch {}
+    }
     foreach($outcome in $outcomes){
         try {
-            if($outcome.refused){
-                $code=0
-                if([string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,1000-$refusals.ElapsedMilliseconds),[ref]$code) -eq 'Stopped'){$outcome.result='Gone';$outcome.code=0}
-            }
-            elseif($outcome.result -eq 'Running'){
+            if($outcome.result -eq 'Running'){
                 $code=0
                 $outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds),[ref]$code)
                 $outcome.code=$code

@@ -67,9 +67,9 @@ function Stop-Worker {
                 if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){$failure=$_}
                 else {
                     $process=Get-Process -Id $target.processId -ErrorAction SilentlyContinue
-                    $held=$false;if($process){try{[void]$process.Handle;$held=$true}catch [InvalidOperationException]{$process.Dispose()}}
+                    $held=$false;if($process){try{[void]$process.get_Handle();$held=$true}catch [InvalidOperationException]{$process.Dispose()}catch{$process.Dispose();throw}}
                     if($held){try{
-                        if($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){try{$process.Kill()}catch{$stopError=$_;$ended=$false;try{$ended=$process.WaitForExit(1000)}catch{};if(-not $ended){throw $stopError}};$process.WaitForExit(10000)|Out-Null}
+                        if($process.get_StartTime().ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){try{$process.Kill()}catch{$stopError=$_;$ended=$false;try{$ended=$process.WaitForExit(1000)}catch{};if(-not $ended){throw $stopError}};$process.WaitForExit(10000)|Out-Null}
                     } finally {$process.Dispose()}}
                 }
             }

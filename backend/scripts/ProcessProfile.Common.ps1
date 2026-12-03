@@ -304,10 +304,10 @@ function Get-RooIndustriesRuleMatch {
         $actionType = [string](Get-RooIndustriesPropertyValue $action 'actionType' '')
         if ($ActionTypes.Count -gt 0 -and $actionType -notin $ActionTypes) { continue }
         $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)
-        if ($null -eq $found) { break }
-        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
+        if ($null -eq $found) { return [pscustomobject]@{ matched = $false; rule = $null; unknown = $true } }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule; unknown = $false } }
     }
-    return [pscustomobject]@{ matched = $false; rule = $null }
+    return [pscustomobject]@{ matched = $false; rule = $null; unknown = $false }
 }
 
 function Get-RooIndustriesSafeCandidateMatch {
@@ -317,10 +317,10 @@ function Get-RooIndustriesSafeCandidateMatch {
     )
     foreach ($rule in @(Get-RooIndustriesPropertyArray $Profile 'safeCandidates')) {
         $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $null)
-        if ($null -eq $found) { break }
-        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
+        if ($null -eq $found) { return [pscustomobject]@{ matched = $false; rule = $null; unknown = $true } }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule; unknown = $false } }
     }
-    return [pscustomobject]@{ matched = $false; rule = $null }
+    return [pscustomobject]@{ matched = $false; rule = $null; unknown = $false }
 }
 
 function Test-RooIndustriesProtectedPreviewName {
@@ -361,6 +361,7 @@ function Get-RooIndustriesProcessClassificationInfo {
     $sessionProfileMatched = $false
     $blocked = $false
     $protected = $false
+    $undecided = $false
     $risk = [string](Get-RooIndustriesPropertyValue $Process 'risk' 'low')
 
     $companionMatch = Get-RooIndustriesProtectedCompanionMatch $Process $Profile
@@ -400,6 +401,7 @@ function Get-RooIndustriesProcessClassificationInfo {
                 Add-RooIndustriesReasonCode $reasonCodes @('GAME_TARGET')
             } else {
                 $demotionMatch = Get-RooIndustriesRuleMatch $Process $Profile @('setPriority')
+                $undecided = $demotionMatch.unknown
                 if ($demotionMatch.matched) {
                     $rulePriority = [string](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $demotionMatch.rule 'action' $null) 'priorityClass' '')
                     if ($rulePriority -eq 'BelowNormal' -or $rulePriority -eq 'Idle') {
@@ -412,8 +414,9 @@ function Get-RooIndustriesProcessClassificationInfo {
                     }
                 }
 
-                if ($classification -eq 'unknown') {
+                if ($classification -eq 'unknown' -and -not $undecided) {
                     $safeMatch = Get-RooIndustriesSafeCandidateMatch $Process $Profile
+                    $undecided = $safeMatch.unknown
                     if ($safeMatch.matched) {
                         $classification = 'safeCandidate'
                         $matchedRuleId = [string](Get-RooIndustriesPropertyValue $safeMatch.rule 'ruleId' '')
@@ -435,12 +438,15 @@ function Get-RooIndustriesProcessClassificationInfo {
         }
     }
 
+    if ($undecided) {
+        Add-RooIndustriesReasonCode $reasonCodes @('COMMAND_LINE_UNREADABLE')
+    }
     if ($reasonCodes.Count -eq 0) {
         Add-RooIndustriesReasonCode $reasonCodes @('NO_PROFILE_MATCH')
     }
 
     $canChangePriority = [bool](Get-RooIndustriesPropertyValue $Process 'canChangePriority' $false)
-    if ($protected -or $blocked) { $canChangePriority = $false }
+    if ($protected -or $blocked -or $undecided) { $canChangePriority = $false }
 
     return [pscustomobject]@{
         classification = $classification

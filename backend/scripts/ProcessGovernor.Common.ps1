@@ -315,10 +315,10 @@ function Get-RooIndustriesProcessGovernorCandidateMatch {
         $enabled = [bool](Get-RooIndustriesPropertyValue $rule 'enabled' $true)
         if (-not $enabled) { continue }
         $found = Test-RooIndustriesProcessMatch $Process (Get-RooIndustriesPropertyValue $rule 'match' $rule)
-        if ($null -eq $found) { break }
-        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule } }
+        if ($null -eq $found) { return [pscustomobject]@{ matched = $false; rule = $null; unknown = $true } }
+        if ($found) { return [pscustomobject]@{ matched = $true; rule = $rule; unknown = $false } }
     }
-    return [pscustomobject]@{ matched = $false; rule = $null }
+    return [pscustomobject]@{ matched = $false; rule = $null; unknown = $false }
 }
 
 function Get-RooIndustriesProcessGovernorProfileProtectedMatch {
@@ -441,7 +441,7 @@ function Get-RooIndustriesProcessGovernorDecision {
         Add-RooIndustriesGovernorReason $reasonCodes @('FOREGROUND_PROCESS_EXCLUDED')
     }
     if (-not $candidateMatch.matched -and -not $blocked) {
-        Add-RooIndustriesGovernorReason $reasonCodes @('NO_GOVERNOR_CANDIDATE_MATCH')
+        Add-RooIndustriesGovernorReason $reasonCodes @($(if ($candidateMatch.unknown) { 'COMMAND_LINE_UNREADABLE' } else { 'NO_GOVERNOR_CANDIDATE_MATCH' }))
     }
     if ($candidateMatch.matched) {
         Add-RooIndustriesGovernorReason $reasonCodes (Get-RooIndustriesPropertyArray $candidateMatch.rule 'reasonCodes')
@@ -455,6 +455,7 @@ function Get-RooIndustriesProcessGovernorDecision {
     }
     return [pscustomobject]@{
         candidateMatched = [bool]$candidateMatch.matched
+        candidateUnknown = [bool]$candidateMatch.unknown
         candidateRule = $candidateMatch.rule
         matchedRuleId = $matchedRuleId
         categoryProtected = $categoryProtected
@@ -692,7 +693,7 @@ function Get-RooIndustriesProcessGovernorPreview {
         $highCpu = ($sample.totalCpuPercent -ge $config.totalCpuPressureThresholdPercent -and $cpuPercent -ge $config.perProcessCpuThresholdPercent)
         $explicitSkip = $decision.profileProtected -or $decision.foregroundMatched
         $include = $decision.candidateMatched -or $explicitSkip -or ($decision.categoryProtected -and $highCpu) -or $highCpu
-        if (-not $include) { continue }
+        if (-not $include -or ($decision.candidateUnknown -and -not $explicitSkip -and -not $decision.blocked)) { continue }
         $preview.Add((New-RooIndustriesProcessGovernorPreviewEntry $proc $Profile $ProtectedCatalog $foregroundPid $config ([double]$sample.totalCpuPercent))) | Out-Null
     }
     return [pscustomobject]@{

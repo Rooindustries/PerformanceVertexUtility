@@ -22,17 +22,21 @@ try {
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $budget = Get-RooIndustriesBackendBudgetProfile $BudgetProfilePath
     $process = $null
+    $unknown = $false
     if ($ProcessId -gt 0) {
         if (-not $PolicyRoot) { $PolicyRoot = Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules' }
         if (-not $HostExecutable) { throw 'Name the governor executable to measure a governor.' }
-        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime $HostExecutable
-        if ($null -eq $process) { throw 'That process is not the governor of these rules.' }
+        $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime $HostExecutable -Unknown ([ref]$unknown)
+        if ($null -eq $process -and -not $unknown) { throw 'That process is not the governor of these rules.' }
     }
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
     $samples = New-Object System.Collections.Generic.List[object]
     $warnings = @()
-    if ($null -eq $process) {
+    if ($unknown) {
+        $message = 'The governor could not be identified yet, so nothing was measured.'
+        $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_READY' $message 'warning' 'backend.footprint'))
+    } elseif ($null -eq $process) {
         $message = 'No governor process was named, so nothing was measured.'
         $warnings = @((New-RooIndustriesIssue 'RESIDENT_GOVERNOR_NOT_NAMED' $message 'warning' 'backend.footprint'))
     } else {

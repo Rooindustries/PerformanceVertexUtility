@@ -499,7 +499,7 @@ function Get-Workers {
     catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
     return @($all|Where-Object {
         $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
-        $_.ExecutablePath -ieq $hostExe -and (-not $_.CommandLine -or ($parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'))
+        (-not $_.ExecutablePath -or $_.ExecutablePath -ieq $hostExe) -and (-not $_.CommandLine -or ($parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'))
     })
 }
 
@@ -518,8 +518,8 @@ function Stop-Leftovers($Tasks){
         return
     }
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    while(@($workers|Where-Object {-not $_.CommandLine}).Count -and $script:WorkersKnown -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200;$workers=@(Get-Workers)}
-    $workers=@($workers|Where-Object {$_.CommandLine})
+    while(@($workers|Where-Object {-not $_.CommandLine -or -not $_.ExecutablePath}).Count -and $script:WorkersKnown -and $clock.Elapsed.TotalSeconds -lt 10){Start-Sleep -Milliseconds 200;$workers=@(Get-Workers)}
+    $workers=@($workers|Where-Object {$_.CommandLine -and $_.ExecutablePath})
     $attempts=@(Stop-GovernorIdentity @($workers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
     $failed=@()
     if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
@@ -527,8 +527,8 @@ function Stop-Leftovers($Tasks){
             try {
                 $process=[Diagnostics.Process]::GetProcessById([int]$worker.ProcessId)
                 try {
-                    [void]$process.Handle
-                    $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
+                    [void]$process.get_Handle()
+                    $created=$process.get_StartTime().ToUniversalTime().ToFileTimeUtc()
                     if($worker.CreationDate -and $process.Path -ieq $hostExe -and ($created-($created%10)) -eq $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){
                         $process.Kill()
                         Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)

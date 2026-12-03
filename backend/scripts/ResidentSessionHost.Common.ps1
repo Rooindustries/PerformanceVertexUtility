@@ -169,17 +169,10 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
         if (commandLine != null) return commandLine;
         var buffer = Marshal.AllocHGlobal(65536);
         try {
-            int returned, status;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (true) {
-                status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
-                CommandReadHook(ref status);
-                if (status != unchecked((int)0x8000000D) || clock.ElapsedMilliseconds >= 10000 || WaitForSingleObject(handle, 50) == 0) break;
-            }
-            if (status != 0) {
-                if (WaitForSingleObject(handle, 1000) == 0) return "";
-                throw new InvalidOperationException("The command line could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
-            }
+            int returned;
+            var status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
+            CommandReadHook(ref status);
+            if (status != 0) return Wait(1000) ? "" : null;
             var length = (ushort)Marshal.ReadInt16(buffer) / 2;
             commandLine = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
             return commandLine;
@@ -242,7 +235,8 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
         var code = Marshal.GetLastWin32Error();
         return new System.ComponentModel.Win32Exception(code, call + " failed for " + path + " (Win32 " + code + ")");
     }
-    public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
+    public bool Exited { get { return Wait(0); } }
+    public bool Wait(int milliseconds) { return WaitForSingleObject(handle, (uint)milliseconds) == 0; }
     public double CpuSeconds {
         get {
             long created, exited, kernel, user;
@@ -288,19 +282,40 @@ function Test-RooIndustriesGovernorArguments {
     return Test-RooIndustriesSameFile $parts[2] (Join-Path $PolicyRoot 'worker-request.json')
 }
 
+function Test-RooIndustriesGovernorReady {
+    param([object]$Governor, [string]$PolicyRoot)
+    $path = Join-Path $PolicyRoot 'heartbeat.json'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        try {
+            $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+            try { $beat = [IO.StreamReader]::new($file).ReadToEnd() | ConvertFrom-Json } finally { $file.Dispose() }
+            if ([int]$beat.host.processId -eq $Governor.ProcessId -and [string]$beat.host.creationTimeFileTimeUtc -ceq [string]$Governor.CreationFileTime) { return $true }
+        } catch [IO.IOException] {
+        } catch [ArgumentException] {
+        }
+    } while (-not $Governor.Wait(100) -and $clock.ElapsedMilliseconds -lt 10000)
+    return $false
+}
+
 function Test-RooIndustriesGovernorIdentity {
     param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
-    $image = Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable
-    return $image -and (Test-RooIndustriesGovernorArguments $Governor.ReadCommandLine() $PolicyRoot) -and -not $Governor.Exited
+    if (-not (Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable)) { return $false }
+    if (-not (Test-RooIndustriesGovernorReady $Governor $PolicyRoot)) { if ($Governor.Exited) { return $false } else { return $null } }
+    $line = $Governor.ReadCommandLine()
+    if ($null -eq $line) { return $null }
+    return (Test-RooIndustriesGovernorArguments $line $PolicyRoot) -and -not $Governor.Exited
 }
 
 function Open-RooIndustriesResidentGovernor {
-    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate)
+    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate, [ref]$Unknown)
     $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
     if ($null -eq $governor) { return $null }
     try {
         $same = [string]::Equals([string]$governor.CreationFileTime, $CreationFileTime, [StringComparison]::Ordinal)
-        if ($same -and (Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable)) { return $governor }
+        $ours = if ($same) { Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable } else { $false }
+        if ($ours) { return $governor }
+        if ($null -eq $ours -and $Unknown) { $Unknown.Value = $true }
     } catch { $governor.Dispose(); throw }
     $governor.Dispose()
     return $null
@@ -316,8 +331,10 @@ function Get-RooIndustriesResidentGovernors {
             $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
             if ($null -eq $governor) { continue }
             $ours = $false
-            try { $ours = Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable }
-            finally { if (-not $ours) { $governor.Dispose() } }
+            try {
+                $created = $governor.CreationFileTime
+                $ours = $row.CreationDate -and ($created - ($created % 10)) -eq $row.CreationDate.ToUniversalTime().ToFileTimeUtc() -and (Test-RooIndustriesSameFile $governor.ImagePath $HostExecutable) -and -not $governor.Exited
+            } finally { if (-not $ours) { $governor.Dispose() } }
             if ($ours) { $found.Add($governor) }
         } catch {
             $errors.Add("process $($row.ProcessId): $($_.Exception.Message)")

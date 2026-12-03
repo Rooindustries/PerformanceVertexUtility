@@ -25,7 +25,8 @@ function Wait-RooIndustriesValidationProcess {
 function Stop-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process)
     if ($null -eq $Process) { return }
-    try { [void]$Process.Handle; $Process.Kill() } catch { $failure = $_; $ended = $false; try { $ended = $Process.WaitForExit(1000) } catch {}; if (-not $ended) { throw $failure } }
+    try { [void]$Process.get_Handle() } catch [InvalidOperationException] { return }
+    try { $Process.Kill() } catch { $failure = $_; $ended = $false; try { $ended = $Process.WaitForExit(1000) } catch {}; if (-not $ended) { throw $failure } }
     Wait-RooIndustriesValidationProcess $Process 5
 }
 
