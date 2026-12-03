@@ -16,6 +16,7 @@ public sealed record ControlAddress([property: JsonRequired] string Kind, [prope
             throw new InvalidDataException("An explicit Windows control identity is required.");
     }
     [JsonIgnore] public string Key => Kind.ToUpperInvariant() + "|" + Target.ToUpperInvariant() + "|" + Property.ToUpperInvariant();
+    [JsonIgnore] public bool PerDevice => Kind is "network-adapter" or "device-power";
 }
 public sealed record ControlAssignment([property: JsonRequired] ControlAddress Address, [property: JsonRequired] JsonElement Value, bool Patch = false);
 public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null)
@@ -27,7 +28,7 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         if (Address.Kind is "file-acl" or "file-ownership") return FileAccessControl.Expand(this, value);
         if (Address.Kind == "hosts") return HostsBlock.Expand(this, value);
         if (Address.Kind == "power-plan") return PowerPlanControl.Expand(this, value);
-        if (Address.Kind is not ("network-adapter" or "device-power")) return value;
+        if (!Address.PerDevice) return value;
         if (Value.ValueKind != JsonValueKind.Object || !Value.EnumerateObject().Any()) throw new InvalidDataException("The selected device values are incomplete.");
         return ControlValues.From(Value.EnumerateObject().ToDictionary(property => property.Name, _ => value));
     }
@@ -89,6 +90,20 @@ public static class ControlValues
     public static JsonElement From<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     public static bool Equal(JsonElement first, JsonElement second) => first.ValueKind != JsonValueKind.Undefined && second.ValueKind != JsonValueKind.Undefined &&
         JsonNode.DeepEquals(JsonNode.Parse(first.GetRawText()), JsonNode.Parse(second.GetRawText()));
+    public static string? Segment(string binding, string device) => binding.Split('|').Select(part => part.Split(':')).Select(tokens => (Tokens: tokens, At: Array.FindIndex(tokens, token => string.Equals(token, device, StringComparison.OrdinalIgnoreCase))))
+        .Where(found => found.At >= 0).Select(found => string.Join(':', found.Tokens[found.At..])).FirstOrDefault();
+    public static string[] Moved(TweakControlRead saved, TweakControlRead now) => now.Value.ValueKind != JsonValueKind.Object || saved.Value.ValueKind != JsonValueKind.Object ? []
+        : now.Value.EnumerateObject().Select(device => device.Name).Where(device => saved.Value.TryGetProperty(device, out _) && Segment(saved.Binding, device) != Segment(now.Binding, device)).ToArray();
+    public static JsonElement Join(JsonElement map, JsonElement from, IEnumerable<string> names) => From(map.EnumerateObject().Where(item => !names.Contains(item.Name))
+        .Concat(Pick(from, names.Contains).EnumerateObject()).ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal));
+    public static string? Identity(IEnumerable<ControlClaim> claims, string device) =>
+        claims.Where(claim => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _)).Select(claim => Segment(claim.Target.Binding, device)).FirstOrDefault(found => found is not null);
+    public static string[] Moved(ControlClaim[] claims, TweakControlRead now) => now.Value.ValueKind != JsonValueKind.Object ? [] : now.Value.EnumerateObject().Select(device => device.Name)
+        .Where(device => claims.Any(claim => claim.Desired.ValueKind == JsonValueKind.Object && claim.Desired.TryGetProperty(device, out _)) && Identity(claims, device) != Segment(now.Binding, device)).ToArray();
+    public static JsonElement Mark(JsonElement applied, Func<string, string?> identity, IEnumerable<string> devices) => From(applied.EnumerateObject().ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal)
+        .Concat(devices.Where(device => applied.TryGetProperty(device, out _)).Select(device => (Key: identity(device), Device: device)).Where(mark => mark.Key is not null && mark.Key != mark.Device)
+            .Select(mark => KeyValuePair.Create(mark.Key!, applied.GetProperty(mark.Device)))).DistinctBy(item => item.Key).ToDictionary(StringComparer.Ordinal));
+    public static JsonElement Pick(JsonElement map, Func<string, bool> keep) => From(map.EnumerateObject().Where(item => keep(item.Name)).ToDictionary(item => item.Name, item => item.Value, StringComparer.Ordinal));
 }
 
 public interface IControlStore
@@ -103,8 +118,9 @@ public static class ControlPlanning
     public const string HypervisorTogether = "Hyper-V features and Hypervisor at startup can't change in the same apply. Apply one, restart Windows, then apply the other.";
     public const string HypervisorOwned = "Undo the FPS preset (or set Hypervisor at startup back to No override) first, apply, restart Windows, then change Hyper-V features. Windows resets Hypervisor at startup when it finishes Hyper-V changes.";
     public const string HypervisorPending = "Restart Windows first, then change Hypervisor at startup. A Windows feature change is still waiting for restart and can reset it.";
-    public static ControlPlan Plan(TweakState? state, TweakProfile[] profiles, string profileId, Func<ControlAddress, TweakControlRead> read)
+    public static ControlPlan Plan(TweakState? state, TweakProfile[] profiles, string profileId, Func<ControlAddress, TweakControlRead> read, out ControlClaim[] retained)
     {
+        var keeping = new List<ControlClaim>();
         var affected = (state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.Controls ?? []).Select(claim => claim.Target.Id)
             .Concat((profiles.SingleOrDefault(profile => profile.Id == profileId)?.Controls ?? []).Select(claim => claim.Target.Id)).ToHashSet(StringComparer.Ordinal);
         var wanted = profiles.SelectMany(profile => profile.Controls ?? []).GroupBy(claim => claim.Target.Id).ToDictionary(group => group.Key, group => group.ToArray());
@@ -120,7 +136,20 @@ public static class ControlPlanning
             var before = (state?.Profiles ?? []).SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == id).ToArray();
             var asks = (claims ?? []).Any(claim => !before.Any(old => ReferenceEquals(old, claim)));
             requestsLinked |= (claims ?? []).Any(claim => Linked(claim.Target.Address) && !before.Any(old => old.SettingId == claim.SettingId && old.OptionId == claim.OptionId));
-            TweakControlRead observed; var readable = false; var address = (claims?.First().Target ?? original!.Original).Address;
+            TweakControlRead observed; var readable = false; var address = (claims?.First().Target ?? original!.Original).Address; string[] moved = [];
+            ControlClaim[] Residual(JsonElement now)
+            {
+                var released = before.Where(claim => claims?.Contains(claim, ReferenceEqualityComparer.Instance) != true).ToArray();
+                var owed = original is null ? [] : Owed(address, now, original, released, claims ?? []);
+                return released.Where(claim => owed.Any(device => claim.Desired.TryGetProperty(device, out _))).Select(claim => claim with { Desired = ControlValues.Pick(claim.Desired, owed.Contains) }).ToArray();
+            }
+            ControlHeld Hold(ControlHeld item, IEnumerable<ControlClaim> kept, Func<string, bool> gone)
+            {
+                if (!address.PerDevice || item.Applied.ValueKind != JsonValueKind.Object) return item;
+                var claimed = kept.SelectMany(claim => claim.Desired.EnumerateObject()).Select(device => device.Name).ToHashSet(StringComparer.Ordinal);
+                var claims = kept.ToArray();
+                return item with { Applied = ControlValues.Mark(ControlValues.Pick(item.Applied, claimed.Contains), device => ControlValues.Identity(claims, device), claimed.Where(gone)) };
+            }
             (JsonElement Desired, JsonElement? Restore, string[]? LeftAsChanged, JsonElement? Applied) composed = default;
             try
             {
@@ -130,23 +159,36 @@ public static class ControlPlanning
                     if (observed.Id != id) throw new InvalidDataException("A Windows control changed outside this profile: " + observed.Address.Target);
                     if (claims is not null && claims.Any(claim => !claim.Target.Same(observed) && !held.ContainsKey(id)))
                         throw new InvalidDataException("A Windows control changed during review: " + observed.Address.Target);
-                    composed = ControlComposition.Resolve(observed, original, before, claims ?? []);
+                    moved = asks || original is null || !address.PerDevice ? [] : ControlValues.Moved([.. before, .. claims ?? []], observed);
+                    var seen = moved.Length == 0 ? observed : observed with { Value = ControlValues.Pick(observed.Value, device => !moved.Contains(device)) };
+                    if (Residual(seen.Value) is { Length: > 0 } residual)
+                    {
+                        var owed = residual.SelectMany(claim => claim.Desired.EnumerateObject()).Select(device => device.Name).ToHashSet(StringComparer.Ordinal);
+                        before = before.Select(claim => claims?.Contains(claim, ReferenceEqualityComparer.Instance) != true ? claim with { Desired = ControlValues.Pick(claim.Desired, device => !owed.Contains(device)) } : claim).Concat(residual).ToArray();
+                        claims = [.. claims ?? [], .. residual]; keeping.AddRange(residual);
+                    }
+                    composed = ControlComposition.Resolve(seen, original, before, claims ?? []);
+                    if (moved.Length > 0) composed.Desired = ControlValues.Join(composed.Desired, observed.Value, moved);
                     if (observed.Address.Kind == "hibernation") { HibernationControl.Validate(observed.Value); HibernationControl.Validate(composed.Desired); }
                 }
             }
-            catch (Exception error) when (!asks && original is not null && TweakEngine.MayLeaveChanged(error, readable, profiles.All(profile => profile.Id != profileId), address))
+            catch (Exception error) when (!asks && original is not null && (address.PerDevice && error is TweakResourceChangedException ||
+                TweakEngine.MayLeaveChanged(error, readable, profiles.All(profile => profile.Id != profileId), address)))
             {
-                left.AddRange(before.Where(claim => claims?.Any(kept => ReferenceEquals(kept, claim)) != true).Select(claim => claim.SettingId));
-                if (claims is not null) next.Add(original);
+                var residual = address.PerDevice && error is TweakResourceChangedException ? Residual(ControlValues.From(new Dictionary<string, bool>())) : [];
+                keeping.AddRange(residual);
+                left.AddRange(before.Where(claim => claims?.Any(kept => ReferenceEquals(kept, claim)) != true && residual.All(item => item.SettingId != claim.SettingId)).Select(claim => claim.SettingId));
+                if (claims is not null || residual.Length > 0) next.Add(error is TweakResourceChangedException ? Hold(original, [.. claims ?? [], .. residual], _ => true) : original);
                 continue;
             }
             if (observed.RestartPending) throw new InvalidDataException("Restart Windows before changing or restoring pending Windows features.");
             expected.Add(observed);
             left.AddRange(composed.LeftAsChanged ?? []);
             if (!ControlValues.Equal(observed.Value, composed.Desired) || observed.Address.Kind is "timer" or "timer-startup" or "download-blocker" && observed.LostLease && claims is null) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
-            if (claims is not null) next.Add(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore));
+            if (claims is not null) next.Add(Hold(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore), claims,
+                device => !observed.Value.TryGetProperty(device, out _) || moved.Contains(device)));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
-                released.Add(new(original, before.Length > 0 && before.All(claim => claim.Patch) || observed.Address.Kind is "device-power" or "network-adapter" && observed.Value.ValueKind == JsonValueKind.Object));
+                released.Add(new(original, before.Length > 0 && before.All(claim => claim.Patch) || observed.Address.PerDevice && observed.Value.ValueKind == JsonValueKind.Object));
         }
         var turnsOn = changes.Any(change => change.Before.Address.Kind == "memory" && change.After.ValueKind == JsonValueKind.True);
         var relevant = turnsOn || affected.Any(id => wanted.GetValueOrDefault(id)?.Any(claim => Linked(claim.Target.Address)) == true || held.TryGetValue(id, out var owned) && Linked(owned.Original.Address));
@@ -176,7 +218,49 @@ public static class ControlPlanning
             catch (FileNotFoundException) { features = null; }
             if (features?.RestartPending == true) throw new InvalidDataException(HypervisorPending);
         }
+        retained = [.. keeping];
         return new(expected.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray(), changes.OrderBy(ChangeOrder).ThenBy(change => change.Before.Id, StringComparer.Ordinal).ToArray(), next.ToArray(), left.Count > 0 ? left.Distinct().Order(StringComparer.Ordinal).ToArray() : null, released.Count > 0 ? released.OrderBy(item => item.Held.Original.Id, StringComparer.Ordinal).ToArray() : null, guard);
+    }
+    private static string[] Owed(ControlAddress address, JsonElement now, ControlHeld held, ControlClaim[] released, ControlClaim[] kept)
+    {
+        var baseline = held.RestoreValue ?? held.Original.Value;
+        if (!address.PerDevice || now.ValueKind != JsonValueKind.Object || baseline.ValueKind != JsonValueKind.Object) return [];
+        return released.SelectMany(claim => claim.Desired.EnumerateObject())
+            .Where(device => !now.TryGetProperty(device.Name, out _) && baseline.TryGetProperty(device.Name, out var was) && !ControlValues.Equal(was, device.Value) &&
+                kept.All(claim => !claim.Desired.TryGetProperty(device.Name, out _)))
+            .Select(device => device.Name).Distinct(StringComparer.Ordinal).ToArray();
+    }
+    public static TweakState? Owe(TweakState? state, TweakPlan plan, ControlMutation[] unreachable)
+    {
+        if (unreachable.Length == 0) return state;
+        var profiles = (state?.Profiles ?? []).ToList(); var held = (state?.Controls ?? []).ToList();
+        foreach (var change in unreachable)
+        {
+            var id = change.Before.Id; var devices = change.Fields!;
+            var planned = plan.Controls?.Held.FirstOrDefault(item => item.Original.Id == id);
+            var reviewed = planned?.RestoreValue ?? planned?.Original.Value ?? change.Before.Value;
+            var prior = ControlValues.From(devices.ToDictionary(device => device, device => reviewed.TryGetProperty(device, out var was) ? was : change.Before.Value.GetProperty(device), StringComparer.Ordinal));
+            var claimed = profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == id).ToArray();
+            var fresh = devices.Where(device => claimed.All(claim => !claim.Desired.TryGetProperty(device, out _))).ToArray();
+            var at = held.FindIndex(item => item.Original.Id == id);
+            var item = at >= 0 ? held[at] : new(change.Before with { Value = ControlValues.Pick(change.Before.Value, _ => false) }, ControlValues.Pick(change.After, _ => false));
+            var original = ControlValues.Join(item.Original.Value, prior, fresh);
+            item = new(item.Original with { Value = original }, ControlValues.Mark(ControlValues.Join(item.Applied, change.After, devices), device => ControlValues.Segment(change.Before.Binding, device), devices),
+                at >= 0 ? ControlValues.Join(item.RestoreValue ?? original, prior, planned is null ? fresh : devices) : null);
+            if (at >= 0) held[at] = item; else held.Add(item);
+            profiles = profiles.Select(profile => profile with { Controls = profile.Controls?.Select(claim => claim.Target.Id != id ? claim
+                : claim with { Desired = ControlValues.Join(claim.Desired, change.After, devices.Where(device => claim.Desired.TryGetProperty(device, out _))) }).ToArray() }).ToList();
+            if (fresh.Length == 0) continue;
+            var owned = plan.Profiles.Single(profile => profile.Id == plan.ProfileId).Controls!.Where(claim => claim.Target.Id == id).Select(claim => claim with { Desired = ControlValues.Pick(change.After, fresh.Contains) }).ToArray();
+            var owner = profiles.FirstOrDefault(profile => profile.Id == plan.ProfileId) ?? new(plan.ProfileId, plan.CatalogHash, [], []);
+            profiles.Remove(owner);
+            profiles.Add(owner with { Selections = [.. owner.Selections, .. owned.Where(claim => owner.Selections.All(selection => selection.SettingId != claim.SettingId)).Select(claim => new TweakSelection(claim.SettingId, claim.OptionId)).Distinct()],
+                Controls = [.. owner.Controls ?? [], .. owned] });
+        }
+        var next = (state ?? new TweakState { SchemaVersion = 1, Context = plan.Context, Revision = "", Profiles = [], Held = [], CreatedKeys = [], History = [], Notices = [] }) with
+            { Revision = Guid.NewGuid().ToString("N"), Profiles = [.. profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal)], Controls = [.. held] };
+        Validate(next);
+        return next;
     }
     private static int ChangeOrder(ControlMutation change) => change.Before.Address.Kind == "windows-features" ? 40 : change.Before.Address.Kind == "timer" && change.After.ValueKind == JsonValueKind.False ? 0 : change.Before.Address.Kind == "memory" ? 25 : change.Before.Address.Property switch
     {
@@ -198,7 +282,14 @@ public static class ControlPlanning
 
 public static class ControlExecution
 {
-    public static bool Apply(ControlPlan plan, IControlStore store, Action<int> saveAttempt)
+    private static string[]? Devices(ControlMutation change) => change.Before.Address.PerDevice && change.Before.Value.ValueKind == JsonValueKind.Object && change.After.ValueKind == JsonValueKind.Object
+        ? change.After.EnumerateObject().Where(device => !change.Before.Value.TryGetProperty(device.Name, out var was) || !ControlValues.Equal(was, device.Value)).Select(device => device.Name).Order(StringComparer.Ordinal).ToArray()
+        : null;
+    public const string Unwritten = "RooIndustriesControlUnwritten";
+    public static ControlPlan Fullest(ControlPlan plan) => plan with { Changes = plan.Changes.Select(change => Devices(change) is { } devices ? change with { Fields = devices } : change).ToArray() };
+    public static ControlPlan Intended(ControlPlan plan, int index, string[] devices) =>
+        plan with { Changes = plan.Changes.Select((change, at) => at == index ? change with { Fields = devices } : change).ToArray() };
+    public static bool Apply(ControlPlan plan, IControlStore store, Action<int> saveAttempt, Action<int, string[]>? saveIntent = null)
     {
         var pending = false;
         foreach (var expected in plan.Owned)
@@ -206,17 +297,39 @@ public static class ControlExecution
         plan.CheckReleased(store.Read);
         for (var index = 0; index < plan.Changes.Length; index++)
         {
-            var change = plan.Changes[index];
-            saveAttempt(index + 1);
+            var change = plan.Changes[index]; var devices = Devices(change);
+            if (devices is null) saveAttempt(index + 1);
             var current = store.Read(change.Before.Address);
             if (!current.Same(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
-            store.Write(current, change.After);
+            var expected = current; var intent = new List<string>();
+            foreach (var device in devices ?? [])
+            {
+                intent.Add(device); saveIntent?.Invoke(index, [.. intent]);
+                if (intent.Count == 1) saveAttempt(index + 1);
+                try { store.Write(expected, ControlValues.Pick(change.After, name => name == device)); }
+                catch (Exception error) when (error.Data[Unwritten] is true)
+                {
+                    intent.Remove(device);
+                    if (intent.Count == 0) saveAttempt(index); else saveIntent?.Invoke(index, [.. intent]);
+                    throw;
+                }
+                expected = expected with { Value = ControlValues.From(expected.Value.EnumerateObject().ToDictionary(item => item.Name, item => item.Name == device ? change.After.GetProperty(device) : item.Value, StringComparer.Ordinal)) };
+            }
+            if (devices is null) store.Write(current, change.After);
             var after = store.Read(current.Address);
             pending |= after.RestartPending;
             if (after.Id != current.Id || after.Binding != current.Binding || !ControlValues.Equal(after.Value, change.After))
                 throw new InvalidOperationException("Windows control readback differs from the reviewed value: " + current.Address.Target);
         }
         return pending;
+    }
+    private static JsonElement? Undone(JsonElement now, JsonElement before, JsonElement after)
+    {
+        if (now.ValueKind == JsonValueKind.Object != (before.ValueKind == JsonValueKind.Object)) throw new InvalidDataException("The control has a newer value or identity.");
+        if (now.ValueKind != JsonValueKind.Object || after.ValueKind != JsonValueKind.Object) return ControlValues.Equal(now, after) && !ControlValues.Equal(now, before) ? before : null;
+        var value = ControlValues.From(now.EnumerateObject().ToDictionary(field => field.Name, field => before.TryGetProperty(field.Name, out var was) && after.TryGetProperty(field.Name, out var set) &&
+            ControlValues.Equal(field.Value, set) && !ControlValues.Equal(was, set) ? was : field.Value, StringComparer.Ordinal));
+        return ControlValues.Equal(value, now) ? null : value;
     }
     private static bool KnownIntermediate(JsonElement current, JsonElement before, JsonElement after)
     {
@@ -227,17 +340,37 @@ public static class ControlExecution
             !names.SequenceEqual(after.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal))) return false;
         return names.All(name => KnownIntermediate(current.GetProperty(name), before.GetProperty(name), after.GetProperty(name)));
     }
-    public static void Rollback(ControlPlan plan, int attempted, IControlStore store)
+    public static ControlMutation[] Rollback(ControlPlan plan, int attempted, IControlStore store)
     {
-        var failures = new List<string>();
+        var failures = new List<string>(); var unreachable = new List<ControlMutation>();
         foreach (var change in plan.Changes.Take(attempted).Reverse())
         {
             try
             {
                 if (store is WindowsControlStore && change.Before.Address.Kind == "hosts") { HostsControl.Rollback(change); continue; }
-                var current = store.Read(change.Before.Address);
+                TweakControlRead current;
+                try { current = store.Read(change.Before.Address); }
+                catch (TweakResourceChangedException) when (change.Fields is { Length: > 0 } && Devices(change) is not null) { unreachable.Add(change); continue; }
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
                 if (current.Same(change.Before) && !current.LostLease) continue;
+                if (change.Fields is { Length: > 0 } written && Devices(change) is not null)
+                {
+                    if (current.Id != change.Before.Id || current.Value.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The control has a newer value or identity.");
+                    var gone = written.Where(device => !current.Value.TryGetProperty(device, out _)).ToArray();
+                    if (gone.Length > 0) unreachable.Add(change with { Fields = gone });
+                    var moved = ControlValues.Moved(change.Before, current);
+                    var undo = written.Where(device => current.Value.TryGetProperty(device, out _)).Select(device => (Device: device, Value: Undone(current.Value.GetProperty(device), change.Before.Value.GetProperty(device), change.After.GetProperty(device))))
+                        .Where(item => item.Value is not null).ToArray();
+                    var safe = undo.Where(item => !moved.Contains(item.Device)).ToDictionary(item => item.Device, item => item.Value!.Value, StringComparer.Ordinal);
+                    if (safe.Count > 0)
+                    {
+                        store.Write(current, ControlValues.From(safe));
+                        var verified = store.Read(current.Address);
+                        if (safe.Any(item => !verified.Value.TryGetProperty(item.Key, out var now) || !ControlValues.Equal(now, item.Value))) throw new InvalidDataException("Restoration readback differs from the original.");
+                    }
+                    if (safe.Count < undo.Length) throw new InvalidDataException("The control has a newer value or identity.");
+                    continue;
+                }
                 if (change.Fields is { Length: > 0 })
                 {
                     if (current.Id != change.Before.Id || current.Binding != change.Before.Binding || current.Value.ValueKind != JsonValueKind.Object ||
@@ -264,5 +397,6 @@ public static class ControlExecution
             catch (Exception error) { failures.Add(change.Before.Address.Target + ": " + error.Message); }
         }
         if (failures.Count > 0) throw new InvalidOperationException("Recovery still needs attention: " + string.Join("; ", failures));
+        return [.. unreachable];
     }
 }

@@ -159,3 +159,51 @@ $wrong=@(for($index=0;$index -lt $local.Count;$index++){
 })
 if($wrong.Count){throw ('A PC that has a setting''s PowerShell commands must not read it as not available: '+($wrong -join ', '))}
 Write-Host ('PASS this PC reads every command-backed kind whose commands it has, without calling it not available ('+$local.Count+' read-only reads)')
+$power=[ordered]@{kind='device-power';target='non-network';property='enabled'}
+$pnp='function Get-PnpDevice {@(''D1'',''D2'')|ForEach-Object {[pscustomobject]@{InstanceId="USB\$_";ClassGuid=''{fixture}''}}}'
+$setter='function Set-CimInstance {param($InputObject,$Property) $InputObject.Enable=$Property.Enable}'
+$cim='$script:reads=0;$script:units=@(''D1'',''D2'')|ForEach-Object {[pscustomobject]@{InstanceName="USB\$($_)_0";Enable=$true}}'
+$counted='function Get-CimInstance {param($Namespace,$ClassName) $script:reads++;if($script:reads -gt $script:last){throw ''late read''};$script:units}'
+function PowerFixture([int]$last){$pnp,$setter,$cim,('$script:last='+$last),$counted -join [Environment]::NewLine}
+$before=[ordered]@{'USB\D1_0'=$true;'USB\D2_0'=$true}
+$powerBefore=@{address=$power;identity='device-power:non-network:enabled';binding='device-power:non-network:USB\D1_0|USB\D2_0'}
+$request=@{action='write';address=$power;before=$powerBefore+@{value=$before};after=@{'USB\D1_0'=$false}}
+$providers=PowerFixture 9
+$subset=(Run-Helper $source)|ConvertFrom-Json
+if($null -ne $subset.error -or $subset.value.'USB\D1_0' -ne $false -or $subset.value.'USB\D2_0' -ne $true){
+ throw ('A one-device write must change only that device: '+($subset|ConvertTo-Json -Compress -Depth 5))
+}
+Write-Host 'PASS a one-device power write changes that device and leaves the others'
+$providers=PowerFixture 2
+$late=(Run-Helper $source)|ConvertFrom-Json
+if([string]$late.error -cne 'late read' -or $late.unwritten){throw ('A failure after the setter must not say nothing was written: '+($late|ConvertTo-Json -Compress))}
+$request.before=$powerBefore+@{value=[ordered]@{'USB\D1_0'=$false;'USB\D2_0'=$true}}
+$providers=PowerFixture 9
+$early=(Run-Helper $source)|ConvertFrom-Json
+if($early.unwritten -ne $true){throw ('A refusal before the setter must say nothing was written: '+($early|ConvertTo-Json -Compress))}
+$request.before=$powerBefore+@{value=$before}
+$providers=$pnp,'function Set-CimInstance {param($InputObject,$Property) $InputObject.Enable=$Property.Enable;throw ''setter failed after the change''}',
+ $cim,'$script:last=9',$counted -join [Environment]::NewLine
+$inside=(Run-Helper $source)|ConvertFrom-Json
+if([string]$inside.error -cne 'setter failed after the change' -or $inside.unwritten){
+ throw ('A failure inside the setter must not say nothing was written: '+($inside|ConvertTo-Json -Compress))
+}
+Write-Host 'PASS the helper says nothing was written only when it stopped before the setter'
+$request=@{action='read';address=$power}
+$providers=$pnp,'function Get-CimInstance {param($Namespace,$ClassName) @()}' -join [Environment]::NewLine
+$none=(Run-Helper $source)|ConvertFrom-Json
+if($none.resourceChanged -ne $true){throw ('No power devices must read as gone, not as an ordinary failure: '+($none|ConvertTo-Json -Compress))}
+Write-Host 'PASS a PC with no power-managed devices left reads the devices as gone'
+$guids='11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'
+$captured=[ordered]@{kind='network-adapter';target=('interfaces:'+($guids -join ';'));property='ipv6-binding'}
+$adapter='[pscustomobject]@{InterfaceGuid=''{'+$guids[0]+'}'';Name=''Fixture'';PnPDeviceID=''PCI\F1'';DriverVersion=''1'''
+$adapter+=';InterfaceDescription=''Fixture adapter'';Status=''Up'';InterfaceIndex=5;Hidden=$false}'
+$providers='function Get-NetAdapter {param([switch]$IncludeHidden) '+$adapter+'}',
+ 'function Get-NetAdapterBinding {param($Name,$ComponentID) [pscustomobject]@{Enabled=$true}}' -join [Environment]::NewLine
+$request=@{action='read';address=$captured}
+$part=(Run-Helper $source)|ConvertFrom-Json
+$keys=@($part.value.PSObject.Properties.Name)
+if($null -ne $part.error -or $part.address.target -cne $captured.target -or $keys.Count -ne 1 -or $keys[0] -notlike "*$($guids[0])*"){
+ throw ('A captured adapter that is gone must leave the others readable under the same identity: '+($part|ConvertTo-Json -Compress))
+}
+Write-Host 'PASS a captured adapter that is gone leaves the others readable under the same identity'
