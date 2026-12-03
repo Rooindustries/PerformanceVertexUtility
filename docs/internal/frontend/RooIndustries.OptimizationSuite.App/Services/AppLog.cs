@@ -82,7 +82,7 @@ public static class AppLog
             {
                 Directory.CreateDirectory(Folder);
                 var file = new FileInfo(FilePath);
-                if (file.Exists && file.Length > MaxBytes) File.Move(FilePath, FilePath + ".old", overwrite: true);
+                if (file.Exists && file.Length > MaxBytes) RooIndustriesFileReplace.Rotate(FilePath, FilePath + ".old");
                 File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " [" + source + "] " + text.Trim() + Environment.NewLine);
             }
         }

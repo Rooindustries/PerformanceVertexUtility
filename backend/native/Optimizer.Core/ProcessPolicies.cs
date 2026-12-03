@@ -63,26 +63,6 @@ public sealed record PolicyStopRequest(OperationOwner Owner, RunningProcess Host
 public sealed record GovernorSettings([property: JsonRequired] int SchemaVersion, [property: JsonRequired] bool Paused);
 public sealed record PolicySummary(bool Secured, string? SecurityProblem, bool Paused, int Rules, int EnabledRules, string? RulesError, string[]? UnreadableRules = null);
 
-public static class GovernorLog
-{
-    public const long Limit = 256 * 1024;
-
-    public static void Write(string policyRoot, string message)
-    {
-        try
-        {
-            if (!Directory.Exists(policyRoot)) return;
-            var path = Path.Combine(policyRoot, "logs", "governor.log");
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new FileInfo(path);
-            if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
-            File.AppendAllText(path, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-}
-
 public sealed class ProcessPolicyStore
 {
     public static readonly string[] LaunchFields = ["cpuPriority", "ioPriority", "memoryPriority"];
@@ -679,6 +659,7 @@ public sealed partial class ProcessPolicyHost
             new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try
         {
+            using var saveMode = RooIndustriesFileReplace.FailAtOnce();
             try { Save(); } catch (IOException) { }
             while (!cancellationToken.IsCancellationRequested && (duration is null || clock.Elapsed < duration))
             {

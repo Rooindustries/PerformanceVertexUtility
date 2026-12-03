@@ -59,6 +59,7 @@ function New-RefusedEnvelope {
     }
 }
 
+$saveMode = Enter-RooIndustriesSaveMode FailAtOnce
 try {
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
@@ -546,4 +547,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
+} finally {
+    $saveMode.Dispose()
 }

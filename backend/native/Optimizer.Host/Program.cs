@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text;
 using RooIndustries.Optimizer;
 
+RooIndustriesFileReplace.WaitByDefault();
 try
 {
     if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }

@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $sourcePath = Join-Path $repoRoot 'backend\native\ProcessGovernor\RooIndustriesProcessGovernor.cs'
+    $sources = @(Get-ChildItem -LiteralPath (Split-Path $sourcePath -Parent) -Filter '*.cs' -File | ForEach-Object { $_.FullName })
     if (-not (Test-Path -LiteralPath $sourcePath)) {
         throw "Native process governor source file was not found: $sourcePath"
     }
@@ -16,7 +17,7 @@ try {
     $defaultOutputPath = Join-Path $repoRoot 'backend\bin\RooIndustriesProcessGovernor.exe'
     $resolvedOutputPath = Resolve-RooIndustriesPath $OutputPath $defaultOutputPath
     if ((Test-Path -LiteralPath $resolvedOutputPath) -and -not $Force) {
-        $source = Get-Item -LiteralPath $sourcePath
+        $source = Get-Item -LiteralPath $sources | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
         $existing = Get-Item -LiteralPath $resolvedOutputPath
         if ($existing.LastWriteTimeUtc -ge $source.LastWriteTimeUtc) {
             $result = [pscustomobject]@{
@@ -46,7 +47,7 @@ try {
     }
 
     Ensure-RooIndustriesDirectory (Split-Path $resolvedOutputPath -Parent)
-    $compilerOutput = & $cscPath /nologo /optimize+ /target:exe /platform:x64 /out:$resolvedOutputPath /reference:System.Web.Extensions.dll $sourcePath 2>&1
+    $compilerOutput = & $cscPath /nologo /optimize+ /target:exe /platform:x64 /out:$resolvedOutputPath /reference:System.Web.Extensions.dll $sources 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "csc.exe failed with exit code $LASTEXITCODE :: $($compilerOutput -join ' ')"
     }

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using RooIndustries.Optimizer;
 
 string? root = null;
+RooIndustriesFileReplace.WaitByDefault();
 try
 {
     RuntimeEnvironment.RequireClean();

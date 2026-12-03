@@ -21,6 +21,7 @@ function Write-PolicySessionState {
     Write-RooIndustriesProcessPolicyJsonFile $State (Join-Path $SessionDirectory 'session.json')
 }
 
+$saveMode = Enter-RooIndustriesSaveMode FailAtOnce
 try {
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\persistent-policy.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
@@ -466,4 +467,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
+} finally {
+    $saveMode.Dispose()
 }

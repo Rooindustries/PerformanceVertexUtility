@@ -243,6 +243,7 @@ function Invoke-GovernorActiveRestore {
     return $true
 }
 
+$saveMode = Enter-RooIndustriesSaveMode FailAtOnce
 try {
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
@@ -800,4 +801,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
+} finally {
+    $saveMode.Dispose()
 }

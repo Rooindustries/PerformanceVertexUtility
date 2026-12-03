@@ -16,7 +16,7 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
             $directory=Join-Path $root 'logs'
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $path=Join-Path $directory 'governor.log'
-            if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Move-Item -LiteralPath $path -Destination ($path+'.1') -Force}
+            if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Initialize-RooIndustriesFileTypes;$null=[RooIndustriesFileReplace]::Rotate($path,$path+'.1')}
             [IO.File]::AppendAllText($path,[DateTime]::UtcNow.ToString('o')+' '+$Message+[Environment]::NewLine)
             return
         } catch {Start-Sleep -Milliseconds 20}

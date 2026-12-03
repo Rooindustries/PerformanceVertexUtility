@@ -201,24 +201,35 @@ public static class OperationFiles
             finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
-            if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
-            if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
-            if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
-            if (!replace) Fail();
+            RooIndustriesFileReplace.Run(target, () => published = Renamed(replace));
+            if (published) { RooIndustriesFileReplace.Published(target); return; }
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
-            try
+            RooIndustriesFileReplace.Run(target, () =>
             {
-                if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                else File.Move(name, target);
-            }
-            catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
-            {
-                File.Move(name, target);
-            }
+                try
+                {
+                    if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
+                    else File.Move(name, target);
+                }
+                catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
+                {
+                    File.Move(name, target);
+                }
+            });
             published = true;
+            RooIndustriesFileReplace.Published(target);
+        }
+
+        private bool Renamed(bool replace)
+        {
+            if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) return true;
+            if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
+            if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) return true;
+            if (!replace) Fail();
+            return false;
         }
 
         public void Dispose()
