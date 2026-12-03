@@ -208,7 +208,7 @@ function Stop-RooIndustriesLimited($Launch) {
 
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    foreach ($launch in @($Launches)) {
+    foreach ($launch in $Launches) {
         $ended = $false
         while ($true) {
             try { $ended = Test-RooIndustriesLimitedEnded $launch } catch { $ended = $false }
