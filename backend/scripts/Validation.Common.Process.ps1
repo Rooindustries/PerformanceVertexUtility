@@ -1,5 +1,6 @@
+$RooIndustriesJobChildSource = Join-Path $PSScriptRoot '..\..\tools\validation\Shared\JobChild.cs'
 if ($null -eq ('RooIndustriesJobChild' -as [type])) {
-    Add-Type -Path (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\JobChild.cs') -IgnoreWarnings
+    Add-Type -Path $RooIndustriesJobChildSource -IgnoreWarnings
 }
 $null = [RooIndustriesJobChild]::DeadlineRecords
 
@@ -94,4 +95,132 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         $shown.Add("$why. Raw record $rawRecord ($($raw.Length) bytes), escaped:" + [Environment]::NewLine + $escaped)
     }
     return [pscustomobject]@{ shown = $shown; problems = $problems }
+}
+
+function Format-RooIndustriesScript([string]$Template, [hashtable]$Values) {
+    $names = @($Values.Keys | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $quote = [Management.Automation.Language.CodeGeneration]
+    $escape = { param($Found) $quote::EscapeSingleQuotedStringContent($Values[$Found.Value]) }
+    return [regex]::Replace($Template, $names, $escape)
+}
+
+function Get-RooIndustriesLimitedHelper([string]$Folder) {
+    $helper = Join-Path $Folder 'limited-helper.dll'
+    if (Test-Path -LiteralPath $helper) { return $helper }
+    $options = [CodeDom.Compiler.CompilerParameters]::new([string[]]@('System.dll', 'System.Core.dll'), $helper)
+    $compiler = [Microsoft.CSharp.CSharpCodeProvider]::new()
+    $built = $compiler.CompileAssemblyFromFile($options, [string[]]@($RooIndustriesJobChildSource))
+    $problems = @($built.Errors | Where-Object { -not $_.IsWarning })
+    if ($problems.Count -ne 0) { throw ('The limited helper could not be built: ' + ($problems -join '; ')) }
+    return $helper
+}
+
+function Start-RooIndustriesLimited([string]$Folder, [string]$Script, $Launches) {
+    $name = Join-Path $Folder ('limited-' + [Guid]::NewGuid().ToString('N'))
+    $helper = Get-RooIndustriesLimitedHelper $Folder
+    $values = @{ MARKER = $name + '.marker'; ERRORS = $name + '.errors'; HELPER = $helper }
+    $announce = @'
+$ErrorActionPreference = 'Stop'
+trap { [IO.File]::AppendAllText('ERRORS', ($_ | Out-String)); break }
+Add-Type -Path 'HELPER'
+[RooIndustriesJobChild]::ContainSelf()
+$started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
+[IO.File]::WriteAllText('MARKER.tmp', [string]$PID + ' ' + $started)
+[IO.File]::Move('MARKER.tmp', 'MARKER')
+'@
+    $Script = (Format-RooIndustriesScript $announce $values) + "`n" + $Script
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
+    $line = '/trustlevel:0x20000 "' + (Join-Path $env:SystemRoot 'System32\conhost.exe') + ' --headless powershell.exe'
+    $line += ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'), $line)
+    $runas = [RooIndustriesJobChild]::Start($start)
+    $launch = [pscustomobject]@{ runas = $runas; command = $encoded; marker = $values.MARKER; errors = $values.ERRORS }
+    $launch | Add-Member target $null
+    $Launches.Add($launch)
+    if (-not $runas.WaitForExit(60000)) { $runas.Stop('runas /trustlevel did not finish: ' + (Get-RooIndustriesLimitedSaid $launch)) }
+    $said = 'runas /trustlevel failed with exit code ' + $runas.ExitCode + ': '
+    if ($runas.ExitCode -ne 0) { throw ($said + (Get-RooIndustriesLimitedSaid $launch)) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($null -eq ($identity = Read-RooIndustriesLimitedMarker $launch.marker)) {
+        if ($clock.Elapsed.TotalSeconds -ge 60) { throw ('The non-elevated process did not start: ' + (Get-RooIndustriesLimitedSaid $launch)) }
+        Start-Sleep -Milliseconds 100
+    }
+    $launch.target = Get-RooIndustriesLimitedTarget $identity
+    return $launch
+}
+
+function Read-RooIndustriesLimitedMarker([string]$Path) {
+    try { $text = [IO.File]::ReadAllText($Path) } catch { return $null }
+    if ($text -notmatch '^([1-9][0-9]{0,8}) ([0-9]{18})\z') { return $null }
+    return [pscustomobject]@{ id = [int]$Matches[1]; started = [long]$Matches[2] }
+}
+
+function Get-RooIndustriesLimitedTarget($Identity, [long]$Precision = 1) {
+    try {
+        $process = [Diagnostics.Process]::GetProcessById($Identity.id)
+        $null = $process.Handle
+        $started = $process.StartTime.ToFileTimeUtc()
+    } catch { return $null }
+    if ($started - $started % $Precision -eq $Identity.started - $Identity.started % $Precision) { return $process }
+    $process.Dispose()
+    return $null
+}
+
+function Get-RooIndustriesLimitedSaid($Launch) {
+    $said = $Launch.runas.Output + $Launch.runas.Error
+    try {
+        $failed = if (Test-Path -LiteralPath $Launch.errors) { [IO.File]::ReadAllText($Launch.errors) }
+        if ($failed) { $said += "`nThe non-elevated process failed: " + $failed }
+    } catch { $said += "`nThe non-elevated process's errors could not be read: " + $_.Exception.Message }
+    return $said
+}
+
+function Get-RooIndustriesLimitedRows($Launch) {
+    $rows = @(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
+    $named = @($rows | Where-Object { $_.Name -in @('conhost.exe', 'powershell.exe') -and $_.CommandLine })
+    return @($named | Where-Object { $_.CommandLine.Contains($Launch.command) })
+}
+
+function Test-RooIndustriesLimitedEnded($Launch) {
+    if (-not $Launch.runas.HasExited) { return $false }
+    if ($Launch.target) { return $Launch.target.HasExited }
+    return @(Get-RooIndustriesLimitedRows $Launch).Count -eq 0
+}
+
+function Stop-RooIndustriesLimited($Launch) {
+    $held = @($Launch.target | Where-Object { $_ })
+    if (-not $Launch.target) {
+        foreach ($row in @(Get-RooIndustriesLimitedRows $Launch)) {
+            $identity = [pscustomobject]@{ id = $row.ProcessId; started = $row.CreationDate.ToFileTimeUtc() }
+            $held += @(Get-RooIndustriesLimitedTarget $identity 10 | Where-Object { $_ })
+        }
+    }
+    foreach ($process in $held) {
+        try {
+            if (-not $process.HasExited) { $process.Kill() }
+            if (-not $process.WaitForExit(15000)) { "process $($process.Id) was still running 15 s after it was ended" }
+        } catch {
+            if (-not $process.HasExited) { "process $($process.Id) could not be stopped: $($_.Exception.Message)" }
+        }
+        if ($process -ne $Launch.target) { $process.Dispose() }
+    }
+}
+
+function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($launch in @($Launches)) {
+        $ended = $false
+        while ($true) {
+            try { $ended = Test-RooIndustriesLimitedEnded $launch } catch { $ended = $false }
+            if ($ended -or $clock.Elapsed.TotalSeconds -ge $Seconds) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $ended) {
+            "a non-elevated test process was still running after $Seconds s"
+            try { Stop-RooIndustriesLimited $launch }
+            catch { "a non-elevated test process could not be stopped: $($_.Exception.Message)" }
+        }
+        try { $launch.runas.Dispose() } catch { "runas could not be released: $($_.Exception.Message)" }
+        if ($launch.target) { $launch.target.Dispose() }
+    }
 }

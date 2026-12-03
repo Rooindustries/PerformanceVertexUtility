@@ -64,83 +64,7 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
         gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
         processorSeconds=[double]$finish.processorSeconds}
 }
-function Literal([string]$Value){[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value)}
-function Fill([string]$Template,[hashtable]$Values){
-    $names=@($Values.Keys|Sort-Object Length -Descending|ForEach-Object {[regex]::Escape($_)}) -join '|'
-    return [regex]::Replace($Template,$names,{param($Found) Literal $Values[$Found.Value]})
-}
-function Start-Limited([string]$Script){
-    $marker=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-limited-'+[Guid]::NewGuid().ToString('N'))
-    $announce=@'
-trap {[IO.File]::AppendAllText('ERRORS',($_|Out-String));break}
-try {& {
-    $ErrorActionPreference='Stop'
-    [IO.File]::WriteAllText('MARKER.tmp',[string]$PID+' '+[Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc())
-    [IO.File]::Move('MARKER.tmp','MARKER')
-}} catch {[IO.File]::AppendAllText('ERRORS',($_|Out-String));exit 1}
-'@
-    $Script=(Fill $announce @{MARKER=$marker;ERRORS=$marker+'.errors'})+"`n"+$Script
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
-    $runasStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'),('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"'))
-    $runas=[RooIndustriesJobChild]::Start($runasStart)
-    $launch=[pscustomobject]@{runas=$runas;command=$encoded;marker=$marker;errors=$marker+'.errors'}
-    $limitedLaunches.Add($launch)
-    if(-not $runas.WaitForExit(60000)){$runas.Stop('runas /trustlevel did not finish')}
-    if($runas.ExitCode -ne 0){throw ('runas /trustlevel failed with exit code '+$runas.ExitCode+': '+(Get-LaunchSaid $launch))}
-    if($null -eq (Wait-Until {$null -ne (Read-LaunchMarker $marker)} 60 100)){throw ('The non-elevated process did not start: '+(Get-LaunchSaid $launch))}
-    return $launch
-}
-function Get-LaunchSaid($Launch){
-    $said=$Launch.runas.Output+$Launch.runas.Error
-    try {
-        $failed=if(Test-Path -LiteralPath $Launch.errors){[IO.File]::ReadAllText($Launch.errors)}
-        if($failed){$said+="`nThe non-elevated process failed: "+$failed}
-    } catch {$said+="`nThe non-elevated process's errors could not be read: "+$_.Exception.Message}
-    return $said
-}
-function Stop-Launch($Launch){
-    $rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
-    $identity=Read-LaunchMarker $Launch.marker
-    $tree=[Collections.Generic.List[object]]::new()
-    if($identity){
-        $started=[DateTime]::FromFileTime($identity.started)
-        $image=Join-Path $PSHOME 'powershell.exe'
-        $tree.Add([pscustomobject]@{ProcessId=$identity.id;CreationDate=$started;ExecutablePath=$image})
-    } else {
-        $named=@($rows|Where-Object {$_.Name -in @('conhost.exe','powershell.exe') -and $_.CommandLine})
-        foreach($row in @($named|Where-Object {$_.CommandLine.Contains($Launch.command)})){$tree.Add($row)}
-    }
-    for($i=0;$i -lt $tree.Count;$i++){
-        $parent=$tree[$i]
-        foreach($row in @($rows|Where-Object {$_.ParentProcessId -eq $parent.ProcessId})){
-            if($row.CreationDate -and $row.CreationDate -gt $parent.CreationDate){$tree.Add($row)}
-        }
-    }
-    $targets=@($tree|ForEach-Object {
-        [pscustomobject]@{processId=$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}
-    })
-    foreach($outcome in @(Stop-RooIndustriesProcesses $targets 15000)){
-        if($outcome.result -in 'Stopped','Gone'){continue}
-        'process '+$outcome.target.processId+' was not stopped: '+$outcome.result+' '+$outcome.code+' '+$outcome.exception
-    }
-}
-function Read-LaunchMarker([string]$Path){
-    if(-not (Test-Path -LiteralPath $Path)){return $null}
-    if([IO.File]::ReadAllText($Path) -match '^([1-9][0-9]{0,8}) ([0-9]{18})\z'){return [pscustomobject]@{id=[int]$Matches[1];started=[int64]$Matches[2]}}
-    return $null
-}
-function Test-LaunchEnded($Launch){
-    if(-not $Launch.runas.HasExited){return $false}
-    if(Test-Path -LiteralPath $Launch.marker){
-        $identity=Read-LaunchMarker $Launch.marker
-        if($null -eq $identity){return $false}
-        $process=Get-Process -Id $identity.id -ErrorAction SilentlyContinue
-        return ($null -eq $process -or $process.StartTime.ToFileTimeUtc() -ne $identity.started)
-    }
-    $rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
-    $possible=@($rows|Where-Object {$_.Name -in @('conhost.exe','powershell.exe') -and (-not $_.CommandLine -or $_.CommandLine.Contains($Launch.command))})
-    return $possible.Count -eq 0
-}
+function Start-Limited([string]$Script){return (Start-RooIndustriesLimited $root $Script $limitedLaunches)}
 function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory $Name),'3600')
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true
@@ -210,7 +134,7 @@ function Invoke-Limited([string]$Script){
     Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
     $launch=Start-Limited $Script
     try {
-        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+(Get-LaunchSaid $launch))}
+        if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+(Get-RooIndustriesLimitedSaid $launch))}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
     } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
@@ -319,7 +243,7 @@ try {
 
     # (d) a non-elevated process of the same user cannot change the rules or swap the folder
     $ruleFile=Join-Path $policyRoot ('rules\'+$rule.ruleId+'.json')
-    $limited=Invoke-Limited (Fill @'
+    $limited=Invoke-Limited (Format-RooIndustriesScript @'
 $ErrorActionPreference='Stop'
 $result=[ordered]@{}
 $result.elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -340,6 +264,23 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     Assert ($limited.elevated -eq $false -and $limited.user -eq (Get-RooIndustriesOperationOwner).userSid -and $limited.readRule -eq 'allowed') 'The probe ran as the same user without elevation and can read the rules'
     Assert ((@('createRule','modifyRule','deleteRule','createControlFile','replaceRequest','changePermissions','renameRoot','renameParent')|Where-Object {([string]$limited.$_) -notlike 'denied*'}).Count -eq 0) 'A non-elevated process cannot create, change, delete or re-permission rules and control files, or swap the rules folder while the governor runs'
     Assert ((Test-Path -LiteralPath $ruleFile) -and -not (Test-Path -LiteralPath (Join-Path $policyRoot 'rules\planted.json')) -and (Test-Path -LiteralPath $policyParent)) 'The rules folder is unchanged after the denied attempts'
+    $orphan=Invoke-Limited (Format-RooIndustriesScript @'
+$child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EXE'),'-n 3602 127.0.0.1')
+@{id=$child.Id;started=[string]$child.StartTime.ToFileTimeUtc()}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
+'@ @{OUT=$limitedOutput})
+    $exited=$limitedLaunches[$limitedLaunches.Count-1]
+    $exitedAt=Wait-Until {Test-RooIndustriesLimitedEnded $exited} 30
+    $child=Get-RooIndustriesLimitedTarget ([pscustomobject]@{id=[int]$orphan.id;started=[int64]$orphan.started})
+    $childEnded=$null -eq $child -or $child.WaitForExit(5000)
+    if($child){if(-not $child.HasExited){$child.Kill()};$child.Dispose()}
+    Assert ($null -ne $exitedAt -and $childEnded) 'A child of a non-elevated test process ends as soon as that process exits'
+    $bystander=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru
+    $reusedId=[pscustomobject]@{id=$bystander.Id;started=$bystander.StartTime.AddSeconds(-1).ToFileTimeUtc()}
+    $reused=[pscustomobject]@{command=$exited.command;target=(Get-RooIndustriesLimitedTarget $reusedId)}
+    $stopped=@(Stop-RooIndustriesLimited $reused)
+    $spared=$null -eq $reused.target -and $stopped.Count -eq 0 -and -not $bystander.WaitForExit(1000)
+    if(-not $bystander.HasExited){$bystander.Kill()};$bystander.Dispose()
+    Assert $spared 'A process that took over the ID of an ended test process is never held or stopped'
 
     # (b) killing the governor: it restarts on its own, reconciles journals and keeps undo working
     $firstRecords=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})
@@ -379,7 +320,7 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     Assert ($stillPaused.worker.hostRunning -eq $false -and $stillPaused.paused -and (Same (Read-Controls $first) $original)) 'A paused governor is not restarted by its one-minute trigger'
 
     # (d, continued) a folder planted by a non-elevated process while paused is refused, never adopted
-    $limited=Invoke-Limited (Fill @'
+    $limited=Invoke-Limited (Format-RooIndustriesScript @'
 $ErrorActionPreference='Stop'
 $result=[ordered]@{}
 try {[IO.Directory]::Move('ROOT','ROOT.moved');[IO.Directory]::CreateDirectory('ROOT\rules')|Out-Null;[IO.File]::WriteAllText('ROOT\rules\RULEID.json',[IO.File]::ReadAllText('ROOT.moved\rules\RULEID.json').Replace('"AboveNormal"','"High"'));[IO.File]::Copy('ROOT.moved\worker-request.json','ROOT\worker-request.json');$result.planted='yes'} catch {$result.planted='no: '+$_.Exception.Message}
@@ -593,7 +534,7 @@ public static class RooIndustriesGovernorDenied {
     Remove-Item -LiteralPath $requestFile -Force
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
     $watchReady=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-ready-'+[Guid]::NewGuid().ToString('N'))
-    $watchLaunch=Start-Limited (Fill @'
+    $watchLaunch=Start-Limited (Format-RooIndustriesScript @'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -613,13 +554,13 @@ while($clock.Elapsed.TotalSeconds -lt 90){
             try{[IO.File]::WriteAllText($path,$text.Replace('"paused":false','"paused":true').Replace('"paused": false','"paused": true'));$rewritten.Add($path);$known[$path]=[IO.File]::GetLastWriteTimeUtc($path).Ticks}catch{}
         }
         $passes++
-        if($passes -eq 1){[IO.File]::WriteAllText('READY','')}
     }catch{$errors.Add($_.Exception.Message)}
+    if($passes -eq 1){[IO.File]::WriteAllText('READY','')}
     Start-Sleep -Milliseconds 100
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
 '@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady})
-    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+(Get-LaunchSaid $watchLaunch))}
+    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
     Worker 'Sync'|Out-Null
@@ -629,7 +570,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Worker 'Sync'|Out-Null
     $decoy=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-decoy-'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($decoy,'{"policyRoot":"decoy","paused":false}',[Text.UTF8Encoding]::new($false))
-    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+(Get-LaunchSaid $watchLaunch))}
+    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
     $decoyText=[IO.File]::ReadAllText($decoy);Remove-Item -LiteralPath $decoy -Force
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force
@@ -643,7 +584,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     $legacyFile=Join-Path $legacyRoot ('rules\'+$legacyRule.ruleId+'.json')
     Write-RooIndustriesOperationJson $legacyRule $legacyFile
     $legacyHash=(Get-FileHash -LiteralPath $legacyFile).Hash
-    $legacyWrite=(Fill @'
+    $legacyWrite=(Format-RooIndustriesScript @'
 try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$r='denied: '+$_.Exception.Message}
 @{write=$r}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
 '@ @{LEGACY=$legacyRoot;OUT=$limitedOutput})
@@ -675,16 +616,9 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     if($said){Write-Output ('Child output:'+$said)}
     throw
 } finally {
-    $cleanupClock=[Diagnostics.Stopwatch]::StartNew()
-    foreach($launch in $limitedLaunches){
-        $ended=Wait-Until {Test-LaunchEnded $launch} (150-$cleanupClock.Elapsed.TotalSeconds) 500
-        if($null -ne $ended){continue}
-        $cleanupProblems.Add('a non-elevated test process had not exited, so it was stopped with its children')
-        try {foreach($left in @(Stop-Launch $launch)){$cleanupProblems.Add($left)}}
-        catch {$cleanupProblems.Add('a non-elevated test process could not be stopped: '+$_.Exception.Message)}
-    }
-    foreach($launch in $limitedLaunches){$launch.runas.Dispose()}
-    $fixtures=@(@($watchOutput,$watchReady,$decoy,$limitedOutput)+@($limitedLaunches|ForEach-Object {$_.marker;$_.marker+'.tmp';$_.errors})|Where-Object {$_})
+    try {foreach($problem in @(Close-RooIndustriesLimited $limitedLaunches 150)){$cleanupProblems.Add($problem)}}
+    catch {$cleanupProblems.Add('the non-elevated test processes could not be closed: '+$_.Exception.Message)}
+    $fixtures=@($watchOutput,$watchReady,$decoy,$limitedOutput|Where-Object {$_})
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}

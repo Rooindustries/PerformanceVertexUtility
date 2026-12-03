@@ -634,26 +634,26 @@ try {
     $suspended.Add($denied)
     $denied.DenyTermination()
     $limitedOut = Join-Path $tempRoot 'limited-open.txt'
-    $limitedScript = @(
+    $limitedScript = Format-RooIndustriesScript (@(
         '$signature = ''[DllImport("kernel32.dll", SetLastError = true)]'''
         '$signature += '' public static extern IntPtr OpenProcess(uint a, bool i, int p);'''
         'Add-Type -MemberDefinition $signature -Name Opener -Namespace Limited'
         ('$handle = [Limited.Opener]::OpenProcess(0x20, $false, ' + $denied.Id + ')')
         '$code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()'
         '$result = if ($handle -eq [IntPtr]::Zero) { "refused $code" } else { "opened" }'
-        ('[IO.File]::WriteAllText(''' + $limitedOut + ''', $result)')
-    ) -join "`n"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($limitedScript))
-    $console = Join-Path $env:SystemRoot 'System32\conhost.exe'
-    $limitedLine = '/trustlevel:0x20000 "' + $console + ' --headless powershell.exe -NoProfile -NonInteractive'
-    $limitedLine += ' -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
-    $runas = Join-Path $env:SystemRoot 'System32\runas.exe'
-    $limitedRun = [RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($runas, $limitedLine))
-    try { $limitedRun.Finish(60000, 'runas and its limited check') } finally { $limitedRun.Dispose() }
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) }
-    else { 'no answer: ' + $limitedRun.Output + $limitedRun.Error }
+        '[IO.File]::WriteAllText(''OUT.tmp'', $result)'
+        '[IO.File]::Move(''OUT.tmp'', ''OUT'')'
+    ) -join "`n") @{ OUT = $limitedOut }
+    $limitedLaunches = New-Object System.Collections.Generic.List[object]
+    try {
+        $launch = Start-RooIndustriesLimited $tempRoot $limitedScript $limitedLaunches
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) }
+        else { 'no answer: ' + (Get-RooIndustriesLimitedSaid $launch) }
+    } finally {
+        foreach ($problem in @(Close-RooIndustriesLimited $limitedLaunches 30)) { Add-Failure "The limited check's cleanup: $problem" }
+    }
     if ($limitedResult -like 'refused*') {
         Add-Pass "A user without administrator rights cannot open the fixture to write its memory: $limitedResult"
     } else {

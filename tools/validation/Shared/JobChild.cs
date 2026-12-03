@@ -111,6 +111,19 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     public static string DeadlineRecords { get { return deadlineRecords; } }
 
+    public static void ContainSelf()
+    {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+        if (job == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The process's own job could not be created.");
+        Limits limits = new Limits();
+        limits.LimitFlags = 0x2000u;
+        if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits))))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The process's own job could not be prepared.");
+        if (!AssignProcessToJobObject(job, new IntPtr(-1)))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The process could not join its own job.");
+    }
+
     public static RooIndustriesJobChild Start(ProcessStartInfo start)
     {
         return Start(start, false);
@@ -600,6 +613,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting value, uint size, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateJobObject(IntPtr job, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateNamedPipeW(string name, uint openMode, uint pipeMode, uint instances, uint outSize, uint inSize, uint timeout, IntPtr attributes);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateFileW(string name, uint access, uint share, ref Security attributes, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref Security attributes, uint size);
