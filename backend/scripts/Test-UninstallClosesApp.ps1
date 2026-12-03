@@ -62,17 +62,17 @@ public static class StandIn {
     }
     function Get-CimInstance{
         $rows=@(CimCmdlets\Get-CimInstance @args)
-        if($args[0] -ne 'Win32_Process' -or -not $script:change){return $rows}
+        if($args[0] -ne 'Win32_Process' -or -not $global:RooIndustriesInventoryChange){return $rows}
         foreach($cim in $rows){
             $row=[pscustomobject]@{ProcessId=$cim.ProcessId;ParentProcessId=$cim.ParentProcessId;CreationDate=$cim.CreationDate;ExecutablePath=$cim.ExecutablePath;Name=$cim.Name}
-            & $script:change $row
+            & $global:RooIndustriesInventoryChange $row
             $row
         }
     }
     function Invoke-RemoveAll([scriptblock]$Change){
-        $script:change=$Change;$global:LASTEXITCODE=0
+        $global:RooIndustriesInventoryChange=$Change;$global:LASTEXITCODE=0
         try{$output=@(& $removeAll -Action RemoveAll -OperationsRoot $operations -HostDirectory $hostDirectory -ConfirmApply) -join "`n"}
-        finally{$script:change=$null}
+        finally{$global:RooIndustriesInventoryChange=$null}
         [pscustomobject]@{exit=$LASTEXITCODE;result=($output|ConvertFrom-Json)}
     }
     function Failed($Run,[string]$Name){@($Run.result.data.sessions|Where-Object {$_.process -eq $Name -and $_.status -eq 'failed'}).Count -gt 0}
