@@ -123,10 +123,12 @@ static class DeviceWayBackChecks
             });
             Scenario("Recovery after a failure after the setter", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {
+                ControlJournal? atSetter = null;
+                devices.Before("D1", _ => atSetter = store.Recovery().Pending);
                 devices.Refuse("D1", live => live.Blocked = true, late: true);
                 Refusal(() => apply("p", [off]));
                 var recovery = store.Recovery();
-                check(recovery.Pending?.Plan.Controls!.Changes[0].Fields is ["D1"] && recovery.Pending.Attempted == 1, "The pending record names the device before its setter runs");
+                check(atSetter?.Plan.Controls!.Changes[0].Fields is ["D1"] && atSetter.Attempted == 1, "The pending record already names D1 when D1's setter starts");
                 devices.Blocked = false;
                 check(store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=True,D3=True", "Recovery puts back a device written just before the failure (" + devices.Show() + ")");
             });
@@ -206,16 +208,16 @@ static class DeviceWayBackChecks
                 var task = new TweakSelection("flag", "off");
                 var edited = Refusal(() => apply("p", [task]));
                 var again = Refusal(() => apply("p", [off, task]));
-                check(edited == "" && again == "" && devices.Flags.Values.All(value => !value) && Claims(store).Contains("{\"D1\":false}"), "Other settings in the profile can be reviewed and the gone device keeps its record: " + edited + again + " " + Claims(store));
+                check(edited == "" && again == "" && devices.Flags.TryGetValue(flag.Key, out var set) && !set && Claims(store).Contains("{\"D1\":false}"), "Other settings in the profile can be reviewed and the gone device keeps its record: " + edited + again + " " + Claims(store));
                 devices.Gone = false; devices.Plug("D1"); apply("p", []);
-                check(devices.Show() == "D1=True" && devices.Flags.Values.All(value => value) && store.ReadState()!.Profiles.Length == 0, "Undo restores the device and the other setting (" + devices.Show() + ")");
+                check(devices.Show() == "D1=True" && devices.Flags.TryGetValue(flag.Key, out var restored) && restored && store.ReadState()!.Profiles.Length == 0, "Undo restores the device and the other setting (" + devices.Show() + ")");
             });
             Fixture("A partial offload write", new Offload(), offloads, (fixture, apply) =>
             {
                 var failed = Refusal(() => apply("p", [new(lso.Id, lso.Options.Single(option => option.Name.Contains("False")).Id)]));
-                var adapter = ((Offload)fixture.Controls).Value;
-                check(failed != "" && fixture.Store.Recovery().Pending is null && adapter == "{\"ipv4v1\":true,\"ipv4\":true,\"ipv6\":true}",
-                    "Rollback restores the protocol a partial offload write changed (" + adapter + ", " + failed + ")");
+                var adapter = (Offload)fixture.Controls;
+                check(failed != "" && fixture.Store.Recovery().Pending is null && adapter.Writes.SequenceEqual(["{\"ipv4v1\":false,\"ipv4\":true,\"ipv6\":true}", "{\"ipv4v1\":true,\"ipv4\":true,\"ipv6\":true}"]),
+                    "Rollback restores the protocol a partial offload write changed (" + string.Join(" then ", adapter.Writes) + ", " + failed + ")");
             });
             Scenario("Undoing another profile while a kept device is gone", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
             {
@@ -274,6 +276,8 @@ static class DeviceWayBackChecks
         private string? _refuse;
         private bool _late;
         private readonly Dictionary<string, Action<Devices>> _after = [];
+        private readonly Dictionary<string, Action<Devices>> _before = [];
+        public void Before(string device, Action<Devices> action) => _before[device] = action;
         public Dictionary<string, bool> Flags { get; } = [];
         public bool Gone { get; set; }
         public void After(string device, Action<Devices> action) => _after[device] = action;
@@ -296,6 +300,7 @@ static class DeviceWayBackChecks
             foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
             {
                 if (device.Name == _refuse && !_late) { _refuse = null; _during?.Invoke(this); throw Unwritten(new IOException("Controlled refusal at " + device.Name)); }
+                if (_before.Remove(device.Name, out var first)) first(this);
                 if (Live.ContainsKey(device.Name)) Live[device.Name] = device.Value.GetBoolean();
                 if (device.Name == _refuse) { _refuse = null; _during?.Invoke(this); throw new IOException("Controlled failure after writing " + device.Name); }
                 if (_after.Remove(device.Name, out var action)) action(this);
@@ -312,15 +317,15 @@ static class DeviceWayBackChecks
         private const string Adapter = "{11111111-1111-1111-1111-111111111111}";
         private Dictionary<string, bool> _fields = new() { ["ipv4v1"] = true, ["ipv4"] = true, ["ipv6"] = true };
         private bool _partial = true;
-        public string Value => JsonSerializer.Serialize(_fields);
+        public List<string> Writes { get; } = [];
         public TweakControlRead Read(ControlAddress address) => new(address with { Target = "interfaces:" + Adapter[1..^1] }, "network-adapter:interfaces:" + Adapter[1..^1] + ":lso",
             "network-adapter:" + Adapter + ":PCI\\FIXTURE:1:Fixture adapter", ControlValues.From(new Dictionary<string, Dictionary<string, bool>> { [Adapter] = new(_fields) }));
         public void Write(TweakControlRead before, JsonElement after)
         {
             if (!Read(before.Address).Same(before)) throw Devices.Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
             var wanted = after.GetProperty(Adapter).Deserialize<Dictionary<string, bool>>()!;
-            if (_partial) { _partial = false; _fields["ipv4v1"] = wanted["ipv4v1"]; return; }
-            _fields = wanted;
+            if (_partial) _fields["ipv4v1"] = wanted["ipv4v1"]; else _fields = wanted;
+            _partial = false; Writes.Add(JsonSerializer.Serialize(_fields));
         }
     }
 }
