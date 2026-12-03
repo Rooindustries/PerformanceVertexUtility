@@ -161,13 +161,14 @@ static class DeviceWayBackChecks
             });
             Scenario("A failed intent save", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {
-                string? locked = null; var refused = "";
+                string? locked = null; var refused = ""; var reached = false;
                 devices.After("D1", live => { live.Live["D2"] = false; locked = Lock(); });
+                devices.Before("D2", _ => reached = true);
                 try { refused = Refusal(() => apply("p", [off])); }
                 finally { if (locked is not null) Unlock(locked); }
                 check(locked is not null, "The recovery key was locked when D1's setter finished");
-                check(refused.Split(" Recovery remains pending: ") is [var saving, _] && saving.Contains("failed with registry status", StringComparison.Ordinal) && store.Recovery().Pending?.Plan.Controls!.Changes[0].Fields is ["D1"],
-                    "Saving D2's intent was attempted and refused, so the saved record still names only D1: " + refused);
+                check(refused.Split(" Recovery remains pending: ") is [var saving, _] && saving.Contains("failed with registry status", StringComparison.Ordinal) && !reached && store.Recovery().Pending?.Plan.Controls!.Changes[0].Fields is ["D1"],
+                    "Saving D2's intent was attempted and refused before D2's setter ran, so the saved record still names only D1: " + refused);
                 check(devices.Show() == "D1=True,D2=False,D3=True", "When saving the next intent fails, rollback follows the saved record and keeps another program's value (" + devices.Show() + ")");
                 var recovery = store.Recovery();
                 check(recovery.Pending is null || store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=False,D3=True", "Recovery from the saved record keeps that value too (" + devices.Show() + ")");
