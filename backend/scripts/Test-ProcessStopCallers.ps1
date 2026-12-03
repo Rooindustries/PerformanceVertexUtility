@@ -125,12 +125,15 @@ try{
         $command=$command.Replace("' + AppPath + '",$copyExe.Replace("'","''"))
         $command=$command.Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
         $savedScript=Join-Path $base 'saved-copy.ps1'
-        $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks)'
+        $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks,'+
+            '[string]$Fixture)'
         $savedBody=@'
 if($Order -notin 'closed','helper cannot load'){Add-Type -Path $StopSource,$StopHooks}
+if($Order -eq 'stop refused'){Add-Type -Path $Fixture}
 Set-StopHooks 0 $(if($Order -like '*after the check'){$Target}else{0}) 0
 function Get-Process{
     $listed=@(Microsoft.PowerShell.Management\Get-Process @args)
+    if($Order -eq 'stop refused'){[void][RooIndustriesProcessFixture]::SetDebug($false)}
     if($Order -eq 'ends before the check'){End-Target $Target}
     foreach($found in $listed){
         if($found.Id -ne $Target){$found;continue}
@@ -163,17 +166,14 @@ function Get-Process{
             }
             $copy=if($order -in $windowed){Start-Windowed $image}else{Start-Held $image @('wait')}
             $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
-            if($order -eq 'stop refused'){Deny $copy 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+            if($order -eq 'stop refused'){Deny $copy 0x101000}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
             $payload=$command.Replace('SAVED-STOP',$stopFile)
             Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
             $otherId=if($other){$other.Id}else{0}
-            $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks)
-            try{
-                & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
-                $code=$LASTEXITCODE
-            }
-            finally{if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}}
+            $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks,$fixture)
+            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
+            $code=$LASTEXITCODE
             $wanted=$order -in $closing
             $kept=switch($order){
                 {$_ -in 'visible','outside','helper cannot load','stop refused'} {$copy}
