@@ -284,8 +284,11 @@ static class ProcessEnvironmentReader
         }
     }
 
+    internal static Action<int>? ReadingForTests { get; set; }
+
     public static ChildObservation Read(int id)
     {
+        ReadingForTests?.Invoke(id);
         if (!Environment.Is64BitProcess) throw new InvalidOperationException("Reading another process's environment needs a 64-bit test process.");
         var handle = OpenProcess(0x1410, false, id);
         if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not open process " + id + " to read its environment.");
