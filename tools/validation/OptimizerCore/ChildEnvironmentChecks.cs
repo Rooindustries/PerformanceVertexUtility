@@ -71,7 +71,7 @@ static class ChildEnvironmentChecks
             PowerShellControls.Launcher = request =>
             {
                 var process = real(request);
-                try { seen = ProcessEnvironmentReader.Read(process.Id); }
+                try { ProcessEnvironmentReader.Running(process); seen = ProcessEnvironmentReader.Read(process.Id); }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException) { captureError = error.Message; }
                 return process;
             };

@@ -272,6 +272,18 @@ static class ProcessEnvironmentReader
         finally { CloseHandle(handle); }
     }
 
+    public static void Running(Process process)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!process.HasExited && clock.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            process.Refresh();
+            try { if (process.Modules.Cast<ProcessModule>().Any(module => string.Equals(module.ModuleName, "clr.dll", StringComparison.OrdinalIgnoreCase))) return; }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
+            Thread.Sleep(5);
+        }
+    }
+
     public static ChildObservation Read(int id)
     {
         if (!Environment.Is64BitProcess) throw new InvalidOperationException("Reading another process's environment needs a 64-bit test process.");
