@@ -153,8 +153,8 @@
     {
       "text": "Local\\RooProcessControls-",
       "files": [
+        "backend/scripts/GovernorOwnership.Common.ps1",
         "backend/scripts/GovernorScenarios/InstanceWait.ps1",
-        "backend/scripts/ProcessProfile.Common.ps1",
         "tools/validation/Background/NativeRestoreContention/Program.cs",
         "tools/validation/Background/Test-RestoreProcessOperationOwnership.ps1"
       ],
