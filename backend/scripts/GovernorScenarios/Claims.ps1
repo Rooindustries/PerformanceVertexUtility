@@ -583,7 +583,8 @@ function Test-ScenarioClaimsUndoUnconfirmedRace {
     Set-ClaimsChangeStatus $applied.journal 'cpuPriority' 'applyIntent'
     $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
     Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority over an Apply once write that was never confirmed'
-    $call=Invoke-HostAtGate 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    $call=Invoke-HostAtGate 'process-restore' $request 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused) 'Undo saved its intent and paused before writing'
     Set-Field $probe 'cpuPriority' 'Idle'
@@ -599,7 +600,8 @@ function Test-ScenarioClaimsUndoRaceOriginal {
     $repo=New-ClaimsRepo
     $probe=Start-Probe (Copy-Probe 'ClaimsRaceOriginal.exe')
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
-    $call=Invoke-HostAtGate 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    $call=Invoke-HostAtGate 'process-restore' $request 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused) 'Undo saved its intent and paused before writing'
     Set-Field $probe 'cpuPriority' 'Normal'

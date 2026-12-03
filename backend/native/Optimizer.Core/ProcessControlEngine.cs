@@ -356,7 +356,8 @@ public sealed class ProcessControlEngine
                     var intentGate = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE");
                     for (var waited = 0; !string.IsNullOrEmpty(intentGate) && !File.Exists(intentGate); waited += 20)
                     {
-                        if (waited >= 60000) throw new TimeoutException($"The test gate {intentGate} did not open within 60 s.");
+                        if (waited >= 60000)
+                            throw new TimeoutException($"The test gate {intentGate} did not open within 60 s.");
                         Thread.Sleep(20);
                     }
 #endif

@@ -63,7 +63,8 @@ try {
                 Assert-RooIndustriesOperationOwner $preview.owner
             } elseif ($Action -eq 'Restore') { throw 'Restore journal no longer exists.' }
             $created=[long]$preview.identity.creationTimeFileTimeUtc
-            $processLease=Enter-RooIndustriesProcessInstanceLock ([int]$preview.identity.processId) ([Diagnostics.Stopwatch]::new()) $created
+            $lockWait=[Diagnostics.Stopwatch]::new()
+            $processLease=Enter-RooIndustriesProcessInstanceLock ([int]$preview.identity.processId) $lockWait $created
             $target=[RooIndustries.Optimization.CpuSets.Target]::new([int]$preview.identity.processId,$true)
             $identity=$target.Identity()
             Assert-RooIndustriesCpuSetIdentity $preview.identity $identity

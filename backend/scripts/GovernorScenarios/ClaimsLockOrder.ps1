@@ -1,15 +1,18 @@
-function Start-ClaimsHooked([string]$Scripts,[string]$Script,[string]$Arguments,[hashtable]$Values,[string]$Waiting,[string]$Hold){
+function Start-ClaimsHooked([string]$Scripts,[string]$Script,[string]$Arguments,[hashtable]$Values,
+    [string]$Waiting,[string]$Hold){
     $Values['hookScripts']=$Scripts
     $Values['waitMarker']=$Waiting
     $Values['hold']=$Hold
     $body='$scriptsRoot=$hookScripts;$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER=$waitMarker;'
-    $body+='$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD=$hold;$output=@(& (Join-Path $scriptsRoot '''+$Script+''') '+$Arguments+')'
+    $body+='$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD=$hold;'
+    $body+='$output=@(& (Join-Path $scriptsRoot '''+$Script+''') '+$Arguments+')'
     $body+=' -join "`n";[IO.File]::WriteAllText($resultPath,$output)'
     return Start-ClaimsChild $body $Values
 }
 
 function Start-ClaimsGame($Base,[string]$Name,[string]$Waiting='',[string]$Hold=''){
-    $arguments='-ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply'
+    $arguments='-ProfilePath $profilePath -StateRoot $stateRoot'
+    $arguments+=' -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply'
     $values=@{profilePath=(New-ClaimsProfile $Name 'game');stateRoot=$Base.state}
     return Start-ClaimsHooked $Base.scripts 'Start-GameTuneSession.ps1' $arguments $values $Waiting $Hold
 }
@@ -29,12 +32,16 @@ function Start-ClaimsBackground($Base,[string]$Name,[string]$Waiting='',[string]
 function Invoke-ClaimsGame($Base,[string]$Name){
     $script=Join-Path $Base.scripts 'Start-GameTuneSession.ps1'
     $profilePath=New-ClaimsProfile $Name 'game'
-    return Read-ClaimsOutput (& $script -ProfilePath $profilePath -StateRoot $Base.state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)
+    $arguments=@{ProfilePath=$profilePath;StateRoot=$Base.state;ConfirmApply=$true}
+    $arguments+=@{MaxDurationSeconds=1;PollIntervalSeconds=1}
+    return Read-ClaimsOutput (& $script @arguments)
 }
 
 function Invoke-ClaimsStop($Base,$Session){
     $script=Join-Path $Base.scripts 'Stop-GameTuneSession.ps1'
-    return Read-ClaimsOutput (& $script -SessionPath $Session.sessionPath -BackupPath $Session.backupManifestPath -StateRoot $Base.state -ConfirmApply)
+    $backup=$Session.backupManifestPath
+    $output=& $script -SessionPath $Session.sessionPath -BackupPath $backup -StateRoot $Base.state -ConfirmApply
+    return Read-ClaimsOutput $output
 }
 
 function Get-ClaimsOriginal([string]$Backup){
@@ -43,7 +50,9 @@ function Get-ClaimsOriginal([string]$Backup){
 }
 
 function Wait-ClaimsUndoIntent([string]$Journal){
-    return Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $Journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
+    return Wait-Until {
+        (Get-ClaimsChange (Read-RooIndustriesOperationJson $Journal).data 'cpuPriority')[0].status -eq 'restoreIntent'
+    } 20
 }
 
 function Get-ClaimsRecordedSession([string]$Sessions){
@@ -55,32 +64,40 @@ function Get-ClaimsRecordedSession([string]$Sessions){
 }
 
 function Show-ClaimsUndo([string]$Name,$Call){
-    $changes=@($Call.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})
-    Note $Name ([ordered]@{status=$Call.status;error=$Call.error.message;journal=$Call.data.status;changes=$changes})
+    $changes=@($Call.data.changes|ForEach-Object {
+        [ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}
+    })
+    $shown=[ordered]@{status=$Call.status;error=$Call.error.message;journal=$Call.data.status;changes=$changes}
+    Note $Name $shown
 }
 
 function Test-ClaimsUndoRestored($Call){
-    return $Call.status -eq 'completed' -and $Call.data.status -eq 'restored' -and (Get-ClaimsChange $Call.data 'cpuPriority')[0].status -eq 'restored'
+    $change=(Get-ClaimsChange $Call.data 'cpuPriority')[0]
+    return $Call.status -eq 'completed' -and $Call.data.status -eq 'restored' -and $change.status -eq 'restored'
 }
 
 function New-ClaimsLockRepo {
     $repo=New-ClaimsRepo
-    $base=[pscustomobject]@{repo=$repo;state=(Join-Path $repo 'backend\state');scripts=(New-ClaimsScriptFixture $repo $true)}
+    $scripts=New-ClaimsScriptFixture $repo $true
+    $base=[pscustomobject]@{repo=$repo;state=(Join-Path $repo 'backend\state');scripts=$scripts}
     [IO.Directory]::CreateDirectory((Join-Path $base.state 'game-tune-sessions'))|Out-Null
     return $base
 }
 
-function New-ClaimsLockProbe($Base,[string]$Name,[string]$Cpu,[string]$Rules=$script:policyRoot,[string]$Data=$script:policyParent){
+function New-ClaimsLockProbe($Base,[string]$Name,[string]$Cpu,
+    [string]$Rules=$script:policyRoot,[string]$Data=$script:policyParent){
     $probe=Start-Probe (Copy-Probe $Name)
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority=$Cpu} $Rules $Data
-    Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq $Cpu) ('Apply once set the CPU priority to '+$Cpu)
+    $set=$applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq $Cpu
+    Assert $set ('Apply once set the CPU priority to '+$Cpu)
     $request=@{journalPath=$applied.journal;repoRoot=$Base.repo;policyRoot=$Rules}
     return [pscustomobject]@{probe=$probe;journal=$applied.journal;request=$request}
 }
 
 function Start-ClaimsUndoAtIntent($Probe){
     $call=Invoke-HostAtGate 'process-restore' $Probe.request 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
-    Assert ($null -ne (Wait-ClaimsUndoIntent $Probe.journal)) 'Undo holds the app''s lock and stopped just before its write'
+    $paused=Wait-ClaimsUndoIntent $Probe.journal
+    Assert ($null -ne $paused) 'Undo holds the app''s lock and stopped just before its write'
     return $call
 }
 
@@ -88,7 +105,8 @@ function Start-ClaimsUndoWaiting($Probe,[string]$Holder){
     Assert ($null -ne (Wait-InstanceBusy $Probe.probe 90)) ($Holder+' holds the app''s lock on the probe')
     $waiting=Join-Path $script:scenarioRoot ('undo-waiting-'+$Probe.probe.Id)
     $call=Invoke-HostLater 'process-restore' $Probe.request @{ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER=$waiting}
-    Assert ($null -ne (Wait-Until {Test-Path -LiteralPath $waiting} 30 20)) ('Undo arrives while '+$Holder+' holds the lock and waits')
+    $arrived=Wait-Until {Test-Path -LiteralPath $waiting} 30 20
+    Assert ($null -ne $arrived) ('Undo arrives while '+$Holder+' holds the lock and waits')
     return $call
 }
 
@@ -96,12 +114,15 @@ function Test-ScenarioClaimsApplyOnceUndoThenGame {
     $base=New-ClaimsLockRepo
     $target=New-ClaimsLockProbe $base 'ClaimsUndoThenGame.exe' 'BelowNormal'
     $undo=Core 'process-restore' $target.request
-    Assert ($undo.status -eq 'restored' -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal') 'Undo finishes before Game priority starts'
+    $restored=$undo.status -eq 'restored' -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal'
+    Assert $restored 'Undo finishes before Game priority starts'
     $session=Invoke-ClaimsGame $base 'ClaimsUndoThenGame.exe'
     $saved=$session.restorable -eq $true -and (Get-ClaimsOriginal $session.backupManifestPath) -eq 'Normal'
-    Assert ($saved -and (Read-Field $target.probe 'cpuPriority') -eq 'AboveNormal') 'Game priority then saves the original and raises the CPU priority'
+    $raised=$saved -and (Read-Field $target.probe 'cpuPriority') -eq 'AboveNormal'
+    Assert $raised 'Game priority then saves the original and raises the CPU priority'
     $stopped=Invoke-ClaimsStop $base $session
-    Assert ($stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal') 'Game priority Stop then leaves the original in place'
+    $left=$stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal'
+    Assert $left 'Game priority Stop then leaves the original in place'
 }
 
 function Test-ScenarioClaimsApplyOnceUndoOwnRace {
@@ -115,7 +136,8 @@ function Test-ScenarioClaimsApplyOnceUndoOwnRace {
     $waiting=Join-Path $script:scenarioRoot 'game-waiting'
     $game=Start-ClaimsGame $base $name $waiting
     $met=Wait-Until {(Test-Path -LiteralPath $waiting) -or $null -ne (Get-ClaimsRecordedSession $sessions)} 90 20
-    Note 'gameMetUndo' ([ordered]@{seconds=$met;waited=(Test-Path -LiteralPath $waiting);recorded=($null -ne (Get-ClaimsRecordedSession $sessions))})
+    $recorded=$null -ne (Get-ClaimsRecordedSession $sessions)
+    Note 'gameMetUndo' ([ordered]@{seconds=$met;waited=(Test-Path -LiteralPath $waiting);recorded=$recorded})
     Assert ($null -ne $met) 'Game priority reached the probe while Undo was mid-restore'
     $undo=Read-HostAfterGate $call
     Remove-Item -LiteralPath $pause
@@ -125,9 +147,11 @@ function Test-ScenarioClaimsApplyOnceUndoOwnRace {
     Note 'game' ([ordered]@{status=$session.status;original=$original;cpu=(Read-Field $target.probe 'cpuPriority')})
     Assert (Test-ClaimsUndoRestored $undo) 'Undo finishes and puts the original back'
     $raised=$session.restorable -eq $true -and (Read-Field $target.probe 'cpuPriority') -eq 'AboveNormal'
-    Assert ($raised -and $original -eq 'Normal') 'Game priority waited for Undo, then saved the original Undo put back and raised the CPU priority'
+    $message='Game priority waited for Undo, then saved the original Undo put back and raised the CPU priority'
+    Assert ($raised -and $original -eq 'Normal') $message
     $stopped=Invoke-ClaimsStop $base $session
-    Assert ($stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal') 'Game priority Stop leaves the original, not the Apply once value'
+    $left=$stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal'
+    Assert $left 'Game priority Stop leaves the original, not the Apply once value'
 }
 
 function Test-ScenarioClaimsLockOrderGameFirst {
@@ -141,10 +165,13 @@ function Test-ScenarioClaimsLockOrderGameFirst {
     $undo=Read-HostLater $call
     Show-ClaimsUndo 'undo' $undo
     $original=Get-ClaimsOriginal $session.backupManifestPath
-    Assert ($session.restorable -eq $true -and $original -eq 'BelowNormal') 'Game priority finishes first and saves the value it found'
-    Assert ((Test-ClaimsUndoRestored $undo) -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal') 'Undo then finishes and puts the original back'
+    $saved=$session.restorable -eq $true -and $original -eq 'BelowNormal'
+    Assert $saved 'Game priority finishes first and saves the value it found'
+    $restored=(Test-ClaimsUndoRestored $undo) -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal'
+    Assert $restored 'Undo then finishes and puts the original back'
     $stopped=Invoke-ClaimsStop $base $session
-    Assert ($stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal') 'Game priority Stop leaves the original in place'
+    $left=$stopped.restorable -eq $false -and (Read-Field $target.probe 'cpuPriority') -eq 'Normal'
+    Assert $left 'Game priority Stop leaves the original in place'
 }
 
 function Test-ScenarioClaimsLockOrderBackground {
@@ -174,13 +201,16 @@ function Test-ScenarioClaimsLockOrderBackground {
         Note ($name+' background') ([ordered]@{status=$profile.status;original=$original;cpu=$cpu})
         $change=(Get-ClaimsChange $undo.data 'cpuPriority')[0]
         if($undoFirst){
-            Assert ((Test-ClaimsUndoRestored $undo) -and $original -eq 'Normal' -and $cpu -eq 'BelowNormal') 'Undo finishes first; Background priorities then saves the original'
+            $kept=(Test-ClaimsUndoRestored $undo) -and $original -eq 'Normal' -and $cpu -eq 'BelowNormal'
+            Assert $kept 'Undo finishes first; Background priorities then saves the original'
         } else {
             $seen=$undo.status -eq 'completed' -and [string]$change.observed -eq 'BelowNormal'
-            Assert ($seen -and $original -eq 'AboveNormal' -and $cpu -eq 'BelowNormal') 'Background priorities finishes first; Undo never wrote in between'
+            $kept=$seen -and $original -eq 'AboveNormal' -and $cpu -eq 'BelowNormal'
+            Assert $kept 'Background priorities finishes first; Undo never wrote in between'
         }
         Write-ClaimsProfilePointer $profile
-        Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' @{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}|Out-Null
+        $restore=@{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}
+        Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' $restore|Out-Null
     }
 }
 
@@ -190,12 +220,14 @@ function Test-ScenarioClaimsLockOrderStop {
         $name=if($undoFirst){'ClaimsLockUndoStop.exe'}else{'ClaimsLockStopUndo.exe'}
         $target=New-ClaimsLockProbe $base $name 'BelowNormal'
         $session=Invoke-ClaimsGame $base $name
-        Assert ($session.restorable -eq $true -and (Read-Field $target.probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority'
+        $raised=$session.restorable -eq $true -and (Read-Field $target.probe 'cpuPriority') -eq 'AboveNormal'
+        Assert $raised 'Game priority raised the CPU priority'
         if($undoFirst){
             $call=Start-ClaimsUndoAtIntent $target
             $waiting=Join-Path $script:scenarioRoot ($name+'-waiting')
             $stop=Start-ClaimsStop $base $session $waiting
-            Assert ($null -ne (Wait-Until {Test-Path -LiteralPath $waiting} 90 20)) 'Stop arrives while Undo holds the lock and waits'
+            $arrived=Wait-Until {Test-Path -LiteralPath $waiting} 90 20
+            Assert ($null -ne $arrived) 'Stop arrives while Undo holds the lock and waits'
             $undo=Read-HostAfterGate $call
         } else {
             $hold=Join-Path $script:scenarioRoot ($name+'-hold')
@@ -207,7 +239,9 @@ function Test-ScenarioClaimsLockOrderStop {
         $stopped=Wait-ClaimsChild $stop 120
         $cpu=Read-Field $target.probe 'cpuPriority'
         Show-ClaimsUndo ($name+' undo') $undo
-        Note ($name+' stop') ([ordered]@{status=$stopped.status;restorable=$stopped.restorable;errors=@($stopped.errors|ForEach-Object {$_.message});cpu=$cpu})
-        Assert ((Test-ClaimsUndoRestored $undo) -and $stopped.restorable -eq $false -and $cpu -eq 'Normal') 'Both finish one after the other and the original is in place'
+        $errors=@($stopped.errors|ForEach-Object {$_.message})
+        Note ($name+' stop') ([ordered]@{status=$stopped.status;restorable=$stopped.restorable;errors=$errors;cpu=$cpu})
+        $kept=(Test-ClaimsUndoRestored $undo) -and $stopped.restorable -eq $false -and $cpu -eq 'Normal'
+        Assert $kept 'Both finish one after the other and the original is in place'
     }
 }
