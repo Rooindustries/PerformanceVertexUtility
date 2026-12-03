@@ -119,6 +119,19 @@ try {
     $bothStreams = 'Stdout bytes: caf\x82-before\rafter\n', 'Stderr bytes: caf\xC3\xA9-stderr\n'
     $shownBoth = $partialView.Contains($bothStreams[0]) -and $partialView.Contains($bothStreams[1])
     Check $shownBoth 'A complete stderr copy wins over partial record files'
+    $diskRaw = Join-Path $root 'disk-raw'
+    [IO.Directory]::CreateDirectory($diskRaw) | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $diskRaw ($name + '.raw')), $fullRaw)
+    Check ((Get-Shown $diskRaw $textLine).Contains($bothStreams[0])) 'A text copy from stderr still shows the raw record on disk'
+    $huge = Join-Path $root 'huge'
+    [IO.Directory]::CreateDirectory($huge) | Out-Null
+    $hugeLength = 'Record length ' + $token + ': 9223372036854775808'
+    $hugeText = 'Deadline: cut' + [Environment]::NewLine + $hugeLength + [Environment]::NewLine
+    [IO.File]::WriteAllBytes((Join-Path $huge ($name + '.txt')), [Text.Encoding]::UTF8.GetBytes($hugeText))
+    [IO.File]::WriteAllBytes((Join-Path $huge ($name + '.raw')), $fullRaw)
+    $hugeView = ''
+    try { $hugeView = Get-Shown $huge '' } catch { $hugeView = 'The report stopped: ' + $_.Exception.Message }
+    Check $hugeView.Contains($bothStreams[0]) "A record length too large to count is a partial record: $hugeView"
 
     $unlisted = Get-RooIndustriesDeadlineReport (Join-Path $root 'missing') 'fixture.deadline' $token ''
     $apart = $unlisted.shown.Count -eq 0 -and $unlisted.problems.Count -eq 1
@@ -143,6 +156,11 @@ try {
         $kept = $type.GetMethod('Bytes').Invoke($collector, $null).Length
         $message = "A read error keeps the bytes already read and is reported apart from the end of the output ($kept bytes)"
         Check ($failure -and $kept -eq 4096) $message
+        $reader = [Runtime.Serialization.FormatterServices]::GetUninitializedObject([RooIndustriesJobChild])
+        [RooIndustriesJobChild].GetField('output', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($reader, $collector)
+        $lineFailure = $null
+        try { $null = $reader.ReadLine(1000, 'The failed reader') } catch { $lineFailure = $_.Exception.GetBaseException() }
+        Check ($lineFailure -is [IO.IOException]) 'A line read after a failed read reports the failure, not the end of the output'
     } finally {
         if ($reading) { $reading.Dispose() }
         $holder.Dispose()
@@ -156,7 +174,8 @@ try {
         '$ping.RedirectStandardOutput = $true'
         '$ping.RedirectStandardError = $true'
         '$owned = [RooIndustriesJobChild]::Start($ping, $true)'
-        '[IO.File]::WriteAllText($PidFile, [string]$owned.Id)'
+        '[IO.File]::WriteAllText($PidFile + ''.tmp'', [string]$owned.Id)'
+        '[IO.File]::Move($PidFile + ''.tmp'', $PidFile)'
         'Start-Sleep 300'
     ) -join [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $root 'runner.ps1'), $runnerScript, [Text.UTF8Encoding]::new($true))
@@ -217,10 +236,13 @@ public static class RooIndustriesQueryOnlyJob {
         'param([string]$Common, [string]$QueryOnly)'
         '. $Common'
         'Add-Type -Path $QueryOnly'
-        '$ping = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot ''System32\PING.EXE''), ''-n 300 127.0.0.1'')'
-        '$ping.RedirectStandardOutput = $true'
-        '$ping.RedirectStandardError = $true'
-        '$undying = [RooIndustriesJobChild]::Start($ping)'
+        '$writing = ''-NoProfile -Command while(1){[Console]::Out.Write(1234567890);[Threading.Thread]::SpinWait(50000)}'''
+        '$writer = [Diagnostics.ProcessStartInfo]::new(''powershell.exe'', $writing)'
+        '$writer.RedirectStandardOutput = $true'
+        '$writer.RedirectStandardError = $true'
+        '$undying = [RooIndustriesJobChild]::Start($writer)'
+        '$clock = [Diagnostics.Stopwatch]::StartNew()'
+        'while ($undying.Output.Length -lt 10000 -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 20 }'
         '$field = [RooIndustriesJobChild].GetField(''job'', [Reflection.BindingFlags]''NonPublic,Instance'')'
         '$full = $field.GetValue($undying)'
         '$narrowed = [RooIndustriesQueryOnlyJob]::Narrow($full)'
@@ -254,6 +276,10 @@ public static class RooIndustriesQueryOnlyJob {
     Check $raw.StartsWith('Deadline: ' + $ended) 'The raw record of a stop that could not end its job says so'
     $why = $text.Contains('still running') -and $raw.Contains('still running')
     Check $why 'Both records carry why the job could not be ended'
+    $rawSaid = [regex]::Match($raw, '(?s)Stdout bytes: (.*?)\r\nStderr bytes: ').Groups[1].Value
+    $textSaid = [regex]::Match($text, '(?s)Stdout \([^)]*\): (.*?)\r\nStderr \(').Groups[1].Value
+    $same = $rawSaid.Length -ge 10000 -and $rawSaid -ceq $textSaid
+    Check $same "The raw and text records show the same output of a child still writing ($($rawSaid.Length), $($textSaid.Length))"
 } finally {
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         $acl = Get-Acl -LiteralPath $folder.FullName

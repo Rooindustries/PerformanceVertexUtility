@@ -218,7 +218,12 @@ public sealed class RooIndustriesJobChild : IDisposable
             string rest = text.Length > consumed ? text.Substring(consumed) : "";
             int end = rest.IndexOf('\n');
             if (end >= 0) { consumed += end + 1; return rest.Substring(0, end).TrimEnd('\r'); }
-            if (ended) { consumed = text.Length; return rest.Length == 0 ? null : rest; }
+            if (ended)
+            {
+                if (output.Failure != null) throw new IOException("The child's output could not be read in full: " + output.Failure);
+                consumed = text.Length;
+                return rest.Length == 0 ? null : rest;
+            }
             if (clock.ElapsedMilliseconds > milliseconds) Stop(label + " printed no line within " + milliseconds / 1000 + " s");
             Thread.Sleep(20);
         }
@@ -300,8 +305,8 @@ public sealed class RooIndustriesJobChild : IDisposable
         raw.Write(complained, 0, complained.Length);
         Append(raw, Environment.NewLine);
         Write(record + ".raw", raw.ToArray());
-        string text = heading + "Stdout (" + Named(output) + "): " + Decode(output) + Environment.NewLine;
-        text += "Stderr (" + Named(error) + "): " + Decode(error) + Environment.NewLine;
+        string text = heading + "Stdout (" + Named(output) + "): " + Decode(output, said) + Environment.NewLine;
+        text += "Stderr (" + Named(error) + "): " + Decode(error, complained) + Environment.NewLine;
         text += "Record length " + deadlineSignalName + ": " + Encoding.UTF8.GetByteCount(text) + Environment.NewLine;
         Write(record + ".txt", Encoding.UTF8.GetBytes(text));
     }
@@ -313,8 +318,13 @@ public sealed class RooIndustriesJobChild : IDisposable
 
     private static string Decode(Collector stream)
     {
+        return stream == null ? "" : Decode(stream, stream.Bytes());
+    }
+
+    private static string Decode(Collector stream, byte[] bytes)
+    {
         if (stream == null) return "";
-        try { return stream.Replaced(); }
+        try { return stream.Replaced(bytes); }
         catch (Exception problem) { return "(could not be decoded: " + problem.Message + ")"; }
     }
 
@@ -440,11 +450,11 @@ public sealed class RooIndustriesJobChild : IDisposable
             lock (received) return received.ToArray();
         }
 
-        public string Replaced()
+        public string Replaced(byte[] bytes)
         {
             Encoding replacing = (Encoding)encoding.Clone();
             replacing.DecoderFallback = DecoderFallback.ReplacementFallback;
-            return replacing.GetString(Bytes());
+            return replacing.GetString(bytes);
         }
 
         public string Text()

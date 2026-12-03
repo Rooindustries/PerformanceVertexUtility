@@ -20,7 +20,9 @@ function Get-RooIndustriesCompleteText([byte[]]$Bytes, [string]$Token) {
     $marker = 'Record length ' + $Token + ': '
     $trailer = $text.LastIndexOf($marker, [StringComparison]::Ordinal)
     if ($trailer -lt 0 -or $text.Substring($trailer + $marker.Length) -notmatch '^(\d+)\r?\n\z') { return $null }
-    if ([Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $trailer)) -ne [long]$Matches[1]) { return $null }
+    $length = 0L
+    if (-not [long]::TryParse($Matches[1], [ref]$length)) { return $null }
+    if ([Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $trailer)) -ne $length) { return $null }
     return $text
 }
 
@@ -63,9 +65,17 @@ function Get-RooIndustriesDeadlineReport([string]$Root, [string]$RecordName, [st
         if ($null -ne $complete) {
             $shown.Add($complete)
             $copied = $records[$name]['raw']
+            $source = "from the test's stderr"
+            $copy = $records[$name]['text']
+            $textCopied = $null -ne $copy -and $null -ne (Get-RooIndustriesCompleteText $copy $Token)
+            if ($null -eq $copied -and $textCopied) {
+                $source = 'from disk'
+                try { if (Test-Path -LiteralPath $rawRecord) { $copied = [IO.File]::ReadAllBytes($rawRecord) } }
+                catch { $shown.Add("Raw record $rawRecord could not be read: $($_.Exception.Message)") }
+            }
             if ($null -ne $copied) {
                 $escaped = ConvertTo-RooIndustriesEscapedBytes $copied
-                $heading = "Raw record $rawRecord ($($copied.Length) bytes, from the test's stderr), escaped:"
+                $heading = "Raw record $rawRecord ($($copied.Length) bytes, $source), escaped:"
                 $shown.Add($heading + [Environment]::NewLine + $escaped)
             }
             continue
