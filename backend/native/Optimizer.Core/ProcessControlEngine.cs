@@ -168,6 +168,7 @@ public sealed class ProcessControlEngine
 
     private static ProcessControlJournal Execute(ProcessTarget target, ProcessControlJournal journal, string journalPath)
     {
+        using var attempt = RooIndustriesFileReplace.Attempt();
         var failed = false;
         foreach (var change in journal.Changes)
         {
@@ -266,6 +267,7 @@ public sealed class ProcessControlEngine
 
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
     {
+        using var attempt = RooIndustriesFileReplace.Attempt();
         using var lease = OperationFiles.Lock(journalPath);
         var journal = OperationFiles.Read<ProcessControlJournal>(journalPath);
         ValidateJournal(journal);

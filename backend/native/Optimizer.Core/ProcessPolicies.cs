@@ -659,10 +659,10 @@ public sealed partial class ProcessPolicyHost
             new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try
         {
-            using var saveMode = RooIndustriesFileReplace.FailAtOnce();
-            try { Save(); } catch (IOException) { }
+            using (RooIndustriesFileReplace.Defer()) try { Save(); } catch (IOException) { }
             while (!cancellationToken.IsCancellationRequested && (duration is null || clock.Elapsed < duration))
             {
+                using var pass = RooIndustriesFileReplace.Defer();
                 Progress();
                 if (rootLease.Moved) { moved = true; break; }
                 if (PausedOrUnreadable() || StopRequested()) break;
@@ -689,7 +689,7 @@ public sealed partial class ProcessPolicyHost
         {
             if (!moved && !rootLease.Moved)
             {
-                Stop();
+                using (RooIndustriesFileReplace.Wait()) Stop();
                 File.Delete(_store.StopPath);
             }
         }
@@ -905,12 +905,12 @@ public sealed partial class ProcessPolicyHost
         watch.Reasserts.RemoveAll(at => Now - at > ReassertWindow);
         if (watch.Reasserts.Count >= 3)
         {
-            instance.Status = "conflict";
-            instance.ErrorKind = "keepsChanging";
-            instance.Relinquished = true;
-            instance.Error = KeepsChanging;
-            Save();
-            _watched.Remove(instance.JournalPath);
+            var before = (instance.Status, instance.ErrorKind, instance.Relinquished, instance.Error);
+            (instance.Status, instance.ErrorKind, instance.Relinquished, instance.Error) = ("conflict", "keepsChanging", true, KeepsChanging);
+            var saved = false;
+            try { saved = Save(); }
+            finally { if (!saved) (instance.Status, instance.ErrorKind, instance.Relinquished, instance.Error) = before; }
+            if (saved) _watched.Remove(instance.JournalPath);
             return;
         }
         try
@@ -934,6 +934,7 @@ public sealed partial class ProcessPolicyHost
             watch.Failures++;
         }
         catch (InstanceBusyException) { watch.NextCheck = Now; }
+        catch (RooIndustriesFileReplace.Deferred) { watch.NextCheck = Now; }
         catch (ProcessEndedException) { Finish(instance, "expired"); }
         catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Finish(instance, "expired"); }
         catch (Exception error) { Failed(instance, watch, error); }
@@ -954,6 +955,7 @@ public sealed partial class ProcessPolicyHost
             _retries.Remove("reconcile|" + instance.JournalPath);
         }
         catch (InstanceBusyException) { _retries.Remove("reconcile|" + instance.JournalPath); }
+        catch (RooIndustriesFileReplace.Deferred) { }
         catch (ProcessEndedException) { Finish(instance, "expired"); }
         catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Finish(instance, "expired"); }
         catch (Exception error)
@@ -1052,17 +1054,21 @@ public sealed partial class ProcessPolicyHost
             catch (Exception error) { Rejected(rule, identity, field, key, error); }
         }
         if (created.Count == 0) return done;
-        try { Save(); }
-        catch (Exception error)
+        Exception? failure = null;
+        var saved = false;
+        try { saved = Save(); }
+        catch (Exception error) when (!RooIndustriesFileReplace.Refused(error)) { failure = error; }
+        finally
         {
-            foreach (var (instance, key) in created)
-            {
-                _state.Instances.Remove(instance);
-                _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
-                Rejected(rule, identity, instance.Field!, key, error);
-            }
-            return done;
+            if (!saved)
+                foreach (var (instance, key) in created)
+                {
+                    _state.Instances.Remove(instance);
+                    _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
+                    if (failure is not null) Rejected(rule, identity, instance.Field!, key, failure);
+                }
         }
+        if (!saved) return done;
         foreach (var (instance, key) in created)
         {
             try
@@ -1081,6 +1087,7 @@ public sealed partial class ProcessPolicyHost
                 _retries.Remove(key);
             }
             catch (InstanceBusyException) { Discard(instance); }
+            catch (RooIndustriesFileReplace.Deferred) { }
             catch (ProcessEndedException) { Discard(instance); }
             catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Discard(instance); }
             catch (Exception error)
@@ -1271,7 +1278,10 @@ public sealed partial class ProcessPolicyHost
             if (instance.ErrorKind == "keepsChanging" && !instance.Relinquished)
             {
                 instance.Relinquished = true;
-                Save();
+                var saved = false;
+                try { saved = Save(); }
+                finally { if (!saved) instance.Relinquished = false; }
+                if (!saved) return;
             }
             for (var attempt = 0; ; attempt++)
             {
@@ -1288,6 +1298,7 @@ public sealed partial class ProcessPolicyHost
             instance.ErrorKind = failed?.ErrorKind ?? "error";
             instance.Error = failed?.Error;
         }
+        catch (RooIndustriesFileReplace.Deferred) { }
         catch (Exception error)
         {
             if (ProcessPolicyStore.Exited(instance.Process)) { Finish(instance, "expired"); return; }
@@ -1326,16 +1337,17 @@ public sealed partial class ProcessPolicyHost
         catch (UnauthorizedAccessException) { }
     }
 
-    private void Save()
+    private bool Save()
     {
         Prune();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
-        if (_lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState)) return;
+        if (_lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState)) return true;
         _state.UpdatedAtUtc = DateTime.UtcNow;
-        OperationFiles.Write(_store.StatePath, _state);
+        if (!RooIndustriesFileReplace.Saved(() => OperationFiles.Write(_store.StatePath, _state))) return false;
         _lastSavedState = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         foreach (var directory in _pruned) DeleteOperation(directory);
         _pruned.Clear();
+        return true;
     }
 
     private sealed class Heartbeat : IDisposable
