@@ -27,7 +27,7 @@ static class AudioEndpointControl
             finally { Marshal.ReleaseComObject(endpoints); }
         }
         finally { Marshal.ReleaseComObject(enumerator); }
-        if (values.Count == 0) throw new InvalidDataException("No devices expose this setting.");
+        if (values.Count == 0) throw new TweakResourceChangedException("No devices expose this setting.");
         var identity = address.Kind + ":" + address.Target + ":" + address.Property;
         return new(address, identity, identity + ":" + string.Join('|', values.Keys), ControlValues.From(values));
     }
@@ -36,6 +36,7 @@ static class AudioEndpointControl
         if (after.ValueKind != JsonValueKind.Object || after.EnumerateObject().Any(endpoint => !before.Value.TryGetProperty(endpoint.Name, out _)))
             throw new InvalidDataException("The selected device values are incomplete.");
         var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
+        var written = false;
         try
         {
             foreach (var endpoint in after.EnumerateObject().Where(endpoint => !ControlValues.Equal(endpoint.Value, before.Value.GetProperty(endpoint.Name))))
@@ -50,12 +51,18 @@ static class AudioEndpointControl
                     {
                         var key = DisableSysFx;
                         Marshal.ThrowExceptionForHR(store.SetValue(ref key, ref value));
+                        written = true;
                         Marshal.ThrowExceptionForHR(store.Commit());
                     }
                     finally { Marshal.ReleaseComObject(store); }
                 }
                 finally { Marshal.ReleaseComObject(device); }
             }
+        }
+        catch (Exception error) when (!written)
+        {
+            error.Data[ControlExecution.Unwritten] = true;
+            throw;
         }
         finally { Marshal.ReleaseComObject(enumerator); }
     }
