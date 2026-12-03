@@ -71,11 +71,18 @@ function Test-PresetUndo($plan){
  if(@(@($plan.selections)|Where-Object {$_}).Count -or @(@($plan.kept)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or @(PresetOwn $plan.profiles).Count -or $changes.Count -ne $rows.Count){return $false}
  -not@($rows|Where-Object {$wanted=$_;@($changes|Where-Object {(PresetSame $_.before.address $wanted.address) -and (Test-RehearsalSnapshot (PresetData $_.after) $wanted.original)}).Count -ne 1}).Count
 }
+function PresetReviewed([string]$path,$printed){
+ $bytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $path))
+ $plan=[Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)|ConvertFrom-Json
+ if(-not(Test-RehearsalSnapshot $plan $printed)){throw 'The saved preview differs from the plan the host printed; refused.'}
+ $sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}finally{$sha.Dispose()}
+ @{path=$path;plan=$plan;hash=$hash}
+}
 function PresetUndo([string]$name){
  $path=Join-Path $script:preset.root ($name+'-'+[Guid]::NewGuid().ToString('N')+'.json')
- @{path=$path;plan=(Core 'tweak-preview' @{profileId=$script:preset.profileId;selections=@();outputPath=$path})}
+ PresetReviewed $path (Core 'tweak-preview' @{profileId=$script:preset.profileId;selections=@();outputPath=$path})
 }
-function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=(Get-HarnessFileSha256 $undo.path)}|Out-Null;$script:preset.undone=$true}
+function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true}
 function PresetCleanup{
  $p=$script:preset;$errors=[Collections.Generic.List[string]]::new()
  if(-not$p.undone){
@@ -88,9 +95,9 @@ function PresetCleanup{
    }
   }catch{$errors.Add('Product Undo was not used: '+$_.Exception.Message)}
  }
+ try{Stop-RehearsalWriters $stateEntry}catch{$errors.Add($_.Exception.Message)}
  $written=0
  try{$written=Restore-RehearsalPreset $stateEntry}catch{$errors.Add($_.Exception.Message)}
- foreach($row in @($p.rows)){try{$row.final=Read-RehearsalPresetValue $row.address}catch{$row.final=$_.Exception.Message}}
  $p.restoredBy=$(if($written){'harness'}elseif($p.undone){'product'}else{'unchanged'})
  if($written){$errors.Add('The harness wrote '+$written+' original value(s) back that the product Undo did not restore.')}
  if($errors.Count){throw ($errors -join ' ')}
@@ -116,7 +123,7 @@ if($PreflightOnly){
  foreach($row in $asFound.paths){Assert-RehearsalPathState $row $row.path}
  $after=@{paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});tasks=@(Get-RehearsalTasks);markers=(Get-RehearsalMarkers $roots)}
  Save 'preflight-after.json' $after
- Check 'preflight leaves file hashes, tasks and registration unchanged' $after ((Test-RehearsalSnapshot @($after.tasks|Sort-Object {$_.folder},{$_.name}) @($asFound.tasks|Sort-Object {$_.folder},{$_.name})) -and (Test-RehearsalSnapshot $after.markers $asFound.markers))
+ Check 'preflight leaves file hashes, tasks and registration unchanged' $after ((Test-RehearsalTasks $after.tasks $asFound.tasks) -and (Test-RehearsalSnapshot $after.markers $asFound.markers))
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return
 }
 if(-not$canInstall -and -not$MoveAsideExistingState){throw 'Existing app state retained. The rehearsal requires an empty installation, data roots, product tasks and shortcuts.'}
@@ -181,19 +188,20 @@ try{
  $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})
  foreach($candidate in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){
   $preview=Join-Path $presetRoot ($candidate+'.json')
-  try{$plan=Core 'tweak-preview' @{profileId=$presetProfile;presetId=$candidate;outputPath=$preview}}catch{$rejected.Add(@{preset=$candidate;reason=$_.Exception.Message});continue}
+  try{$reviewed=PresetReviewed $preview (Core 'tweak-preview' @{profileId=$presetProfile;presetId=$candidate;outputPath=$preview})}catch{$rejected.Add(@{preset=$candidate;reason=$_.Exception.Message});continue}
+  $plan=$reviewed.plan
   $mine=@(@($plan.profiles)|Where-Object {$_ -and $_.id -ceq $presetProfile});$changes=@(@($plan.changes)|Where-Object {$_})
   $others=$owned+@(@($plan.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)}|Where-Object {$_}|ForEach-Object {$_.target})
   $rows=@(foreach($claim in @(@($mine)|ForEach-Object {@($_.claims)}|Where-Object {$_})){$a=$claim.target.address;@{setting=$claim.settingId;option=$claim.optionId;keyExists=$claim.target.keyExists;address=@{hive=$a.hive;view=$a.view;kind=$a.kind;keyPath=$a.keyPath;valueName=$a.valueName};desired=(PresetData $claim.desired)}})
   $reason=if(@(@($plan.skipped)|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @(@($mine[0].controls)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or -not$_.keyExists -or -not$_.desired.exists}).Count){'Touches more than existing current-user values.'}elseif(@($rows|Where-Object {@(PresetAt $others $_.address).Count}).Count){'Another Windows settings profile owns one of its values.'}elseif(@($rows|Where-Object {@(PresetAt @($changes|ForEach-Object {$_.before}) $_.address).Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}else{$null}
   if($reason){$rejected.Add(@{preset=$candidate;reason=$reason});continue}
-  $chosen=@{id=$candidate;preview=$preview;rows=$rows;selections=(PresetChoices $plan.selections)};break
+  $chosen=@{id=$candidate;preview=$preview;hash=$reviewed.hash;rows=$rows;selections=(PresetChoices $plan.selections)};break
  }
  Check 'a small current-user preset would change this PC' @{chosen=$(if($chosen){$chosen.id});rejected=@($rejected)} ($null -ne $chosen)
  foreach($row in $chosen.rows){$row.original=Read-RehearsalPresetValue $row.address}
  $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
- Save-RehearsalPreset $stateEntry (New-RehearsalPreset ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original}}))
- Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=(Get-HarnessFileSha256 $chosen.preview)}}
+ Save-RehearsalPreset $stateEntry (New-RehearsalPreset (Get-RehearsalCurrentSid) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original}}))
+ Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash}}
  foreach($row in @($script:preset.rows)){$row.applied=Read-RehearsalPresetValue $row.address}
  Save 'preset-applied.json' (PresetEvidence)
  Check 'old version applies the preset to current-user values' (PresetEvidence) (-not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.applied $_.desired) -or (Test-RehearsalSnapshot $_.applied $_.original)}).Count)
@@ -270,6 +278,7 @@ try{
  if($installAttempted -and (Test-HarnessPath $uninstallKey)){
   try{Setup (Join-Path $install 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 'uninstall'|Out-Null}catch{$cleanup.Add($_.Exception.Message)}
  }
+ if($script:preset){try{$changed=@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original (Read-RehearsalPresetValue $_.address))}|ForEach-Object {$_.address.valueName});if($changed.Count){$cleanup.Add('Preset values changed during teardown: '+($changed -join ', ')+'.')}}catch{$cleanup.Add($_.Exception.Message)}}
  try{
   if(Test-HarnessPath $uninstallKey){throw 'Test installation remains; keep archives and restore only after it is removed.'}
   Stop-RehearsalWriters $stateEntry
@@ -278,6 +287,7 @@ try{
   $stateEntry=Get-HarnessEntryById $stateEntry.id
   Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated}
  }catch{$cleanup.Add($_.Exception.Message)}
+ if($script:preset){foreach($row in @($script:preset.rows)){try{$row.final=Read-RehearsalPresetValue $row.address}catch{$row.final=$_.Exception.Message}}}
  Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);installExists=(Test-HarnessPath $install);restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
  if($cleanup.Count -or -not$stateEntry.metadata.restored){$status='fail'}
  $status=Complete-HarnessInvocation $status -Cleanup

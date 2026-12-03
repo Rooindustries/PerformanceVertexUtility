@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -26,6 +26,15 @@ function New-FixtureTask($Row){
  $task=[pscustomobject]@{Name=$Row.name;Xml=$Row.xml;Enabled=$Row.enabled;State=$Row.state;security=$Row.security;Definition=[pscustomobject]@{Principal=[pscustomobject]@{UserId=$Row.user;LogonType=$Row.logonType}}}
  $task|Add-Member ScriptMethod GetSecurityDescriptor {param($Flags) $this.security};return $task
 }
+function ConvertTo-FixtureWindowsTask([string]$Xml,[string]$Security){
+ if($Security -cmatch '^(?<head>.*?D:)(?<flags>[A-Z]*)(?<aces>(\([^)]*\))*)(?<tail>.*)$'){
+  $aces=@([regex]::Matches($Matches.aces,'\([^)]*\)')|ForEach-Object Value);$head=$Matches.head;$flags=$Matches.flags;$tail=$Matches.tail
+  $explicit=@($aces|Where-Object {$_.Split(';')[1] -cnotmatch 'ID'});$inherited=@($aces|Where-Object {$_.Split(';')[1] -cmatch 'ID'})
+  if($flags -cnotmatch 'AI'){$flags+='AI'}
+  $Security=$head+$flags+(@($explicit)+@($inherited) -join '')+$tail
+ }
+ return @($Xml.Replace('</RegistrationInfo>','<SecurityDescriptor>'+$Security+'</SecurityDescriptor></RegistrationInfo>'),$Security)
+}
 function New-FixtureFolder([string]$Path){
  $folder=[pscustomobject]@{Path=$Path}
  $folder|Add-Member ScriptMethod GetTask {param($Name) $row=@((Read-Fixture 'scheduler.json').tasks|Where-Object {$_.folder -ceq $this.Path -and $_.name -ceq $Name});if($row.Count -ne 1){throw 'Fixture task missing.'};New-FixtureTask $row[0]}
@@ -34,7 +43,8 @@ function New-FixtureFolder([string]$Path){
  $folder|Add-Member ScriptMethod RegisterTask {param($Name,$Xml,$Flags,$User,$Password,$Logon,$Security)
   $s=Read-Fixture 'scheduler.json';if(@($s.tasks|Where-Object {$_.folder -ceq $this.Path -and $_.name -ceq $Name}).Count){throw 'Fixture task collision.'}
   $enabled=([xml]$Xml).Task.Enabled -eq 'true';if($Flags -band 8){$enabled=$false}
-  $row=@{name=$Name;folder=$this.Path;xml=$Xml;enabled=$enabled;user=$User;logonType=$Logon;security=$Security;state=3};$s.tasks=@($s.tasks)+@($row);Write-Fixture 'scheduler.json' $s;New-FixtureTask $row
+  $stored=ConvertTo-FixtureWindowsTask $Xml $Security
+  $row=@{name=$Name;folder=$this.Path;xml=$stored[0];enabled=$enabled;user=$User;logonType=$Logon;security=$stored[1];state=3};$s.tasks=@($s.tasks)+@($row);Write-Fixture 'scheduler.json' $s;New-FixtureTask $row
  }
  $folder|Add-Member ScriptMethod DeleteTask {param($Name,$Flags) $s=Read-Fixture 'scheduler.json';$s.tasks=@($s.tasks|Where-Object {-not($_.folder -ceq $this.Path -and $_.name -ceq $Name)});Write-Fixture 'scheduler.json' $s}
  return $folder
@@ -85,6 +95,11 @@ function Undo-FixturePreset{
  Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' @{exists=$true;type=1;data='MQAAAA=='}
  Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'}
 }
+function Start-FixturePreset($Entry){
+ Save-RehearsalPreset $Entry (New-RehearsalPreset 'fixture-user' @(foreach($name in 'HideFileExt','Hidden'){$address=@{hive='CurrentUser';view='Registry64';kind='value';keyPath=$explorer;valueName=$name};@{address=$address;original=(Read-RehearsalPresetValue $address)}}))
+ Invoke-RehearsalMutation $Entry 'preset-apply' {Set-FixturePresetApplied}
+}
+function Start-FixtureJourney{$entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry;Start-RehearsalApp $entry;Start-FixturePreset $entry;return $entry}
 function Get-CimInstance([string]$Class){if($Class -cne 'Win32_Process'){throw 'Unexpected fixture query.'};@()}
 function Launch{
  Add-HarnessEntry 'process' @{pid=999999;creationTimeFileTimeUtc='fixture-birth';imagePath='fixture-app'} 'app'|Out-Null
@@ -102,7 +117,7 @@ function Initialize-Fixture{
  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/settings.json'),'original settings')
  [IO.File]::WriteAllText((Join-Path $OutRoot 'data/.hidden'),'original hidden undo')
  [IO.File]::WriteAllText((Join-Path $OutRoot 'shortcut.lnk'),'original shortcut bytes')
- $tasks=@(foreach($name in 'Roo Industries Protected Session fixture','RooIndustries.Timer.fixture'){@{name=$name;folder='\';xml=('<Task><Name>'+$name+'</Name><Enabled>true</Enabled></Task>');security='fixture-owner-group-dacl';enabled=$true;user='fixture-user';logonType=3;state=3}})
+ $tasks=@(foreach($name in 'Roo Industries Protected Session fixture','RooIndustries.Timer.fixture'){@{name=$name;folder='\';xml=('<Task><RegistrationInfo><Author>fixture</Author></RegistrationInfo><Name>'+$name+'</Name><Enabled>true</Enabled></Task>');security='O:BAG:SYD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;;FRFX;;;S-1-5-21-1-2-3-1001)';enabled=$true;user='fixture-user';logonType=3;state=3}})
  Write-Fixture 'scheduler.json' @{tasks=$tasks;folders=@('\')}
  Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$true});values=@(@{name=(Join-Path $OutRoot 'data');kind='String';value='fixture-user'},@{name=((Join-Path $OutRoot 'data')+'|binary');kind='Binary';value=@(0,255,7)})}
  if($Case -eq 'JourneyEmpty'){Write-Fixture 'markers.json' @{parents=@(@{path='fixture-parent';exists=$false});values=@()}}
@@ -117,7 +132,7 @@ function Assert-FixtureRestored{
  $before=Read-Fixture 'before.json'
  foreach($path in $before.paths){Assert-RehearsalPathState $path $path.path}
  $tasks=@((Read-Fixture 'scheduler.json').tasks|Where-Object folder -CEQ '\'|Sort-Object name)
- if(-not(Test-RehearsalSnapshot @($before.tasks|Sort-Object name) $tasks)){throw 'Original fixture tasks differ.'}
+ if(-not(Test-RehearsalTasks $before.tasks $tasks) -or (@($before.tasks|Sort-Object name|ForEach-Object state) -join ',') -cne (@($tasks|ForEach-Object state) -join ',')){throw 'Original fixture tasks differ.'}
  $markers=Read-Fixture 'markers.json'
  if(-not(Test-RehearsalSnapshot $before.markers $markers)){throw 'Original fixture markers differ.'}
  if(-not(Test-RehearsalSnapshot $before.registry (Read-Fixture 'registry.json'))){throw 'Original fixture registry differs.'}
@@ -133,7 +148,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -279,9 +294,7 @@ switch($Case){
  {$_ -in 'Journey','JourneyEmpty'}{
   $entry=Save-RehearsalState $paths $roots
   Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry
-  Start-RehearsalApp $entry
-  Save-RehearsalPreset $entry (New-RehearsalPreset 'fixture-user' @(foreach($name in 'HideFileExt','Hidden'){$address=@{hive='CurrentUser';view='Registry64';kind='value';keyPath=$explorer;valueName=$name};@{address=$address;original=(Read-RehearsalPresetValue $address)}}))
-  Invoke-RehearsalMutation $entry 'preset-apply' {Set-FixturePresetApplied}
+  Start-RehearsalApp $entry;Start-FixturePreset $entry
   Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
   Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry
   Restore-RehearsalState $entry;Assert-FixtureRestored
@@ -290,6 +303,44 @@ switch($Case){
   $entries=@(Get-HarnessEntries|Where-Object kind -EQ 'rehearsal-state')
   if($entries.Count){Restore-RehearsalState $entries[0]}
   Assert-FixtureRestored
+ }
+ 'LateCommit'{
+  $entry=Start-FixtureJourney;Undo-FixturePreset
+  Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
+  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){Set-FixturePresetApplied};Set-HarnessEntryState $Entry.id 'absent'}
+  Restore-RehearsalState $entry
+  Child 'Recover' $OutRoot;Assert-FixtureRestored
+ }
+ 'TeardownChange'{
+  $entry=Start-FixtureJourney;Undo-FixturePreset
+  $null=Restore-RehearsalPreset $entry
+  Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AAAAAA=='}
+  Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry;Restore-RehearsalState $entry
+  Assert-FixtureRestored;Child 'Recover' $OutRoot
+ }
+ 'TasksNormalized'{
+  $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Restore-RehearsalState $entry
+  $stored=@((Read-Fixture 'scheduler.json').tasks|Where-Object folder -CEQ '\')
+  if($stored.Count -ne 2 -or @($stored|Where-Object {$_.security -cnotlike '*D:AI(A;;*' -or $_.xml -cnotlike '*<SecurityDescriptor>*'}).Count){throw 'The scheduler stand-in did not store tasks the way Windows does.'}
+  if((Get-HarnessEntryById $entry.id).state -cne 'restored'){throw 'Restored tasks in Windows form were not accepted.'}
+ }
+ 'TaskAceChanged'{
+  $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Restore-RehearsalState $entry
+  $restored=[IO.File]::ReadAllText((Join-Path $OutRoot 'scheduler.json'))
+  $faults=[ordered]@{'missing ACE'={param($t) $t.security=$t.security.Replace('(A;ID;FA;;;BA)','')};'extra ACE'={param($t) $t.security+='(A;;FR;;;WD)'};'mask'={param($t) $t.security=$t.security.Replace('(A;;FRFX;','(A;;FA;')};'SID'={param($t) $t.security=$t.security.Replace('-1001)','-1002)')};'owner'={param($t) $t.security=$t.security.Replace('O:BA','O:SY')};'enabled'={param($t) $t.enabled=$false};'XML'={param($t) $t.xml=$t.xml.Replace('<Author>fixture</Author>','<Author>other</Author>')}}
+  foreach($fault in $faults.Keys){
+   $scheduler=$restored|ConvertFrom-Json;& $faults[$fault] @($scheduler.tasks|Where-Object folder -CEQ '\')[0];Write-Fixture 'scheduler.json' $scheduler
+   $refused=$false;try{Assert-RehearsalRestored $entry}catch{$refused=$_.Exception.Message -like 'Restored product tasks differ*'}
+   if(-not$refused){throw ('A restored task with a different '+$fault+' was accepted.')}
+  }
+  [IO.File]::WriteAllText((Join-Path $OutRoot 'scheduler.json'),$restored)
+ }
+ 'OtherAccount'{
+  $entry=Start-FixtureJourney
+  $files=@('ledger.json','registry.json','markers.json','scheduler.json');$before=@($files|ForEach-Object {Get-HarnessFileSha256 (Join-Path $OutRoot $_)})
+  function Get-RehearsalCurrentSid{'another-fixture-user'}
+  $refused=$false;try{Restore-RehearsalState $entry}catch{$refused=$_.Exception.Message -like '*account fixture-user.*nothing was changed*'}
+  if(-not$refused -or (@($files|ForEach-Object {Get-HarnessFileSha256 (Join-Path $OutRoot $_)}) -join ',') -cne ($before -join ',') -or -not(Test-HarnessPath $entry.metadata.paths[0].saved)){throw 'Recovery under another account was not refused before any change.'}
  }
  'Conflict'{
   $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry

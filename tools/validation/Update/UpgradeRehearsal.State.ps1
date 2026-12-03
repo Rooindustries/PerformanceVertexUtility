@@ -39,6 +39,37 @@ function Get-RehearsalAccountSid([string]$User){
  try{return [Security.Principal.SecurityIdentifier]::new($User).Value}catch [ArgumentException]{return ([Security.Principal.NTAccount]::new($User).Translate([Security.Principal.SecurityIdentifier])).Value}
 }
 function Get-RehearsalCurrentSid{[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+function ConvertTo-RehearsalAclView([string]$Text){
+ $start=$Text.IndexOf('(');$aces=[Collections.Generic.List[string]]::new();$flags=$Text
+ if($start -ge 0){
+  $flags=$Text.Substring(0,$start);$depth=0
+  for($i=$start;$i -lt $Text.Length;$i++){if($Text[$i] -eq '('){if($depth -eq 0){$start=$i};$depth++}elseif($Text[$i] -eq ')'){$depth--;if($depth -eq 0){$aces.Add($Text.Substring($start,$i-$start+1))}}}
+ }
+ $sorted=$aces.ToArray();[Array]::Sort($sorted,[StringComparer]::Ordinal)
+ @{flags=($flags -creplace 'AI','');aces=$sorted}
+}
+function ConvertTo-RehearsalSecurityView([string]$Sddl){
+ $parts=@{};$key=$null;$depth=0;$text=[Text.StringBuilder]::new()
+ for($i=0;$i -lt $Sddl.Length;$i++){
+  $c=$Sddl[$i]
+  if($depth -eq 0 -and $i+1 -lt $Sddl.Length -and $Sddl[$i+1] -eq ':' -and 'O','G','D','S' -ccontains [string]$c){if($key){$parts[$key]=$text.ToString()};$key=[string]$c;$null=$text.Clear();$i++;continue}
+  if($c -eq '('){$depth++}elseif($c -eq ')'){$depth--}
+  $null=$text.Append($c)
+ }
+ if($key){$parts[$key]=$text.ToString()}
+ @{owner=$parts['O'];group=$parts['G'];dacl=$(if($parts.ContainsKey('D')){ConvertTo-RehearsalAclView $parts['D']});sacl=$(if($parts.ContainsKey('S')){ConvertTo-RehearsalAclView $parts['S']});unparsed=$(if(-not$key){$Sddl})}
+}
+function ConvertTo-RehearsalTaskXml([string]$Xml){
+ $document=[xml]::new();$document.LoadXml($Xml)
+ foreach($node in @($document.GetElementsByTagName('SecurityDescriptor'))){$null=$node.ParentNode.RemoveChild($node)}
+ foreach($element in @($document.SelectNodes('//*'))){if(-not$element.HasChildNodes){$element.IsEmpty=$true}}
+ $document.OuterXml
+}
+function Test-RehearsalTasks($Expected,$Actual){
+ $view={@(@($args[0])|Where-Object {$_}|Sort-Object {$_.folder},{$_.name}|ForEach-Object {@{name=$_.name;folder=$_.folder;xml=(ConvertTo-RehearsalTaskXml $_.xml);security=(ConvertTo-RehearsalSecurityView $_.security);enabled=[bool]$_.enabled;user=$_.user;logonType=$_.logonType}})}
+ Test-RehearsalSnapshot (& $view $Expected) (& $view $Actual)
+}
+function Get-RehearsalTaskRow($Saved,$Current){@{name=$Saved.name;folder=$Saved.folder;xml=$Current.Xml;security=$Current.GetSecurityDescriptor(7);enabled=$Current.Enabled;user=$Saved.user;logonType=$Saved.logonType}}
 function Get-RehearsalTasks{
  $service=Get-RehearsalTaskService
  @(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.'}|ForEach-Object {
@@ -122,7 +153,7 @@ function Save-RehearsalState([string[]]$Paths,[string[]]$Roots,[string]$Image){
 function Suspend-RehearsalState($Entry){
  $state=$Entry.metadata
  Assert-RehearsalBoundary $state.roots
- if(-not(Test-RehearsalSnapshot @($state.tasks|Sort-Object {$_.folder},{$_.name}) @((Get-RehearsalTasks)|Sort-Object {$_.folder},{$_.name})) -or -not(Test-RehearsalSnapshot $state.markers (Get-RehearsalMarkers $state.roots))){throw 'Product state changed before suspension; retained.'}
+ if(-not(Test-RehearsalTasks $state.tasks (Get-RehearsalTasks)) -or -not(Test-RehearsalSnapshot $state.markers (Get-RehearsalMarkers $state.roots))){throw 'Product state changed before suspension; retained.'}
  foreach($row in $state.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $state.started=$true;Set-RehearsalJournal $Entry $state
  $service=Get-RehearsalTaskService
@@ -130,7 +161,7 @@ function Suspend-RehearsalState($Entry){
  for($i=0;$i -lt $state.tasks.Count;$i++){
   $task=$state.tasks[$i];$backupName='original-'+$i;$folder=$service.GetFolder($task.folder)
   $current=$folder.GetTask($task.name)
-  if($current.State -in 2,4 -or $current.Xml -cne $task.xml -or $current.GetSecurityDescriptor(7) -cne $task.security -or $current.Enabled -ne $task.enabled){throw 'Product task changed after review; retained.'}
+  if($current.State -in 2,4 -or -not(Test-RehearsalTasks @($task) @(Get-RehearsalTaskRow $task $current))){throw 'Product task changed after review; retained.'}
   Invoke-RehearsalMutation $Entry ('task-backup:'+ $i) {
    $backup=$service.GetFolder($state.taskFolder);$null=$backup.RegisterTask($backupName,$task.xml,58,$task.user,$null,$task.logonType,$task.security)
    if($backup.GetTask($backupName).Enabled){throw 'Task archive is enabled; retained.'}
@@ -206,14 +237,15 @@ function Assert-RehearsalRestored($Entry){
  foreach($row in $Entry.metadata.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $saved=$Entry.metadata.markers
  if(-not(Test-RehearsalSnapshot @{parents=$saved.parents;values=@($saved.values|Sort-Object {$_.name})} (Get-RehearsalMarkers $Entry.metadata.roots))){throw 'Protected-folder registration restore differs; retained.'}
- if(-not(Test-RehearsalSnapshot @($Entry.metadata.tasks|Sort-Object {$_.folder},{$_.name}) @((Get-RehearsalTasks)|Sort-Object {$_.folder},{$_.name}))){throw 'Restored product tasks differ; retained.'}
+ if(-not(Test-RehearsalTasks $Entry.metadata.tasks (Get-RehearsalTasks))){throw 'Restored product tasks differ; retained.'}
 }
 function Restore-RehearsalState($Entry){
  $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
+ if($state.preset -and (Get-RehearsalCurrentSid) -cne $state.preset.sid){throw ('The rehearsal changed Windows settings for account '+$state.preset.sid+'. Run recovery as that account; nothing was changed.')}
  if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry;return}
- $null=Restore-RehearsalPreset $Entry
  if($state.started){
   Stop-RehearsalWriters $Entry
+  $null=Restore-RehearsalPreset $Entry
   Restore-RehearsalPaths $Entry
   if(-not$state.generatedMarkers){$state.generatedMarkers=Get-RehearsalMarkers $state.roots;Set-RehearsalJournal $Entry $state}
   for($i=0;$i -lt $state.generatedMarkers.values.Count;$i++){$value=$state.generatedMarkers.values[$i];Invoke-RehearsalMutation $Entry ('marker-remove:'+ $i) {Remove-RehearsalMarker $value.name}}
@@ -224,11 +256,12 @@ function Restore-RehearsalState($Entry){
   for($i=0;$i -lt $state.tasks.Count;$i++){
    $task=$state.tasks[$i];$folder=$service.GetFolder($task.folder)
    $found=@($folder.GetTasks(1)|Where-Object Name -CEQ $task.name)
-   if($found.Count -and ($found[0].Xml -cne $task.xml -or $found[0].GetSecurityDescriptor(7) -cne $task.security -or $found[0].Enabled -ne $task.enabled)){throw 'Product task restore destination changed; retained.'}
+   if($found.Count -and -not(Test-RehearsalTasks @($task) @(Get-RehearsalTaskRow $task $found[0]))){throw 'Product task restore destination changed; retained.'}
    if(-not$found.Count){Invoke-RehearsalMutation $Entry ('task-restore:'+ $i) {$null=$folder.RegisterTask($task.name,$task.xml,50,$task.user,$null,$task.logonType,$task.security)}}
   }
  }
  Assert-RehearsalRestored $Entry
+ if($state.preset){$state.preset.restored=$true}
  $state.restored=$true;Set-RehearsalJournal $Entry $state -Restored
  $persisted=Get-HarnessEntryById $Entry.id
  if(-not$persisted.metadata.restored -or $persisted.state -cne 'restored'){throw 'Rehearsal completion was not persisted; retained.'}
@@ -340,15 +373,17 @@ function Assert-RehearsalPreset($Preset){
 }
 function Restore-RehearsalPreset($Entry){
  $preset=$Entry.metadata.preset
- if(-not$preset){return 0}
- if($preset.restored){Assert-RehearsalPreset $preset;return 0}
+ if(-not$preset -or $preset.restored){return 0}
  $targets=@($preset.targets);$written=0
  for($i=0;$i -lt $targets.Count;$i++){
   $target=$targets[$i]
-  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){$written++;$null=Invoke-RehearsalMutation $Entry ('preset-value:'+ $i) {Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}}
+  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){
+   $written++;Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
+   Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original
+   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
+  }
  }
- $null=Invoke-RehearsalMutation $Entry 'preset-key' {Restore-RehearsalPresetKey $preset.key}
+ Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
  Assert-RehearsalPreset $preset
- $preset.restored=$true;Set-RehearsalJournal $Entry $Entry.metadata
  return $written
 }
