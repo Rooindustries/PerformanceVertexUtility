@@ -1,0 +1,138 @@
+param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [Windows.Automation.AutomationElement]
+$TS = [Windows.Automation.TreeScope]
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$appName = 'RooIndustries.OptimizationSuite.App'
+$settings = Join-Path (Get-RooIndustriesLocalDataRoot) 'settings.json'
+$hadSettings = Test-Path -LiteralPath $settings
+$original = if ($hadSettings) { [IO.File]::ReadAllBytes($settings) } else { $null }
+$script:app = $null
+$script:window = $null
+$script:held = $null
+
+function Assert([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+    Write-Output ('PASS ' + $Message)
+}
+
+function Poll([scriptblock]$Probe, [double]$Seconds) {
+    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        $value = & $Probe
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 25
+    } while ([DateTime]::UtcNow -lt $until)
+    return $null
+}
+
+function Find([string]$Id) {
+    $condition = [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $Id)
+    $script:window.FindFirst($TS::Descendants, $condition)
+}
+
+function Errors {
+    if ($script:app.HasExited) { return @() }
+    $all = $script:window.FindAll($TS::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    @($all | Where-Object { $_.Current.Name -like '*Another program kept*' })
+}
+
+function Open-App {
+    if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) } else { [IO.File]::WriteAllText($settings, '{}') }
+    $env:ROO_INDUSTRIES_INITIAL_NAV = 'settings'
+    $script:app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+    $script:window = Poll {
+        if ($script:app.HasExited) { throw ('The app exited during startup with code ' + $script:app.ExitCode) }
+        $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:app.Id)
+        $candidate = $A::RootElement.FindFirst($TS::Children, $mine)
+        $effects = [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'EffectsToggle')
+        if ($candidate -and $candidate.FindFirst($TS::Descendants, $effects)) { $candidate }
+    } 120
+    if (-not $script:window) { throw 'The app window with Settings did not appear.' }
+    $script:held = [IO.FileStream]::new($settings, 'Open', 'Read', 'ReadWrite')
+}
+
+function Close-Window {
+    $script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+}
+
+function Toggle-Effects {
+    $toggle = Poll { Find 'EffectsToggle' } 30
+    if (-not $toggle) { throw 'The Reduce visual effects switch was not found.' }
+    $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
+
+function Release {
+    $script:held.Dispose()
+    $script:held = $null
+}
+
+function Close-Held([bool]$Twice) {
+    Open-App
+    $before = [IO.File]::ReadAllBytes($settings)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Toggle-Effects
+    Start-Sleep -Milliseconds 1500
+    Toggle-Effects
+    Start-Sleep -Milliseconds 300
+    Close-Window
+    if ($Twice) {
+        Start-Sleep -Milliseconds 100
+        Close-Window
+    }
+    $shown = Poll { if (@(Errors).Count) { $clock.ElapsedMilliseconds } } 10
+    Start-Sleep -Milliseconds 500
+    $count = @(Errors).Count
+    if ($count) {
+        $button = Poll { Find 'CloseButton' } 10
+        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    $exited = $script:app.WaitForExit(15000)
+    Release
+    $whole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($settings)) -eq [Convert]::ToBase64String($before)
+    $result = [pscustomobject]@{ shown = $shown; count = $count; exited = $exited; whole = $whole }
+    Write-Host ('Close with settings.json held, twice=' + $Twice + ': ' + ($result | ConvertTo-Json -Compress))
+    return $result
+}
+
+try {
+    if (@(Get-Process -Name $appName -ErrorAction SilentlyContinue).Count) {
+        throw 'Another app window is open; this run left it alone.'
+    }
+    & (Join-Path $root 'tools\scripts\Build-Frontend.ps1') -Configuration Debug -DotNetPath $DotNetPath
+    if ($LASTEXITCODE) { throw 'The app build failed.' }
+    $bin = Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin'
+    $builds = Get-ChildItem -LiteralPath $bin -Recurse -Filter ($appName + '.exe')
+    $exe = @($builds | Where-Object { $_.FullName -like '*\Debug\*' })[0].FullName
+
+    Open-App
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Close-Window
+    $closed = $script:app.WaitForExit(3000)
+    $clock.Stop()
+    Release
+    $idle = 'Closing with settings.json held and nothing waiting to save closes at once'
+    Assert $closed ($idle + ' (' + $clock.ElapsedMilliseconds + ' ms)')
+
+    $results = Close-Held $false
+    $once = $results[-1]
+    $what = 'Closing with settings.json held and two changes waiting shows the real error once'
+    $what += ' within one 2 s limit from the first change, then closes and leaves the file whole'
+    $passed = $once.shown -and $once.shown -lt 2700 -and $once.count -eq 1 -and $once.exited -and $once.whole
+    Assert $passed ($what + ' (' + $once.shown + ' ms)')
+
+    $results = Close-Held $true
+    $twice = $results[-1]
+    $what = 'A second close while the settings save is finishing is ignored,'
+    $what += ' the error shows once and the window then closes'
+    $passed = $twice.shown -and $twice.shown -lt 2700 -and $twice.count -eq 1 -and $twice.exited -and $twice.whole
+    Assert $passed ($what + ' (' + $twice.shown + ' ms)')
+} finally {
+    if ($script:held) { $script:held.Dispose() }
+    if ($script:app -and -not $script:app.HasExited) { Stop-RooIndustriesValidationProcess $script:app }
+    if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) }
+    elseif (Test-Path -LiteralPath $settings) { Remove-Item -LiteralPath $settings -Force }
+}
