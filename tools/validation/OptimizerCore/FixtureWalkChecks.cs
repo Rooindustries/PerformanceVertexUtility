@@ -168,6 +168,15 @@ static class FixtureWalkChecks
             TestFixtures.Symlink(Path.Combine(root, "share"), @"\\192.0.2.139\Share");
             check(new[] { "self", "missing", "canary-file", "share" }.All(name => Path.Exists(Path.Combine(root, name))),
                 "A link into this run's own fixture, to a missing child, or to an unroutable share is kept");
+            var stored = Path.Combine(root, "stored-dots");
+            var through = Path.Combine(root, "through-stored-dots");
+            Directory.CreateSymbolicLink(stored, @"\\?\UNC\192.0.2.139\Share\..\outside");
+            try { TestFixtures.Symlink(through, Path.Combine(stored, "later")); }
+            catch (InvalidOperationException) { }
+            try { TestFixtures.Verify(stored); }
+            catch (InvalidOperationException) { }
+            check(!Path.Exists(stored) && !Path.Exists(through),
+                "A stored link target that names an unroutable share and then steps up is refused when read back, directly and through a later link");
             Directory.CreateDirectory(Path.Combine(root, "spaced"));
             Directory.CreateSymbolicLink(@"\\?\" + Path.Combine(root, "spaced "), lookalike);
             var spaced = new[] { ("through-space", "spaced "), ("through-space-missing", @"spaced \missing") };
