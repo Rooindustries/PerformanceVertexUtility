@@ -8,7 +8,8 @@ import tempfile
 
 OLDER = {'045ea8cccc16408007c8ea647e5c6c92792df840': ['--plans-carry-no-kept'], '8114f182f9646105c298e3f7c608fa464ddf1ce8': []}
 DEPTH = '7'
-SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/catalogs/adobe-hosts.txt', 'tools/release/update-keys.json']
+SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/catalogs/adobe-hosts.txt', 'backend/catalogs/windows-tweaks.json',
+           'tools/release/update-keys.json']
 REPORT = []
 
 
@@ -27,17 +28,17 @@ def check(root):
                 files.extractall(work / commit, filter='data')
             shutil.copytree(root / 'tools/validation/StateCompat', work / commit / 'reader', ignore=shutil.ignore_patterns('bin', 'obj'))
             core = work / commit / 'backend/native/Optimizer.Core/Optimizer.Core.csproj'
-            readers[commit[:8]] = (work / commit / 'reader/Older/Older.csproj', [f'-p:Core={core}'], flags)
+            readers[commit[:8]] = (work / commit / 'reader/Older/Older.csproj', [f'-p:Core={core}'], flags, work / commit)
         build = [dotnet, 'build', '--configuration', 'Release', '-p:EnableWindowsTargeting=true', '-nologo', '-verbosity:quiet']
-        for label, (project, properties) in [('shapes', (shapes, []))] + [(label, (project, properties)) for label, (project, properties, _) in readers.items()]:
+        for label, (project, properties) in [('shapes', (shapes, []))] + [(label, (project, properties)) for label, (project, properties, _, _) in readers.items()]:
             result = subprocess.run([*build, *properties, str(project)], cwd=root, capture_output=True, text=True)
             if result.returncode != 0:
                 return [f'Saved state compatibility ({label}) did not build: {(result.stdout + result.stderr).strip()[-4000:]}']
         run = [dotnet, 'run', '--no-build', '--configuration', 'Release', '-p:EnableWindowsTargeting=true', '--project']
         logs = {label: open(work / f'{label}.log', 'w+') for label in readers}
-        older = {label: subprocess.Popen([*run, str(project), *properties, '--', str(root), str(work / 'shapes'), *flags], cwd=root,
+        older = {label: subprocess.Popen([*run, str(project), *properties, '--', str(source), str(work / 'shapes'), *flags], cwd=root,
                                          stdin=subprocess.PIPE, stdout=logs[label], stderr=subprocess.STDOUT, text=True)
-                 for label, (project, properties, flags) in readers.items()}
+                 for label, (project, properties, flags, source) in readers.items()}
         writer = subprocess.Popen([*run, str(shapes), '--', str(root), str(work / 'shapes'), DEPTH], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         head = []
         listening = dict(older)
