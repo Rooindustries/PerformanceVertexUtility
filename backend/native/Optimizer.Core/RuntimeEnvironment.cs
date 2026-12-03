@@ -69,13 +69,46 @@ public static class RuntimeEnvironment
 
     // Windows PowerShell writes progress (such as "Preparing modules for first use") to a redirected error stream as a
     // CLIXML block. Nothing here shows progress, so it stays out of the stream the app reads errors from.
-    public static string PowerShellPrelude => "$ProgressPreference='SilentlyContinue'; $env:PSModulePath='" + ModulePath.Replace("'", "''") + "'; "
+    public static string PowerShellPrelude => "$ProgressPreference='SilentlyContinue'; $env:PSModulePath=" + PowerShellLiteral(ModulePath) + "; "
 #if ROO_INDUSTRIES_TEST_HOOKS
         + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES") is { Length: > 0 } modules
-            ? "Import-Module " + string.Join(",", modules.Split(';').Select(module => "'" + module.Replace("'", "''") + "'")) + "; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath='" +
-                (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))).Replace("'", "''") + "'; " : "")
+            ? "Import-Module " + string.Join(",", modules.Split(';').Select(PowerShellLiteral)) + "; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" +
+                PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
 #endif
         ;
+
+    private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
+    private static readonly Regex ParameterName = new("^-[A-Za-z]+$", RegexOptions.CultureInvariant);
+    private const string ValuePrefix = "ROO_INDUSTRIES_VALUE_";
+
+    public static string PowerShellLiteral(string value) => "'" + SingleQuotes.Replace(value, "$0$0") + "'";
+
+    public static string PowerShellValues(ProcessStartInfo start, IReadOnlyList<string> values, string body)
+    {
+        var names = values.Select((value, index) => (Name: ValuePrefix + index, Value: value)).ToArray();
+        foreach (var (name, value) in names) start.Environment[name] = value;
+        return "$rooIndustriesValues=@(" + string.Join(",", names.Select(item => "[string]$env:" + item.Name)) + "); " +
+            string.Concat(names.Select(item => "$env:" + item.Name + "=$null; ")) + body;
+    }
+
+    public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
+    {
+        var values = new List<string> { script };
+        string Value(string value) { values.Add(value); return "$rooIndustriesValues[" + (values.Count - 1) + "]"; }
+        var call = "& $rooIndustriesValues[0]";
+        foreach (var (name, value) in parameters)
+        {
+            if (!ParameterName.IsMatch(name)) throw new InvalidDataException("Invalid PowerShell parameter name.");
+            call += " " + name + value switch
+            {
+                true => "",
+                string text => " " + Value(text),
+                string[] items => " @(" + string.Join(",", items.Select(Value)) + ")",
+                _ => throw new InvalidDataException("Unsupported PowerShell parameter value."),
+            };
+        }
+        return PowerShellValues(start, values, call);
+    }
 
     // Runs a script so that its terminating error reaches the caller as the plain message on the error stream. Windows
     // PowerShell would write it as a CLIXML block, wrapped at the console width, and the app could only say something went wrong.

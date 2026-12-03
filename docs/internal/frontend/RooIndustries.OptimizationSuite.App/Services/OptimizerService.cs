@@ -27,7 +27,7 @@ public sealed partial class OptimizerService
     }
 
     public Task<OptimizerResult<CpuSetSnapshot>> ReadCpuSetsAsync(int processId, CancellationToken cancellationToken = default)
-        => RunAsync<CpuSetSnapshot>("Invoke-ProcessCpuSets.ps1", $"-Action Status -TargetProcessId {processId}", cancellationToken);
+        => RunAsync<CpuSetSnapshot>("Invoke-ProcessCpuSets.ps1", [("-Action", "Status"), ("-TargetProcessId", processId.ToString(System.Globalization.CultureInfo.InvariantCulture))], cancellationToken);
 
     public async Task<CpuSetReview> PreviewCpuSetsAsync(int processId, uint[] ids, bool resetDefault)
     {
@@ -50,7 +50,7 @@ public sealed partial class OptimizerService
     public async Task<OptimizerResult<CpuSetJournal>> RestoreCpuSetsAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        var result = await RunAsync<CpuSetJournal>("Invoke-ProcessCpuSets.ps1", "-Action Restore -JournalPath " + Quote(journal) + " -ConfirmApply");
+        var result = await RunAsync<CpuSetJournal>("Invoke-ProcessCpuSets.ps1", [("-Action", "Restore"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
         if (result.Status == "restored") Forget("cpu");
         return result;
     }
@@ -107,19 +107,19 @@ public sealed partial class OptimizerService
     public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", "-Action Cancel -JournalPath " + Quote(journal) + " -ConfirmApply");
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Cancel"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
     }
 
     public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", "-Action Reconcile -JournalPath " + Quote(journal) + " -ConfirmApply");
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Reconcile"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
     }
 
     public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", "-Action Dismiss -JournalPath " + Quote(journal) + " -ConfirmApply");
+        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
         if (string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
         return result;
     }
@@ -135,22 +135,22 @@ public sealed partial class OptimizerService
     }
 
     public Task<OptimizerResult<LeftoverScan>> ScanRemovedAppAsync(string journal, string appId)
-        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1", "-Action Scan -QueueJournalPath " + Quote(journal) + " -AppId " + Quote(appId));
+        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1", [("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId)]);
 
     public async Task<RemovalCleanupReview> PreviewRemovedFilesAsync(string journal, string appId, string[] itemIds)
     {
         await EarlierVersionConsent.RequireAsync(journal);
         var path = Path.Combine(await NewOperationDirectoryAsync("files"), "review.json");
-        var args = "-Action Preview -QueueJournalPath " + Quote(journal) + " -AppId " + Quote(appId)
-            + " -ItemId @(" + string.Join(",", itemIds.Select(Quote)) + ") -OutputPath " + Quote(path);
-        var result = await RunAsync<RemovalCleanupPlan>("Invoke-RemovalLeftovers.ps1", args);
+        var result = await RunAsync<RemovalCleanupPlan>("Invoke-RemovalLeftovers.ps1",
+            [("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId), ("-ItemId", itemIds), ("-OutputPath", path)]);
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
     }
 
     public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
     {
         WritePointer(Path.Combine(await EnsureStorageAsync(), "files-active.json"), JsonSerializer.Serialize(review));
-        return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", CleanupArguments("Apply", review) + (reviewed ? " -ManualReviewApproved" : ""), waitForRemoval: true);
+        var arguments = CleanupArguments("Apply", review);
+        return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
     }
 
     public async Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
@@ -166,9 +166,9 @@ public sealed partial class OptimizerService
         return File.Exists(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
     }
 
-    private static string CleanupArguments(string action, RemovalCleanupReview review)
-        => "-Action " + action + " -QueueJournalPath " + Quote(review.QueueJournalPath) + " -AppId " + Quote(review.Plan.AppId)
-           + " -ReviewPath " + Quote(review.Path) + " -ReviewSha256 " + Quote(review.Hash) + " -ConfirmApply";
+    private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
+        => [("-Action", action), ("-QueueJournalPath", review.QueueJournalPath), ("-AppId", review.Plan.AppId),
+            ("-ReviewPath", review.Path), ("-ReviewSha256", review.Hash), ("-ConfirmApply", true)];
 
     public string? FindLastJournal(string kind)
     {
@@ -217,7 +217,6 @@ public sealed partial class OptimizerService
         RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
-    private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
     private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
 
     private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false)
@@ -226,13 +225,13 @@ public sealed partial class OptimizerService
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(request), new UTF8Encoding(false));
         try
         {
-            var arguments = "-Feature " + feature + " -Action " + action + " -RequestPath " + Quote(path) + (confirm ? " -ConfirmApply" : "");
-            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", arguments, waitForRemoval: waitForRemoval);
+            (string, object)[] arguments = [("-Feature", feature), ("-Action", action), ("-RequestPath", path)];
+            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", confirm ? [.. arguments, ("-ConfirmApply", true)] : arguments, waitForRemoval: waitForRemoval);
         }
         finally { File.Delete(path); }
     }
 
-    private async Task<OptimizerResult<T>> RunAsync<T>(string script, string arguments, CancellationToken cancellationToken = default, bool waitForRemoval = false, TimeSpan? limit = null)
+    private async Task<OptimizerResult<T>> RunAsync<T>(string script, (string Name, object Value)[] arguments, CancellationToken cancellationToken = default, bool waitForRemoval = false, TimeSpan? limit = null)
     {
         var elapsed = Stopwatch.StartNew();
         var outcome = "failed";
@@ -246,14 +245,12 @@ public sealed partial class OptimizerService
         finally { AppLog.Timing(script, elapsed, outcome); }
     }
 
-    private async Task<OptimizerResult<T>> RunScriptAsync<T>(string script, string arguments, CancellationToken cancellationToken, bool waitForRemoval, TimeSpan? limit = null)
+    private async Task<OptimizerResult<T>> RunScriptAsync<T>(string script, (string Name, object Value)[] arguments, CancellationToken cancellationToken, bool waitForRemoval, TimeSpan? limit = null)
     {
-        var confirmed = arguments.Contains("-ConfirmApply", StringComparison.Ordinal);
+        var confirmed = arguments.Any(argument => argument.Name == "-ConfirmApply");
         if (confirmed) await EnsureStorageAsync().ConfigureAwait(false);
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
-        var command = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " +
-            RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall("& " + Quote(scriptPath) + " " + arguments);
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -261,6 +258,8 @@ public sealed partial class OptimizerService
             WorkingDirectory = _locator.RepoRoot!,
         };
         RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
+        var command = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " +
+            RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(start, scriptPath, arguments));
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(argument);
         using var process = new Process { StartInfo = start };
         if (!process.Start())

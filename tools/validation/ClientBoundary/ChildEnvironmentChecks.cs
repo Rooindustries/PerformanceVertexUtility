@@ -20,11 +20,14 @@ static class ChildEnvironmentChecks
             {
                 var result = await service.ReadCpuSetsAsync(Environment.ProcessId);
                 Check(result.Status == "success" && result.Errors.Count == 0, "The app accepted the script's JSON answer through OptimizerService.RunScriptAsync");
+                var journal = Path.Combine(backend.RepoRoot!, "removal journal.json");
+                await Arrives(backend, ["Scan", journal, Injection], () => service.ScanRemovedAppAsync(journal, Injection), "OptimizerService.RunScriptAsync");
             }); break;
             case "app-live-script": await Script(mode, "Show-ChildEnvironment.ps1", "The app's live-data script runner", async (backend, service) =>
             {
                 var result = await new LiveDataService(backend).RunBackendScriptResultAsync("Show-ChildEnvironment.ps1");
                 Check(result.Error is null && result.Value?.Trim() == "child-environment-ok", "The app accepted the script's text answer through LiveDataService.RunScriptCoreAsync: " + result.Value + result.Error);
+                await Arrives(backend, [Injection], async () => Check((await new LiveDataService(backend).GetLeftoverScanResultAsync(Injection)).Error is null, "The live-data runner finishes the leftover scan"), "LiveDataService.RunScriptCoreAsync");
             }); break;
             case "app-live-script-failure": await Script(mode, "Fail-WithIssue.ps1", "The app's live-data script runner on a failing script", async (backend, service) =>
             {
@@ -43,6 +46,24 @@ static class ChildEnvironmentChecks
         }
     }
 
+    const string Apostrophes = "O\u2019Neil caf\u00e9";
+    static readonly string Marker = Path.Combine(Path.GetTempPath(), "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+    static readonly string Injection = "x\u2019; New-Item -ItemType File -Path " + Marker + "; \u2019";
+    const string Echo = "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'values.txt'),(@({0}) -join [char]10),[Text.UTF8Encoding]::new($false))\n";
+
+    static async Task Arrives(BackendLocator backend, string[] expected, Func<Task> call, string runner)
+    {
+        if (Marker.Any(char.IsWhiteSpace)) throw new InvalidOperationException("The injection marker path must have no spaces.");
+        var values = Path.Combine(backend.ScriptsDirectory!, "values.txt");
+        try
+        {
+            await call();
+            Check(!File.Exists(Marker), "A value with a typographic apostrophe runs no command through " + runner);
+            Check(File.ReadAllText(values) == string.Join('\n', expected), "Every value reaches the script byte for byte through " + runner + ", from a backend under " + Apostrophes);
+        }
+        finally { File.Delete(Marker); File.Delete(values); }
+    }
+
     static string Temporary(string label) => Path.Combine(Path.GetTempPath(), "roo-industries-child-env-" + label + "-" + Guid.NewGuid().ToString("N"));
 
     static List<string> Verify(ChildEnv env, ChildObservation seen, string image, IEnumerable<KeyValuePair<string, string?>>? product = null, params string[] tolerated)
@@ -55,7 +76,8 @@ static class ChildEnvironmentChecks
 
     static async Task Script(string mode, string name, string label, Func<BackendLocator, OptimizerService, Task> call)
     {
-        var root = Temporary("script");
+        var top = Temporary("script");
+        var root = Path.Combine(top, Apostrophes);
         var scripts = Path.Combine(root, "backend", "scripts");
         Directory.CreateDirectory(Path.Combine(root, "backend", "samples"));
         Directory.CreateDirectory(scripts);
@@ -70,6 +92,8 @@ static class ChildEnvironmentChecks
                 _ => throw new ArgumentException("Unknown child-environment script " + name),
             };
             File.WriteAllText(Path.Combine(scripts, name), answer.Replace("{0}", ChildEnv.DumpScript("(Join-Path $PSScriptRoot '" + dump + "')")));
+            File.WriteAllText(Path.Combine(scripts, "Invoke-RemovalLeftovers.ps1"), "param([string]$Action,[string]$QueueJournalPath,[string]$AppId)\n" + Echo.Replace("{0}", "$Action,$QueueJournalPath,$AppId") + "'{\"status\":\"success\",\"changed\":false,\"data\":null,\"errors\":[]}'\n");
+            File.WriteAllText(Path.Combine(scripts, "Preview-LeftoverScan.ps1"), "param([string]$AppId)\n" + Echo.Replace("{0}", "$AppId") + "'{}'\n");
             var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root };
             await ChildEnv.RunAsync(Check, mode, overrides, async env =>
             {
@@ -81,8 +105,8 @@ static class ChildEnvironmentChecks
                 ChildEnv.Report(Check, label + " child", env, seen, Verify(env, seen, ChildEnv.PowerShell, null, ChildEnv.PowerShellAdds));
             });
         }
-        finally { Directory.Delete(root, true); }
-        Check(!Directory.Exists(root), "The scenario leaves no files behind");
+        finally { Directory.Delete(top, true); }
+        Check(!Directory.Exists(top), "The scenario leaves no files behind");
     }
 
     static async Task AppHost(string mode)

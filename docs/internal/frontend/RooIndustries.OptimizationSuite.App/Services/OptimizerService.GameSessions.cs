@@ -43,7 +43,7 @@ public sealed partial class OptimizerService
         ValidateGameSessionRoot(review.SessionRoot);
         if (!string.Equals(Hash(review.PreviewPath), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Preview them again.");
         ProtectedSessionStatus status;
-        try { status = await GameSessionActionAsync("Start", review.SessionRoot, " -PreviewPath " + Quote(review.PreviewPath) + " -ReviewHash " + Quote(review.Hash)); }
+        try { status = await GameSessionActionAsync("Start", review.SessionRoot, [("-PreviewPath", review.PreviewPath), ("-ReviewHash", review.Hash)]); }
         catch when (!Directory.Exists(review.SessionRoot))
         {
             try { Directory.Delete(Path.GetDirectoryName(review.SessionRoot)!, true); }
@@ -102,14 +102,14 @@ public sealed partial class OptimizerService
         => GameSessionActionAsync("Recover", sessionRoot);
 
     public Task<ProtectedSessionStatus> SwitchGameCoresAsync(string sessionRoot, string affinityMask)
-        => GameSessionActionAsync("Affinity", sessionRoot, " -AffinityMask " + Quote(affinityMask));
+        => GameSessionActionAsync("Affinity", sessionRoot, [("-AffinityMask", affinityMask)]);
 
-    private async Task<ProtectedSessionStatus> GameSessionActionAsync(string action, string sessionRoot, string arguments = "")
+    private async Task<ProtectedSessionStatus> GameSessionActionAsync(string action, string sessionRoot, (string Name, object Value)[]? arguments = null)
     {
         ValidateGameSessionRoot(sessionRoot);
-        if (action is "Stop" or "Recover" && await EarlierVersionConsent.RequireAsync(Path.Combine(sessionRoot, "session.json"))) arguments += " -AcceptEarlierVersion";
-        var result = await RunAsync<GameSessionOperation>("Invoke-ProtectedGameSession.ps1",
-            "-Action " + action + " -SessionRoot " + Quote(sessionRoot) + arguments + " -ConfirmApply", waitForRemoval: true);
+        arguments = [("-Action", action), ("-SessionRoot", sessionRoot), .. arguments ?? []];
+        if (action is "Stop" or "Recover" && await EarlierVersionConsent.RequireAsync(Path.Combine(sessionRoot, "session.json"))) arguments = [.. arguments, ("-AcceptEarlierVersion", true)];
+        var result = await RunAsync<GameSessionOperation>("Invoke-ProtectedGameSession.ps1", [.. arguments, ("-ConfirmApply", true)], waitForRemoval: true);
         var operation = RequireData(result);
         if (result.Status != "completed" || operation.Worker is null || string.IsNullOrWhiteSpace(operation.SessionRoot) ||
             !string.Equals(Path.GetFullPath(operation.SessionRoot), Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))

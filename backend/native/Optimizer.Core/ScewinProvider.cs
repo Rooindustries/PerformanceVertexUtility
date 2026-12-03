@@ -64,7 +64,7 @@ public sealed class ScewinProvider : IFirmwareProvider
         var version = FileVersionInfo.GetVersionInfo(executable);
         var files = Directory.GetFiles(directory).Where(p => p.Equals(executable, StringComparison.OrdinalIgnoreCase)
             || Path.GetExtension(p).Equals(".sys", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(p).Equals(".dll", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        var info = JsonSerializer.Deserialize<SignatureInfo[]>(PowerShell("$ErrorActionPreference='Stop'; $files=@(" + string.Join(",", files.Select(Quote)) + "); ConvertTo-Json -InputObject @($files|ForEach-Object{$s=Get-AuthenticodeSignature -LiteralPath $_; [ordered]@{name=[IO.Path]::GetFileName($_); status=[string]$s.Status; publisher=[string]$s.SignerCertificate.Subject}}) -Compress"), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var info = JsonSerializer.Deserialize<SignatureInfo[]>(PowerShell("$ErrorActionPreference='Stop'; $files=$rooIndustriesValues; ConvertTo-Json -InputObject @($files|ForEach-Object{$s=Get-AuthenticodeSignature -LiteralPath $_; [ordered]@{name=[IO.Path]::GetFileName($_); status=[string]$s.Status; publisher=[string]$s.SignerCertificate.Subject}}) -Compress", files), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
         foreach (var driver in info.Where(f => f.Name.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)))
             if (driver.Status != "Valid") throw new InvalidDataException(driver.Name + " has signature status " + driver.Status + ". Obtain the matching signed driver package from your motherboard vendor.");
         var signature = info.Single(f => f.Name == Path.GetFileName(executable));
@@ -124,23 +124,22 @@ public sealed class ScewinProvider : IFirmwareProvider
         {
             foreach (var file in _package.Files) leases.Add(new FileStream(Path.Combine(_directory, file.Name), FileMode.Open, FileAccess.Read, FileShare.Read));
             _ = PackageFingerprint;
-            return Command(Path.Combine(_directory, _package.Executable), arguments, _directory);
+            return Command(Path.Combine(_directory, _package.Executable), _ => arguments, _directory);
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
     }
-    private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
-    private static string PowerShell(string script)
+    private static string PowerShell(string script, params string[] values)
     {
         var result = Command(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
-            ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RuntimeEnvironment.PowerShellPrelude + script))], Environment.GetFolderPath(Environment.SpecialFolder.System));
+            start => ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RuntimeEnvironment.PowerShellPrelude + RuntimeEnvironment.PowerShellValues(start, values, script)))], Environment.GetFolderPath(Environment.SpecialFolder.System));
         if (result.ExitCode != 0) throw new InvalidOperationException("Firmware inspection exited " + result.ExitCode + ": " + result.Error.Trim());
         return result.Output;
     }
-    private static FirmwareCommandResult Command(string executable, string[] arguments, string directory)
+    private static FirmwareCommandResult Command(string executable, Func<ProcessStartInfo, string[]> arguments, string directory)
     {
         var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         RuntimeEnvironment.Apply(start);
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        foreach (var argument in arguments(start)) start.ArgumentList.Add(argument);
         try
         {
             using var process = Process.Start(start) ?? throw new InvalidOperationException("The firmware helper did not start.");

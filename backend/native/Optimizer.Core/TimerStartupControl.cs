@@ -43,9 +43,8 @@ public static class TimerStartupControl
     }
     internal static string StartupScript(string assembly, string launcher, bool bundled, string root)
     {
-        static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
-        static string Verify(string file) => "if((Get-FileHash -LiteralPath " + Literal(file) + " -Algorithm SHA256).Hash -cne " + Literal(OperationFiles.HashFile(file)) + "){throw 'The timer helper changed; review its startup registration again.'}\n";
-        return "$ErrorActionPreference='Stop'\n" + Verify(assembly) + (bundled ? Verify(launcher) : "") + "& " + Literal(launcher) + (bundled ? "" : " " + Literal(assembly)) + " '--timer-autostart' " + Literal(root) + "\nexit $LASTEXITCODE\n";
+        static string Verify(string file) => "if((Get-FileHash -LiteralPath " + RuntimeEnvironment.PowerShellLiteral(file) + " -Algorithm SHA256).Hash -cne " + RuntimeEnvironment.PowerShellLiteral(OperationFiles.HashFile(file)) + "){throw 'The timer helper changed; review its startup registration again.'}\n";
+        return "$ErrorActionPreference='Stop'\n" + Verify(assembly) + (bundled ? Verify(launcher) : "") + "& " + RuntimeEnvironment.PowerShellLiteral(launcher) + (bundled ? "" : " " + RuntimeEnvironment.PowerShellLiteral(assembly)) + " '--timer-autostart' " + RuntimeEnvironment.PowerShellLiteral(root) + "\nexit $LASTEXITCODE\n";
     }
     private static object? Find(object scheduler, string name)
     {

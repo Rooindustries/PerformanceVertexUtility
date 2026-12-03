@@ -168,9 +168,10 @@ public sealed partial class OptimizerService
 
     private async Task SetSignInStartAsync(bool on)
     {
-        var result = RequireData(await RunAsync<SignInStart>("Invoke-ProtectedGameSession.ps1", (on
-            ? "-Action WatchAtSignIn -AppPath " + Quote(SignInProgram ?? throw new InvalidOperationException(AppLog.MissingFiles))
-            : "-Action StopWatchAtSignIn") + " -OperationsRoot " + Quote(_storage) + " -ConfirmApply").ConfigureAwait(false));
+        (string Name, object Value)[] action = on
+            ? [("-Action", "WatchAtSignIn"), ("-AppPath", SignInProgram ?? throw new InvalidOperationException(AppLog.MissingFiles))]
+            : [("-Action", "StopWatchAtSignIn")];
+        var result = RequireData(await RunAsync<SignInStart>("Invoke-ProtectedGameSession.ps1", [.. action, ("-OperationsRoot", _storage), ("-ConfirmApply", true)]).ConfigureAwait(false));
         if (result.Registered != on) throw new InvalidDataException(on ? "Windows didn't keep the sign-in start for saved launch settings." : "Windows kept the sign-in start for saved launch settings.");
     }
 
