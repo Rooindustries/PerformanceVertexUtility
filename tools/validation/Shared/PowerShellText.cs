@@ -7,7 +7,7 @@ public static class RooIndustriesPowerShellText
         StringBuilder quoted = new StringBuilder("'");
         foreach (char letter in value)
         {
-            if (letter == '\'' || letter == '‘' || letter == '’' || letter == '‚' || letter == '‛') quoted.Append(letter);
+            if (letter == '\'' || letter == '\u2018' || letter == '\u2019' || letter == '\u201A' || letter == '\u201B') quoted.Append(letter);
             quoted.Append(letter);
         }
         return quoted.Append('\'').ToString();
