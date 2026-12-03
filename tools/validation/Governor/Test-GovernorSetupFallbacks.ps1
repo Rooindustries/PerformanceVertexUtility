@@ -5,13 +5,7 @@ New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
-    $process=Get-Process -Id $Row.ProcessId -ErrorAction SilentlyContinue
-    if(-not $process){return}
-    try {
-        $null=$process.Handle
-        $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$Row.ProcessId) -ErrorAction Stop
-        if($current -and $current.CreationDate -eq $Row.CreationDate -and $current.ExecutablePath -ieq $Row.ExecutablePath -and $current.CommandLine -ceq $Row.CommandLine){$process.Kill()}
-    } finally {$process.Dispose()}
+    if((Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}
@@ -45,7 +39,9 @@ New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend\scripts')
 $copy=Join-Path $work 'Invoke-GovernorSetup.ps1'
 Copy-Item -LiteralPath $Script -Destination $copy
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination $work
+Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $appRoot 'backend\scripts')
+Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination (Join-Path $appRoot 'backend\scripts')
 [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd'),"@echo off`r`nping -n 900 127.0.0.1 >nul`r`n")
 . (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1')
 function Set-Worker([string]$Status){
@@ -159,10 +155,16 @@ try {
         Copy-Item -LiteralPath $legacy -Destination (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1') -Force
         $setupHash=(Get-FileHash -LiteralPath $Script -Algorithm SHA256).Hash
         $commonHash=(Get-FileHash -LiteralPath (Join-Path $payload 'BrandCompatibility.Common.ps1') -Algorithm SHA256).Hash
+        $stopPayload=Join-Path $work 'payload\backend\native\ProcessOutput'
+        New-Item -ItemType Directory -Force -Path $stopPayload|Out-Null
+        $stopSource=Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs'
+        Copy-Item -LiteralPath $stopSource -Destination $stopPayload
+        $stopHash=(Get-FileHash -LiteralPath $stopSource -Algorithm SHA256).Hash
         $fixture=@"
 #define SourceDir "$($work)\payload"
 #define GovernorSetupHash "$setupHash"
 #define GovernorSetupCommonHash "$commonHash"
+#define ProcessStopHash "$stopHash"
 [Setup]
 AppId=RooIndustriesSetupPayloadCheck$id
 AppName=Roo Industries setup payload check
@@ -564,7 +566,12 @@ finally {
     $processes=@(Get-CimInstance Win32_Process)
     $owned=@($processes|Where-Object {[string]$_.CommandLine -like ('*'+$work+'*')}|ForEach-Object {$_.ProcessId})
     do {$children=@(foreach($parentId in $owned){$parentRow=$processes|Where-Object ProcessId -eq $parentId;$processes|Where-Object {$_.ParentProcessId -eq $parentId -and $_.CreationDate -ge $parentRow.CreationDate -and $_.ProcessId -notin $owned}|ForEach-Object ProcessId});$owned+=@($children)}while($children.Count)
-    foreach($leftover in @($processes|Where-Object {$_.ProcessId -in $owned -and $_.CreationDate -ge $started})){Stop-FixtureRow $leftover}
+    foreach($leftover in @($processes|Where-Object {$_.ProcessId -in $owned -and $_.CreationDate -ge $started})){
+        $stopError=$null
+        try {Stop-FixtureRow $leftover} catch {$stopError=$_.Exception.Message}
+        $still=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId)|Where-Object {$_.CreationDate -eq $leftover.CreationDate})
+        Check ($null -eq $stopError -and $still.Count -eq 0) ('The check ended the process it started ('+$leftover.Name+' '+$leftover.ProcessId+')') ([string]$stopError)
+    }
     Start-Sleep -Seconds 1
     foreach($tree in @($work,$policyParent)){
         $marker=Join-Path $tree 'fixture-owner.txt'

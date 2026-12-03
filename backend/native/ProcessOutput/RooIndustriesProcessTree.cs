@@ -13,7 +13,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         public string Name { get; internal set; }
     }
 
-    public sealed class Tree : IDisposable
+    public sealed partial class Tree : IDisposable
     {
         private sealed class Tracked
         {
@@ -100,17 +100,20 @@ namespace RooIndustries.Optimization.ProcessOutput
                 if (!Created(handle, out created)) return 2;
                 if (created.ToString(System.Globalization.CultureInfo.InvariantCulture) != creationTimeFileTimeUtc) return 0;
                 uint state = WaitForSingleObject(handle, 0);
-                if (state == 0x102 && TerminateIfNeverRan(processId, created)) return 0;
+                if (state == 0x102 && (TerminateIfNeverRan(processId, created) || WaitForSingleObject(handle, 0) == 0)) return 0;
                 return state == 0x102 ? 1 : state == 0 ? 0 : 2;
             }
             finally { CloseHandle(handle); }
         }
 
         public static int NeverRanGraceSeconds = 60;
+        static partial void NeverRanCheckHook();
+        static partial void NeverRanStopHook();
 
         private static bool TerminateIfNeverRan(int processId, long created)
         {
             if (DateTime.UtcNow.ToFileTimeUtc() - created < (long)NeverRanGraceSeconds * 10000000L) return false;
+            NeverRanCheckHook();
             IntPtr snapshot = CreateToolhelp32Snapshot(4, 0);
             if (snapshot == new IntPtr(-1)) return false;
             int threads = 0;
@@ -144,6 +147,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             {
                 long check;
                 if (!Created(process, out check) || check != created) return false;
+                NeverRanStopHook();
                 if (!TerminateProcess(process, 1)) return false;
                 return WaitForSingleObject(process, 5000) == 0;
             }

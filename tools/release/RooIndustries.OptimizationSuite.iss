@@ -7,6 +7,9 @@
 #ifndef GovernorSetupCommonHash
   #error Build the installer with tools\scripts\Build-Release.ps1
 #endif
+#ifndef ProcessStopHash
+  #error Build the installer with tools\scripts\Build-Release.ps1
+#endif
 
 #define AppName "Performance Vertex Utility"
 #define AppExe "RooIndustries.OptimizationSuite.App.exe"
@@ -66,6 +69,7 @@ Type: files; Name: "{autodesktop}\Roo Industries Optimization Suite.lnk"
 [Files]
 Source: "{#SourceDir}\backend\scripts\Invoke-GovernorSetup.ps1"; Flags: dontcopy
 Source: "{#SourceDir}\backend\scripts\BrandCompatibility.Common.ps1"; Flags: dontcopy
+Source: "{#SourceDir}\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -194,6 +198,12 @@ begin
   ExtractTemporaryFile('BrandCompatibility.Common.ps1');
   Script := SetupFolder + '\BrandCompatibility.Common.ps1';
   Result := FileCopy(ExpandConstant('{tmp}\BrandCompatibility.Common.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupCommonHash}') = 0);
+  if Result then
+  begin
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    Script := SetupFolder + '\RooIndustriesProcessStop.cs';
+    Result := FileCopy(ExpandConstant('{tmp}\RooIndustriesProcessStop.cs'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#ProcessStopHash}') = 0);
+  end;
   if not Result then
     Log('The copied setup folder helper did not match the installer.');
 end;

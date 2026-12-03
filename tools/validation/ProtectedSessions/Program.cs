@@ -69,6 +69,18 @@ void CaughtWithin(string target,Process game,string text){if(captureAvailable)Ch
 void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery-result.json")),"Recovery watcher did not finish");var state=State(target);Check(state.Status=="stopped"&&state.RegistryStatus=="restored"&&state.JobStatus=="cleared","Recovery reports cleared job and restored launch state");using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe");Check(key is null,"Approved fixture IFEO image key is absent after restoration");Check(Oracle.Affinity(launcher!)==originalMask&&Oracle.Io(launcher!)==1&&Oracle.Memory(launcher!)==2,"Independent launcher oracle returns original controls");}
 try{
  fixture.Secure();launcherCopy.Create();
+ var stopFailures=new List<string>();
+ foreach(var stopStep in new[]{-1,0,1}){
+  var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
+  void End(){actor.Kill();actor.WaitForExit();}
+  if(stopStep<0)End();
+  FixtureProcess.StopStepForTests=at=>{if(at==stopStep)End();};
+  string? stopError=null;
+  try{ownedProcesses[actor].Stop();}catch(Exception error){stopError=error.Message;}finally{FixtureProcess.StopStepForTests=null;}
+  var stopText="A held fixture that ends by itself at stop step "+stopStep+" counts as stopped";
+  if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
+ }
+ Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;

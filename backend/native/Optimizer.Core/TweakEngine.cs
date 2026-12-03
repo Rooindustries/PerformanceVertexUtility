@@ -310,8 +310,15 @@ public sealed class TweakEngine
             .Concat(controls.Changes.Any(change => change.Before.Address.Kind == "windows-features") ? [RegistryTweakStore.RestartNotice] : []).ToArray();
         var journal = controls.Changes.Length == 0 ? 0 : JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(plan, new string('0', 64), controls.Changes.Length, "awaiting-restart", "boot:" + new string('0', 32)), OperationFiles.Json).Length;
         var stored = int.MaxValue;
-        try { stored = SerializeState(receipt).Length; } catch (InvalidDataException) { }
-        if (stored <= RecoveryBytes - ReviewHeadroom && journal <= RecoveryBytes - ReviewHeadroom) return plan;
+        var undo = long.MaxValue;
+        try
+        {
+            stored = SerializeState(receipt).Length;
+            undo = TweakReceipts.UndoBytes(receipt);
+        }
+        catch (InvalidDataException) { }
+        var fits = RecoveryBytes - ReviewHeadroom;
+        if (stored <= fits && undo <= fits && journal <= fits) return plan;
         var largest = sizes.Count > 0 ? sizes.MaxBy(item => item.Bytes).Settings
             : selections.Select(selection => selection.SettingId).Concat((prior?.Controls ?? []).Where(claim => !keep.Contains(claim.SettingId)).Select(claim => claim.SettingId)).Distinct(StringComparer.Ordinal).ToArray();
         if (largest.Length == 0) throw new InvalidDataException("Active recovery data exceeds the state size limit. No changes were committed.");
@@ -422,11 +429,13 @@ public sealed class TweakEngine
             claims.Any(claim => !TweakComposition.Matches(claim, state.Held.Single(item => item.Original.Id == claim.Target.Id).Applied)))
             throw new InvalidDataException("Profile ownership and saved values disagree.");
     }
-    public static byte[] SerializeState(TweakState state)
+    public static byte[] SerializeState(TweakState state) =>
+        Fit(state, item => JsonSerializer.SerializeToUtf8Bytes(item, OperationFiles.Json));
+    internal static byte[] Fit(TweakState state, Func<TweakState, byte[]> serialize)
     {
         while (true)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(state, OperationFiles.Json);
+            var bytes = serialize(state);
             if (bytes.Length <= RecoveryBytes) return bytes;
             if (state.History.Length <= 1) throw new InvalidDataException("Active recovery data exceeds the state size limit. No changes were committed.");
             state.History = state.History.Skip(Math.Max(1, state.History.Length / 2)).ToArray();

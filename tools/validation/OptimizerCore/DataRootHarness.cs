@@ -174,7 +174,18 @@ static class DataRootChild
         {
             switch (args[0])
             {
-                case "--timer-worker-fake": Thread.Sleep(TimeSpan.FromMinutes(3)); return;
+                case "--timer-worker-fake":
+                    if (args.Length > 3 && args[2] == "--exit-on-stop")
+                    {
+                        while (!File.Exists(Path.Combine(args[3], "stop.json"))) Thread.Sleep(20);
+                        if (args.Length > 4)
+                        {
+                            var state = System.Text.Json.JsonSerializer.Deserialize<TimerWorkerState>(File.ReadAllText(args[4]), OperationFiles.Json)!;
+                            File.WriteAllText(args[4], System.Text.Json.JsonSerializer.Serialize(state with { ReleaseStatus = unchecked((int)0xC0000245), Error = "release refused by the fake worker" }, OperationFiles.Json));
+                        }
+                        return;
+                    }
+                    Thread.Sleep(TimeSpan.FromMinutes(3)); return;
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
