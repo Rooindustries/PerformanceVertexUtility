@@ -128,7 +128,7 @@ public sealed class RooIndustriesJobChild : IDisposable
             child.job = CreateJobObjectW(IntPtr.Zero, null);
             if (child.job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be created.");
             Limits limits = new Limits();
-            limits.LimitFlags = allowBreakaway ? 0x800u : 0x2000u;
+            limits.LimitFlags = allowBreakaway ? 0x2800u : 0x2000u;
             if (!SetInformationJobObject(child.job, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits))))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be prepared.");
             Security inherit = new Security();
@@ -224,6 +224,8 @@ public sealed class RooIndustriesJobChild : IDisposable
         }
     }
 
+    public string ReadFailure { get { return output.Failure ?? error.Failure; } }
+
     public bool TryFinish(int milliseconds)
     {
         Stopwatch clock = Stopwatch.StartNew();
@@ -232,7 +234,13 @@ public sealed class RooIndustriesJobChild : IDisposable
             if (clock.ElapsedMilliseconds > milliseconds) return false;
             Thread.Sleep(20);
         }
+        if (ReadFailure != null) throw new IOException("The child's output could not be read in full: " + ReadFailure);
         return true;
+    }
+
+    public void Release()
+    {
+        lock (unreported) unreported.Remove(this);
     }
 
     public void Finish(int milliseconds, string label)
@@ -373,9 +381,11 @@ public sealed class RooIndustriesJobChild : IDisposable
     private void End()
     {
         if (job == IntPtr.Zero) return;
-        TerminateJobObject(job, 1);
+        int refused = TerminateJobObject(job, 1) ? 0 : Marshal.GetLastWin32Error();
         Stopwatch clock = Stopwatch.StartNew();
         while (Running && clock.ElapsedMilliseconds < 30000) Thread.Sleep(20);
+        if (Running)
+            throw new Win32Exception(refused, "The child's processes were still running 30 s after its job was ended.");
         clock.Restart();
         while (((output != null && !output.Ended) || (error != null && !error.Ended)) && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
     }
@@ -398,6 +408,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         private readonly MemoryStream received = new MemoryStream();
         private readonly byte[] buffer = new byte[4096];
         private volatile bool ended;
+        private volatile string failure;
 
         public Collector(FileStream stream, Encoding encoding, Stream echo)
         {
@@ -408,6 +419,8 @@ public sealed class RooIndustriesJobChild : IDisposable
 
         public bool Ended { get { return ended; } }
 
+        public string Failure { get { return failure; } }
+
         public string EncodingName { get { return encoding.WebName; } }
 
         public void Next()
@@ -416,7 +429,7 @@ public sealed class RooIndustriesJobChild : IDisposable
             {
                 IAsyncResult pending;
                 try { pending = stream.BeginRead(buffer, 0, buffer.Length, Completed, null); }
-                catch (IOException) { Finish(); return; }
+                catch (IOException problem) { Note(problem); Finish(); return; }
                 catch (ObjectDisposedException) { Finish(); return; }
                 if (!pending.CompletedSynchronously || !Take(pending)) return;
             }
@@ -458,7 +471,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         {
             int count;
             try { count = stream.EndRead(pending); }
-            catch (IOException) { count = 0; }
+            catch (IOException problem) { Note(problem); count = 0; }
             catch (ObjectDisposedException) { count = 0; }
             catch (OperationCanceledException) { count = 0; }
             if (count == 0) { Finish(); return false; }
@@ -469,6 +482,12 @@ public sealed class RooIndustriesJobChild : IDisposable
                 catch (IOException) { }
             }
             return true;
+        }
+
+        private void Note(IOException problem)
+        {
+            int code = problem.HResult & 0xFFFF;
+            if (code != 109 && code != 38 && code != 995 && code != 233) failure = problem.Message;
         }
 
         private void Finish()

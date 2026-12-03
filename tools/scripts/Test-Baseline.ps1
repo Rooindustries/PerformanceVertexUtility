@@ -103,10 +103,15 @@ foreach ($test in $testScripts) {
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
-    $timedOut = -not $job.TryFinish($timeoutSeconds * 1000)
+    $testNotes = New-Object System.Collections.Generic.List[string]
+    $timedOut = $false
+    try { $timedOut = -not $job.TryFinish($timeoutSeconds * 1000) }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add($_.Exception.Message)
+    }
     $exitCode = $null
     $leftoverProcesses = @()
-    $testNotes = New-Object System.Collections.Generic.List[string]
     if ($timedOut) {
         $tree = New-Object System.Collections.Generic.List[object]
         $snapshot = @()
@@ -168,21 +173,30 @@ foreach ($test in $testScripts) {
     try { $fired = $signal.WaitOne(0) }
     catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
     $signal.Dispose()
-    try { [IO.File]::WriteAllText($log, $job.Output) }
+    try { [IO.File]::WriteAllText($log, $job.get_Output()) }
     catch {
         $outputReaderFailure = $true
         $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
     }
     $errorOutput = ''
-    try { $errorOutput = $job.Error }
-    catch { $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message) }
+    try { $errorOutput = $job.get_Error() }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message)
+    }
     if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
     try { [IO.File]::WriteAllText($errorLog, $errorOutput) }
     catch {
         $outputReaderFailure = $true
         Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
     }
-    $shown = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
+    $job.Release()
+    $report = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
+    $shown = $report.shown
+    foreach ($problem in $report.problems) {
+        $outputReaderFailure = $true
+        Write-Host "The deadline records for $($test.Name) could not be read: $problem"
+    }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }

@@ -46,7 +46,11 @@ static class AliasOwnershipChecks
         start.ArgumentList.Add("--alias-ownership-probe"); start.ArgumentList.Add(root); start.ArgumentList.Add(peer);
         using var child = RooIndustriesJobChild.Start(start);
         var exited = child.TryFinish(4000);
-        if (!exited) child.Kill();
+        if (!exited)
+        {
+            try { child.Stop(name + " did not finish in the disposable probe within four seconds"); }
+            catch (TimeoutException) { }
+        }
         check(exited && child.ExitCode == 0, name + " finishes in the disposable probe within four seconds: " + child.Output + child.Error);
         return child.Output;
     }

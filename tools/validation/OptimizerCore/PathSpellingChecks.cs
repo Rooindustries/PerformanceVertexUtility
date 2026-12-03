@@ -434,7 +434,11 @@ static class PathSpellingChecks
         start.Environment["TEMP"] = temp;
         using var child = RooIndustriesJobChild.Start(start);
         var exited = child.TryFinish(30000);
-        if (!exited) child.Kill();
+        if (!exited)
+        {
+            try { child.Stop(name + ": the protected-root probe did not finish within 30 s"); }
+            catch (TimeoutException) { }
+        }
         check(exited && child.ExitCode == 0, name + ": the protected-root probe finishes: " + child.Output + child.Error);
         return child.Output;
     }
