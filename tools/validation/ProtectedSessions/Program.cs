@@ -70,7 +70,7 @@ void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery
 try{
  fixture.Secure();launcherCopy.Create();
  var stopFailures=new List<string>();
- foreach(var stopStep in new[]{-1,0,1}){
+ foreach(var stopStep in new[]{-1,0}){
   var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
   void End(){actor.Kill();actor.WaitForExit();}
   if(stopStep<0)End();
@@ -81,6 +81,14 @@ try{
   if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
+ var racedStops=new List<string>();
+ for(var round=0;round<40;round++){
+  var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
+  FixtureProcess.StopStepForTests=_=>actor.Kill();
+  try{ownedProcesses[actor].Stop();}catch(Exception error){racedStops.Add(round+": "+error.Message);}finally{FixtureProcess.StopStepForTests=null;}
+  if(!actor.WaitForExit(10000))racedStops.Add(round+": still running");
+ }
+ Check(racedStops.Count==0,"A held fixture another program is already ending counts as stopped in every one of 40 rounds: "+string.Join(" | ",racedStops));
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;

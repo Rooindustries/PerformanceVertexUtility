@@ -87,7 +87,8 @@ function Test-ScenarioLauncherSpaces {
 function Test-ScenarioLauncherCleansEnvironment {
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
     Initialize-EnvironmentOracle
-    $own=[RooIndustriesGovernorEnvOracle]::Names([Diagnostics.Process]::GetCurrentProcess().Handle)
+    $self=[Diagnostics.Process]::GetCurrentProcess()
+    try {$own=[RooIndustriesGovernorEnvOracle]::Names($self.Handle)} finally {$self.Dispose()}
     Assert ((Test-Listed $own 'PATH') -and (Test-Listed $own 'SystemRoot')) 'The environment reader sees the names of a known process'
     $profiler=Join-Path $script:scenarioRoot 'no-such-profiler.dll'
     Use-UserEnvironment

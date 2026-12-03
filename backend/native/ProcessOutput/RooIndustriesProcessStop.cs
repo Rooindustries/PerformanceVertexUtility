@@ -86,7 +86,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         private static ProcessStopResult Failed(SafeProcessHandle process, out int error)
         {
             error = Marshal.GetLastWin32Error();
-            if (!Exited(process)) return ProcessStopResult.Error;
+            if (WaitForSingleObject(process, 1000) != 0) return ProcessStopResult.Error;
             error = 0;
             return ProcessStopResult.Gone;
         }

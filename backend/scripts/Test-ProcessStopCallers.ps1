@@ -65,6 +65,19 @@ try{
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { public static void Main() { System.Threading.Thread.Sleep(600000); } }'
     $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe
     $helper=Join-Path $base 'stand-in-helper.exe';Copy-Item -LiteralPath $standIn -Destination $helper
+    $raced=[Collections.Generic.List[string]]::new()
+    for($round=0;$round -lt 40;$round++){
+        $actor=Start-Held $standIn @()
+        $handle=$null;$code=0
+        $opened=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open($actor.Id,$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc(),1,$standIn,[ref]$handle,[ref]$code)
+        if($opened -ne 'Running'){$raced.Add(''+$round+': opened '+$opened+' '+$code);continue}
+        try {
+            $actor.Kill()
+            $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Terminate($actor.Id,$handle,10000,[ref]$code)
+            if($result -notin 'Stopped','Gone' -or -not $actor.WaitForExit(10000)){$raced.Add(''+$round+': '+$result+' '+$code)}
+        } finally {$handle.Dispose()}
+    }
+    Expect ($raced.Count -eq 0) ('A process another program is already ending counts as stopped by the shared stop in every one of 40 rounds: '+($raced -join ', '))
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
     function Write-Log([string]$Text){}
     function Invoke-Schtasks{}

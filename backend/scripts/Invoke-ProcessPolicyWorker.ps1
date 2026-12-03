@@ -67,7 +67,7 @@ function Stop-Worker {
                 if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){$failure=$_}
                 else {
                     $process=Get-Process -Id $target.processId -ErrorAction SilentlyContinue
-                    if($process -and $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){$process.Kill();$process.WaitForExit(10000)|Out-Null}
+                    if($process -and $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq [string]$target.creationTimeFileTimeUtc){try{$process.Kill()}catch{if(-not $process.WaitForExit(1000)){throw}};$process.WaitForExit(10000)|Out-Null}
                 }
             }
             try {$status=Invoke-Core 'policy-status'} catch {if($failure){throw $failure};throw}

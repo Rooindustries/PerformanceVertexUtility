@@ -182,7 +182,12 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
             throw new System.ComponentModel.Win32Exception(error);
         }
         try { return new RooIndustriesGovernorHandle(opened, id); }
-        catch { opened.Dispose(); throw; }
+        catch {
+            var ended = WaitForSingleObject(opened, 1000) == 0;
+            opened.Dispose();
+            if (ended) return null;
+            throw;
+        }
     }
     public static string[] SplitArguments(string line) {
         if (string.IsNullOrEmpty(line)) return new string[0];
@@ -250,7 +255,7 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
         return (int)count;
     }
     public bool Terminate() {
-        if (!Exited && !TerminateProcess(handle, 1) && !Exited) return false;
+        if (!Exited && !TerminateProcess(handle, 1) && WaitForSingleObject(handle, 1000) != 0) return false;
         return WaitForSingleObject(handle, 10000) == 0;
     }
     public void Dispose() { handle.Dispose(); }

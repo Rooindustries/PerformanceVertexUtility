@@ -196,7 +196,7 @@ public static class TimerControl
                 if (!TerminateProcess(worker, uint.MaxValue))
                 {
                     var error = Marshal.GetLastWin32Error();
-                    if (error != 5 || !WaitForWorker(worker, 0)) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
+                    if (error != 5 || !WaitForWorker(worker, 1000)) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
                 }
                 WaitForWorker(worker, uint.MaxValue);
             }
@@ -250,7 +250,7 @@ public static class TimerControl
         {
             string command;
             try { command = CommandLine(worker); }
-            catch (Win32Exception) when (WaitForWorker(worker, 0)) { return false; }
+            catch (Win32Exception) when (WaitForWorker(worker, 1000)) { return false; }
             if (!SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
             found?.Invoke();
             if (ProcessStop.Terminate(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error)

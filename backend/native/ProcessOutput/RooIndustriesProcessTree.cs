@@ -148,7 +148,7 @@ namespace RooIndustries.Optimization.ProcessOutput
                 long check;
                 if (!Created(process, out check) || check != created) return false;
                 NeverRanStopHook();
-                if (!TerminateProcess(process, 1)) return false;
+                if (!TerminateProcess(process, 1) && WaitForSingleObject(process, 1000) != 0) return false;
                 return WaitForSingleObject(process, 5000) == 0;
             }
             finally { CloseHandle(process); }
