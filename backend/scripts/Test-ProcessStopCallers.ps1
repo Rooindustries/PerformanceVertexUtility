@@ -70,11 +70,11 @@ try{
         $actor=Start-Held $standIn @('wait')
         $handle=$null;$code=0
         $opened=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open($actor.Id,$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc(),1,$standIn,[ref]$handle,[ref]$code)
-        if($opened -ne 'Running'){$raced.Add(''+$round+': opened '+$opened+' '+$code);continue}
+        if([string]$opened -ne 'Running'){$raced.Add(''+$round+': opened '+$opened+' '+$code);continue}
         try {
             $actor.Kill()
             $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Terminate($actor.Id,$handle,10000,[ref]$code)
-            if($result -notin 'Stopped','Gone' -or -not $actor.WaitForExit(10000)){$raced.Add(''+$round+': '+$result+' '+$code)}
+            if([string]$result -notin 'Stopped','Gone' -or -not $actor.WaitForExit(10000)){$raced.Add(''+$round+': '+$result+' '+$code)}
         } finally {$handle.Dispose()}
     }
     Expect ($raced.Count -eq 0) ('A process another program is already ending counts as stopped by the shared stop in every one of 40 rounds: '+($raced -join ', '))
