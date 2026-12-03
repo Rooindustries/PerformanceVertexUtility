@@ -40,9 +40,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
-                if (terminate.IsInvalid) return Failed(process, out error);
-                int status = NtTerminateProcess(terminate, 1);
-                if (status < 0 && status != unchecked((int)0xC000010A)) return Failed(process, RtlNtStatusToDosError(status), out error);
+                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, out error);
             }
             error = 0;
             return ProcessStopResult.Running;
@@ -87,15 +85,19 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         private static ProcessStopResult Failed(SafeProcessHandle process, out int error)
         {
-            return Failed(process, Marshal.GetLastWin32Error(), out error);
+            error = Marshal.GetLastWin32Error();
+            bool exited = Exited(process);
+            if (!exited && !Ending(process)) return ProcessStopResult.Error;
+            error = 0;
+            return exited ? ProcessStopResult.Gone : ProcessStopResult.Running;
         }
 
-        private static ProcessStopResult Failed(SafeProcessHandle process, int code, out int error)
+        private static bool Ending(SafeProcessHandle process)
         {
-            error = code;
-            if (!Exited(process)) return ProcessStopResult.Error;
-            error = 0;
-            return ProcessStopResult.Gone;
+            ExtendedBasicInformation information = new ExtendedBasicInformation();
+            information.Size = (IntPtr)Marshal.SizeOf(typeof(ExtendedBasicInformation));
+            int returned;
+            return NtQueryInformationProcess(process, 0, ref information, Marshal.SizeOf(typeof(ExtendedBasicInformation)), out returned) >= 0 && (information.Flags & 4) != 0;
         }
 
         private static int SameFile(string live, string expected)
@@ -145,12 +147,19 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
-        [DllImport("ntdll.dll")] private static extern int NtTerminateProcess(SafeProcessHandle process, int exitStatus);
-        [DllImport("ntdll.dll")] private static extern int RtlNtStatusToDosError(int status);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+        [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(SafeProcessHandle process, int kind, ref ExtendedBasicInformation information, int size, out int returned);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ExtendedBasicInformation
+        {
+            public IntPtr Size, ExitStatus, PebBaseAddress, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
+            public uint Flags;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FileIdInfo
