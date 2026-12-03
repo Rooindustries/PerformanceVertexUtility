@@ -370,10 +370,11 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $pause=Join-Path $policyRoot 'tick-pause.request'
     [IO.File]::WriteAllText($pause,'8000')
     $null=Wait-Governor 'The governor did not take the pause request' {-not (Test-Path -LiteralPath $pause)} $governor
+    $held=[Diagnostics.Stopwatch]::StartNew()
     for($index=0;$index -lt 55;$index++){
         $short=Start-Probe
-        $seconds=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($short.Handle) -eq $memory} $governor
-        if($index -eq 0){$heldSeconds=$seconds}
+        $null=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($short.Handle) -eq $memory} $governor
+        if($index -eq 0){$heldSeconds=$held.Elapsed.TotalSeconds}
         $short.Kill();$short.WaitForExit()
     }
     Note 'heldGovernorSeconds' $heldSeconds
