@@ -495,9 +495,11 @@ param([string]$PolicyRoot,[int]$ProcessId,[int]$SampleDurationSeconds,[string]$C
 $scripts = 'SCRIPTS'
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'ResidentSessionHost.Common.ps1'), [ref]$null, [ref]$null)
 $source = $ast.Find({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like '*class RooIndustriesGovernorHandle*' }, $true).Value
-Add-Type -TypeDefinition ($source + "`npublic sealed partial class RooIndustriesGovernorHandle { static int notYet = 3; static partial void CommandReadHook(ref int status) { if (notYet > 0) { notYet--; status = unchecked((int)0x8000000D); } } }")
+Add-Type -TypeDefinition ($source + "`npublic sealed partial class RooIndustriesGovernorHandle { public static int Reads; static partial void CommandReadHook(ref int status) { Reads++; status = unchecked((int)0x8000000D); } }")
 & (Join-Path $scripts 'Measure-RooIndustriesBackendFootprint.ps1') @PSBoundParameters
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'footprint-reads.txt'), [string][RooIndustriesGovernorHandle]::Reads)
+exit $code
 '@.Replace('SCRIPTS', $PSScriptRoot)
 
     $decoyRoot = Join-Path $tempRoot 'other-rules'
@@ -535,12 +537,16 @@ exit $LASTEXITCODE
     Assert-GovernorStarted (Start-Governor) 'with its app closed'
     Assert-Measured 'Resident governor with a saved rule and its app closed'
     if ($script:governor) {
-        $starting = Invoke-Footprint $policyRoot $script:governor.ProcessId 2 ([string]$script:governor.CreationFileTime) -Script $startingFootprint
-        $startingErrors = @($starting.result.errors | ForEach-Object { $_.message }) -join ' '
-        if ($starting.result.status -eq 'completed' -and $starting.result.residentProcess.processId -eq $script:governor.ProcessId) {
-            Add-Pass 'A governor whose command line reads as not readable yet three times is measured once it reads'
-        } else {
-            Add-Failure "A governor whose command line was not readable yet failed the measurement: $($starting.result.status) $startingErrors"
+        foreach ($case in @(@{ root = $policyRoot; reads = 1; label = 'whose command line stays unreadable after it is ready' }, @{ root = $decoyRoot; reads = 0; label = 'that never reports ready under these rules' })) {
+            $starting = Invoke-Footprint $case.root $script:governor.ProcessId 2 ([string]$script:governor.CreationFileTime) -Script $startingFootprint
+            $reads = [int](Get-Content -LiteralPath (Join-Path $tempRoot 'footprint-reads.txt') -Raw)
+            $startingWarnings = @($starting.result.warnings | ForEach-Object { $_.code }) -join ' '
+            $startingErrors = @($starting.result.errors | ForEach-Object { $_.message }) -join ' '
+            if ($starting.result.status -eq 'completed' -and $null -eq $starting.result.residentProcess -and $startingWarnings -eq 'RESIDENT_GOVERNOR_NOT_READY' -and $reads -eq $case.reads) {
+                Add-Pass "A governor $($case.label) is reported as not identified yet after $reads command-line read(s)"
+            } else {
+                Add-Failure "A governor $($case.label) was not reported as not identified yet: $($starting.result.status) reads=$reads warnings=$startingWarnings $startingErrors"
+            }
         }
     }
     $lastCreated = [string]$script:governor.CreationFileTime

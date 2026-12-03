@@ -365,10 +365,24 @@ function Get-Process{
     function Get-CimInstance{$script:listings++;if($script:listings -eq 1){$script:workerRow}else{[pscustomobject]@{ProcessId=$script:workerRow.ProcessId;ExecutablePath=$hostExe;CommandLine=$null;CreationDate=$script:workerRow.CreationDate}}}
     $alive=Test-Alive (Identity $governor) ''
     Expect ($alive -eq $true) ('A live governor whose command line Windows returns blank still counts as alive: '+$alive)
-    $script:listings=0;Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false);$thrown=$null
-    try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
-    finally{Remove-Item -LiteralPath Function:\Get-CimInstance;[RooIndustriesProcessFixture]::RestoreDebug($debug)}
-    Expect ((Win32 $thrown 5) -and -not $governor.HasExited) ('A governor that refuses to stop and then lists with a blank command line is still reported: '+$thrown.Message)
+    Deny $governor 0
+    foreach($lost in 'CommandLine','ExecutablePath'){
+        $script:listings=0;$script:lost=$lost;$debug=[RooIndustriesProcessFixture]::SetDebug($false);$thrown=$null
+        function Get-CimInstance{$script:listings++;$listed=$script:workerRow.PSObject.Copy();if($script:listings -gt 1){$listed.($script:lost)=$null};$listed}
+        try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
+        finally{Remove-Item -LiteralPath Function:\Get-CimInstance;[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+        Expect ((Win32 $thrown 5) -and -not $governor.HasExited) ('A governor that refuses to stop and then lists without its '+$lost+' is still reported: '+$thrown.Message)
+    }
+    Add-Type 'public static class RooIndustriesEndLater { public static void After(System.Diagnostics.Process process, int milliseconds) { System.Threading.Tasks.Task.Delay(milliseconds).ContinueWith(_ => { try { process.Kill(); } catch (System.Exception) { } }); } }'
+    $batch=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
+    foreach($refusing in $batch[1..3]){Deny $refusing 0x101000}
+    [RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests[$batch[0].Id]=2500
+    [RooIndustriesEndLater]::After($batch[1],300);[RooIndustriesEndLater]::After($batch[2],1500)
+    $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+    try{$outcomes=@(Stop-RooIndustriesProcesses @($batch|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.get_StartTime().ToUniversalTime().ToFileTimeUtc();precision=1;image=$hostExe}}) 10000)}
+    finally{[RooIndustriesProcessFixture]::RestoreDebug($debug);[void][RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests.Remove($batch[0].Id)}
+    $seen=@($outcomes|ForEach-Object {[string]$_.result+' '+$_.code}) -join ', '
+    Expect ($seen -eq 'Stopped 0, Gone 0, Error 5, Error 5') ('Behind a slow stop, a refused stop counts as stopped only when it ends within the shared second (ends at 0.3 s, ends at 1.5 s, never ends): '+$seen)
     $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
     foreach($refusing in $pair){Deny $refusing 0x101000}
     $debug=[RooIndustriesProcessFixture]::SetDebug($false)
@@ -424,11 +438,13 @@ function Start-Worker{
 function Row($p){$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id);[pscustomobject]@{ProcessId=$p.Id;Name='Optimizer.Host.exe';ExecutablePath=$Worker;CommandLine=('"'+$Worker+'" policy-run request');CreationDate=$cim.CreationDate}}
 function Receipt($p){[pscustomobject]@{processId=$p.Id;creationTimeFileTimeUtc=$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();executablePath=$Worker}}
 function Win32Code($record){$e=$record.Exception;while($e -and $e -isnot [ComponentModel.Win32Exception]){$e=$e.InnerException};if($e){$e.NativeErrorCode}else{-1}}
-function Refusing($started){
-    $double=[pscustomobject]@{Id=910003;StartTime=$started}
-    Add-Member -InputObject $double -MemberType ScriptProperty -Name Handle -Value {$script:calls.Add('Handle');[IntPtr]::new(1)}
+function Refusing($started,[bool]$Unheld){
+    $double=[pscustomobject]@{Id=910003;StartTime=$started;Unheld=$Unheld}
+    Add-Member -InputObject $double -MemberType ScriptProperty -Name Handle -Value {$script:calls.Add('Handle');if($this.Unheld){throw [ComponentModel.Win32Exception]::new(5)};[IntPtr]::new(1)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name get_Handle -Value {$script:calls.Add('Handle');if($this.Unheld){throw [ComponentModel.Win32Exception]::new(5)};[IntPtr]::new(1)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name get_StartTime -Value {$this.StartTime}
     Add-Member -InputObject $double -MemberType ScriptMethod -Name Kill -Value {$script:calls.Add('Kill');throw [ComponentModel.Win32Exception]::new(5)}
-    Add-Member -InputObject $double -MemberType ScriptMethod -Name WaitForExit -Value {param($ms)$script:calls.Add('WaitForExit');throw [ComponentModel.Win32Exception]::new(6)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name WaitForExit -Value {param($ms)$script:calls.Add('WaitForExit');if($this.Unheld){return $true};throw [ComponentModel.Win32Exception]::new(6)}
     Add-Member -InputObject $double -MemberType ScriptMethod -Name Dispose -Value {}
     $double
 }
@@ -535,18 +551,22 @@ switch($Scenario){
     }
     'held-policy' {
         $script:calls=New-Object Collections.Generic.List[string]
-        function Get-Process{Refusing ([datetime]::FromFileTimeUtc(133000000000000000))}
+        function Get-Process{Refusing ([datetime]::FromFileTimeUtc(133000000000000000)) $script:unheld}
         function Add-Type{throw 'The compiler could not write its output'}
         $policyAst=[Management.Automation.Language.Parser]::ParseFile($Policy,[ref]$null,[ref]$null)
         $fallback=@($policyAst.FindAll({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.Text -like '*Stop-RooIndustriesProcess $target*'},$true))[-1].Extent.Text
         $target=[pscustomobject]@{processId=910003;creationTimeFileTimeUtc='133000000000000000';executablePath=$Worker}
-        $out.policyCode=try{. ([scriptblock]::Create($fallback));0}catch{Win32Code $_}
-        $out.policyCalls=@($script:calls)
-        $script:calls.Clear()
         $validationAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $Policy) 'Validation.Common.ps1'),[ref]$null,[ref]$null)
         foreach($node in $validationAst.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-RooIndustriesValidationProcess','Wait-RooIndustriesValidationProcess'},$true)){. ([scriptblock]::Create($node.Extent.Text.Replace('[System.Diagnostics.Process]$Process','$Process')))}
-        $out.validationCode=try{Stop-RooIndustriesValidationProcess (Get-Process);0}catch{Win32Code $_}
-        $out.validationCalls=@($script:calls)
+        foreach($script:unheld in $false,$true){
+            $prefix=if($script:unheld){'unheld'}else{''}
+            $script:calls.Clear()
+            $out[$prefix+'policyCode']=try{. ([scriptblock]::Create($fallback));0}catch{Win32Code $_}
+            $out[$prefix+'policyCalls']=@($script:calls)
+            $script:calls.Clear()
+            $out[$prefix+'validationCode']=try{Stop-RooIndustriesValidationProcess (Get-Process);0}catch{Win32Code $_}
+            $out[$prefix+'validationCalls']=@($script:calls)
+        }
     }
     'held-session' {
         $script:calls=New-Object Collections.Generic.List[string]
@@ -591,6 +611,8 @@ $out|ConvertTo-Json -Compress
     $heldPolicy=Invoke-LoadCheck 'held-policy'
     Expect ($heldPolicy.policyCode -eq 5 -and @($heldPolicy.policyCalls)[0] -eq 'Handle') ('Without the stop helper, the policy worker holds the governor''s handle before stopping it and keeps the refusal when the wait fails: Windows error '+$heldPolicy.policyCode+' after '+(@($heldPolicy.policyCalls) -join ', '))
     Expect ($heldPolicy.validationCode -eq 5 -and @($heldPolicy.validationCalls)[0] -eq 'Handle') ('The validation stop helper holds the handle before stopping a process and keeps the refusal when the wait fails: Windows error '+$heldPolicy.validationCode+' after '+(@($heldPolicy.validationCalls) -join ', '))
+    Expect ($heldPolicy.unheldpolicyCode -eq 5 -and @($heldPolicy.unheldpolicyCalls) -notcontains 'WaitForExit' -and @($heldPolicy.unheldpolicyCalls) -notcontains 'Kill') ('Without the stop helper, the policy worker that cannot hold the governor''s handle keeps that error and never waits by process ID: Windows error '+$heldPolicy.unheldpolicyCode+' after '+(@($heldPolicy.unheldpolicyCalls) -join ', '))
+    Expect ($heldPolicy.unheldvalidationCode -eq 5 -and @($heldPolicy.unheldvalidationCalls) -notcontains 'WaitForExit' -and @($heldPolicy.unheldvalidationCalls) -notcontains 'Kill') ('The validation stop helper that cannot hold a process''s handle keeps that error and never waits by process ID: Windows error '+$heldPolicy.unheldvalidationCode+' after '+(@($heldPolicy.unheldvalidationCalls) -join ', '))
     $heldSession=Invoke-LoadCheck 'held-session'
     Expect ([string]$heldSession.session -eq [ComponentModel.Win32Exception]::new(5).Message -and $heldSession.sessionAlive) ('Uninstall cleanup stops the app''s processes through the shared stop and reports one that refuses with its own error: '+$heldSession.session)
     $slow=Invoke-LoadCheck 'slow'

@@ -365,10 +365,28 @@ function Test-ScenarioClaimsPolicyUnreadableCommand {
 . (Join-Path $scriptsRoot 'ProcessProfile.Common.ps1')
 $rules=@([pscustomobject]@{ruleId='by-command';match=[pscustomobject]@{commandLinePatterns=@('*marker*')}},[pscustomobject]@{ruleId='by-name';match=[pscustomobject]@{processNames=@('probe.exe')}})
 $found=Get-RooIndustriesRuleMatch ([pscustomobject]@{name='probe.exe';commandLine=''}) ([pscustomobject]@{rules=$rules}) @()
-[IO.File]::WriteAllText($resultPath,(@{matched=$found.matched;rule=[string]$found.rule.ruleId}|ConvertTo-Json -Compress))
+. (Join-Path $scriptsRoot 'ProcessGovernor.Common.ps1')
+$catalog=[pscustomobject]@{protectedProcesses=@()}
+$profile=[pscustomobject]@{rules=@([pscustomobject]@{ruleId='demote-by-command';action=[pscustomobject]@{actionType='setPriority';priorityClass='BelowNormal'};match=[pscustomobject]@{commandLinePatterns=@('*marker*')}});safeCandidates=@([pscustomobject]@{ruleId='safe-by-name';match=[pscustomobject]@{processNames=@('probe.exe')}});candidateSelectors=@([pscustomobject]@{ruleId='govern-by-command';match=[pscustomobject]@{commandLinePatterns=@('*marker*')}},[pscustomobject]@{ruleId='govern-by-name';match=[pscustomobject]@{processNames=@('probe.exe')}})}
+$config=Get-RooIndustriesProcessGovernorConfig $profile
+$classes=@{};$decisions=@{}
+foreach($line in 'probe.exe marker','probe.exe other',''){
+    $proc=[pscustomobject]@{pid=$PID;name='probe.exe';commandLine=$line;canChangePriority=$true;cpuPercent=90}
+    $info=Get-RooIndustriesProcessClassificationInfo $proc $profile $catalog ''
+    $classes[$line]=@{classification=$info.classification;rule=[string]$info.matchedRuleId;reasons=@($info.reasonCodes);canChange=$info.canChangePriority}
+    $decision=Get-RooIndustriesProcessGovernorDecision $proc $profile $catalog 1 $config
+    $decisions[$line]=@{matched=$decision.candidateMatched;rule=[string]$decision.matchedRuleId;reasons=@($decision.reasonCodes)}
+}
+function Get-RooIndustriesGovernorCpuSample{param([int]$SampleIntervalMilliseconds,[switch]$IncludeCommandLine)[pscustomobject]@{totalCpuPercent=100;processes=@([pscustomobject]@{pid=$PID;name='probe.exe';commandLine='';cpuPercent=90})}}
+$preview=Get-RooIndustriesProcessGovernorPreview -Profile $profile -ProtectedCatalog $catalog -ForegroundProcessId 1
+[IO.File]::WriteAllText($resultPath,(@{matched=$found.matched;rule=[string]$found.rule.ruleId;classes=$classes;decisions=$decisions;preview=@($preview.preview|ForEach-Object {[string]$_.reason})}|ConvertTo-Json -Compress -Depth 5))
 '@
-    Note 'profileUnreadableCommand' @{matched=$matcher.matched;rule=$matcher.rule}
+    Note 'profileUnreadableCommand' @{matched=$matcher.matched;rule=$matcher.rule;classes=$matcher.classes;decisions=$matcher.decisions;preview=$matcher.preview}
     Assert ($matcher.matched -eq $false) 'A process whose command line is unreadable is not matched by a lower rule while a command-line rule above it is undecided'
+    $marked=$matcher.classes.'probe.exe marker';$other=$matcher.classes.'probe.exe other';$blank=$matcher.classes.''
+    Assert ($marked.classification -eq 'demotionCandidate' -and $other.classification -eq 'safeCandidate' -and $blank.classification -eq 'unknown' -and -not $blank.rule -and @($blank.reasons) -contains 'COMMAND_LINE_UNREADABLE' -and $blank.canChange -eq $false) 'An unreadable command line leaves the profile classification undecided instead of falling through to a safe candidate'
+    $marked=$matcher.decisions.'probe.exe marker';$other=$matcher.decisions.'probe.exe other';$blank=$matcher.decisions.''
+    Assert ($marked.rule -eq 'govern-by-command' -and $other.rule -eq 'govern-by-name' -and $blank.matched -eq $false -and @($blank.reasons) -contains 'COMMAND_LINE_UNREADABLE' -and @($blank.reasons) -notcontains 'NO_GOVERNOR_CANDIDATE_MATCH' -and @($matcher.preview).Count -eq 0) 'An unreadable command line leaves the governor candidate undecided and out of the preview, not reported as no match'
     $name='ClaimsUnreadableCommand.exe'
     $path=Copy-Probe $name
     $marker='claims-unreadable-command-marker'
