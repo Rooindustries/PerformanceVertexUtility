@@ -568,10 +568,9 @@ try {
     $decoys.Add($other)
     foreach ($case in @('another app', 'a stale receipt', 'a running state it could not confirm')) {
         $target = if ($case -eq 'another app') { $other } else { Start-ManualGovernor }
-        $targetHandle = [RooIndustriesGovernorHandle]::Open($target.Id, $false)
         $unconfirmed = $case -eq 'a running state it could not confirm'
-        $earlier = [string]($targetHandle.CreationFileTime - $(if ($unconfirmed) { 0 } else { 600000000 }))
-        $targetHandle.Dispose()
+        $targetCreated = $target.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $earlier = [string]($targetCreated - $(if ($unconfirmed) { 0 } else { 600000000 }))
         ${function:Invoke-GovernorWorker} = {
             param([string]$Action)
             $hostIdentity = [pscustomobject]@{ processId = $target.Id; creationTimeFileTimeUtc = $earlier }
@@ -828,9 +827,7 @@ try {
             [RooIndustriesSuspendedProcess]::LegacyFileKey($programB), [StringComparison]::Ordinal)
         $cloneProcess = Start-Process -FilePath $programB -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
         $decoys.Add($cloneProcess)
-        $cloneHandle = [RooIndustriesGovernorHandle]::Open($cloneProcess.Id, $false)
-        $cloneCreated = [string]$cloneHandle.CreationFileTime
-        $cloneHandle.Dispose()
+        $cloneCreated = [string]$cloneProcess.StartTime.ToUniversalTime().ToFileTimeUtc()
         $cloned = Invoke-Footprint $policyRoot $cloneProcess.Id 5 $cloneCreated -Program $programA
         $cloneProcess.Refresh()
         if ($legacySame -and $cloned.result.status -eq 'failed' -and $null -eq $cloned.result.budgetEvaluation) {
@@ -856,9 +853,7 @@ try {
     }
 
     $noVolume = '\\.\NUL'
-    $inspectorHandle = [RooIndustriesGovernorHandle]::Open($inspector.Id, $false)
-    $inspectorCreated = [string]$inspectorHandle.CreationFileTime
-    $inspectorHandle.Dispose()
+    $inspectorCreated = [string]$inspector.StartTime.ToUniversalTime().ToFileTimeUtc()
     $volumeless = Invoke-Footprint $policyRoot $inspector.Id 5 $inspectorCreated -Program $noVolume
     $volumelessMessage = @($volumeless.result.errors | ForEach-Object { $_.message }) -join ' '
     $call = 'GetFinalPathNameByHandle(VOLUME_NAME_GUID)'
@@ -976,9 +971,7 @@ try {
         Add-Failure "The governor was stopped without a first-reading signal: $seen"
     }
     if ($runner.HasExited) { $runner = Start-ManualGovernor }
-    $runnerHandle = [RooIndustriesGovernorHandle]::Open($runner.Id, $false)
-    $runnerCreated = [string]$runnerHandle.CreationFileTime
-    $runnerHandle.Dispose()
+    $runnerCreated = [string]$runner.StartTime.ToUniversalTime().ToFileTimeUtc()
     $script:onReady = { Stop-RooIndustriesValidationProcess $runner }
     try {
         $failed = Invoke-Footprint $policyRoot $runner.Id 40 $runnerCreated (Join-Path $tempRoot 'sampler-ready.txt')
