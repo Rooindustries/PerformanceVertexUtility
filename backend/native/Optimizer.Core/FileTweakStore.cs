@@ -13,6 +13,7 @@ public sealed record TweakFixture
     public required int Writes { get; set; }
     public uint? InstalledMemoryKiB { get; init; }
     public int? OfficeMajor { get; init; }
+    public bool? Office16 { get; init; }
     public int? EdgeMajor { get; init; }
     public int? EdgeProfileMajor { get; init; }
     public bool RemoteSession { get; init; }
@@ -53,8 +54,9 @@ public class FileTweakStore : ITweakStore
         var fixture = Load();
         if (requirement.StartsWith("edge", StringComparison.Ordinal) || requirement == "legacy-edge") { TweakProducts.CheckEdge(requirement, requirement.StartsWith("edge-profile:", StringComparison.Ordinal) ? fixture.EdgeProfileMajor : fixture.EdgeMajor); return; }
         if (requirement == "local-session") { if (fixture.RemoteSession) throw new InvalidDataException("The fixture is a remote session."); return; }
-        if (requirement == "office16") { if (fixture.OfficeMajor != 16) throw new InvalidDataException("Office16 is not installed in the fixture."); return; }
-        if (requirement != "office" || Load().OfficeMajor is not (> 0 and < 100)) throw new InvalidDataException("The fixture does not provide the required Office identity.");
+        if (requirement == "office16") { if (!(fixture.Office16 ?? fixture.OfficeMajor == 16)) throw new InvalidDataException("Office16 is not installed in the fixture."); return; }
+        if (requirement != "office") throw new InvalidDataException("Unknown installed-product requirement: " + requirement);
+        if (fixture.OfficeMajor is not (> 0 and < 100)) throw new InvalidDataException("A supported Microsoft Office installation could not be identified.");
     }
     public TweakRead Read(RegistryAddress address)
     {

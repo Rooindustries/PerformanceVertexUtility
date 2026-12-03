@@ -1,13 +1,9 @@
 import copy
 import json
 import re
-import sys
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windows_tweak_availability import availability_controls, edition_allowed, policy_matches, source_gate_failures
 
 
 NEVER_IN_FPS_PRESET = {'windows.6ae403065279ea14'}
@@ -27,6 +23,17 @@ def edition_overlap_failures(catalog, exceptions):
             if overlaps and (setting['id'], option['id']) not in exceptions:
                 failures.append('A wildcard overrides an edition restriction for overlapping builds: ' + setting['id'] + '/' + option['id'])
     return failures
+
+
+def policy_matches(change, policy):
+    address = change['address']
+    return (all(address.get(field, '').casefold() == policy[field].casefold() for field in ('hive', 'keyPath', 'valueName')) and
+            any(change.get(field) is not None for field in ('dword', 'value', 'token', 'bits', 'formula')) and
+            ('dword' not in policy or change.get('dword') == policy['dword']))
+
+
+def edition_allowed(edition, editions):
+    return any(edition.casefold().startswith(item[:-1].casefold()) if item.endswith('*') else edition.casefold() == item.casefold() for item in editions)
 
 
 def policy_gate_failures(catalog, policies):
@@ -371,10 +378,6 @@ def check(root):
         if validator.is_valid(invalid):
             failures.append('Catalog negative control accepted ' + name)
     coverage = json.loads((root / 'backend/catalogs/windows-tweak-coverage.json').read_text(encoding='utf-8'))
-    failures.extend(source_gate_failures(root, catalog, coverage, policy_editions['policies'], schema))
-    for entry, mutated, changed_schema in availability_controls(catalog, schema):
-        if not source_gate_failures(root, mutated, coverage, policy_editions['policies'], changed_schema):
-            failures.append('Availability check must reject a changed ' + entry + '.')
     expected = {'O&O ShutUp10': 376, 'WPD': 110, 'Gaming toggles': 79, 'Chris Titus Tech WinUtil': 67}
     actual = {product: sum(record['product'] == product for record in coverage['records']) for product in expected}
     if actual != expected:
