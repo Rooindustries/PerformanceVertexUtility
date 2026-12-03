@@ -18,17 +18,22 @@ function Assert-ValidationVmHost {
     }
 }
 
+function Assert-NoLinkAbove([string]$Path) {
+    for ($at = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path); $at; $at = Split-Path -Parent $at) {
+        try { $attributes = [IO.File]::GetAttributes($at) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing a path through a link or mount: $at" }
+    }
+}
+
 function New-OwnedFolder([string]$Path) {
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    for ($up = Split-Path -Parent $full; $up; $up = Split-Path -Parent $up) {
-        if ((Test-Path -LiteralPath $up) -and ([IO.File]::GetAttributes($up) -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing a folder under a link: $up" }
-    }
+    Assert-NoLinkAbove $full
     if (-not (Test-Path -LiteralPath $full)) {
         $security = New-Object Security.AccessControl.DirectorySecurity
         $security.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
         [void][IO.Directory]::CreateDirectory($full, $security)
     }
-    if ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing a link: $full" }
+    Assert-NoLinkAbove $full
     $acl = Get-Acl -LiteralPath $full
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
     $writers = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' -and ([long]$_.FileSystemRights -band 0x500D0156) })
@@ -48,21 +53,22 @@ function Set-CacheSnapshotExclusion([string]$CacheRoot, [switch]$Remove) {
 }
 
 function Get-ForeignCacheEntries([string]$CacheRoot) {
-    $plain = { param($Item) $Item.PSIsContainer -and -not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) }
-    $marked = { param($Item, $Mark) (& $plain $Item) -and ((Test-Path -LiteralPath (Join-Path $Item.FullName $Mark)) -or -not @(Get-ChildItem -LiteralPath $Item.FullName -Force | Where-Object Name -ne 'lock').Count) }
-    $marks = @{ base = 'builder-mark'; runs = 'mark.json'; sessions = 'mark.json'; 'host-tools' = ''; transfer = '' }
-    foreach ($item in @(Get-ChildItem -LiteralPath $CacheRoot -Force)) {
-        if (($item.Name -eq 'build.lock' -and -not $item.PSIsContainer) -or ($item.Name -match '^work-[0-9a-f]{32}$' -and (& $marked $item 'build-mark.json'))) { continue }
-        if (-not $marks.ContainsKey($item.Name) -or -not (& $plain $item)) { $item.FullName; continue }
-        if ($marks[$item.Name]) { foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { if (-not (& $marked $child $marks[$item.Name])) { $child.FullName } } }
+    $tree = Get-OwnedTree $CacheRoot
+    $at = $tree.Root.TrimEnd('\').Length + 1
+    $relative = { param($List) @($List | Where-Object Length -gt $at | ForEach-Object { $_.Substring($at) }) }
+    $marked = @(& $relative $tree.Files | Where-Object { $_ -match '^(base\\[^\\]+\\builder-mark|(runs|sessions|transfer)\\[^\\]+\\mark\.json|work-[0-9a-f]{32}\\build-mark\.json)$' } | ForEach-Object { (Split-Path -Parent $_) + '\' })
+    $folders = '^(base|runs|sessions|transfer|host-tools|work-[0-9a-f]{32}|(base|runs|sessions|transfer)\\[^\\]+)$'
+    $files = '^(build\.lock|runs\\[^\\]+\\lock|host-tools\\(Invoke-IsolatedValidation\.ps1|New-ValidationBaseVhd\.ps1|SandboxVm\.Common\.ps1|validation-guest-init\.ps1|requirements\.txt))$'
+    foreach ($entry in @(& $relative $tree.Folders | Where-Object { $_ -notmatch $folders }) + @(& $relative $tree.Files | Where-Object { $_ -notmatch $files }) + @(& $relative $tree.Links)) {
+        if (-not @($marked | Where-Object { $entry.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { $tree.Root.Substring(4).TrimEnd('\') + '\' + $entry }
     }
 }
 
-function New-ValidationCache([string]$CacheRoot) {
+function New-ValidationCache([string]$CacheRoot, [switch]$CheckOnly) {
     New-OwnedFolder $CacheRoot
     $foreign = @(Get-ForeignCacheEntries $CacheRoot)
     if ($foreign.Count) { throw ("$CacheRoot holds what this tool did not make, so it is not used or removed as a validation VM cache: " + ($foreign -join '; ')) }
-    Set-CacheSnapshotExclusion $CacheRoot
+    if (-not $CheckOnly) { Set-CacheSnapshotExclusion $CacheRoot }
 }
 
 function Enter-BuildLock {
@@ -118,7 +124,7 @@ function Remove-DeadRuns([string]$CacheRoot) {
     foreach ($old in @(if (Test-Path -LiteralPath $runs) { Get-ChildItem -LiteralPath $runs -Directory -Force })) {
         $mark = Join-Path $old.FullName 'mark.json'
         if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath $mark)) { continue }
-        try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'Open', 'ReadWrite', 'None') } catch { continue }
+        try { $held = [IO.File]::Open((Join-Path $old.FullName 'lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { continue }
         try {
             $token = (Get-Content -LiteralPath $mark -Raw | ConvertFrom-Json).token
             foreach ($vm in Get-MarkedVm $old.FullName $token) {
@@ -278,7 +284,8 @@ function Remove-OwnedTree([string]$Path) {
     foreach ($link in $tree.Links) { Dismount-OwnedVolume $link }
     foreach ($file in $tree.Files) { if ($file -match '\.vhdx?$') { Dismount-OwnedDisk $file } }
     foreach ($link in $tree.Links) { if ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($link, $false) } else { [IO.File]::Delete($link) } }
-    foreach ($file in @($tree.Files | Sort-Object { [IO.Path]::GetFileName($_) -match '^(mark\.json|build-mark\.json|builder-mark|canary-mark\.json)$' })) { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal); [IO.File]::Delete($file) }
+    $order = { $name = [IO.Path]::GetFileName($_); if ($name -eq 'ready') { 0 } elseif ($name -match '^(mark\.json|build-mark\.json|builder-mark|canary-mark\.json)$') { 3 } elseif ($name -match '^(use\.)?lock$') { 2 } else { 1 } }
+    foreach ($file in @($tree.Files | Sort-Object $order)) { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal); [IO.File]::Delete($file) }
     for ($index = $tree.Folders.Count - 1; $index -ge 0; $index--) { [IO.File]::SetAttributes($tree.Folders[$index], [IO.FileAttributes]::Directory); [IO.Directory]::Delete($tree.Folders[$index], $false) }
     if ([IO.Directory]::Exists($tree.Root) -or [IO.File]::Exists($tree.Root)) { throw "Cleanup left $Path on disk." }
 }
@@ -286,6 +293,7 @@ function Remove-OwnedTree([string]$Path) {
 function Expand-PlainArchive([string]$Archive, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    Assert-NoLinkAbove $Destination
     if (Test-Path -LiteralPath $Destination) { throw "The results folder already exists: $Destination" }
     $device = '^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)$'
     $budget = 2GB

@@ -8,7 +8,8 @@ function Step([string]$Text) { Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $
 
 Assert-ValidationVmHost
 $nt = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-$recipe = (Get-FileHash -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'validation-guest-init.ps1'), (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1') -Algorithm SHA256 | ForEach-Object Hash) -join ''
+$requirements = @((Join-Path $PSScriptRoot 'requirements.txt'), (Join-Path $PSScriptRoot '..\requirements.txt') | Where-Object { Test-Path -LiteralPath $_ })[0]
+$recipe = (Get-FileHash -LiteralPath $PSCommandPath, (Join-Path $PSScriptRoot 'validation-guest-init.ps1'), (Join-Path $PSScriptRoot 'SandboxVm.Common.ps1'), $requirements -Algorithm SHA256 | ForEach-Object Hash) -join ''
 $build = '{0}.{1}-{2}' -f $nt.CurrentBuildNumber, $nt.UBR, [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($recipe))).Replace('-', '').Substring(0, 8).ToLowerInvariant()
 $baseRoot = Join-Path $CacheRoot 'base'
 $target = Join-Path $baseRoot $build
@@ -16,15 +17,22 @@ $building = Enter-BuildLock
 try {
 $copiesBefore = @(Get-CimInstance Win32_ShadowCopy)
 New-ValidationCache $CacheRoot
-$mayDrop = @(Assert-ShadowRoom $CacheRoot (@(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*' | ForEach-Object FullName) + @(if (-not (Test-Path -LiteralPath (Join-Path $target 'ready'))) { $baseRoot })) 'The image builder')
+$built = Test-Path -LiteralPath (Join-Path $target 'ready')
+$images = @(if (Test-Path -LiteralPath $baseRoot) { Get-ChildItem -LiteralPath $baseRoot -Directory -Force | Where-Object { -not $built -or $_.Name -ne $build } | ForEach-Object FullName })
+$mayDrop = @(Assert-ShadowRoom $CacheRoot (@(Get-ChildItem -LiteralPath $CacheRoot -Directory -Force -Filter 'work-*' | ForEach-Object FullName) + @((Join-Path $CacheRoot 'runs'), (Join-Path $CacheRoot 'sessions')) + $images) 'The image builder')
 $removed = @(Remove-DeadBuilds $CacheRoot)
+Remove-DeadRuns $CacheRoot
+Remove-IdleValidationSessions $CacheRoot
 $copiesBefore = @($copiesBefore | Where-Object { $_.ID -notin $removed -and $_.ID -notin $mayDrop })
 New-OwnedFolder $baseRoot
-if (Test-Path -LiteralPath (Join-Path $target 'ready')) { return $target }
-foreach ($old in Get-ChildItem -LiteralPath $baseRoot -Directory -Force) {
-    if (Test-Path -LiteralPath (Join-Path $old.FullName 'builder-mark')) { Step "Removing the image for an earlier Windows build: $($old.Name)"; Remove-OwnedTree $old.FullName }
+foreach ($old in $images) {
+    if (-not (Test-Path -LiteralPath (Join-Path $old 'builder-mark')) -and @(Get-ChildItem -LiteralPath $old -Force).Count) { continue }
+    try { Dismount-OwnedDisk (Join-Path $old 'base.vhdx') } catch { Step "Leaving an earlier image in place while a VM uses it; a later build or run start removes it once it is free: $old ($($_.Exception.Message))"; continue }
+    Step "Removing an earlier image: $old"
+    Remove-OwnedTree $old
 }
-if (Test-Path -LiteralPath $target) { throw "An unfinished folder without the builder mark is in the way: $target" }
+if ($built) { return $target }
+if (Test-Path -LiteralPath $target) { throw "An unfinished image folder is still in use, so it is in the way: $target" }
 New-OwnedFolder $target
 Set-Content -LiteralPath (Join-Path $target 'builder-mark') -Value $build
 $work = Join-Path $CacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
@@ -153,16 +161,20 @@ public static class RooIndustriesOfflineHive {
     public static string[] SubKeys(string path) { using (RegistryKey key = Open(path)) return key.GetSubKeyNames(); }
     public static int SubKeyCount(string path) { using (RegistryKey key = Open(path)) return key.SubKeyCount; }
     public static int ValueCount(string path) { using (RegistryKey key = Open(path)) return key.ValueCount; }
-    public static object Value(string path, string name) { using (RegistryKey key = Registry.LocalMachine.OpenSubKey(path)) return key == null ? null : key.GetValue(name); }
+    public static object Value(string path, string name) { using (RegistryKey key = Read(path, 4)) return key == null ? null : key.GetValue(name); }
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegOpenKeyEx(IntPtr key, string subKey, int options, int access, out IntPtr result);
+    static RegistryKey Read(string path, int options) {
+        IntPtr handle; int code = RegOpenKeyEx(new IntPtr(unchecked((int)0x80000002)), path, options, 0x20019, out handle);
+        if (code != 0 && code != 2) throw new System.ComponentModel.Win32Exception(code, path);
+        return code == 2 ? null : RegistryKey.FromHandle(new SafeRegistryHandle(handle, true));
+    }
     static RegistryKey Real(string path) {
         string at = null; RegistryKey key = null;
         foreach (string part in path.Split('\\')) {
             if (key != null) key.Dispose();
             at = at == null ? part : at + "\\" + part;
-            IntPtr handle;
-            if (RegOpenKeyEx(new IntPtr(unchecked((int)0x80000002)), at, 8, 0x20019, out handle) != 0) return null;
-            key = RegistryKey.FromHandle(new SafeRegistryHandle(handle, true));
+            key = Read(at, 12);
+            if (key == null) return null;
             if (Array.IndexOf(key.GetValueNames(), "SymbolicLinkValue") >= 0) { key.Dispose(); return null; }
         }
         return key;
@@ -354,10 +366,28 @@ try {
     $python = $null
     if (Get-Command python.exe -ErrorAction SilentlyContinue) { $python = & python.exe -c 'import sys; print(sys.base_prefix)' 2>$null }
     if ($python -and (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) {
-        & robocopy.exe $python (Join-Path $v 'Python') /E /XJ /XD (Join-Path $python 'Lib\test') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
+        & robocopy.exe $python (Join-Path $v 'Python') /E /XJ /XD (Join-Path $python 'Lib\test') (Join-Path $python 'Lib\site-packages') (Join-Path $python 'Scripts') /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Python: $LASTEXITCODE" }
+        Set-Content -LiteralPath (Join-Path $work 'packages.py') -Encoding ASCII -Value @'
+import importlib.metadata as m, json, os, re, shutil, sys, sysconfig
+name = lambda text: re.match(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)', text)
+wanted, found = [line.group(1) for line in map(name, open(sys.argv[1])) if line], {}
+while wanted:
+    try: dist = m.distribution(wanted.pop())
+    except m.PackageNotFoundError: continue
+    if dist.metadata['Name'] not in found:
+        wanted += [name(need).group(1) for need in dist.requires or [] if not re.search(r'\bextra\s*==', need)]
+        found[dist.metadata['Name']] = [f for f in dist.files or [] if '..' not in f.parts and f.locate().is_file() and not f.locate().is_symlink()]
+for f in [f for files in found.values() for f in files]:
+    os.makedirs(os.path.dirname(os.path.join(sys.argv[2], f)), exist_ok=True)
+    shutil.copyfile(f.locate(), os.path.join(sys.argv[2], f))
+left = set(os.listdir(sysconfig.get_paths()['purelib'])) - {f.parts[0] for files in found.values() for f in files}
+print(json.dumps({'packages': sorted(found), 'left': sorted(left)}))
+'@
+        $packages = (& (Join-Path $python 'python.exe') -I (Join-Path $work 'packages.py') $requirements (Join-Path $v 'Python\Lib\site-packages') | Out-String) | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0) { throw 'Could not copy the Python packages requirements.txt needs.' }
     }
-    Check 'python' ([bool]$python) $(if ($python) { 'copied to C:\Python' } else { 'not found on this PC; suites that need Python will fail' })
+    Check 'python' ([bool]$python) $(if ($python) { "copied to C:\Python with only the packages requirements.txt needs: $($packages.packages -join ', '); left out of site-packages: $($packages.left -join ', ')" } else { 'not found on this PC; suites that need Python will fail' })
     $userSdk = Join-Path $env:USERPROFILE '.dotnet'
     if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) {
         & robocopy.exe $userSdk (Join-Path $v 'Users\Default\.dotnet') /E /XJ /XD @($sdkSkip | ForEach-Object { Join-Path $userSdk $_ }) /MT:16 /R:0 /W:0 /NP /NJH /NJS /NFL /NDL | Out-Host
@@ -376,19 +406,26 @@ try {
     if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { $sdks[$userSdk] = 'C:\Users\ValidationGuest\.dotnet' }
     ConvertTo-Json $sdks | Set-Content -LiteralPath (Join-Path $target 'dotnet.json')
     $listing.Add(('Tools from this PC: user .NET SDK {0}, ffmpeg {1}' -f $(if (Test-Path -LiteralPath (Join-Path $userSdk 'dotnet.exe')) { 'copied' } else { 'absent' }), $(if ($ffmpeg) { 'copied' } else { 'absent' })))
-    $windowsSigned = @{}
-    function Test-WindowsFile([string]$Path) {
-        if (-not $Path) { return $false }
-        if (-not $windowsSigned.ContainsKey($Path)) { $signature = if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-AuthenticodeSignature -LiteralPath $Path }; $windowsSigned[$Path] = $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '^CN=Microsoft Windows( Publisher)?,' }
-        $windowsSigned[$Path]
+    $signers = @{}
+    function Get-Signer([string]$Path) {
+        if (-not $signers.ContainsKey($Path)) { $signature = if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-AuthenticodeSignature -LiteralPath $Path }; $signers[$Path] = if ($signature.Status -eq 'Valid') { $signature.SignerCertificate.Subject } else { '' } }
+        $signers[$Path]
+    }
+    function Test-WindowsFile([string]$Path) { [bool]$Path -and (Get-Signer $Path) -match '^CN=Microsoft Windows( Publisher)?,' }
+    function Test-ToolFile([string]$Path) {
+        $relative = $Path.Substring($v.Length + 1)
+        if ($relative -like 'Python\Lib\site-packages\*') { return $true }
+        if ($relative -like 'Python\*') { return (Get-Signer $Path) -match '^CN=(Python Software Foundation, O=Python Software Foundation|Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation),' }
+        if ($relative -notmatch '^(Program Files\\dotnet|Users\\Default\\\.dotnet)\\') { return $false }
+        $relative -match '\\(packs\\Microsoft\.NETCore\.App\.Host\.[^\\]+\\[^\\]+\\runtimes\\[^\\]+\\native|sdk\\[^\\]+\\AppHostTemplate)\\(apphost\.exe|comhost\.dll|singlefilehost\.exe)$' -or (Get-Signer $Path) -match '(^|, )O=(Microsoft Corporation|[^,]+ \(\.NET Foundation\))(,|$)'
     }
     $sweep = [Diagnostics.Stopwatch]::StartNew()
-    $tools = @('Windows\WinSxS', 'Program Files\dotnet', 'Users\Default\.dotnet', 'Python', 'Program Files\ffmpeg') + @($frameworks | ForEach-Object { 'Program Files\WindowsApps\' + $_ }) | ForEach-Object { Join-Path $v $_ }
+    $tools = @('Windows\WinSxS', 'Program Files\ffmpeg') + @($frameworks | ForEach-Object { 'Program Files\WindowsApps\' + $_ }) | ForEach-Object { Join-Path $v $_ }
     $others = New-Object 'System.Collections.Generic.Dictionary[string,int]'
-    $leftOut = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $others, $unreadable) | Where-Object { -not (Test-WindowsFile $_) })
+    $leftOut = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $others, $unreadable) | Where-Object { -not (Test-WindowsFile $_) -and -not (Test-ToolFile $_) })
     foreach ($file in $leftOut) { [RooIndustriesImageFiles]::Delete($file) }
-    $kept = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $null, $unreadable) | Where-Object { -not (Test-WindowsFile $_) })
-    Check 'executables' ($kept.Count -eq 0) ("every executable is a component store file, signed by Windows or in a named tool's folder; left out $($leftOut.Count) others in $([int]$sweep.Elapsed.TotalSeconds) s; still in: " + $(if ($kept.Count) { ($kept | ForEach-Object { $_.Substring(2) }) -join ', ' } else { 'none' }))
+    $kept = @([RooIndustriesImageFiles]::Scan($v + '\', $tools, $null, $unreadable) | Where-Object { -not (Test-WindowsFile $_) -and -not (Test-ToolFile $_) })
+    Check 'executables' ($kept.Count -eq 0) ("every executable is a component store file, signed by Windows, or a named tool's own file; left out $($leftOut.Count) others in $([int]$sweep.Elapsed.TotalSeconds) s; still in: " + $(if ($kept.Count) { ($kept | ForEach-Object { $_.Substring(2) }) -join ', ' } else { 'none' }))
     $listing.AddRange([string[]]@($leftOut | ForEach-Object { 'LEFT OUT ' + $_.Substring(2) }))
     $listing.Add('INFO other-files under Windows that are not executables or component store files, by folder: ' + (@($others.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0} {1}' -f $_.Key, $_.Value }) -join ', '))
     & bcdboot.exe (Join-Path $v 'Windows') /s $s /f UEFI | Out-Host
@@ -417,9 +454,9 @@ try {
     $profiles = @(Get-ChildItem -LiteralPath "$software\Microsoft\Windows NT\CurrentVersion\ProfileList" | Where-Object { $_.PSChildName -like 'S-1-5-21-*' } | ForEach-Object PSChildName)
     foreach ($profile in $profiles) { [RooIndustriesOfflineHive]::Delete($h + 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $profile) }
     Check 'host-profiles' (@(Get-ChildItem -LiteralPath "$software\Microsoft\Windows NT\CurrentVersion\ProfileList" | Where-Object { $_.PSChildName -like 'S-1-5-21-*' }).Count -eq 0) "removed $($profiles.Count) profile entries"
-    $identities = @(@('Microsoft\IdentityCRL', 'WOW6432Node\Microsoft\IdentityCRL') | Where-Object { Test-Path -LiteralPath "$software\$_" })
+    $identities = @(@('Microsoft\IdentityCRL', 'WOW6432Node\Microsoft\IdentityCRL') | Where-Object { [RooIndustriesOfflineHive]::Exists($h + 'SOFTWARE\' + $_) })
     foreach ($key in $identities) { [RooIndustriesOfflineHive]::Delete($h + 'SOFTWARE\' + $key) }
-    Check 'sign-in-state' (-not (Test-Path -LiteralPath "$software\Microsoft\IdentityCRL") -and -not (Test-Path -LiteralPath "$software\WOW6432Node\Microsoft\IdentityCRL")) "removed $($identities.Count) Microsoft account sign-in stores"
+    Check 'sign-in-state' (-not [RooIndustriesOfflineHive]::Exists($h + 'SOFTWARE\Microsoft\IdentityCRL') -and -not [RooIndustriesOfflineHive]::Exists($h + 'SOFTWARE\WOW6432Node\Microsoft\IdentityCRL')) "removed $($identities.Count) Microsoft account sign-in stores"
     $winlogon = "$software\Microsoft\Windows NT\CurrentVersion\Winlogon"
     foreach ($name in 'DefaultPassword', 'AutoAdminLogon', 'DefaultUserName', 'DefaultDomainName', 'AltDefaultUserName', 'AltDefaultDomainName', 'AutoLogonSID', 'LastUsedUsername') { Remove-ItemProperty -LiteralPath $winlogon -Name $name -ErrorAction SilentlyContinue }
     Check 'saved-sign-in' (-not (Get-ItemProperty -LiteralPath $winlogon).DefaultPassword) 'no saved sign-in password'
@@ -435,14 +472,28 @@ try {
         Check $Name ($left.Count -eq 0) ('removed {0}: {1}' -f $found.Count, (@($found | ForEach-Object { Split-Path -Leaf $_ } | Where-Object { $_ -notmatch '^\{[0-9A-Fa-f-]{36}\}$' }) -join ', '))
         $found
     }
-    function Get-ImagePath([string]$Command) {
+    $sw = $h + 'SOFTWARE\'
+    $windowsEnvironment = @{
+        ComSpec = '%SystemRoot%\system32\cmd.exe'; DriverData = 'C:\Windows\System32\Drivers\DriverData'; OS = 'Windows_NT'; PATHEXT = '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'
+        Path = '%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\;%SYSTEMROOT%\System32\OpenSSH\;C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;C:\Program Files\ffmpeg'
+        PSModulePath = '%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules'; TEMP = '%SystemRoot%\TEMP'; TMP = '%SystemRoot%\TEMP'; USERNAME = 'SYSTEM'; windir = '%SystemRoot%'
+        DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false'
+    }
+    $searchPath = @([Environment]::ExpandEnvironmentVariables($windowsEnvironment.Path).Split(';') | Where-Object { $_ } | ForEach-Object { $v + $_.TrimEnd('\').Substring(2) })
+    function Get-ImagePath([string]$Command, [switch]$NoAppPaths) {
         $line = [Environment]::ExpandEnvironmentVariables($Command.Trim()) -replace '^\\SystemRoot\\', ($env:SystemRoot + '\') -replace '^\\\?\?\\', ''
         $names = @(if ($line.StartsWith('"')) { $line.Split('"')[1] } else { [regex]::Matches($line, '[\s,]|$') | ForEach-Object { $line.Substring(0, $_.Index) } })
-        if (-not $names[0].Contains('\')) { return }
+        if (-not $names[0] -or $names[0].StartsWith('%')) { return }
+        if (-not $names[0].Contains('\') -and -not $NoAppPaths) {
+            foreach ($key in $names[0], ($names[0] + '.exe')) {
+                $registered = [RooIndustriesOfflineHive]::Value($sw + 'Microsoft\Windows\CurrentVersion\App Paths\' + $key, '')
+                if ($registered -is [string] -and ($found = Get-ImagePath $registered -NoAppPaths)) { return $found }
+            }
+        }
         foreach ($name in $names) {
             if ($name -match '^[A-Za-z]:\\' -and -not $name.StartsWith($env:SystemDrive + '\', [StringComparison]::OrdinalIgnoreCase)) { break }
-            $path = if ($name -match '^[A-Za-z]:\\') { $v + $name.Substring(2) } elseif ($name.StartsWith('\')) { $v + $name } else { $v + $env:SystemRoot.Substring(2) + '\' + $name }
-            foreach ($file in $path, "$path.exe") { if ([IO.File]::Exists($file)) { return $file } }
+            $paths = if ($name -match '^[A-Za-z]:\\') { $v + $name.Substring(2) } elseif ($name.StartsWith('\')) { $v + $name } elseif ($name.Contains('\')) { $v + $env:SystemRoot.Substring(2) + '\' + $name } else { $searchPath | ForEach-Object { $_ + '\' + $name } }
+            foreach ($path in $paths) { foreach ($file in $path, "$path.exe") { if ([IO.File]::Exists($file)) { return $file } } }
         }
         ''
     }
@@ -470,7 +521,6 @@ try {
             if ($list -is [string[]] -and @($list | Where-Object { $_ -in $services }).Count) { Set-ItemProperty -LiteralPath "HKLM:\$class" -Name $filter -Type MultiString -Value ([string[]]@($list | Where-Object { $_ -notin $services })) }
         }
     }
-    $sw = $h + 'SOFTWARE\'
     $null = Remove-PcKeys 'program-registrations' {
         foreach ($parent in 'Microsoft\Windows\CurrentVersion\Uninstall', 'WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'Microsoft\Windows\CurrentVersion\Installer\UserData', 'Classes\Installer') { foreach ($name in [RooIndustriesOfflineHive]::SubKeys($sw + $parent)) { "$sw$parent\$name" } }
         foreach ($parent in 'Microsoft\Windows\CurrentVersion\App Paths', 'WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths') { foreach ($name in [RooIndustriesOfflineHive]::SubKeys($sw + $parent)) { if (Test-GoneFromImage ([RooIndustriesOfflineHive]::Value("$sw$parent\$name", ''))) { "$sw$parent\$name" } } }
@@ -510,17 +560,11 @@ try {
     New-ItemProperty -LiteralPath "$software\RooIndustriesValidationGuest" -Name Guest -Value 1 -PropertyType DWord -Force | Out-Null
     $system = 'HKLM:\' + $h + 'SYSTEM'
     $set = 'ControlSet{0:D3}' -f (Get-ItemProperty -LiteralPath "$system\Select").Current
-    if (Test-Path -LiteralPath "$system\MountedDevices") { [RooIndustriesOfflineHive]::Delete($h + 'SYSTEM\MountedDevices') }
+    if ([RooIndustriesOfflineHive]::Exists($h + 'SYSTEM\MountedDevices')) { [RooIndustriesOfflineHive]::Delete($h + 'SYSTEM\MountedDevices') }
     foreach ($service in @{ vmicvmsession = 2; vmicheartbeat = 2; vds = 3; docker = 4; sshd = 4 }.GetEnumerator()) {
-        if (Test-Path -LiteralPath "$system\$set\Services\$($service.Key)") { Set-ItemProperty -LiteralPath "$system\$set\Services\$($service.Key)" -Name Start -Value $service.Value -Type DWord }
+        if ([RooIndustriesOfflineHive]::Exists("$($h)SYSTEM\$set\Services\$($service.Key)")) { Set-ItemProperty -LiteralPath "$system\$set\Services\$($service.Key)" -Name Start -Value $service.Value -Type DWord }
     }
     $environment = "$system\$set\Control\Session Manager\Environment"
-    $windowsEnvironment = @{
-        ComSpec = '%SystemRoot%\system32\cmd.exe'; DriverData = 'C:\Windows\System32\Drivers\DriverData'; OS = 'Windows_NT'; PATHEXT = '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'
-        Path = '%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\;%SYSTEMROOT%\System32\OpenSSH\;C:\Program Files\dotnet;C:\Python;C:\Python\Scripts;C:\Program Files\ffmpeg'
-        PSModulePath = '%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules'; TEMP = '%SystemRoot%\TEMP'; TMP = '%SystemRoot%\TEMP'; USERNAME = 'SYSTEM'; windir = '%SystemRoot%'
-        DOTNET_ROOT = 'C:\Program Files\dotnet'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; NuGetAudit = 'false'
-    }
     $processor = 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION'
     $hostValues = @((Get-Item -LiteralPath $environment).GetValueNames() | Where-Object { $_ -notin $processor })
     foreach ($name in $hostValues) { Remove-ItemProperty -LiteralPath $environment -Name $name }

@@ -188,7 +188,6 @@ static class TestFixtures
 
     private static (bool Accepted, bool Complete, string Probe) Walk(string path, string? self, int depth)
     {
-        if (path.Split(['\\', '/']).Any(part => part is "." or "..")) throw new InvalidOperationException("A fixture link target must not step out of a folder: " + path);
         if (Unroutable(path)) return (true, true, path);
         if (Regex.IsMatch(path, @"^[A-Za-z]:\\")) path = @"\\?\" + path;
         var root = Regex.Match(path, @"^(?:\\\\\?\\(?:GLOBALROOT\\Device\\[^\\]+|Volume\{[0-9A-Fa-f-]+\}|[A-Za-z]:)|[A-Za-z]:)\\").Value;
@@ -308,6 +307,7 @@ static class TestFixtures
 
     private static bool Unroutable(string path)
     {
+        if (path.Split(['\\', '/']).Any(part => part is "." or "..")) throw new InvalidOperationException("A fixture link target must not step out of a folder: " + path);
         path = Native(path);
         if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path[8..];
         if (!path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
