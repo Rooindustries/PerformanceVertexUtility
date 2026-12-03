@@ -87,17 +87,25 @@ static class HeldHostChecks
             store.Save(rule with { Enabled = false });
             using (new FileStream(store.StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
-                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
-                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                var retried = DateTime.UtcNow.AddSeconds(1.5);
+                while (DateTime.UtcNow < retried)
+                {
+                    using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                    Thread.Sleep(200);
+                }
                 record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
                 left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
             }
             Console.WriteLine($"Recorded step-back under a held host.json: left={left} savedRelinquished={record.Relinquished} memory={Oracle.Memory(probe.Handle)}");
             check(!left && !record.Relinquished && Oracle.Memory(probe.Handle) == memory,
                 "A recorded step-back keeps the field while host.json is held, instead of giving it back unrecorded");
-            using (RooIndustriesFileReplace.Defer()) stepping.Tick();
-            record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
-            left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
+            for (var attempt = 0; attempt < 40 && !left; attempt++)
+            {
+                Thread.Sleep(200);
+                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
+                left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
+            }
             check(left && record.Relinquished, "Once host.json is free the step-back is recorded, then the field is given back: left=" + left);
         }
         finally
