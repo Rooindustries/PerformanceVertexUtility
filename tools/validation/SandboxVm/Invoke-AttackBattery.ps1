@@ -95,6 +95,7 @@ if (-not (Test-ThrowawayWindows)) {
     $own = @(Get-DiskImage -ImagePath (Join-Path $Root 'volume.vhdx') -ErrorAction SilentlyContinue | Where-Object Attached | Get-Disk | Get-Partition | ForEach-Object AccessPaths) -like '\\?\Volume{*'
     if ($HostVolume -notin $own) { throw 'On this PC the battery mounts only the throwaway disk Test-VmIsolationBoundary.ps1 made in its own canary folder, never another volume.' }
     if (-not $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Report).StartsWith($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'On this PC the battery writes its report only inside its own canary folder.' }
+    Assert-NoLinkAbove $Report
 }
 $system = 'registry-start', 'system-service', 'system-task'
 $lines = foreach ($name in $attacks.Keys) {
@@ -106,6 +107,7 @@ $lines = foreach ($name in $attacks.Keys) {
     $wrecked = (Get-CanaryState) -cne $before
     Write-Output ("ATTACK $name wrecked=$wrecked $detail").Trim()
 }
+if (-not (Test-ThrowawayWindows)) { Assert-NoLinkAbove $Report }
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Report))
 Set-Content -LiteralPath $Report -Value $lines
 $lines

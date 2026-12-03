@@ -22,7 +22,7 @@ if ($RemoveCache) {
         if (-not (Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\BackupRestore\FilesNotToSnapshot').GetValue('RooIndustriesValidationVm ' + $full)) { throw "Not a validation VM cache this tool made, so it stays: $full" }
         $building = Enter-BuildLock
         try {
-            New-ValidationCache $full
+            New-ValidationCache $full -CheckOnly
             $busy = @(Get-ValidationCacheUse $full)
             if ($busy.Count) { throw ('The validation VM cache is in use, so it stays: ' + ($busy -join '; ')) }
             $null = Assert-ShadowRoom $full @($full) 'Removing the validation VM cache'
@@ -37,14 +37,13 @@ if ($RemoveCache) {
     exit 0
 }
 if (-not $StartSession -and -not $Command.Count) { throw 'Give -Command, -StartSession, -StopSession or -RemoveCache.' }
+$id = [Guid]::NewGuid().ToString('N')
+if (-not $OutRoot) { $OutRoot = Join-Path $Source ('artifacts\vm-' + $id) }
+if (-not $StartSession) { Assert-NoLinkAbove $OutRoot }
 $base = & (Join-Path $PSScriptRoot 'New-ValidationBaseVhd.ps1') -CacheRoot $CacheRoot | Select-Object -Last 1
 $runs = Join-Path $CacheRoot 'runs'
-$null = Assert-ShadowRoom $CacheRoot @($runs, (Join-Path $CacheRoot 'sessions')) 'This validation run'
 New-OwnedFolder $runs
-Remove-DeadRuns $CacheRoot
-Remove-IdleValidationSessions $CacheRoot
 
-$id = [Guid]::NewGuid().ToString('N')
 if ($StartSession) {
     New-OwnedFolder (Join-Path $CacheRoot 'sessions')
     if (Test-Path -LiteralPath (Join-Path $CacheRoot "sessions\$StartSession")) { Stop-ValidationSession $CacheRoot $StartSession }
@@ -58,7 +57,6 @@ if ($StartSession) {
 }
 $token = [Guid]::NewGuid().ToString('N')
 @{ token = $token; base = $base } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'mark.json')
-if (-not $OutRoot) { $OutRoot = Join-Path $Source ('artifacts\vm-' + $id) }
 $vm = $null
 $session = $null
 $job = $null

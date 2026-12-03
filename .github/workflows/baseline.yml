@@ -65,7 +65,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: python -m pip install -r tools/validation/requirements.txt
-      - name: Plant a file, a scheduled task, a service, unsigned executables and their registrations of another program, which the image must leave out
+      - name: Plant a file, a scheduled task, a service, unsigned executables under Windows and named tools, a package nothing needs, and registrations of another program, which the image must leave out
         shell: powershell
         run: |
           Set-Content -LiteralPath C:\Users\Public\RooIndustriesSeeded.txt -Value 'planted on the runner'
@@ -78,6 +78,17 @@ jobs:
           $classes.CreateSubKey('.rooindustriesseeded').SetValue('', 'RooIndustriesSeeded.File')
           $classes.CreateSubKey('.txt\OpenWithProgids').SetValue('RooIndustriesSeeded.File', '')
           $classes.CreateSubKey('*\shell\RooIndustriesSeeded\command').SetValue('', '"C:\Windows\SysWOW64\RooIndustriesSeeded.dat" "%1"')
+          $classes.CreateSubKey('SystemFileAssociations\.rooindustriesseeded\shell\RooIndustriesSeededBare\command').SetValue('', 'RooIndustriesSeededBare.exe "%1"')
+          $classes.CreateSubKey('SystemFileAssociations\.rooindustriesseeded\shell\RooIndustriesSeededKept\command').SetValue('', 'RooIndustriesSeededKept.exe "%1"')
+          [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\RooIndustriesSeededKept.exe').SetValue('', 'C:\Windows\System32\cmd.exe')
+          $denied = $classes.CreateSubKey('RooIndustriesSeededDenied')
+          $denied.CreateSubKey('shell\open\command').SetValue('', '"C:\Program Files\RooIndustriesSeeded\denied.exe" "%1"')
+          $acl = Get-Acl -LiteralPath HKLM:\SOFTWARE\Classes\RooIndustriesSeededDenied
+          $acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')), 'ReadKey', 'None', 'None', 'Deny')))
+          Set-Acl -LiteralPath HKLM:\SOFTWARE\Classes\RooIndustriesSeededDenied -AclObject $acl
+          $python = & python -c 'import sys; print(sys.base_prefix)'
+          New-Item -ItemType Directory -Path (Join-Path $python 'Lib\site-packages\rooindustriesseeded') | Out-Null
+          foreach ($to in (Join-Path $python 'DLLs\RooIndustriesSeeded.pyd'), (Join-Path $python 'Lib\site-packages\rooindustriesseeded\seeded.pyd'), (Join-Path (Split-Path -Parent (Get-Command dotnet.exe).Source) 'RooIndustriesSeeded.dll')) { Copy-Item -LiteralPath C:\Windows\System32\RooIndustriesSeeded.exe -Destination $to }
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
