@@ -33,6 +33,7 @@ try
         string?[] paths = [fromInput ? null : args[1], request.RepoRoot, request.FixturePath, request.CustomSettingsPath, request.ControlsPath, request.OutputPath,
             request.PreviewPath, request.JournalPath, request.QueueJournalPath, request.SelectedFilePath, request.GamePath, .. request.FileTargets ?? []];
         foreach (var path in paths) if (path is not null) TestStorage.Unlinked(path);
+        TestStorage.AllowAppFile(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
     }
     if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
 #endif

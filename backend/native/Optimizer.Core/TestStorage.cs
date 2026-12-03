@@ -8,6 +8,7 @@ namespace RooIndustries.Optimizer;
 public static class TestStorage
 {
     private const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
+    private static readonly HashSet<string> AppFiles = new(StringComparer.OrdinalIgnoreCase);
 
     public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
 
@@ -28,6 +29,8 @@ public static class TestStorage
 
     public static string UnlinkedTree(string path) => Tree(Unlinked(path));
 
+    public static void AllowAppFile(string path) => AppFiles.Add(Unlinked(path));
+
     private static Exception Refuse()
     {
         Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "TestStorageRefusal", message = Refusal } }));
@@ -40,8 +43,10 @@ public static class TestStorage
     {
         if (DataRoot is not { } root) return path;
         var full = Path.GetFullPath(path);
-        var inside = full.Equals(root, StringComparison.OrdinalIgnoreCase) || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        return inside ? Folder(full) : path;
+        var fixture = Fixture(root)!;
+        var inside = full.Equals(fixture, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(fixture + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return inside || AppFiles.Contains(full) ? Unlinked(full) : throw Refuse();
     }
 
     private static string Tree(string root)
@@ -62,13 +67,14 @@ public static class TestStorage
     internal static string Folder(string path)
     {
         var full = Path.GetFullPath(path);
-        var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
-            .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
-            .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
-            .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
-            .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
-                && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
-        return inside ? Unlinked(full) : throw Refuse();
+        return Fixture(full) is not null ? Unlinked(full) : throw Refuse();
     }
+
+    private static string? Fixture(string full) => new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
+        .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
+        .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+        .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
+        .FirstOrDefault(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
 }
 #endif
