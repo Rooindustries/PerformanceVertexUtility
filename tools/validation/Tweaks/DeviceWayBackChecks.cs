@@ -25,8 +25,9 @@ static class DeviceWayBackChecks
             Fixture(name, new Devices(devices), flagged, (store, apply) => body((Devices)store.Controls, store.Store, apply));
         void Fixture(string name, IControlStore controls, TweakCatalog rows, Action<(RegistryTweakStore Store, IControlStore Controls, string Root), Func<string, TweakSelection[], TweakPlan>> body)
         {
-            var root = Parent + @"\" + Guid.NewGuid().ToString("N"); roots.Add(root);
+            var root = Parent + @"\" + Guid.NewGuid().ToString("N");
             using (var existing = hive.OpenSubKey(root)) if (existing is not null) throw new InvalidDataException("The device fixture already exists; it will not be reused.");
+            roots.Add(root);
             var store = new RegistryTweakStore(new("CurrentUser", "Registry64", root + @"\Recovery", "value", "State"), controls);
             var engine = new TweakEngine(rows, store);
             TweakPlan Apply(string profile, TweakSelection[] picks)
@@ -43,7 +44,7 @@ static class DeviceWayBackChecks
             return "";
         }
         var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User!, RegistryRights.SetValue, AccessControlType.Deny);
-        string Lock(RegistryTweakStore _)
+        string Lock()
         {
             var path = roots[^1] + @"\Recovery";
             using var key = hive.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
@@ -52,6 +53,7 @@ static class DeviceWayBackChecks
         }
         void Unlock(string path)
         {
+            ArgumentException.ThrowIfNullOrEmpty(path);
             using var key = hive.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions)!;
             var security = key.GetAccessControl(); security.RemoveAccessRule(deny); key.SetAccessControl(security);
         }
@@ -157,10 +159,13 @@ static class DeviceWayBackChecks
             });
             Scenario("A failed intent save", new() { ["D1"] = true, ["D2"] = true, ["D3"] = true }, (devices, store, apply) =>
             {
-                var pending = "";
-                devices.After("D1", live => { live.Live["D2"] = false; pending = Lock(store); });
-                Refusal(() => apply("p", [off]));
-                Unlock(pending);
+                string? locked = null; var refused = "";
+                devices.After("D1", live => { live.Live["D2"] = false; locked = Lock(); });
+                try { refused = Refusal(() => apply("p", [off])); }
+                finally { if (locked is not null) Unlock(locked); }
+                check(locked is not null, "The recovery key was locked when D1's setter finished");
+                check(refused.Split(" Recovery remains pending: ") is [var saving, _] && saving.Contains("failed with registry status", StringComparison.Ordinal) && store.Recovery().Pending?.Plan.Controls!.Changes[0].Fields is ["D1"],
+                    "Saving D2's intent was attempted and refused, so the saved record still names only D1: " + refused);
                 check(devices.Show() == "D1=True,D2=False,D3=True", "When saving the next intent fails, rollback follows the saved record and keeps another program's value (" + devices.Show() + ")");
                 var recovery = store.Recovery();
                 check(recovery.Pending is null || store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=False,D3=True", "Recovery from the saved record keeps that value too (" + devices.Show() + ")");
