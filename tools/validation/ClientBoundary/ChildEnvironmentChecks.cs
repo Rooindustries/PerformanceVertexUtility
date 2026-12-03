@@ -47,13 +47,12 @@ static class ChildEnvironmentChecks
     }
 
     const string Apostrophes = "O\u2019Neil caf\u00e9";
-    static readonly string Marker = Path.Combine(Path.GetTempPath(), "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
-    static readonly string Injection = "x\u2019; New-Item -ItemType File -Path " + Marker + "; \u2019";
+    static readonly string Marker = Path.Combine(RooIndustries.Optimizer.RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+    static readonly string Injection = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(Marker) + "; \u2019";
     const string Echo = "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'values.txt'),(@({0}) -join [char]10),[Text.UTF8Encoding]::new($false))\n";
 
     static async Task Arrives(BackendLocator backend, string[] expected, Func<Task> call, string runner)
     {
-        if (Marker.Any(char.IsWhiteSpace)) throw new InvalidOperationException("The injection marker path must have no spaces.");
         var values = Path.Combine(backend.ScriptsDirectory!, "values.txt");
         try
         {

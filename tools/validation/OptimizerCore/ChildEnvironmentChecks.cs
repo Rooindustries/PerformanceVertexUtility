@@ -297,8 +297,8 @@ static class ChildEnvironmentChecks
     {
         var root = Temporary("test-modules");
         var module = Path.Combine(root, "O\u2019Neil caf\u00e9", "RooIndustriesFixtureCim.psm1");
-        var marker = Path.Combine(Path.GetTempPath(), "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
-        var modulePath = "x\u2019; New-Item -ItemType File -Path " + marker + "; \u2019";
+        var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+        var modulePath = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";
         Directory.CreateDirectory(Path.GetDirectoryName(module)!);
         File.WriteAllText(module, "function Get-CimInstance { param([string]$ClassName) [pscustomobject]@{UUID='5f0c7b8e-8d0a-4c55-9a43-0d5c1c6b2f11';" +
             "Manufacturer='Board';Product='Fixture';Version=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:PSModulePath));" +
@@ -401,8 +401,8 @@ static class ChildEnvironmentChecks
     {
         var root = Temporary("host-script");
         var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
-        var marker = Path.Combine(Path.GetTempPath(), "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
-        var appId = "x\u2019; New-Item -ItemType File -Path " + marker + "; \u2019";
+        var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+        var appId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";
         var queue = Path.Combine(fixture, "removal journal.json");
         var values = Path.Combine(fixture, "backend", "scripts", "values.txt");
         Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
