@@ -1,4 +1,3 @@
-using System.Globalization;
 using RooIndustries.OptimizationSuite;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
@@ -101,13 +100,7 @@ if (args is ["--offer-snapshot", var offerRepo])
 }
 if (args is ["--offer-snapshot", var recordRepo, var recordPath])
 {
-    try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, Path.GetFullPath(recordRepo))); }
-    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-    return;
-}
-if (args is ["--offer-band", var bandRepo, var band, var bandPath])
-{
-    try { File.WriteAllText(bandPath, await OfferSnapshotChecks.Band(root, OfferSnapshotChecks.Catalog(bandRepo), int.Parse(band, CultureInfo.InvariantCulture))); }
+    try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, OfferSnapshotChecks.Catalog(recordRepo))); }
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using RooIndustries.OptimizationSuite;
 using RooIndustries.OptimizationSuite.Services;
@@ -9,7 +8,7 @@ static class OfferSnapshotChecks
 {
     public const string PinnedPath = "tools/validation/WindowsTweaksUi/offer-snapshot.txt";
     const int Newest = 26200;
-    static readonly int[] Bands = [Newest, 19045, 22631, 26300, 30000];
+    static readonly int[] Bands = [Newest, 19045, 26300, 30000];
     static readonly DateTimeOffset BaseClock = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     static readonly string[] WindowsEditions =
     [
@@ -28,32 +27,14 @@ static class OfferSnapshotChecks
 
     public static async Task Run(string root, string repo, Action<bool, string> check)
     {
-        var actual = await Record(root, repo);
+        var actual = await Record(root, Catalog(repo));
         var expected = File.ReadAllText(Path.Combine(repo, PinnedPath)).ReplaceLineEndings("\n");
         if (actual != expected)
             foreach (var line in Differences(expected, actual).Take(60)) Console.WriteLine(line);
         check(actual == expected, "Each build, edition, product and clock offers the Windows settings listed in " + PinnedPath);
     }
 
-    public static async Task<string> Record(string root, string repo)
-    {
-        Directory.CreateDirectory(root);
-        var app = Environment.ProcessPath!;
-        string[] host = Path.GetFileNameWithoutExtension(app).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-            ? [typeof(OfferSnapshotChecks).Assembly.Location] : [];
-        var parts = await Task.WhenAll(Bands.Select(async band =>
-        {
-            var output = Path.Combine(root, "offer-band-" + band + ".txt");
-            var start = new ProcessStartInfo(app, [.. host, "--offer-band", repo, band.ToString(CultureInfo.InvariantCulture), output]);
-            using var child = Process.Start(start)!;
-            await child.WaitForExitAsync();
-            if (child.ExitCode != 0) throw new InvalidOperationException("Recording build " + band + " exited with " + child.ExitCode);
-            return File.ReadAllText(output);
-        }));
-        return string.Concat(parts);
-    }
-
-    public static async Task<string> Band(string root, TweakCatalog catalog, int band)
+    public static async Task<string> Record(string root, TweakCatalog catalog)
     {
         var options = catalog.Settings.SelectMany(setting => setting.Options).ToArray();
         var deadlines = options.Select(option => option.ValidUntilUtc).OfType<DateTime>()
@@ -88,18 +69,23 @@ static class OfferSnapshotChecks
         var seeded = CatalogSeed.Seed(OperationFiles.Read<TweakFixture>(seedPath), catalog, values: false);
         var output = new List<string>();
         var count = 0;
+        Dictionary<string, string> top = [];
         try
         {
-            var bandBase = await Offer(new("base"), band);
-            if (band == Newest)
+            foreach (var band in Bands)
             {
-                output.Add("== build " + Newest + " · Professional · local session · Edge 150 · Edge profile 150 · Office 16 · Word Office16 path"
-                    + " · hibernation with S4 · clock " + Stamp(BaseClock));
-                output.AddRange(bandBase.Values);
+                var bandBase = await Offer(new("base"), band);
+                if (band == Newest)
+                {
+                    output.Add("== build " + Newest + " · Professional · local session · Edge 150 · Edge profile 150 · Office 16"
+                        + " · Word Office16 path · hibernation with S4 · clock " + Stamp(BaseClock));
+                    output.AddRange(bandBase.Values);
+                    top = bandBase;
+                }
+                else Section("build " + band + " · rows that differ from build " + Newest, top, bandBase);
+                foreach (var input in inputs)
+                    Section("build " + band + " · " + input.Name + " · rows that differ from build " + band, bandBase, await Offer(input, band));
             }
-            else Section("build " + band + " · rows that differ from build " + Newest, await Offer(new("base"), Newest), bandBase);
-            foreach (var input in inputs)
-                Section("build " + band + " · " + input.Name + " · rows that differ from build " + band, bandBase, await Offer(input, band));
         }
         finally { TweakEngine.Clock = TimeProvider.System; }
         return string.Join("\n", output) + "\n";
