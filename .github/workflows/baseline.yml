@@ -76,7 +76,7 @@ jobs:
         shell: powershell
         run: |
           [Environment]::SetEnvironmentVariable('Path', 'C:\dotnet-ci;' + [Environment]::GetEnvironmentVariable('Path', 'Machine'), 'Machine')
-      - name: Plant a file, a scheduled task, a service, unsigned executables under Windows and named tools, a package nothing needs, and registrations of another program, which the image must leave out
+      - name: Plant a file, a scheduled task, a service, unsigned executables under Windows and named tools, a package nothing needs, a package file outside site-packages, and registrations of another program, which the image must leave out
         shell: powershell
         run: |
           Set-Content -LiteralPath C:\Users\Public\RooIndustriesSeeded.txt -Value 'planted on the runner'
@@ -100,6 +100,9 @@ jobs:
           $python = & python -c 'import sys; print(sys.base_prefix)'
           New-Item -ItemType Directory -Path (Join-Path $python 'Lib\site-packages\rooindustriesseeded') | Out-Null
           foreach ($to in (Join-Path $python 'DLLs\RooIndustriesSeeded.pyd'), (Join-Path $python 'Lib\site-packages\rooindustriesseeded\seeded.pyd'), (Join-Path (Split-Path -Parent (Get-Command dotnet.exe).Source) 'RooIndustriesSeeded.dll')) { Copy-Item -LiteralPath C:\Windows\System32\RooIndustriesSeeded.exe -Destination $to }
+          $outside = Join-Path $env:RUNNER_TEMP 'RooIndustriesSeededRecord.txt'
+          Set-Content -LiteralPath $outside -Value 'outside'
+          Add-Content -LiteralPath (Join-Path (& python -c "import importlib.metadata as m; print(m.distribution('PyYAML')._path)") 'RECORD') -Value ($outside.Replace('\', '/') + ',,')
       - name: Build the read-only base image
         shell: powershell
         run: .\tools\validation\SandboxVm\New-ValidationBaseVhd.ps1 -CacheRoot D:\vm
