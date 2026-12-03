@@ -21,7 +21,7 @@ static partial class DataFolderChecks
             var source = new DirectoryInfo(AppContext.BaseDirectory);
             while (source is not null && !File.Exists(Path.Combine(source.FullName, "backend", "scripts", "BrandCompatibility.Common.ps1"))) source = source.Parent;
             var common = Path.Combine(source!.FullName, "backend", "scripts", "BrandCompatibility.Common.ps1");
-            var script = "$ErrorActionPreference='Stop';. " + H.Quote(common) + ";Get-RooIndustriesLocalDataRoot -LocalData " + H.Quote(parent);
+            var script = "$ErrorActionPreference='Stop';. " + RooIndustriesPowerShellText.Literal(common) + ";Get-RooIndustriesLocalDataRoot -LocalData " + RooIndustriesPowerShellText.Literal(parent);
             var result = H.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
             Console.WriteLine("MEASURE scriptMigration " + result.Output);
             check(result.Exit != 0 && result.Output.Contains("The app is preparing your saved settings. Try again in a moment.", StringComparison.Ordinal), "The PowerShell twin refuses to create a partial current root during migration");

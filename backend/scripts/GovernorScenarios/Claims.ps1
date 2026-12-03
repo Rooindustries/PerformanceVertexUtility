@@ -93,7 +93,7 @@ function Start-ClaimsChild([string]$Body,[hashtable]$Values=@{}){
     if($redirect){$Values['fixtureLocal']=$script:claimsLocal;$Values['fixtureRoot']=$script:claimsData;$Values['fixtureHive']=Join-Path $script:claimsProfile ('hku-'+$id+'.dat')}
     $Values['resultPath']=Join-Path $script:scenarioRoot ('child-'+$id+'.json')
     $text="`$ErrorActionPreference='Stop'`r`n`$ProgressPreference='SilentlyContinue'`r`n"
-    foreach($key in $Values.Keys){$text+='$'+$key+"='"+([string]$Values[$key]).Replace("'","''")+"'`r`n"}
+    foreach($key in $Values.Keys){$text+='$'+$key+"='"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Values[$key])+"'`r`n"}
     $text+="function Wait-Signal([string]`$Path,[double]`$Seconds){`$clock=[Diagnostics.Stopwatch]::StartNew();while(-not (Test-Path -LiteralPath `$Path)){if(`$clock.Elapsed.TotalSeconds -gt `$Seconds){throw ('No signal '+`$Path)};Start-Sleep -Milliseconds 10}}`r`n"
     $setup=if($redirect){@'
 Add-Type -Path (Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs')

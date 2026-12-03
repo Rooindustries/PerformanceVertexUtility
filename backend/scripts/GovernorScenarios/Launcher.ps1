@@ -421,7 +421,7 @@ function Test-ScenarioLauncherOwnEnvironment {
     $local=$script:claimsLocal
     $marker=Join-Path $script:scenarioRoot 'env-markers'
     [IO.Directory]::CreateDirectory($marker)|Out-Null
-    $body=". '"+(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1').Replace("'","''")+"'; @{root=(Get-RooIndustriesLocalDataRoot);profile=`$env:USERPROFILE;local=`$env:LOCALAPPDATA;temp=`$env:TEMP}|ConvertTo-Json -Compress"
+    $body=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'))+"'; @{root=(Get-RooIndustriesLocalDataRoot);profile=`$env:USERPROFILE;local=`$env:LOCALAPPDATA;temp=`$env:TEMP}|ConvertTo-Json -Compress"
     $project=Join-Path $script:scenarioRoot 'launcher-fixture'
     [IO.Directory]::CreateDirectory($project)|Out-Null
     Copy-Item -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios\Launcher.Fixture.cs') -Destination (Join-Path $project 'Program.cs')

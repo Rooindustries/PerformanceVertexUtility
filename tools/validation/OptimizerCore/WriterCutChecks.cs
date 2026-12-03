@@ -42,9 +42,9 @@ static class WriterCutChecks
     private static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups, string local)
     {
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        var common = Quote(Path.Combine(scripts, "OperationState.Common.ps1"));
-        var harness = Quote(Path.GetFullPath(Path.Combine(scripts, "..", "..", "LeanClientOptimizer.ps1")));
-        var extract = "[Management.Automation.Language.Parser]::ParseFile('" + harness + "',[ref]$null,[ref]$null).Find({param($a) "
+        var common = RooIndustriesPowerShellText.Literal(Path.Combine(scripts, "OperationState.Common.ps1"));
+        var harness = RooIndustriesPowerShellText.Literal(Path.GetFullPath(Path.Combine(scripts, "..", "..", "LeanClientOptimizer.ps1")));
+        var extract = "[Management.Automation.Language.Parser]::ParseFile(" + harness + ",[ref]$null,[ref]$null).Find({param($a) "
             + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Write-JsonFile'},$true).Extent.Text";
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
         var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
@@ -56,20 +56,20 @@ static class WriterCutChecks
         }
         File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(local, "full", "BrandCompatibility.Common.ps1"));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
-        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s='" + Quote(setup) + "'",
-            "& $s -Action Suspend -AppRoot '" + Quote(app) + "' -StatePath $(if($n -eq 1){'" + Quote(path) + ".warm'}else{'" + Quote(path) + "'}) *>$null");
+        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
+            "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
         Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
         Action<string> parent = path => Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
         {
             ("C#", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path } }, null),
-            ("PowerShell", path => Script(shell, ". '" + common + "'",
-                "Write-RooIndustriesOperationJson @{generation=$n;check=$n} '" + Quote(path) + "'"), null),
-            ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom('" + Quote(governor) + "')." + method,
-                "$null=$w.Invoke($null,@(@{generation=$n;check=$n},'" + Quote(path) + "'))"), null),
+            ("PowerShell", path => Script(shell, ". " + common,
+                "Write-RooIndustriesOperationJson @{generation=$n;check=$n} " + RooIndustriesPowerShellText.Literal(path)), null),
+            ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+                "$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))"), null),
             ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, parent),
-            ("harness", path => Script(shell, ". '" + common + "'; . ([scriptblock]::Create(" + extract + "))",
-                "Write-JsonFile @{generation=$n;check=$n} '" + Quote(path) + "'"), parent),
+            ("harness", path => Script(shell, ". " + common + "; . ([scriptblock]::Create(" + extract + "))",
+                "Write-JsonFile @{generation=$n;check=$n} " + RooIndustriesPowerShellText.Literal(path)), parent),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
@@ -195,7 +195,6 @@ static class WriterCutChecks
         return new ProcessStartInfo(shell) { ArgumentList = { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded } };
     }
 
-    private static string Quote(string text) => text.Replace("'", "''");
 
     private static string Saved(string name, string path) => Outcome(path, name is "setup fallback" or "setup full");
 

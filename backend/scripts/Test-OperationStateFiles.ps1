@@ -12,7 +12,7 @@ try {
     Write-RooIndustriesOperationJson @{value=0} $path
     $readers=@('Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile')
     $readers+='Read-RooIndustriesUninstallJsonFile','Read-SetupJson'
-    $common=(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")
+    $common=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
     $setupPath=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
     $setup=[Management.Automation.Language.Parser]::ParseFile($setupPath,[ref]$null,[ref]$null)
     $functions='Read-SetupJson','Read-SetupCopy'
@@ -28,13 +28,16 @@ try {
     $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     foreach($reader in $readers){
         $ready=Join-Path $root ($reader+'.ready')
-        $race="`$ErrorActionPreference='Stop'; . '$common'; [IO.File]::WriteAllText('$($ready.Replace("'","''"))','ready')"
+        $race="`$ErrorActionPreference='Stop'; . `$env:ROO_INDUSTRIES_STATE_COMMON; [IO.File]::WriteAllText(`$env:ROO_INDUSTRIES_STATE_READY,'ready')"
         $race+="; `$end=(Get-Date).AddSeconds(4); `$count=0; `$refused=0; `$why=''; while((Get-Date) -lt `$end){`$count++"
-        $race+="; try{Write-RooIndustriesOperationJson @{value=`$count} '$($path.Replace("'","''"))'}"
+        $race+="; try{Write-RooIndustriesOperationJson @{value=`$count} `$env:ROO_INDUSTRIES_STATE_TARGET}"
         $race+="catch{`$refused++; `$why=`$_.Exception.Message}}; [string]`$count+'|'+`$refused+'|'+`$why"
         $raceStart=[Diagnostics.ProcessStartInfo]::new($shell,'-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($race)))
         $raceStart.RedirectStandardOutput=$true
         $raceStart.RedirectStandardError=$true
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_COMMON']=$common
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_READY']=$ready
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_TARGET']=$path
         $writer=[RooIndustriesJobChild]::Start($raceStart)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
@@ -61,14 +64,15 @@ try {
     }
     $killed=Join-Path $root 'killed.json'
     Write-RooIndustriesOperationJson @{generation=0;check=0} $killed
-    $target=$killed.Replace("'","''")
-    $write="Write-RooIndustriesOperationJson @{generation=`$n;check=`$n} '$target'"
-    $loop=". '$common'; for(`$n=1;;`$n++){$write; if(`$n -eq 1){[Console]::Out.WriteLine('ready')}}"
+    $write="Write-RooIndustriesOperationJson @{generation=`$n;check=`$n} `$env:ROO_INDUSTRIES_STATE_TARGET"
+    $loop=". `$env:ROO_INDUSTRIES_STATE_COMMON; for(`$n=1;;`$n++){$write; if(`$n -eq 1){[Console]::Out.WriteLine('ready')}}"
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($loop))
     $samples=0;$absent=0;$kills=0;$unreadable=0;$lost=''
     for($attempt=0;$attempt -lt 60;$attempt++){
         $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
         $start.RedirectStandardOutput=$true
+        $start.EnvironmentVariables['ROO_INDUSTRIES_STATE_COMMON']=$common
+        $start.EnvironmentVariables['ROO_INDUSTRIES_STATE_TARGET']=$killed
         $child=[RooIndustriesJobChild]::Start($start)
         try {
             if($child.ReadLine(30000,'The killed writer') -ne 'ready'){$child.Stop('The killed writer never reached its loop')}

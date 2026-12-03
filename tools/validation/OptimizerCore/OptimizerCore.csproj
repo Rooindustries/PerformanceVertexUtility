@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../Shared/PowerShellText.cs" Link="PowerShellText.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
     <Compile Include="../ChildEnvironment/ChildEnv.cs" Link="ChildEnv.cs" />
     <Compile Include="../ProcessOutput/RooIndustriesProcessFixture.cs" Link="ProcessFixture.cs" />

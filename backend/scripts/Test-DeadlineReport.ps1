@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-deadline-report-' + [Guid]::NewGuid().ToString('N'))
+$common = Join-Path $PSScriptRoot 'Validation.Common.Process.ps1'
 $token = 'Local\RooIndustriesDeadlineReport-' + [Guid]::NewGuid().ToString('N')
 $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $token)
 $everyone = New-Object Security.Principal.SecurityIdentifier 'S-1-1-0'
@@ -22,6 +23,7 @@ function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'fixture.ps1') + '"'
+    $start.Arguments += ' "' + $common + '" "' + $root + '"'
     $start.StandardErrorEncoding = $Encoding
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $Folder 'fixture.deadline'
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
@@ -56,14 +58,15 @@ try {
     $command += '$e=[Console]::OpenStandardError();$e.Write([byte[]](' + $stderr + '),0,13);$e.Flush();'
     $command += '[IO.File]::WriteAllText($env:ROO_INDUSTRIES_FIXTURE_READY,'''');Start-Sleep 60'
     $fixture = @(
-        ". '" + (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1').Replace("'", "''") + "'"
+        'param([string]$Common, [string]$Root)'
+        '. $Common'
         '$start = [Diagnostics.ProcessStartInfo]::new(''powershell.exe'')'
         '$start.RedirectStandardOutput = $true'
         '$start.RedirectStandardError = $true'
         '$start.Arguments = ''-NoProfile -Command ' + $command.Replace("'", "''") + ''''
         '$start.StandardOutputEncoding = [Text.Encoding]::GetEncoding(437)'
         '$start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)'
-        '$ready = Join-Path ''' + $root.Replace("'", "''") + ''' ([Guid]::NewGuid().ToString(''N''))'
+        '$ready = Join-Path $Root ([Guid]::NewGuid().ToString(''N''))'
         '$start.EnvironmentVariables[''ROO_INDUSTRIES_FIXTURE_READY''] = $ready'
         '$child = [RooIndustriesJobChild]::Start($start)'
         '$clock = [Diagnostics.Stopwatch]::StartNew()'
@@ -147,17 +150,19 @@ try {
 
     $pidFile = Join-Path $root 'breakaway.pid'
     $runnerScript = @(
-        ". '" + (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1').Replace("'", "''") + "'"
+        'param([string]$Common, [string]$PidFile)'
+        '. $Common'
         '$ping = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot ''System32\PING.EXE''), ''-n 300 127.0.0.1'')'
         '$ping.RedirectStandardOutput = $true'
         '$ping.RedirectStandardError = $true'
         '$owned = [RooIndustriesJobChild]::Start($ping, $true)'
-        "[IO.File]::WriteAllText('" + $pidFile.Replace("'", "''") + "', [string]`$owned.Id)"
+        '[IO.File]::WriteAllText($PidFile, [string]$owned.Id)'
         'Start-Sleep 300'
     ) -join [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $root 'runner.ps1'), $runnerScript, [Text.UTF8Encoding]::new($true))
     $runnerStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $runnerStart.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'runner.ps1') + '"'
+    $runnerStart.Arguments += ' "' + $common + '" "' + $pidFile + '"'
     $runnerStart.RedirectStandardOutput = $true
     $runnerStart.RedirectStandardError = $true
     $runner = [RooIndustriesJobChild]::Start($runnerStart)
@@ -169,7 +174,8 @@ try {
         Check $ping.WaitForExit(15000) 'A job that allows breakaway still ends its processes when its owner is killed'
     } finally { $runner.Dispose() }
 
-    Add-Type -TypeDefinition @'
+    $queryOnly = Join-Path $root 'query-only.cs'
+    [IO.File]::WriteAllText($queryOnly, @'
 using System;
 using System.Runtime.InteropServices;
 public static class RooIndustriesQueryOnlyJob {
@@ -185,7 +191,8 @@ public static class RooIndustriesQueryOnlyJob {
         return narrowed;
     }
 }
-'@
+'@)
+    Add-Type -Path $queryOnly
     $stuckStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\PING.EXE'), '-n 300 127.0.0.1')
     $stuckStart.RedirectStandardOutput = $true
     $stuckStart.RedirectStandardError = $true
@@ -203,6 +210,50 @@ public static class RooIndustriesQueryOnlyJob {
         $stuck.Dispose()
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
+
+    $stopFolder = Join-Path $root 'undying'
+    [IO.Directory]::CreateDirectory($stopFolder) | Out-Null
+    $stopScript = @(
+        'param([string]$Common, [string]$QueryOnly)'
+        '. $Common'
+        'Add-Type -Path $QueryOnly'
+        '$ping = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot ''System32\PING.EXE''), ''-n 300 127.0.0.1'')'
+        '$ping.RedirectStandardOutput = $true'
+        '$ping.RedirectStandardError = $true'
+        '$undying = [RooIndustriesJobChild]::Start($ping)'
+        '$field = [RooIndustriesJobChild].GetField(''job'', [Reflection.BindingFlags]''NonPublic,Instance'')'
+        '$full = $field.GetValue($undying)'
+        '$narrowed = [RooIndustriesQueryOnlyJob]::Narrow($full)'
+        'try {'
+        '    $field.SetValue($undying, $narrowed)'
+        '    try { $undying.Stop(''The undying child did not end'') } catch { }'
+        '} finally {'
+        '    $field.SetValue($undying, $full)'
+        '    $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)'
+        '    $undying.Dispose()'
+        '}'
+    ) -join [Environment]::NewLine
+    [IO.File]::WriteAllText((Join-Path $root 'undying.ps1'), $stopScript, [Text.UTF8Encoding]::new($true))
+    $stopStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+    $stopStart.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'undying.ps1') + '"'
+    $stopStart.Arguments += ' "' + $common + '" "' + $queryOnly + '"'
+    $stopStart.RedirectStandardOutput = $true
+    $stopStart.RedirectStandardError = $true
+    $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $stopFolder 'fixture.deadline'
+    $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
+    $stopRun = [RooIndustriesJobChild]::Start($stopStart)
+    try { $stopRun.Finish(120000, 'The undying child fixture') } finally { $stopRun.Dispose() }
+    Check $signal.WaitOne(0) 'Stopping a job that cannot be ended still raises the run signal'
+    $ended = 'The undying child did not end (the child could not be ended: '
+    $textRecord = @(Get-ChildItem -LiteralPath $stopFolder -Filter '*.txt')
+    $rawRecord = @(Get-ChildItem -LiteralPath $stopFolder -Filter '*.raw')
+    $text = if ($textRecord.Count -eq 1) { [IO.File]::ReadAllText($textRecord[0].FullName) } else { '' }
+    $raw = ''
+    if ($rawRecord.Count -eq 1) { $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($rawRecord[0].FullName)) }
+    Check $text.StartsWith('Deadline: ' + $ended) 'The deadline heading of a stop that could not end its job says so'
+    Check $raw.StartsWith('Deadline: ' + $ended) 'The raw record of a stop that could not end its job says so'
+    $why = $text.Contains('still running') -and $raw.Contains('still running')
+    Check $why 'Both records carry why the job could not be ended'
 } finally {
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         $acl = Get-Acl -LiteralPath $folder.FullName
