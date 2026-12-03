@@ -102,11 +102,13 @@ try {
     if (@(Get-Process -Name $appName -ErrorAction SilentlyContinue).Count) {
         throw 'Another app window is open; this run left it alone.'
     }
-    & (Join-Path $root 'tools\scripts\Build-Frontend.ps1') -Configuration Debug -DotNetPath $DotNetPath
+    if (-not $DotNetPath) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
+    $appRoot = Join-Path $root ('docs\internal\frontend\' + $appName)
+    $project = Join-Path $appRoot ($appName + '.csproj')
+    & $DotNetPath build $project --configuration Debug -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
     if ($LASTEXITCODE) { throw 'The app build failed.' }
-    $bin = Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin'
-    $builds = Get-ChildItem -LiteralPath $bin -Recurse -Filter ($appName + '.exe')
-    $exe = @($builds | Where-Object { $_.FullName -like '*\Debug\*' })[0].FullName
+    $builds = Get-ChildItem -LiteralPath (Join-Path $appRoot 'bin\x64\Debug') -Recurse -Filter ($appName + '.exe')
+    $exe = @($builds | Sort-Object LastWriteTimeUtc -Descending)[0].FullName
 
     Open-App
     $clock = [Diagnostics.Stopwatch]::StartNew()
