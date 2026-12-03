@@ -6,16 +6,23 @@ New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
 $setupLimit=125000
-function Stop-Tree([int]$Id){
-    $all=@(Get-CimInstance Win32_Process)
-    $ids=[Collections.Generic.List[int]]::new()
-    $ids.Add($Id)
-    for($i=0;$i -lt $ids.Count;$i++){
-        foreach($row in @($all|Where-Object {$_.ParentProcessId -eq $ids[$i]})){$ids.Add([int]$row.ProcessId)}
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+function Stop-Tree($Root,$Processes){
+    $tree=[Collections.Generic.List[object]]::new()
+    $tree.Add($Root)
+    for($i=0;$i -lt $tree.Count;$i++){
+        $parent=$tree[$i]
+        foreach($row in @($Processes|Where-Object {$_.ParentProcessId -eq $parent.ProcessId})){
+            if($row.CreationDate -and $row.CreationDate -gt $parent.CreationDate){$tree.Add($row)}
+        }
     }
-    $open=@($ids|ForEach-Object {try{[Diagnostics.Process]::GetProcessById($_)}catch{$null}}|Where-Object {$_})
-    & taskkill.exe /PID $Id /T /F|Out-Null
-    foreach($process in $open){[void]$process.WaitForExit(15000);$process.Dispose()}
+    $targets=@($tree|ForEach-Object {
+        [pscustomobject]@{processId=$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}
+    })
+    foreach($outcome in @(Stop-RooIndustriesProcesses $targets 15000)){
+        if($outcome.result -in 'Stopped','Gone'){continue}
+        [string]$outcome.target.processId+' '+$outcome.result+' '+$outcome.code
+    }
 }
 function Compile([string]$Script,[string]$OutputName){
     $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
@@ -25,6 +32,29 @@ function Compile([string]$Script,[string]$OutputName){
     if($code -ne 0){throw 'The compiled setup proof failed to build'}
 }
 try {
+    $ping=Join-Path ([Environment]::SystemDirectory) 'ping.exe'
+    $pings=@()
+    try{
+        foreach($name in 'older','parent','child'){
+            $pings+=Start-Process -FilePath $ping -ArgumentList '-n 900 127.0.0.1' -WindowStyle Hidden -PassThru
+            $null=$pings[-1].Handle
+            Start-Sleep -Milliseconds 50
+        }
+        $older,$parent,$young=$pings
+        $listed=@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -in $older.Id,$young.Id})
+        $stale=@($listed|Select-Object ProcessId,@{n='ParentProcessId';e={$parent.Id}},CreationDate,ExecutablePath)
+        $top=[pscustomobject]@{ProcessId=$parent.Id;CreationDate=$parent.StartTime;ExecutablePath=$ping}
+        $left=@(Stop-Tree $top $stale)
+        $stopped=$parent.WaitForExit(15000) -and $young.WaitForExit(15000)
+        $kept=$stale.Count -eq 2 -and $stopped -and -not $older.HasExited -and -not $left.Count
+        Check $kept 'The timeout cleanup stops only processes started after their parent' ($left -join '; ')
+    }
+    finally{
+        foreach($process in $pings){
+            if(-not $process.HasExited){$process.Kill();[void]$process.WaitForExit(5000)}
+            $process.Dispose()
+        }
+    }
     $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
     if(-not$iscc){throw 'Inno Setup 6 was not found'}
     [IO.File]::WriteAllText((Join-Path $OutDir 'compiler.txt'),$iscc+"`n"+(Get-Item -LiteralPath $iscc).VersionInfo.FileVersion)
@@ -133,10 +163,16 @@ $wrapper
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{
+            $root=[pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}
             if(-not $child.WaitForExit($setupLimit)){
-                Stop-Tree $child.Id
                 Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $case
-                throw ('The native setup event proof timed out ('+$case+')')
+                $timedOut='The native setup event proof timed out ('+$case+')'
+                $left=@()
+                $processes=@()
+                try{$processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)}catch{$left+=$_.Exception.Message}
+                try{$left+=@(Stop-Tree $root $processes)}catch{$left+=$_.Exception.Message}
+                if($left.Count){$timedOut+=': '+($left -join '; ')}
+                throw $timedOut
             }
             $exit=$child.ExitCode
         }
@@ -152,7 +188,7 @@ $wrapper
         }
     }
 } finally {
-    [FolderFixture]::End()
+    if('FolderFixture' -as [type]){[FolderFixture]::End()}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
 }

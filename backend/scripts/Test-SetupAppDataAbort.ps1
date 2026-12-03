@@ -19,5 +19,5 @@ try{
     }
 }
 finally{
-    if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Recurse -Force}
+    if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction Continue}
 }
