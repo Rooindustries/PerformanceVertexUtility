@@ -370,7 +370,7 @@ function Get-Process{
     finally{Remove-Item -LiteralPath Function:\Get-CimInstance;[RooIndustriesProcessFixture]::RestoreDebug($debug)}
     Expect ((Win32 $thrown 5) -and -not $governor.HasExited) ('A governor that refuses to stop and then lists with a blank command line is still reported: '+$thrown.Message)
     $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
-    foreach($refusing in $pair){Deny $refusing 0}
+    foreach($refusing in $pair){Deny $refusing 0x101000}
     $debug=[RooIndustriesProcessFixture]::SetDebug($false)
     try{$clock=[Diagnostics.Stopwatch]::StartNew();$outcomes=@(Stop-RooIndustriesProcesses @($pair|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.get_StartTime().ToUniversalTime().ToFileTimeUtc();precision=1;image=$hostExe}}) 10000);$spent=$clock.ElapsedMilliseconds}
     finally{[RooIndustriesProcessFixture]::RestoreDebug($debug)}
@@ -538,7 +538,7 @@ switch($Scenario){
         function Get-Process{Refusing ([datetime]::FromFileTimeUtc(133000000000000000))}
         function Add-Type{throw 'The compiler could not write its output'}
         $policyAst=[Management.Automation.Language.Parser]::ParseFile($Policy,[ref]$null,[ref]$null)
-        $fallback=$policyAst.Find({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.Text -like '*Stop-RooIndustriesProcess $target*'},$true).Extent.Text
+        $fallback=@($policyAst.FindAll({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.Text -like '*Stop-RooIndustriesProcess $target*'},$true))[-1].Extent.Text
         $target=[pscustomobject]@{processId=910003;creationTimeFileTimeUtc='133000000000000000';executablePath=$Worker}
         $out.policyCode=try{. ([scriptblock]::Create($fallback));0}catch{Win32Code $_}
         $out.policyCalls=@($script:calls)

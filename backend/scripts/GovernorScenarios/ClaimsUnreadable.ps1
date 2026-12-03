@@ -377,7 +377,7 @@ $found=Get-RooIndustriesRuleMatch ([pscustomobject]@{name='probe.exe';commandLin
     $body=@'
 Add-Type -TypeDefinition 'public static class RooIndustriesProcessPolicyCommandLineReader { public static string TryGetCommandLine(int processId) { return null; } }'
 function global:Get-CimInstance{foreach($row in @(CimCmdlets\Get-CimInstance @args)){if($row.ProcessId -eq [int]$probeId -and ($blankAlways -eq 'True' -or [string](Get-Process -Id ([int]$probeId)).PriorityClass -eq 'BelowNormal')){[pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$row.ExecutablePath;CommandLine=$null;CreationDate=$row.CreationDate}}else{$row}}}
-$output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 3 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
+$output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 8 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
 [IO.File]::WriteAllText($resultPath,$output)
 '@
     foreach($case in 'kept','excluded'){
@@ -386,7 +386,7 @@ $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePa
         $rule=[ordered]@{ruleId=('claims-unreadable-'+$case);enabled=$true;allowConfirmedApply=$true;match=$match;controls=[ordered]@{priorityClass='BelowNormal'};reason='Claims unreadable command scenario.';reasonCodes=@('CLAIMS_UNREADABLE_COMMAND');scenarioTags=@('validation');risk='low'}
         $profile=[ordered]@{schemaVersion=1;productName='Roo Industries Optimization Suite';profileId=('claims-unreadable-'+$case);name='Claims unreadable command';profileKind='persistent-process-policy';risk='low';targetScenario='Claims unreadable command scenario.'
             protectedCatalogPath=(Join-Path $repoRoot 'backend\profiles\protected-processes.json')
-            policy=[ordered]@{session=[ordered]@{pollIntervalSeconds=1;maxSessionDurationSeconds=3};safety=[ordered]@{confirmedApplyRequiresRuleAllow=$true;confirmedApplyRequiresPathRoot=$true;confirmedApplyPathRoots=@((Split-Path $path -Parent))};protectedProcesses=@();rules=@($rule)}
+            policy=[ordered]@{session=[ordered]@{pollIntervalSeconds=1;maxSessionDurationSeconds=8};safety=[ordered]@{confirmedApplyRequiresRuleAllow=$true;confirmedApplyRequiresPathRoot=$true;confirmedApplyPathRoots=@((Split-Path $path -Parent))};protectedProcesses=@();rules=@($rule)}
             telemetryTargets=@('persistent-policy-enforcement')
             rollbackPolicy=[ordered]@{supported=$true;scope='persistent-process-policy-controls';stateRoot='temp-validation-state';restoreOriginalPriorityClass=$true;restoreOriginalAffinityMask=$true;restoreOriginalIoPriority=$true;restoreOriginalGpuPriority=$true}
             safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
@@ -395,10 +395,10 @@ $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePa
         $result=Invoke-ClaimsChild $body @{profilePath=$profilePath;stateRoot=$state;probeId=$probe.Id;blankAlways=($case -eq 'excluded')}
         $priority=Read-Field $probe 'cpuPriority'
         $dropped=@($result.skippedItems|Where-Object {$_.reason -eq 'Policy-controlled process exited before restore.'}).Count
-        Note ('policyUnreadableCommand-'+$case) @{priority=$priority;changed=@($result.changedItems).Count;dropped=$dropped;restorable=$result.restorable;error=$result.error}
+        Note ('policyUnreadableCommand-'+$case) @{priority=$priority;polls=$result.pollCount;changed=@($result.changedItems).Count;dropped=$dropped;restorable=$result.restorable;error=$result.error}
         if($result.restorable){$stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)}
         if($case -eq 'kept'){
-            Assert ($dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) 'A controlled process whose command line turns unreadable stays under the session instead of being dropped as exited'
+            Assert ($result.pollCount -ge 3 -and $dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) 'A controlled process whose command line turns unreadable stays under the session instead of being dropped as exited'
             Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the session put the process with an unreadable command line back'
         } else {
             Assert (@($result.changedItems).Count -eq 0 -and $priority -eq 'Normal') 'A process whose command line is unreadable is not changed by a rule that excludes it by command line'
