@@ -113,7 +113,7 @@ begin
   Sleep(2000);
   Note('B finished=' + IntToStr(Ord(FileExists(Work + '\finished.txt'))));
 
-  Ran := RunBounded(Work + '\stand-in.exe', 'spawn 1 0 60000 exit 50000', Work + '\setup-temp', 3000, Code);
+  Ran := RunBounded(Work + '\stand-in.exe', 'hold 60000 exit 1000', Work + '\setup-temp', 3000, Code);
   Note('H ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
 
   Ran := RunBounded(Work + '\missing\nothing.exe', '', Work, 3000, Code);
