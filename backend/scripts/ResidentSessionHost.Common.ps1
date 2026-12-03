@@ -165,27 +165,25 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
                 Marshal.GetLastWin32Error(), "The program path could not be read");
         ImagePath = name.ToString();
     }
-    public string CommandLine {
-        get {
-            if (commandLine != null) return commandLine;
-            var buffer = Marshal.AllocHGlobal(65536);
-            try {
-                int returned, status;
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (true) {
-                    status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
-                    CommandReadHook(ref status);
-                    if (status != unchecked((int)0x8000000D) || clock.ElapsedMilliseconds >= 10000 || WaitForSingleObject(handle, 50) == 0) break;
-                }
-                if (status != 0) {
-                    if (WaitForSingleObject(handle, 1000) == 0) return "";
-                    throw new InvalidOperationException("The command line could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
-                }
-                var length = (ushort)Marshal.ReadInt16(buffer) / 2;
-                commandLine = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
-                return commandLine;
-            } finally { Marshal.FreeHGlobal(buffer); }
-        }
+    public string ReadCommandLine() {
+        if (commandLine != null) return commandLine;
+        var buffer = Marshal.AllocHGlobal(65536);
+        try {
+            int returned, status;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true) {
+                status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
+                CommandReadHook(ref status);
+                if (status != unchecked((int)0x8000000D) || clock.ElapsedMilliseconds >= 10000 || WaitForSingleObject(handle, 50) == 0) break;
+            }
+            if (status != 0) {
+                if (WaitForSingleObject(handle, 1000) == 0) return "";
+                throw new InvalidOperationException("The command line could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
+            }
+            var length = (ushort)Marshal.ReadInt16(buffer) / 2;
+            commandLine = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
+            return commandLine;
+        } finally { Marshal.FreeHGlobal(buffer); }
     }
     public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
         var opened = OpenProcess(0x00101000u | (terminate ? 1u : 0u), false, id);
@@ -293,7 +291,7 @@ function Test-RooIndustriesGovernorArguments {
 function Test-RooIndustriesGovernorIdentity {
     param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
     $image = Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable
-    return $image -and (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot) -and -not $Governor.Exited
+    return $image -and (Test-RooIndustriesGovernorArguments $Governor.ReadCommandLine() $PolicyRoot) -and -not $Governor.Exited
 }
 
 function Open-RooIndustriesResidentGovernor {

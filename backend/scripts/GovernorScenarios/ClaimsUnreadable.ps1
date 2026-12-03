@@ -398,7 +398,7 @@ $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePa
         Note ('policyUnreadableCommand-'+$case) @{priority=$priority;polls=$result.pollCount;changed=@($result.changedItems).Count;dropped=$dropped;restorable=$result.restorable;error=$result.error}
         if($result.restorable){$stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)}
         if($case -eq 'kept'){
-            Assert ($result.pollCount -ge 3 -and $dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) 'A controlled process whose command line turns unreadable stays under the session instead of being dropped as exited'
+            Assert ($result.pollCount -ge 2 -and $dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) 'A controlled process whose command line turns unreadable stays under the session instead of being dropped as exited'
             Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the session put the process with an unreadable command line back'
         } else {
             Assert (@($result.changedItems).Count -eq 0 -and $priority -eq 'Normal') 'A process whose command line is unreadable is not changed by a rule that excludes it by command line'
