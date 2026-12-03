@@ -56,7 +56,7 @@
     "Test-ProcessGovernorRuntime.ps1": 47,
     "Test-ProcessInheritance.ps1": 6,
     "Test-ProcessPolicyRuntime.ps1": 87,
-    "Test-ProcessPolicyWorker.ps1": 421,
+    "Test-ProcessPolicyWorker.ps1": 435,
     "Test-ProcessProfileBackend.ps1": 31,
     "Test-ProtectedGameSessions.ps1": 90,
     "Test-RooIndustriesResidentBackendRuntime.ps1": 11,
