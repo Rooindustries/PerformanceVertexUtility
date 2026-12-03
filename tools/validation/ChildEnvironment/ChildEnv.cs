@@ -282,6 +282,7 @@ static class ProcessEnvironmentReader
             catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
             Thread.Sleep(5);
         }
+        throw new InvalidOperationException("The child exited or did not load its runtime within 10 seconds, so its environment was not read.");
     }
 
     internal static Action<int>? ReadingForTests { get; set; }

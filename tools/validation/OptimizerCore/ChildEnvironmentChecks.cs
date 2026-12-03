@@ -58,6 +58,13 @@ static class ChildEnvironmentChecks
 
     static void ControlHelper(Action<bool, string> check, string mode)
     {
+        foreach (var (file, arguments, kind) in new[] { ("cmd.exe", "/d /c exit 0", "exited"), ("PING.EXE", "-n 15 127.0.0.1", "never loads its runtime") })
+        {
+            using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, file), arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+            var refused = false;
+            try { ProcessEnvironmentReader.Running(child); } catch (InvalidOperationException) { refused = true; } finally { if (!child.HasExited) child.Kill(); child.WaitForExit(); }
+            check(refused, "The environment reader refuses to read a child that " + kind + " instead of reading it anyway");
+        }
         var address = new ControlAddress("filesystem", "ntfs", "last-access");
         var baseline = PowerShellControls.Read(address);
         var lastAccess = baseline.Value.GetInt32();

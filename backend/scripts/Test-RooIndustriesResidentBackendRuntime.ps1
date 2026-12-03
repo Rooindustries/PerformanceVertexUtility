@@ -131,11 +131,11 @@ function Assert-GovernorStarted {
 function Invoke-Footprint {
     param(
         [string]$Root, [int]$ProcessId, [int]$Seconds,
-        [string]$Created = '', [string]$Ready = '', [string]$Program = $hostExe
+        [string]$Created = '', [string]$Ready = '', [string]$Program = $hostExe,
+        [string]$Script = (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1')
     )
     $arguments = @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1'),
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script,
         '-PolicyRoot', $Root, '-ProcessId', [string]$ProcessId, '-SampleDurationSeconds', [string]$Seconds,
         '-CreationFileTime', $Created, '-HostExecutable', $Program, '-ReadyPath', $Ready,
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
@@ -489,6 +489,16 @@ try {
     $window = [int](Read-RooIndustriesJsonFile $budgetProfilePath).measurement.idleSampleDurationSeconds
     $schemaPath = Join-Path $repoRoot 'backend\contracts\roo-industries-backend-contracts.schema.json'
     $footprintRequired = @((Read-RooIndustriesJsonFile $schemaPath).'$defs'.backendFootprintResult.required)
+    $startingFootprint = Join-Path $tempRoot 'footprint-starting.ps1'
+    Set-Content -LiteralPath $startingFootprint -Encoding ASCII -Value @'
+param([string]$PolicyRoot,[int]$ProcessId,[int]$SampleDurationSeconds,[string]$CreationFileTime,[string]$HostExecutable,[string]$ReadyPath,[int]$PollIntervalMilliseconds,[string]$BudgetProfilePath,[string]$OutputPath)
+$scripts = 'SCRIPTS'
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'ResidentSessionHost.Common.ps1'), [ref]$null, [ref]$null)
+$source = $ast.Find({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like '*class RooIndustriesGovernorHandle*' }, $true).Value
+Add-Type -TypeDefinition ($source + "`npublic sealed partial class RooIndustriesGovernorHandle { static int notYet = 3; static partial void CommandReadHook(ref int status) { if (notYet > 0) { notYet--; status = unchecked((int)0x8000000D); } } }")
+& (Join-Path $scripts 'Measure-RooIndustriesBackendFootprint.ps1') @PSBoundParameters
+exit $LASTEXITCODE
+'@.Replace('SCRIPTS', $PSScriptRoot)
 
     $decoyRoot = Join-Path $tempRoot 'other-rules'
     $null = New-Item -ItemType Directory -Path $decoyRoot -Force
@@ -524,6 +534,15 @@ try {
 
     Assert-GovernorStarted (Start-Governor) 'with its app closed'
     Assert-Measured 'Resident governor with a saved rule and its app closed'
+    if ($script:governor) {
+        $starting = Invoke-Footprint $policyRoot $script:governor.ProcessId 2 ([string]$script:governor.CreationFileTime) -Script $startingFootprint
+        $startingErrors = @($starting.result.errors | ForEach-Object { $_.message }) -join ' '
+        if ($starting.result.status -eq 'completed' -and $starting.result.residentProcess.processId -eq $script:governor.ProcessId) {
+            Add-Pass 'A governor whose command line reads as not readable yet three times is measured once it reads'
+        } else {
+            Add-Failure "A governor whose command line was not readable yet failed the measurement: $($starting.result.status) $startingErrors"
+        }
+    }
     $lastCreated = [string]$script:governor.CreationFileTime
     $statePath = Join-Path $policyRoot 'host.json'
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')

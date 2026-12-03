@@ -357,6 +357,24 @@ function Get-Process{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
+    . (Read-Function 'Invoke-GovernorSetup.ps1' 'Test-Alive')
+    $governor=Start-Held $hostExe @('wait')
+    $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
+    $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$row.CreationDate}
+    $script:listings=1
+    function Get-CimInstance{$script:listings++;if($script:listings -eq 1){$script:workerRow}else{[pscustomobject]@{ProcessId=$script:workerRow.ProcessId;ExecutablePath=$hostExe;CommandLine=$null;CreationDate=$script:workerRow.CreationDate}}}
+    $alive=Test-Alive (Identity $governor) ''
+    Expect ($alive -eq $true) ('A live governor whose command line Windows returns blank still counts as alive: '+$alive)
+    $script:listings=0;Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false);$thrown=$null
+    try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
+    finally{Remove-Item -LiteralPath Function:\Get-CimInstance;[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+    Expect ((Win32 $thrown 5) -and -not $governor.HasExited) ('A governor that refuses to stop and then lists with a blank command line is still reported: '+$thrown.Message)
+    $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
+    foreach($refusing in $pair){Deny $refusing 0}
+    $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+    try{$clock=[Diagnostics.Stopwatch]::StartNew();$outcomes=@(Stop-RooIndustriesProcesses @($pair|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.get_StartTime().ToUniversalTime().ToFileTimeUtc();precision=1;image=$hostExe}}) 10000);$spent=$clock.ElapsedMilliseconds}
+    finally{[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+    Expect (@($outcomes|Where-Object {$_.result -eq 'Error' -and $_.code -eq 5}).Count -eq 2 -and @($pair|Where-Object {$_.HasExited}).Count -eq 0 -and $spent -lt 1800) ('Two processes that refuse to stop share one one-second wait for an exit: '+$spent+' ms, '+(@($outcomes|ForEach-Object {[string]$_.result+' '+$_.code}) -join ', '))
     $stopType='RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]
     $timed=$stopType -and $stopType.GetField('SlowExitForTests') -and $stopType::SlowExitForTests -is [Collections.IDictionary]
     foreach($exits in @(@(3000,3000),@(25000,3000))){
@@ -384,7 +402,7 @@ function Get-Process{
 param([string]$Setup,[string]$Common,[string]$Scenario,[string]$Worker,[string]$Hooks,[string]$Fixture,[string]$Policy)
 $ErrorActionPreference='Stop'
 . $Common
-if($Scenario -eq 'refused'){Microsoft.PowerShell.Utility\Add-Type -Path $Fixture}
+if($Scenario -in 'refused','held-session'){Microsoft.PowerShell.Utility\Add-Type -Path $Fixture}
 $ast=[Management.Automation.Language.Parser]::ParseFile($Setup,[ref]$null,[ref]$null)
 foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments','Save-SetupFile','Save-SetupFileByMove'},$true)){
     $text=$node.Extent.Text
@@ -405,6 +423,15 @@ function Start-Worker{
 }
 function Row($p){$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id);[pscustomobject]@{ProcessId=$p.Id;Name='Optimizer.Host.exe';ExecutablePath=$Worker;CommandLine=('"'+$Worker+'" policy-run request');CreationDate=$cim.CreationDate}}
 function Receipt($p){[pscustomobject]@{processId=$p.Id;creationTimeFileTimeUtc=$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();executablePath=$Worker}}
+function Win32Code($record){$e=$record.Exception;while($e -and $e -isnot [ComponentModel.Win32Exception]){$e=$e.InnerException};if($e){$e.NativeErrorCode}else{-1}}
+function Refusing($started){
+    $double=[pscustomobject]@{Id=910003;StartTime=$started}
+    Add-Member -InputObject $double -MemberType ScriptProperty -Name Handle -Value {$script:calls.Add('Handle');[IntPtr]::new(1)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name Kill -Value {$script:calls.Add('Kill');throw [ComponentModel.Win32Exception]::new(5)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name WaitForExit -Value {param($ms)$script:calls.Add('WaitForExit');throw [ComponentModel.Win32Exception]::new(6)}
+    Add-Member -InputObject $double -MemberType ScriptMethod -Name Dispose -Value {}
+    $double
+}
 $out=[ordered]@{}
 switch($Scenario){
     'gone' {
@@ -506,6 +533,38 @@ switch($Scenario){
         if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
         $script:fixtureProcess.Dispose()
     }
+    'held-policy' {
+        $script:calls=New-Object Collections.Generic.List[string]
+        function Get-Process{Refusing ([datetime]::FromFileTimeUtc(133000000000000000))}
+        function Add-Type{throw 'The compiler could not write its output'}
+        $policyAst=[Management.Automation.Language.Parser]::ParseFile($Policy,[ref]$null,[ref]$null)
+        $fallback=$policyAst.Find({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.Text -like '*Stop-RooIndustriesProcess $target*'},$true).Extent.Text
+        $target=[pscustomobject]@{processId=910003;creationTimeFileTimeUtc='133000000000000000';executablePath=$Worker}
+        $out.policyCode=try{. ([scriptblock]::Create($fallback));0}catch{Win32Code $_}
+        $out.policyCalls=@($script:calls)
+        $script:calls.Clear()
+        $validationAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $Policy) 'Validation.Common.ps1'),[ref]$null,[ref]$null)
+        foreach($node in $validationAst.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-RooIndustriesValidationProcess','Wait-RooIndustriesValidationProcess'},$true)){. ([scriptblock]::Create($node.Extent.Text.Replace('[System.Diagnostics.Process]$Process','$Process')))}
+        $out.validationCode=try{Stop-RooIndustriesValidationProcess (Get-Process);0}catch{Win32Code $_}
+        $out.validationCalls=@($script:calls)
+    }
+    'held-session' {
+        $script:calls=New-Object Collections.Generic.List[string]
+        $script:fixtureProcess=Start-Worker
+        [RooIndustriesProcessFixture]::Allow($script:fixtureProcess.Handle,0x101000);$debug=[RooIndustriesProcessFixture]::SetDebug($false)
+        try{
+            function Get-Process{Refusing $script:fixtureProcess.StartTime}
+            $sessionAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $Policy) 'Invoke-ProtectedGameSession.ps1'),[ref]$null,[ref]$null)
+            $loop=$sessionAst.Find({param($n)$n -is [Management.Automation.Language.ForEachStatementAst] -and $n.Variable.VariablePath.UserPath -eq 'process' -and $n.Condition.Extent.Text -eq '$tree'},$true).Extent.Text
+            $tree=@(CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$script:fixtureProcess.Id))
+            $failed=$false;$results=@();$appExe=$Worker
+            . ([scriptblock]::Create($loop))
+            $out.session=[string]@($results)[0].error
+        } finally {[RooIndustriesProcessFixture]::RestoreDebug($debug)}
+        $script:fixtureProcess.Refresh();$out.sessionAlive=-not $script:fixtureProcess.HasExited
+        if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
+        $script:fixtureProcess.Dispose()
+    }
 }
 $out|ConvertTo-Json -Compress
 '@
@@ -529,6 +588,11 @@ $out|ConvertTo-Json -Compress
     Expect ([string]$policy.policy -eq 'completed' -and $policy.ended -and $policy.recovered -eq 1) ('Without the stop helper, the policy worker still ends its governor and restores settings: '+$policy.policy+' (ended '+$policy.ended+', recovery runs '+$policy.recovered+')')
     $policyTimeout=Invoke-LoadCheck 'policy-timeout'
     Expect ([string]$policyTimeout.policy -eq 'completed' -and $policyTimeout.ended -and $policyTimeout.recovered -eq 1) ('A governor that exits just after the force-stop wait times out still gets its settings restored once: '+$policyTimeout.policy+' (ended '+$policyTimeout.ended+', recovery runs '+$policyTimeout.recovered+')')
+    $heldPolicy=Invoke-LoadCheck 'held-policy'
+    Expect ($heldPolicy.policyCode -eq 5 -and @($heldPolicy.policyCalls)[0] -eq 'Handle') ('Without the stop helper, the policy worker holds the governor''s handle before stopping it and keeps the refusal when the wait fails: Windows error '+$heldPolicy.policyCode+' after '+(@($heldPolicy.policyCalls) -join ', '))
+    Expect ($heldPolicy.validationCode -eq 5 -and @($heldPolicy.validationCalls)[0] -eq 'Handle') ('The validation stop helper holds the handle before stopping a process and keeps the refusal when the wait fails: Windows error '+$heldPolicy.validationCode+' after '+(@($heldPolicy.validationCalls) -join ', '))
+    $heldSession=Invoke-LoadCheck 'held-session'
+    Expect ([string]$heldSession.session -eq [ComponentModel.Win32Exception]::new(5).Message -and $heldSession.sessionAlive) ('Uninstall cleanup stops the app''s processes through the shared stop and reports one that refuses with its own error: '+$heldSession.session)
     $slow=Invoke-LoadCheck 'slow'
     Expect ([string]$slow.leftovers -like 'threw*' -and $slow.elapsed -ge 9000 -and $slow.elapsed -lt 11100) ('Leftover cleanup counts the stop helper load inside its one ten-second wait (load takes 1.6 s, worker listed 25 s): gave up after '+$slow.elapsed+' ms: '+$slow.leftovers)
 }

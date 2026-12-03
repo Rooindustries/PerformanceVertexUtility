@@ -163,10 +163,11 @@ sealed class FixtureProcess : IDisposable
     bool elevated, tokenElevated;
     internal long Creation { get; }
     internal object Receipt => new {pid,creationTimeFileTimeUtc=Creation.ToString(),image,command,sid,administrator=elevated,tokenElevated};
-    FixtureProcess(SafeProcessHandle handle, int pid, string evidence, string? command = null)
+    FixtureProcess(SafeProcessHandle handle, int pid, string evidence, string? command = null, string? creation = null)
     {
         Directory.CreateDirectory(evidence);
         this.pid=pid;this.handle = handle; Check(GetProcessTimes(handle, out var created, out _, out _, out _)); Creation = created;
+        if (creation is not null && created.ToString() != creation) throw new InvalidDataException("Fixture process creation changed.");
         var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); this.command = command ?? Command(handle);
     }
     void Token()
@@ -178,7 +179,7 @@ sealed class FixtureProcess : IDisposable
     internal static FixtureProcess Started(Process process, string evidence, bool persist = true)
     {
         Check(DuplicateHandle(GetCurrentProcess(), process.Handle, GetCurrentProcess(), out var held, 0, false, 2));
-        try { var info=process.StartInfo;var receipt=new FixtureProcess(held, process.Id, evidence, Launched(info.FileName,info.ArgumentList)+(info.Arguments.Length==0?"":" "+info.Arguments));receipt.Token();if(persist)receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
+        try { var info=process.StartInfo;var receipt=new FixtureProcess(held, process.Id, evidence, Launched(info));receipt.Token();if(persist)receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
     }
     internal static FixtureProcess Create(string executable, string[] args, string? sddl, string evidence)
     {
@@ -196,19 +197,19 @@ sealed class FixtureProcess : IDisposable
     internal static FixtureProcess Ready(string ready, string executable, string[] args, bool elevated, string evidence)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(ready)); var data = doc.RootElement;
-        var process = Attach(data.GetProperty("pid").GetInt32(), evidence) ?? throw new InvalidDataException("Readiness process already exited.");
+        var process = Attach(data.GetProperty("pid").GetInt32(), evidence, data.GetProperty("creationTimeFileTimeUtc").GetString()) ?? throw new InvalidDataException("Readiness process already exited.");
         try { process.Verify(executable, args, elevated); if (data.GetProperty("creationTimeFileTimeUtc").GetString() != process.Creation.ToString() || data.GetProperty("administrator").GetBoolean() != elevated) throw new InvalidDataException("Readiness identity/token contradicts native evidence."); process.Record(evidence);return process; } catch { process.RejectReceipt(evidence);process.Dispose(); throw; }
     }
     internal static FixtureProcess? Identity(RunningProcess identity, string[] args, bool elevated, string evidence)
     {
-        var process = Attach(identity.ProcessId, evidence); if (process is null) return null;
+        var process = Attach(identity.ProcessId, evidence, identity.CreationTimeFileTimeUtc); if (process is null) return null;
         try { process.Verify(identity.ExecutablePath, args, elevated); if (process.Creation.ToString() != identity.CreationTimeFileTimeUtc) throw new InvalidDataException("Fixture process creation changed."); process.Record(evidence);return process; } catch { process.RejectReceipt(evidence);process.Dispose(); throw; }
     }
-    static FixtureProcess? Attach(int pid, string evidence)
+    static FixtureProcess? Attach(int pid, string evidence, string? creation)
     {
         var handle = OpenProcess(0x101001, false, pid); if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); if (error == 87) return null; throw new Win32Exception(error); }
         if(WaitForSingleObject(handle,0)==0){handle.Dispose();return null;}
-        try { return new FixtureProcess(handle, pid, evidence); } catch when (WaitForSingleObject(handle, 1000) == 0) { handle.Dispose(); return null; } catch { handle.Dispose(); throw; }
+        try { return new FixtureProcess(handle, pid, evidence, null, creation); } catch when (WaitForSingleObject(handle, 1000) == 0) { handle.Dispose(); return null; } catch { handle.Dispose(); throw; }
     }
     void Verify(string executable, string[] args, bool expectedElevation)
     {
@@ -245,6 +246,27 @@ sealed class FixtureProcess : IDisposable
         try { var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
     }
     static string Launched(string executable, IEnumerable<string> args) => string.Join(" ", args.Prepend(executable).Select(arg => "\"" + arg + "\""));
+    static string Launched(ProcessStartInfo info)
+    {
+        var file = info.FileName.Trim(); var line = new StringBuilder(file.StartsWith('"') && file.EndsWith('"') ? file : "\"" + file + "\"");
+        if (info.ArgumentList.Count == 0) { if (info.Arguments.Length > 0) line.Append(' ').Append(info.Arguments); return line.ToString(); }
+        foreach (var arg in info.ArgumentList)
+        {
+            line.Append(' ');
+            if (arg.Length > 0 && !arg.Any(c => char.IsWhiteSpace(c) || c == '"')) { line.Append(arg); continue; }
+            line.Append('"');
+            for (var i = 0; i < arg.Length;)
+            {
+                var c = arg[i++];
+                if (c == '\\') { var run = 1; while (i < arg.Length && arg[i] == '\\') { i++; run++; } if (i == arg.Length) line.Append('\\', run * 2); else if (arg[i] == '"') { line.Append('\\', run * 2 + 1).Append('"'); i++; } else line.Append('\\', run); continue; }
+                line.Append(c == '"' ? "\\\"" : c.ToString());
+            }
+            line.Append('"');
+        }
+        return line.ToString();
+    }
+    internal string LaunchCommand => command;
+    internal static string NativeCommand(Process process) => Command(process.SafeHandle);
     static string[] Arguments(string command) { var pointer = CommandLineToArgvW(command, out var count); if (pointer == IntPtr.Zero) throw new Win32Exception(); try { return Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); } finally { LocalFree(pointer); } }
     static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
     public void Dispose() => handle.Dispose();
