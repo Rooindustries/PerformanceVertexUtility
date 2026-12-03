@@ -552,7 +552,12 @@ public static class RooIndustriesFileReplace
 
     private static void Remember(string target, Exception error)
     {
-        if (current != null) current.Refused[target] = error;
+        for (Scope scope = current; scope != null; scope = scope.Outer)
+        {
+            if (scope.Mode != Inherit && scope.Mode != Pass) continue;
+            scope.Refused[target] = error;
+            return;
+        }
     }
 
     private static void Expire(string target, Episode episode)

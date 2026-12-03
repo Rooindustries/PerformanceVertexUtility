@@ -29,6 +29,16 @@ static class LockedReplaceChecks
                 && File.ReadAllBytes(path).SequenceEqual(Bytes(1)) && !OperationFiles.Temporaries(path).Any(),
                 "A process that never asks to wait fails a save under another program's hold at once with the real error, as before: " + error?.Message);
 
+            using (RooIndustriesFileReplace.FailAtOnce())
+            {
+                (error, _) = WriteWhileHeld(path, 2, 300, null);
+                Exception? later = null;
+                try { OperationFiles.WriteBytes(path, Bytes(3)); } catch (Exception failure) { later = failure; }
+                check(error is IOException && later is null && File.ReadAllBytes(path).SequenceEqual(Bytes(3)),
+                    "A loop that fails at once saves the same file again once the hold ends, so one refusal never blocks it for good: " + later?.Message);
+            }
+            OperationFiles.WriteBytes(path, Bytes(1));
+
             (error, elapsed) = WriteWhileHeld(path, 2, 700, RooIndustriesFileReplace.Wait);
             Console.WriteLine($"Locked replace, released after 700 ms: {elapsed.TotalMilliseconds:F0} ms {error?.Message}");
             check(error is null && File.ReadAllBytes(path).SequenceEqual(Bytes(2)) && elapsed >= TimeSpan.FromMilliseconds(500) && !OperationFiles.Temporaries(path).Any(),
