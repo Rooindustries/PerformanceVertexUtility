@@ -43,6 +43,7 @@ var
   Index: Integer;
 begin
   Work := ExpandConstant('{param:work}');
+  ProcessStopFolder := Work + '\stop';
   if ExpandConstant('{param:migration}') = '1' then
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
@@ -111,6 +112,9 @@ begin
   Note('B ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
   Sleep(2000);
   Note('B finished=' + IntToStr(Ord(FileExists(Work + '\finished.txt'))));
+
+  Ran := RunBounded(Work + '\stand-in.exe', 'spawn 1 0 60000 exit 20000', Work + '\setup-temp', 3000, Code);
+  Note('H ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
 
   Ran := RunBounded(Work + '\missing\nothing.exe', '', Work, 3000, Code);
   Note('C ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));

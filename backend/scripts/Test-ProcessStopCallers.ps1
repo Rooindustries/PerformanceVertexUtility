@@ -549,7 +549,82 @@ $out|ConvertTo-Json -Compress
         }
         foreach($open in $tree.child,$tree.parent,$older){if($open -and -not $open.HasExited){End-Target $open.Id}}
     }
+    $olderGone='older process left with the parent''s ID'
+    $childName=Split-Path $standIn -Leaf
+    foreach($order in 'all start times known','child start time missing',$olderGone){
+        $older=if($order -eq $olderGone){Start-Held $standIn @('wait')}
+        $tree=Start-Parent ([Guid]::NewGuid().ToString('N'))
+        $script:change=switch($order){
+            'child start time missing' {
+                {param($Row) if($Row.ProcessId -eq $tree.child.Id){$Row.CreationDate=$null}}.GetNewClosure()
+            }
+            $olderGone {
+                {param($Row) if($Row.ProcessId -eq $older.Id){$Row.ParentProcessId=$tree.parent.Id}}.GetNewClosure()
+            }
+        }
+        $report=@()
+        $thrown=$null
+        try{$report=@(Stop-RooIndustriesProcessTree $tree.parent.Id)}
+        catch{$thrown=$_.Exception.Message}
+        finally{$script:change=$null}
+        $label='Setup''s stop of a timed-out helper walks its children ('+$order+'): '+($report -join '; ')+' '+$thrown
+        switch($order){
+            'child start time missing' {
+                $named=$report -contains ($childName+' did not close.')
+                Expect ($null -eq $thrown -and $named -and -not $tree.child.HasExited) $label
+            }
+            default {
+                $olderKept=-not $older -or -not $older.HasExited
+                $closed=$null -eq $thrown -and $report.Count -eq 0 -and $tree.child.WaitForExit(5000)
+                Expect ($closed -and $olderKept) $label
+            }
+        }
+        foreach($open in $tree.child,$tree.parent,$older){if($open -and -not $open.HasExited){End-Target $open.Id}}
+    }
     Remove-Item -LiteralPath Function:\Get-CimInstance
+    $removerExe=Join-Path $base 'stand-in-remover.exe'
+    $spawner=Join-Path $validation 'RooIndustriesStandInSpawner.cs'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $removerExe -Path $spawner
+    $treeSource=Join-Path (Split-Path $PSScriptRoot -Parent) 'native\ProcessOutput\RooIndustriesProcessTree.cs'
+    if(-not ('RooIndustries.Optimization.ProcessOutput.Tree' -as [type])){Add-Type -Path $treeSource}
+    . (Read-Function 'BulkUninstall.Common.ps1' 'Wait-RooIndustriesRemoverTree')
+    $removerCases=[ordered]@{
+        'a helper it can read ends'='spawn 0 0 0 exit 1500'
+        'a helper it cannot read keeps running'='spawn 1 0 0 wait'
+        'a helper it cannot read ends'='spawn 1 0 0 exit 1500'
+        'one it cannot read starts a helper outside the job'='spawn 1 0 0 spawn 0 1 1500 wait'
+    }
+    foreach($order in $removerCases.Keys){
+        $wait=$null
+        $launch=$null
+        $tree=$null
+        $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+        try{
+            $launch=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($removerExe,$removerCases.$order,$base)
+            $tree=[RooIndustries.Optimization.ProcessOutput.Tree]::new($launch)
+            $launch.Resume()
+            $wait=Wait-RooIndustriesRemoverTree $launch $tree 6 $null
+        }
+        finally{
+            if($tree){$tree.Dispose()}
+            if($launch){$launch.Dispose()}
+        }
+        $alive=@(CimCmdlets\Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $removerExe})
+        [void][RooIndustriesProcessFixture]::SetDebug($true)
+        foreach($row in $alive){
+            [void](Stop-RooIndustriesProcess $row.ProcessId $row.CreationDate 10 $row.ExecutablePath 5000)
+        }
+        [RooIndustriesProcessFixture]::RestoreDebug($debug)
+        $debug=$null
+        $label='The remover wait sees every helper ('+$order+'): completed '+$wait.completed+', waiting for '+
+            $wait.running+', '+$alive.Count+' still running'
+        $waiting=$alive.Count -eq 1 -and -not $wait.completed -and $wait.running -like '*stand-in-remover.exe*'
+        switch -Wildcard ($order){
+            '*keeps running' {Expect $waiting $label}
+            '*outside the job' {Expect $waiting $label}
+            default {Expect ($wait.completed -and $alive.Count -eq 0) $label}
+        }
+    }
 }
 finally{
     if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug)}

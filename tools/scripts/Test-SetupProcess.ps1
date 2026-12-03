@@ -12,9 +12,21 @@ try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $work 'governor-app')) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination $work
+    $stopFolder = Join-Path $work 'stop'
+    [IO.Directory]::CreateDirectory($stopFolder) | Out-Null
+    $stopFiles = @('backend\scripts\BrandCompatibility.Common.ps1')
+    $stopFiles += 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs'
+    foreach ($stopFile in $stopFiles) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $stopFile) -Destination $stopFolder
+    }
+    $standIn = Join-Path $work 'stand-in.exe'
+    $spawner = Join-Path $repoRoot 'tools\validation\ProcessOutput\RooIndustriesStandInSpawner.cs'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -Path $spawner
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
-    $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
+    $checkArguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'))
+    $checkArguments += '/LOG="' + $work + '\setup.log"'
+    $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList $checkArguments -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
     $report = @(Get-Content -LiteralPath (Join-Path $work 'report.txt'))
@@ -46,6 +58,10 @@ try {
     $childFile = Join-Path $work 'child.txt'
     Assert ((Test-Path -LiteralPath $childFile) -and -not (Get-Process -Id ([int](Get-Content -LiteralPath $childFile -Raw)) -ErrorAction SilentlyContinue)) 'A program the hung script started is stopped with it'
     Assert ($report -contains 'C ran=0 exit=1') 'A missing program reports failure'
+    $setupLog = Get-Content -LiteralPath (Join-Path $work 'setup.log') -Raw
+    $named = $setupLog -match 'stand-in\.exe did not close\.'
+    $message = 'A program setup cannot stop under a hung script is named in the setup log'
+    Assert ($report -contains 'H ran=0 exit=258' -and $named) $message
     $pinnedNames = @('DOTNET_EnableDiagnostics', 'COMPlus_EnableDiagnostics', 'DOTNET_EnableDiagnostics_IPC', 'COMPlus_EnableDiagnostics_IPC', 'DOTNET_EnableDiagnostics_Debugger', 'COMPlus_EnableDiagnostics_Debugger', 'DOTNET_EnableDiagnostics_Profiler', 'COMPlus_EnableDiagnostics_Profiler')
     Assert (@($pinnedNames | Where-Object { $env[$_] -cne '0' }).Count -eq 0) 'Every bounded helper receives all eight diagnostics switches at 0'
     $left = @($report | Where-Object { $_ -like 'E *' } | ForEach-Object { $_.Substring(2) })
@@ -56,6 +72,9 @@ try {
     $plain = @($report | Where-Object { $_ -match '^D ran=1 exit=0 ms=(\d+)$' })
     Assert ($plain.Count -eq 1 -and [int]([regex]::Match($plain[0], '\d+$').Value) -ge 11000) 'Setup''s plain wait on the same kind of script has no limit'
 } finally {
+    $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    $running = { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $standIn }).Count }
+    while ((& $running) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
 Assert (-not (Test-Path -LiteralPath $work)) 'The setup process check removes its folder'

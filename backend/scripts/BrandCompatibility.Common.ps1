@@ -342,6 +342,24 @@ function Get-RooIndustriesProcessTree($Processes,$Roots) {
     [pscustomobject]@{verified=$tree;unverified=$unverified}
 }
 
+function ConvertTo-RooIndustriesTreeTargets($Walked,$Unsure) {
+    foreach($process in @($Walked.verified)+@($Walked.unverified)){
+        $known=$Walked.verified -contains $process -and @($Unsure) -notcontains $process.ProcessId
+        $created=if($known){$process.CreationDate}else{-1}
+        [pscustomobject]@{processId=$process.ProcessId;created=$created;precision=10;
+            image=$process.ExecutablePath;name=$process.Name}
+    }
+}
+
+function Stop-RooIndustriesProcessTree([int]$ProcessId) {
+    try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}catch{return $_.Exception.Message}
+    $walked=Get-RooIndustriesProcessTree $all @($all|Where-Object {$_.ProcessId -eq $ProcessId})
+    $targets=@(ConvertTo-RooIndustriesTreeTargets $walked @()|Where-Object {$_.processId -ne $ProcessId})
+    foreach($outcome in @(Stop-RooIndustriesProcesses $targets 10000)){
+        if($outcome.result -notin 'Stopped','Gone'){$outcome.target.name+' did not close.'}
+    }
+}
+
 function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = $name.ToUpperInvariant() }

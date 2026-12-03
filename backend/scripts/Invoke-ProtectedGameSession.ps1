@@ -149,12 +149,7 @@ if($Action -eq 'RemoveAll'){
         $helpers -contains $_.ExecutablePath)})
     $apps=@($candidates|Where-Object {$_.ExecutablePath -ieq $appExe})
     $walked=Get-RooIndustriesProcessTree $candidates $apps
-    $targets=@(foreach($process in @($walked.verified)+@($walked.unverified)){
-        $known=$walked.verified -contains $process -and $unsure -notcontains $process.ProcessId
-        $created=if($known){$process.CreationDate}else{-1}
-        [pscustomobject]@{processId=$process.ProcessId;created=$created;precision=10;
-            image=$process.ExecutablePath;name=$process.Name}
-    })
+    $targets=@(ConvertTo-RooIndustriesTreeTargets $walked $unsure)
     # A helper can end by itself once the app is gone (its console host does), which counts as closed.
     foreach($outcome in @(Stop-RooIndustriesProcesses $targets 15000)){
         $message=if($outcome.exception){$outcome.exception.Exception.Message}

@@ -166,6 +166,9 @@ end;
 function InitializeSetup(): Boolean;
 begin
   ClearCodeLoading;
+  ExtractTemporaryFile('BrandCompatibility.Common.ps1');
+  ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+  ProcessStopFolder := ExpandConstant('{tmp}');
   LogInstallKind;
   WaitForUpdateApp;
   Result := True;
@@ -174,6 +177,7 @@ end;
 function InitializeUninstall(): Boolean;
 begin
   ClearCodeLoading;
+  ProcessStopFolder := ExpandConstant('{app}\backend\scripts');
   Result := True;
 end;
 

@@ -274,11 +274,27 @@ end;
 
 function RunProcess(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean; forward;
 
+var
+  ProcessStopFolder: String;
+
 procedure StopProcessTree(const ProcessId: DWORD; const TempFolder: String);
 var
   Ignored: DWORD;
+  Common, Report, QuotedReport, Command: String;
+  Output: AnsiString;
 begin
-  RunProcess(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(ProcessId) + ' /T /F', TempFolder, 15000, False, Ignored);
+  Common := ProcessStopFolder + '\BrandCompatibility.Common.ps1';
+  Report := TempFolder + '\stop-' + IntToStr(ProcessId) + '.log';
+  QuotedReport := Report;
+  StringChangeEx(Common, '''', '''''', True);
+  StringChangeEx(QuotedReport, '''', '''''', True);
+  Command := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". ''' + Common + '''; ';
+  Command := Command + 'Stop-RooIndustriesProcessTree ' + IntToStr(ProcessId);
+  Command := Command + ' | Set-Content -Encoding ASCII -LiteralPath ''' + QuotedReport + '''"';
+  RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Command, TempFolder, 30000, False, Ignored);
+  if LoadStringFromFile(Report, Output) and (Output <> '') then
+    Log(String(Output));
+  DeleteFile(Report);
 end;
 
 function RunProcess(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean;
