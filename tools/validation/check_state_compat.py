@@ -40,15 +40,22 @@ def check(root):
                  for label, (project, properties, flags) in readers.items()}
         writer = subprocess.Popen([*run, str(shapes), '--', str(root), str(work / 'shapes'), DEPTH], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         head = []
+        listening = dict(older)
         for line in writer.stdout:
-            if line.startswith('CASE '):
-                for process in older.values():
-                    process.stdin.write(line[5:])
-            else:
+            if not line.startswith('CASE '):
                 head.append(line)
+                continue
+            for label, process in list(listening.items()):
+                try:
+                    process.stdin.write(line[5:])
+                except BrokenPipeError:
+                    del listening[label]
         writer.wait()
         for process in older.values():
-            process.stdin.close()
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
             process.wait()
         REPORT[:] = ['=== head (this tree)\n', *head]
         problems = [] if writer.returncode == 0 else [f'Saved state compatibility (head) failed: {"".join(head).strip()[-4000:]}']
