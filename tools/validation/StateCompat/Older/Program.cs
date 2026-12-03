@@ -1,4 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
@@ -22,6 +26,8 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
     foreach (var (device, version) in item.TryGetProperty("versions", out var versions) ? versions.Deserialize<Dictionary<string, string>>()! : []) store.Controls.Versions[device] = version;
     var untouched = item.TryGetProperty("untouched", out var gone) ? gone.Deserialize<string[]>()! : [];
     var step = item.TryGetProperty("step", out _);
+    var audio = item.TryGetProperty("audio", out _);
+    if (audio) store.Controls.Native = OlderHelper.Read;
     var since = item.TryGetProperty("since", out var later) ? later.Deserialize<string[]>()! : [];
     string? refused = null;
     try
@@ -34,13 +40,27 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
             store.State = bytes;
             var flagged = state.Profiles.Any(profile => (profile.Controls ?? []).Any(claim => claim.Target.Address == flag));
             if (flagged) store.Controls.Flags[flag.Key] = false;
+            var kept = new List<string>();
             foreach (var profile in state.Profiles)
             {
-                var undo = new TweakEngine(catalog, store).Preview(profile.Id, []);
-                foreach (var change in undo.Controls!.Changes) store.Controls.Write(change.Before, change.After);
-                store.State = TweakEngine.SerializeState(TweakEngine.NextState(undo, "undo", store.ReadState()));
+                try
+                {
+                    var undo = new TweakEngine(catalog, store).Preview(profile.Id, []);
+                    foreach (var change in undo.Controls!.Changes) store.Controls.Write(change.Before, change.After);
+                    store.State = TweakEngine.SerializeState(TweakEngine.NextState(undo, "undo", store.ReadState()));
+                }
+                catch (Exception error) when (audio) { kept.Add(profile.Id + ": " + error.Message); }
             }
-            if (store.ReadState()!.Profiles.Length != 0 || flagged && store.Controls.Flags[flag.Key] != true) throw new InvalidDataException("Undo kept a profile or a row.");
+            var left = store.ReadState()!;
+            if (audio)
+            {
+                bool Sound(ControlAddress address) => address.Kind == "audio-endpoint";
+                if (store.Controls.Flags[flag.Key] != true || left.Profiles.Any(profile => profile.Claims.Length > 0 || (profile.Controls ?? []).Any(claim => !Sound(claim.Target.Address))) ||
+                    !left.Profiles.SelectMany(profile => profile.Controls ?? []).Any(claim => Sound(claim.Target.Address)) || !(left.Controls ?? []).Any(held => Sound(held.Original.Address)))
+                    throw new InvalidDataException("Undo left another setting changed or lost the audio record: " + string.Join("; ", kept));
+                refused = string.Join("; ", kept);
+            }
+            else if (left.Profiles.Length != 0 || flagged && store.Controls.Flags[flag.Key] != true) throw new InvalidDataException("Undo kept a profile or a row.");
         }
         else
         {
@@ -74,3 +94,29 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
 foreach (var (outcome, count) in tally.OrderBy(item => item.Key, StringComparer.Ordinal)) Console.WriteLine("PASS " + count + " generated " + outcome);
 Console.WriteLine("Older reader: " + failures.Count + " failures.");
 return failures.Count == 0 ? 0 : 1;
+
+static class OlderHelper
+{
+    public static TweakControlRead Read(ControlAddress address)
+    {
+        var assembly = typeof(WindowsControlStore).Assembly;
+        var controls = assembly.GetType("RooIndustries.Optimizer.PowerShellControls")!;
+        var encoded = controls.GetMethod("Encoded", BindingFlags.NonPublic | BindingFlags.Static)!;
+        controls.GetProperty("Launcher", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, (Func<object, Process>)(request => Start(assembly, (string)encoded.Invoke(null, [request])!)));
+        return new WindowsControlStore().Read(address);
+    }
+    private static Process Start(Assembly assembly, string request)
+    {
+        using var resource = assembly.GetManifestResourceStream("Optimizer.Core.WindowsControls.ps1")!;
+        using var packed = new MemoryStream();
+        using (var gzip = new GZipStream(packed, CompressionLevel.Optimal, leaveOpen: true)) resource.CopyTo(gzip);
+        var start = new ProcessStartInfo("pwsh") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        var bootstrap = "$ProgressPreference='SilentlyContinue'; $packed=New-Object IO.MemoryStream(,[Convert]::FromBase64String($env:ROO_INDUSTRIES_CONTROL_HELPER)); " +
+            "$source=(New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($packed,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)).ReadToEnd(); & ([ScriptBlock]::Create($source))";
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap)) }) start.ArgumentList.Add(argument);
+        start.Environment["ROO_INDUSTRIES_CONTROL_HELPER"] = Convert.ToBase64String(packed.ToArray());
+        start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = request;
+        return Process.Start(start)!;
+    }
+}
+

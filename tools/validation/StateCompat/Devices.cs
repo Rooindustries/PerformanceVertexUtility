@@ -12,10 +12,14 @@ sealed class Devices(Dictionary<string, bool> live) : IControlStore
     public HashSet<string> Seen { get; } = [];
     public HashSet<string> Written { get; } = [];
     public bool Blocked { get; set; }
+    public Dictionary<string, uint?> Audio { get; } = [];
+    public Func<ControlAddress, TweakControlRead>? Native { get; set; }
     public void Refuse(string device, Action<Devices> during, bool late = false) { _refuse = device; _during = during; _late = late; }
     public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
     public TweakControlRead Read(ControlAddress address)
     {
+        if (address.Kind == "audio-endpoint") return Native?.Invoke(address) ?? new(address, address.Kind + ":" + address.Target + ":" + address.Property,
+            address.Kind + ":" + address.Target + ":" + address.Property + ":" + string.Join('|', Audio.Keys.Order(StringComparer.Ordinal)), ControlValues.From(Audio));
         if (address.Kind is not ("device-power" or "network-adapter")) return new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true)));
         Seen.UnionWith(Live.Keys);
         var prefix = address.Kind + ":" + address.Target + ":";
@@ -26,6 +30,11 @@ sealed class Devices(Dictionary<string, bool> live) : IControlStore
     {
         if (!Read(before.Address).Same(before)) throw Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
         if (Blocked) throw Unwritten(new IOException("Controlled write block"));
+        if (before.Address.Kind == "audio-endpoint")
+        {
+            foreach (var device in after.EnumerateObject().Where(device => Audio.ContainsKey(device.Name))) Audio[device.Name] = device.Value.ValueKind == JsonValueKind.Null ? null : device.Value.GetUInt32();
+            return;
+        }
         if (before.Address.Kind is not ("device-power" or "network-adapter")) { Flags[before.Address.Key] = after.GetBoolean(); return; }
         foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
         {

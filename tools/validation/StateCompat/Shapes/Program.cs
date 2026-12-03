@@ -92,6 +92,25 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
     Save("mixed.state", store.State!, All(false, "D1", "D2"), All(true, "D1", "D2"), "restores both rows");
 }
 {
+    var speakers = OperationFiles.Read<TweakCatalog>(Path.Combine(args[0], "backend/catalogs/windows-tweaks.json")).Settings.Single(item => item.Id == "windows.aaa540980436f504");
+    var controls = new Devices(All(true, "D1"));
+    controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"] = null;
+    var store = new MemoryStore(controls, (plan, hash, memory) =>
+    {
+        ControlExecution.Apply(plan.Controls!, memory.Controls, _ => { });
+        var next = TweakEngine.NextState(plan, hash, memory.ReadState());
+        memory.State = TweakReceipts.Store(next, []);
+        return next;
+    });
+    var engine = new TweakEngine(catalog with { Settings = [.. catalog.Settings, speakers] }, store);
+    var applied = store.Commit(engine.Preview("p", [new(speakers.Id, speakers.Options.Single(option => option.Name == "Disabled").Id), new("flag", "off")]), "apply");
+    var read = TweakReceipts.Read(store.State!, _ => null);
+    if (JsonSerializer.Serialize(read.Profiles, OperationFiles.Json) != JsonSerializer.Serialize(applied.Profiles, OperationFiles.Json))
+        throw new InvalidDataException("A saved profile with audio and another setting does not read back as the profile that was applied.");
+    File.WriteAllBytes(Path.Combine(output, "audio-mixed.state"), store.State!);
+    manifest.Add(new { file = "audio-mixed.state", devices = new Dictionary<string, bool>(), expected = new Dictionary<string, bool>(), older = "undoes the other setting and keeps the audio record", audio = true });
+}
+{
     journals.Clear();
     var (store, engine) = Fixture(All(true, "D1", "D2", "D3"));
     store.Controls.Refuse("D2", live => live.Blocked = true);
