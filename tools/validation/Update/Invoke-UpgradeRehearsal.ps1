@@ -65,9 +65,10 @@ function PresetUnread($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {
 function PresetConfigured($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {@($_.configuredChoices)}) -ccontains $row.option})}
 function PresetStale($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {PresetAt $_.observations $row.address}|Where-Object {Test-RehearsalSnapshot (PresetData $_.value) $row.original}).Count -ne 1}|ForEach-Object setting|Select-Object -Unique)}
 function PresetOwn($profiles){@(@($profiles)|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
+function PresetKeyView($key){if($key -is [string] -or -not$key){$key}else{@{parents=$key.parents;subkeys=$key.subkeys;values=@(@($key.values)|Where-Object {$_}|ForEach-Object {@{name=$_.name;type=$_.type;bytes=([Convert]::FromBase64String($_.data)).Length}})}}}
 function PresetEvidence{
  if(-not$script:preset){return $null};$p=$script:preset;$saved=$stateEntry.metadata.preset
- @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restoredBy=$p.restoredBy;restored=$(if($saved){$saved.restored});stateAsFound=$(if($saved){@{parents=$saved.key.parents;subkeys=$saved.key.subkeys;values=@(@($saved.key.values)|Where-Object {$_}|ForEach-Object {@{name=$_.name;type=$_.type;bytes=([Convert]::FromBase64String($_.data)).Length}})}});settings=@(@($p.rows)|ForEach-Object {@{setting=$_.setting;option=$_.option;address=$_.address;desired=$_.desired;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
+ @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restoredBy=$p.restoredBy;restored=$(if($saved){$saved.restored});stateAsFound=$(if($saved){PresetKeyView $saved.key});stateFinal=(PresetKeyView $p.keyFinal);settings=@(@($p.rows)|ForEach-Object {@{setting=$_.setting;option=$_.option;address=$_.address;desired=$_.desired;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
 }
 function Test-PresetUndo($plan){
  $changes=@(@($plan.changes)|Where-Object {$_});$rows=@($script:preset.rows)
@@ -136,7 +137,7 @@ foreach($file in $oracle.files){if($file.path -notmatch '^[A-Za-z0-9_][A-Za-z0-9
 $installParent=Split-Path $install -Parent
 $paths+=@($(if(Test-HarnessPath $installParent){$install}else{$installParent}))
 if(@(Get-HarnessEntries|Where-Object {$_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error'}).Count){throw 'Restore the earlier rehearsal journal before starting another run.'}
-$stateEntry=Save-RehearsalState $paths $roots @($install,$directory,$updates) @([IO.Path]::GetFileNameWithoutExtension(([uri]$OldUrl).AbsolutePath),('RooIndustries-OptimizationSuite-'+$NewVersion+'-setup'),'unins000')
+$stateEntry=Save-RehearsalState $paths $roots $exe
 Save 'state-journal.json' @{stateId=$stateEntry.id;ledger=$script:Harness.LedgerPath;paths=$stateEntry.metadata.paths}
 $status='fail';$installAttempted=$false;$pending=$null
 try{
@@ -273,7 +274,7 @@ try{
  if($script:preset){$script:preset.restoredBy=$teardown.restoredBy}
  $stateEntry=Get-HarnessEntryById $stateEntry.id
  if($stateEntry.metadata.restored){try{Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated}}catch{$cleanup.Add($_.Exception.Message)}}
- if($script:preset){foreach($row in @($script:preset.rows)){try{$row.final=Read-RehearsalPresetValue $row.address;if(-not(Test-RehearsalSnapshot $row.original $row.final)){$cleanup.Add('Preset value '+$row.address.valueName+' differs from as found at the last read.')}}catch{$row.final=$_.Exception.Message;$cleanup.Add('Preset value '+$row.address.valueName+' could not be read at the end: '+$_.Exception.Message)}}}
+ if($script:preset){try{$final=Confirm-RehearsalPreset $stateEntry;$rows=@($script:preset.rows);for($i=0;$i -lt $final.values.Count;$i++){$rows[$i].final=$final.values[$i]};$script:preset.keyFinal=$final.key;foreach($reason in $final.errors){$cleanup.Add($reason)};$stateEntry=Get-HarnessEntryById $stateEntry.id}catch{$cleanup.Add($_.Exception.Message)}}
  Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);installExists=(Test-HarnessPath $install);restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
  if($cleanup.Count -or -not$stateEntry.metadata.restored){$status='fail'}
  $status=Complete-HarnessInvocation $status -Cleanup

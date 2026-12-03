@@ -148,7 +148,7 @@ function Invoke-RehearsalMutation($Entry,[string]$Name,[scriptblock]$Action){
  Invoke-HarnessCheckpoint ($Name+':after-mutation')
  $operation[0].complete=$true;Set-RehearsalJournal $Entry $state
 }
-function Save-RehearsalState([string[]]$Paths,[string[]]$Roots,[string[]]$Folders,[string[]]$Setups){
+function Save-RehearsalState([string[]]$Paths,[string[]]$Roots,[string]$Image){
  Assert-RehearsalBoundary $Roots
  $tasks=@(Get-RehearsalTasks)
  $pathsState=@(foreach($path in $Paths){
@@ -159,7 +159,7 @@ function Save-RehearsalState([string[]]$Paths,[string[]]$Roots,[string[]]$Folder
   if((Test-HarnessPath $saved) -or (Test-HarnessPath $generated) -or (Test-HarnessPath $staging)){throw 'Rehearsal archive exists; retained.'}
   @{before=(Get-RehearsalPathState $path);saved=$saved;generated=$generated;staging=$staging;claim=$null;movePlanned=$false;archivePlanned=$false;output=$null}
  })
- $state=@{paths=$pathsState;roots=$Roots;folders=@($Folders);setups=@($Setups);temp=[IO.Path]::GetTempPath();tasks=$tasks;markers=(Get-RehearsalMarkers $Roots);taskFolder=('\PerformanceVertexRehearsal_'+$script:Harness.Nonce);operations=@();started=$false;outputsReady=$false;generatedMarkers=$null;restored=$false}
+ $state=@{paths=$pathsState;roots=$Roots;image=$Image;tasks=$tasks;markers=(Get-RehearsalMarkers $Roots);taskFolder=('\PerformanceVertexRehearsal_'+$script:Harness.Nonce);operations=@();started=$false;outputsReady=$false;generatedMarkers=$null;restored=$false}
  Add-HarnessEntry 'rehearsal-state' @{path=$script:Harness.Root} 'upgrade-state' 'retained' $state
 }
 function Suspend-RehearsalState($Entry){
@@ -218,84 +218,18 @@ function Initialize-RehearsalRoots($Entry,[string]$ActiveRoot){
   Invoke-RehearsalMutation $Entry ('root-claim:'+ $i) {Move-RehearsalPath $row.staging $row.before.path}
  }
 }
-function Test-RehearsalLocation($Row,$State,[long]$Start){
- $separator=[IO.Path]::DirectorySeparatorChar
- foreach($folder in @(@($State.folders)|Where-Object {$_})){
-  $prefix=$folder.TrimEnd('\','/')+$separator
-  if($Row.image.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or $Row.command.IndexOf($prefix,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}
- }
- if(-not$State.temp -or [IO.Path]::GetExtension($Row.image) -ine '.tmp' -or [IO.Path]::GetFileNameWithoutExtension($Row.image) -notin @($State.setups)){return $false}
- $folder=[IO.Path]::GetDirectoryName($Row.image)
- if([IO.Path]::GetFileName($folder) -notlike 'is-*.tmp' -or ([IO.Path]::GetDirectoryName($folder)+$separator) -ine ($State.temp.TrimEnd('\','/')+$separator) -or -not(Test-HarnessPath $folder)){return $false}
- [long](Get-HarnessFolderIdentity $folder).creationTimeFileTimeUtc -ge $Start
-}
-function Get-RehearsalWriters($Entry,$Entries,$Live){
- $invocations=@(Invoke-HarnessLedger {param($ledger) @($ledger.invocations)} -NoWrite)
- $invocation=@($invocations|Where-Object nonce -CEQ $Entry.nonce)
- if($invocation.Count -ne 1){throw 'The run that changed this state is not in the ledger; teardown stopped; retained.'}
- $start=([DateTime]$invocation[0].startedAtUtc).ToFileTimeUtc()
- $current=@($invocations|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.trace})
- $traced=$(if($current.Count -eq 1){([DateTime]$current[0].trace.subscribedAtUtc).ToFileTimeUtc()}else{[long]::MaxValue})
- $rows=@{}
- foreach($process in @($Live)){$rows[[int]$process.ProcessId]=@{pid=[int]$process.ProcessId;parent=[int]$process.ParentProcessId;born=$(if($process.CreationDate){$process.CreationDate.ToUniversalTime().ToFileTimeUtc()}else{[long]::MaxValue});name=$process.Name;image=[string]$process.ExecutablePath;command=[string]$process.CommandLine;proof=$null;doubt=$null}}
- $harness=@{};$harness[$PID]=$true
- for($row=$rows[$PID];$row;$row=$up){$harness[$row.pid]=$true;$up=$rows[$row.parent];if(-not$up -or $harness.ContainsKey($up.pid) -or $up.born -ge $row.born){break}}
- $receipts=@($Entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.metadata.platform -ne 'linux'})
- $events=@($Entries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -in $Entry.nonce,$script:Harness.Nonce})
- $owned={param($row)
-  if($null -ne $row.proof){return $row.proof}
-  $row.proof='';$up=$rows[$row.parent]
-  if(@($receipts|Where-Object {[int]$_.identity.pid -eq $row.pid -and [Math]::Abs([long]$_.identity.creationTimeFileTimeUtc-$row.born) -le 10}).Count){$row.proof='receipt'}
-  elseif(-not$harness.ContainsKey($row.pid) -and (Test-RehearsalLocation $row $Entry.metadata $start)){$row.proof='location'}
-  elseif($up -and $up.born -lt $row.born -and (& $owned $up)){$row.proof='parent'}
-  $row.proof
- }
- $run=@{};foreach($receipt in $receipts){$run[[int]$receipt.identity.pid]=$true}
- foreach($row in @($rows.Values)){if(& $owned $row){$run[$row.pid]=$true}}
- do{$grew=$false;foreach($event in $events){if($run.ContainsKey([int]$event.identity.parentProcessId) -and -not$run.ContainsKey([int]$event.identity.processId)){$run[[int]$event.identity.processId]=$true;$grew=$true}}}while($grew)
- $doubt={param($row)
-  if($null -ne $row.doubt){return $row.doubt}
-  $row.doubt='';$up=$rows[$row.parent]
-  if($row.born -lt $start -or $harness.ContainsKey($row.pid) -or (& $owned $row)){return ''}
-  if($up -and $up.born -lt $row.born){$row.doubt=& $doubt $up}
-  elseif($run.ContainsKey($row.parent)){$row.doubt='parent'}
-  elseif($row.born -ge $traced -and -not@($events|Where-Object {[int]$_.identity.processId -eq $row.pid -and [int]$_.identity.parentProcessId -eq $row.parent}).Count){$row.doubt='unrecorded'}
-  $row.doubt
- }
- foreach($row in @($rows.Values)){if($row.born -ge $start -and -not$harness.ContainsKey($row.pid) -and ((& $owned $row) -or (& $doubt $row))){$row}}
-}
-function New-RehearsalReceipt($Row){
- $process=Get-Process -Id $Row.pid -ErrorAction SilentlyContinue
- $receipt=$(if($process){New-OwnedProcess $process})
- if(-not$receipt -or [Math]::Abs([long]$receipt.Identity.creationTimeFileTimeUtc-$Row.born) -gt 10){return $null}
- Add-HarnessEntry 'process' $receipt.Identity 'writer' 'invocation' @{ownershipProof=@{kind=$Row.proof}}
-}
 function Stop-RehearsalWriters($Entry){
- for($pass=1;;$pass++){
-  Receive-ProcessTrace
-  $entries=@(Get-HarnessEntries);$live=@(Get-CimInstance Win32_Process)
-  $stop=@($entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID}|ForEach-Object id)
-  $writers=@(Get-RehearsalWriters $Entry $entries $live);$owned=@($writers|Where-Object {$_.proof})
-  foreach($row in $owned){
-   $mine=@($entries|Where-Object {$_.kind -eq 'process' -and $_.nonce -in $Entry.nonce,$script:Harness.Nonce -and [int]$_.identity.pid -eq $row.pid -and [Math]::Abs([long]$_.identity.creationTimeFileTimeUtc-$row.born) -le 10})
-   $held=@($mine|Where-Object state -In 'active','error')
-   if($held.Count){$stop+=@($held|ForEach-Object id)}
-   elseif($mine.Count){throw ('Writer process '+$row.pid+' ('+$row.name+') remains; teardown stopped; retained.')}
-   else{$receipt=New-RehearsalReceipt $row;if($receipt){$stop+=@($receipt.id)}}
+ $state=$Entry.metadata
+ if($state.image){
+  foreach($process in @(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $state.image)){
+   $receipt=Get-HarnessProcess ([int]$process.ProcessId)
+   if(-not$receipt -or $receipt.Nonce -cne $Entry.nonce){throw 'An unproved app writer is running; retained.'}
   }
-  $stop=@($stop|Select-Object -Unique)
-  foreach($id in $stop){
-   $process=Get-HarnessEntryById $id
-   try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
-  }
-  $names=@($writers|ForEach-Object {[string]$_.pid+' ('+$_.name+')'})
-  if($stop.Count -or $owned.Count){if($pass -ge 40){throw ('Writers were still running after 40 rounds of stops: '+($names -join ', ')+'. Teardown stopped; retained.')};continue}
-  $doubt=@($writers|Where-Object {$_.doubt -eq 'parent'}|ForEach-Object {[string]$_.pid+' ('+$_.name+')'})
-  if($doubt.Count){throw ('Live processes with no proof of ownership may descend from this run: '+($doubt -join ', ')+'. Teardown stopped; retained.')}
-  if(-not$names.Count){return}
-  if($pass -ge 40){throw ('Live processes started during the run have no start record: '+($names -join ', ')+'. Teardown stopped; retained.')}
-  Start-Sleep -Milliseconds 250
  }
+ foreach($process in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID})){
+  try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $process.id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
+ }
+ if($state.image -and @(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $state.image).Count){throw 'An app writer remains; retained.'}
 }
 function Start-RehearsalApp($Entry){
  $index=@($Entry.metadata.operations|Where-Object {$_.name -like 'app-start:*'}).Count
@@ -488,6 +422,20 @@ function Save-RehearsalPreset($Entry,$Preset){
 function Assert-RehearsalPreset($Preset){
  foreach($target in @($Preset.targets)){if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){throw ('Preset value '+$target.address.valueName+' differs from as found; retained.')}}
  if(-not(Test-RehearsalSnapshot $Preset.key (Get-RehearsalPresetKey $Preset.key.sid))){throw 'Windows settings recovery differs from as found; retained.'}
+}
+function Confirm-RehearsalPreset($Entry){
+ $Entry=Get-HarnessEntryById $Entry.id;$preset=$Entry.metadata.preset;$read=@{values=@();key=$null;errors=@()}
+ if(-not$preset){return $read}
+ foreach($target in @($preset.targets)){
+  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+' differs from as found at the last read.'}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read at the end: '+$value}
+  $read.values+=,$value
+ }
+ try{$read.key=Get-RehearsalPresetKey $preset.key.sid;if(-not(Test-RehearsalSnapshot $preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found at the last read.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read at the end: '+$read.key}
+ if($read.errors.Count){
+  if($Entry.state -ceq 'restored'){Set-HarnessEntryState $Entry.id 'active'}
+  $state=$Entry.metadata;$state.restored=$false;$state.preset.restored=$false;Set-RehearsalJournal $Entry $state
+ }
+ $read
 }
 function Restore-RehearsalPreset($Entry){
  $preset=$Entry.metadata.preset
