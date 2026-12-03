@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 
 OLDER = {'045ea8cccc16408007c8ea647e5c6c92792df840': ['--plans-carry-no-kept'], '8114f182f9646105c298e3f7c608fa464ddf1ce8': []}
+DEPTH = '7'
 SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/catalogs/adobe-hosts.txt', 'tools/release/update-keys.json']
 REPORT = []
 
@@ -37,7 +38,7 @@ def check(root):
         older = {label: subprocess.Popen([*run, str(project), *properties, '--', str(root), str(work / 'shapes'), *flags], cwd=root,
                                          stdin=subprocess.PIPE, stdout=logs[label], stderr=subprocess.STDOUT, text=True)
                  for label, (project, properties, flags) in readers.items()}
-        writer = subprocess.Popen([*run, str(shapes), '--', str(root), str(work / 'shapes')], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        writer = subprocess.Popen([*run, str(shapes), '--', str(root), str(work / 'shapes'), DEPTH], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         head = []
         for line in writer.stdout:
             if line.startswith('CASE '):

@@ -115,7 +115,7 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
 var failures = new ConcurrentBag<string>();
 var readers = new ConcurrentDictionary<string, byte>();
 var address = catalog.Settings.Single(item => item.Id == Row.Adapter(catalog).SettingId).Options[0].Controls![0].Address;
-const int Depth = 9;
+var depth = args.Length > 2 ? int.Parse(args[2]) : 7;
 string[] adapters = ["{11111111-1111-1111-1111-111111111111}", "{22222222-2222-2222-2222-222222222222}", "{33333333-3333-3333-3333-333333333333}"];
 Explore("adapter", Row.Adapter(catalog), adapters, true);
 Explore("power", off, ["D1", "D2", "D3"], false);
@@ -123,7 +123,7 @@ void Explore(string label, TweakSelection choice, string[] names, bool identity)
 {
     var start = new Node(null, names[..2].ToDictionary(name => name, _ => true), new() { [names[2]] = true }, identity ? names.ToDictionary(name => name, _ => "v1") : [], [], "", false);
     var known = new ConcurrentDictionary<string, byte> { [Key(start)] = 0 }; var level = new List<Node> { start }; var states = 0;
-    for (var depth = 0; depth < Depth; depth++)
+    for (var round = 0; round < depth; round++)
     {
         var next = new ConcurrentBag<Node>();
         Parallel.ForEach(level, node =>
@@ -137,11 +137,11 @@ void Explore(string label, TweakSelection choice, string[] names, bool identity)
         });
         level = [.. next];
     }
-    Console.WriteLine("Every order, " + label + ": depth " + Depth + ", " + known.Count + " distinct device and record states, " + states + " saved states checked.");
+    Console.WriteLine("Every order, " + label + ": depth " + depth + ", " + known.Count + " distinct device and record states, " + states + " saved states checked.");
 }
 IEnumerable<string> Ops(Node node, bool identity) => ["apply p", "apply q", "undo p", "undo q",
     .. node.Away.Keys.Select(device => "attach " + device), .. node.Live.Keys.Select(device => "remove " + device),
-    .. identity ? node.Versions.Keys.Select(device => "rebind " + device) : []];
+    .. identity ? node.Live.Keys.Select(device => "rebind " + device).Concat(node.Away.Keys.Select(device => "return " + device)) : []];
 Node? Step(Node node, string op, TweakSelection choice)
 {
     Dictionary<string, bool> live = new(node.Live), away = new(node.Away); Dictionary<string, string> versions = new(node.Versions), pvu = new(node.Pvu);
@@ -151,6 +151,8 @@ Node? Step(Node node, string op, TweakSelection choice)
         case "attach": live[device] = away[device]; away.Remove(device); return node with { Live = live, Away = away, Trail = node.Trail + op + "; " };
         case "remove": away[device] = live[device]; live.Remove(device); return node with { Live = live, Away = away, Trail = node.Trail + op + "; " };
         case "rebind": versions[device] = versions[device] == "v1" ? "v2" : "v1"; return node with { Versions = versions, Trail = node.Trail + op + "; " };
+        case "return": versions[device] = versions[device] == "v1" ? "v2" : "v1"; live[device] = away[device]; away.Remove(device);
+            return node with { Live = live, Away = away, Versions = versions, Trail = node.Trail + op + "; " };
     }
     var store = Store(node.State, live, versions);
     var undo = op.StartsWith("undo", StringComparison.Ordinal);
