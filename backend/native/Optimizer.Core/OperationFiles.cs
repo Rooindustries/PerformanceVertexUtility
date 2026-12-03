@@ -318,7 +318,7 @@ public static class OperationFiles
     private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
     {
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.Data(path);
+        TestStorage.Read(path);
 #endif
         for (var attempt = 0; ; attempt++)
         {

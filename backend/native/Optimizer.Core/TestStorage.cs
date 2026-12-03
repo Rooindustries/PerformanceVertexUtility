@@ -24,6 +24,7 @@ public static class TestStorage
         var full = Path.GetFullPath(path);
         for (var item = new DirectoryInfo(full); item is not null; item = item.Parent)
             if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
+        if (File.Exists(full) && NativeFiles.Names(full) is not (null or 1)) throw Refuse();
         return full;
     }
 
@@ -39,6 +40,9 @@ public static class TestStorage
         return new InvalidOperationException(Refusal);
     }
 
+    internal static string Read(string path) =>
+        DataRoot is not null && AppFiles.Contains(Path.GetFullPath(path)) ? Unlinked(path) : Data(path);
+
     internal static string Data(string path)
     {
         if (DataRoot is not { } root) return path;
@@ -46,7 +50,7 @@ public static class TestStorage
         var fixture = Fixture(root)!;
         var inside = full.Equals(fixture, StringComparison.OrdinalIgnoreCase)
             || full.StartsWith(fixture + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        return inside || AppFiles.Contains(full) ? Unlinked(full) : throw Refuse();
+        return inside ? Unlinked(full) : throw Refuse();
     }
 
     private static string Tree(string root)
@@ -58,6 +62,7 @@ public static class TestStorage
             foreach (var item in folder.EnumerateFileSystemInfos())
             {
                 if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
+                if (item is FileInfo && NativeFiles.Names(item.FullName) is not (null or 1)) throw Refuse();
                 if (item is DirectoryInfo child) pending.Push(child);
             }
         }
@@ -73,8 +78,20 @@ public static class TestStorage
     private static string? Fixture(string full) => new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
         .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
         .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
-        .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
-        .FirstOrDefault(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
-            && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
+        .Where(temp => Marked(temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0]))
+        .Select(_ => Innermost(full))
+        .FirstOrDefault();
+
+    private static string Innermost(string full)
+    {
+        var folder = full;
+        while (!Marked(folder)) folder = Path.GetDirectoryName(folder)!;
+        return folder;
+    }
+
+    private static bool Marked(string folder) =>
+        Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
+        && new FileInfo(Path.Combine(folder, "roo-industries-fixture.marker")) is { Exists: true } marker
+        && !marker.Attributes.HasFlag(FileAttributes.ReparsePoint);
 }
 #endif

@@ -58,6 +58,16 @@ internal static class NativeFiles
         return status == DeletePending ? Presence.DeletePending : Presence.Present;
     }
 
+#if GOVERNOR_TEST_HOOKS
+    public static uint? Names(string path)
+    {
+        var flags = BackupSemantics | OpenReparsePoint;
+        using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
+        if (!handle.IsInvalid) return Info(handle).Links;
+        return RtlGetLastNtStatus() == DeletePending || Marshal.GetLastWin32Error() is 2 or 3 ? null : 0;
+    }
+
+#endif
     public static SafeFileHandle OpenDirectory(string path, bool forDelete = false)
         => Open(path, ReadAttributes | ReadControl | Synchronize | 0x1 | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint);
 
