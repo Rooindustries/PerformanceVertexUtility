@@ -108,17 +108,22 @@ try{
         }
         $copyExe=Join-Path $long 'saved-settings-copy.exe'
         $savedCopy='public static class SavedCopy { public static void Main(string[] args) { if (args[0] == "window") '+
-            'System.Windows.Forms.Application.Run(new System.Windows.Forms.Form()); else System.Threading.Thread.Sleep(600000); } }'
-        Add-Type -OutputType WindowsApplication -OutputAssembly $copyExe -ReferencedAssemblies System.Windows.Forms -TypeDefinition $savedCopy
+            'System.Windows.Forms.Application.Run(new System.Windows.Forms.Form()); '+
+            'else System.Threading.Thread.Sleep(600000); } }'
+        $compile=@{OutputType='WindowsApplication';OutputAssembly=$copyExe;ReferencedAssemblies='System.Windows.Forms'}
+        Add-Type @compile -TypeDefinition $savedCopy
         $elsewhere=Join-Path $base 'elsewhere\saved-settings-copy.exe'
         [void][IO.Directory]::CreateDirectory((Split-Path $elsewhere))
         Copy-Item -LiteralPath $copyExe -Destination $elsewhere
-        $visibleExe=Join-Path $base 'visible-stand-in.exe';Copy-Item -LiteralPath $copyExe -Destination $visibleExe
-        $installer=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'))
+        $visibleExe=Join-Path $base 'visible-stand-in.exe'
+        Copy-Item -LiteralPath $copyExe -Destination $visibleExe
+        $issPath=Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'
+        $installer=[IO.File]::ReadAllText($issPath)
         $command=[regex]::Match($installer,'(?s)function CloseSavedSettingsCopy.*?-Command "(.*?)"'',').Groups[1].Value
         $command=[regex]::Replace($command,"'\s*\+\s*\r?\n\s*'",'')
         $command=$command.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'saved-settings-copy')
-        $command=$command.Replace("' + AppPath + '",$copyExe.Replace("'","''")).Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
+        $command=$command.Replace("' + AppPath + '",$copyExe.Replace("'","''"))
+        $command=$command.Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
         $savedScript=Join-Path $base 'saved-copy.ps1'
         $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks)'
         $savedBody=@'
@@ -136,16 +141,19 @@ function Get-Process{
         }
         if($Order -like '*ends after the check'){$found=Add-EndAtKill $found}
         if($Order -eq 'replaced after the check'){
-            Add-Member -InputObject $found -MemberType ScriptMethod -Name Kill -Force -Value {End-Target $this.Id;End-Target $Other}
+            $kill={End-Target $this.Id;End-Target $Other}
+            Add-Member -InputObject $found -MemberType ScriptMethod -Name Kill -Force -Value $kill
         }
         $found
     }
 }
 '@
         $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-        $orders='closed','visible','outside','short name','substituted drive','short name, ends after the check','ends before the check',
-            'windowless, ends while setup reads its window','windowed, ends while setup reads its window','ends after the check',
-            'replaced after the check','helper cannot load'
+        $closing='closed','short name','substituted drive','short name, ends after the check','ends after the check',
+            'replaced after the check'
+        $orders=$closing+@('visible','outside','ends before the check','windowless, ends while setup reads its window',
+            'windowed, ends while setup reads its window','helper cannot load')
+        $windowed='visible','windowed, ends while setup reads its window'
         foreach($order in $orders){
             $image=switch -Wildcard ($order){
                 'outside' {$elsewhere}
@@ -153,15 +161,20 @@ function Get-Process{
                 'substituted drive' {$drive+':\saved-settings-copy.exe'}
                 default {$copyExe}
             }
-            $copy=if($order -in 'visible','windowed, ends while setup reads its window'){Start-Windowed $image}else{Start-Held $image @('wait')}
+            $copy=if($order -in $windowed){Start-Windowed $image}else{Start-Held $image @('wait')}
             $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
-            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$command.Replace('SAVED-STOP',$stopFile))
+            $payload=$command.Replace('SAVED-STOP',$stopFile)
+            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
             $otherId=if($other){$other.Id}else{0}
-            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript $order $copy.Id $otherId $stopSource $stopHooks|Out-Null
+            $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks)
+            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
             $code=$LASTEXITCODE
-            $wanted=$order -in 'closed','short name','substituted drive','short name, ends after the check','ends after the check','replaced after the check'
-            $kept=switch($order){{$_ -in 'visible','outside','helper cannot load'}{$copy};'replaced after the check'{$other}}
+            $wanted=$order -in $closing
+            $kept=switch($order){
+                {$_ -in 'visible','outside','helper cannot load'} {$copy}
+                'replaced after the check' {$other}
+            }
             $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)
             $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$order+': exit '+$code+')'
             Expect (($code -eq 4097) -eq $wanted -and $ended -and (-not $kept -or -not $kept.HasExited)) $label
