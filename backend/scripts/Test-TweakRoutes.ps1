@@ -42,6 +42,23 @@ try {
     try {Publish-RooIndustriesValidationHost $DotNetPath $source (Join-Path $work 'build') $hostDirectory $hooks}
     finally {foreach($name in @($inherited.Keys)){[Environment]::SetEnvironmentVariable($name,$previous[$name])}}
     Assert (-not(Test-Path -LiteralPath $redirected)) 'Inherited build output settings do not move the test build'
+    $scratch=Join-Path $work 'untracked-repo'
+    $scratchProject=[IO.Directory]::CreateDirectory((Join-Path $scratch 'backend\native\Optimizer.Host')).FullName
+    $console='<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
+    $console+='<TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>'
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'Optimizer.Host.csproj'),$console)
+    $git=(Get-Command -Name git.exe -CommandType Application|Select-Object -First 1).Source
+    & $git -C $scratch init -q
+    & $git -C $scratch add -- 'backend/native/Optimizer.Host/Optimizer.Host.csproj'
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'Program.cs'),'System.Console.WriteLine("untracked");')
+    [IO.Directory]::CreateDirectory((Join-Path $scratchProject 'obj'))|Out-Null
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'obj\stray.txt'),'build output')
+    $scratchBuild=Join-Path $work 'untracked-build'
+    Publish-RooIndustriesValidationHost $DotNetPath $scratch $scratchBuild (Join-Path $work 'untracked-host')
+    $staged=Join-Path $scratchBuild 'source\backend\native\Optimizer.Host'
+    $reached=Test-Path -LiteralPath (Join-Path $staged 'Program.cs')
+    $strayed=Test-Path -LiteralPath (Join-Path $staged 'obj\stray.txt')
+    Assert ($reached -and -not $strayed) 'An untracked source file reaches the staged build and build output stays out'
     $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
     $core=[IO.File]::ReadAllBytes((Join-Path $hostDirectory 'Optimizer.Core.dll'))
     $coreText=[Text.Encoding]::Unicode.GetString($core)+[Text.Encoding]::Unicode.GetString($core,1,$core.Length-1)

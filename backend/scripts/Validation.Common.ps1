@@ -69,8 +69,9 @@ function Publish-RooIndustriesValidationHost {
     }
     $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
     if($git -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))){
-        $files=@(& $git.Source -C $RepoRoot ls-files -- @inputs)
-        if($LASTEXITCODE -ne 0){throw 'The tracked build files could not be listed.'}
+        $listed=@(& $git.Source -C $RepoRoot ls-files --cached --others --exclude-standard -- @inputs)
+        if($LASTEXITCODE -ne 0){throw 'The build files could not be listed.'}
+        $files=@($listed|Where-Object {-not @($_.Split('/')|Where-Object {$_ -in 'bin','obj'}).Count})
     } else {
         $manifest=Join-Path $RepoRoot 'source-verification.json'
         $refusal='This source copy has neither git metadata nor a source manifest, so its tracked build files are unknown.'
