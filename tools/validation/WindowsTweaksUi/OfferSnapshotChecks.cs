@@ -97,7 +97,7 @@ static class OfferSnapshotChecks
             output.AddRange(row.Options.Select(option => "effect " + option.Name + " (" + option.Id + ") | "
                 + effects.GetValueOrDefault((row.Id, option.Id), "never offered")));
         }
-        return string.Join("\n", output) + "\n";
+        return (string.Join("\n", output) + "\n").ReplaceLineEndings("\n");
 
         (string, byte[]) Inventory(string relative, string band)
         {
