@@ -311,8 +311,8 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
 function Test-SetupRules([string]$Folder){
     $trusted=$false;try {$trusted=$null -eq (Get-AdminOnlyProblem $hostExe)} catch {}
     if($trusted){
-        try {$records=(Invoke-Host 'record-states' '' @{folder=$Folder;pattern='*.json'}).records} catch {return $true}
-        if($records -isnot [array] -or @($records|Where-Object {$_ -isnot [pscustomobject] -or $_.present -isnot [bool]}).Count){return $true}
+        try {$records=(Invoke-Host 'record-states' '' @{folder=$Folder;pattern='*.json'}).records;$valid=Test-RooIndustriesOperationRecordList $records} catch {return $true}
+        if(-not $valid){return $true}
         return @($records|Where-Object {$_.present}).Count -gt 0
     }
     if($script:SetupCommonLoaded){return @(Get-RooIndustriesOperationListing $Folder '*.json').Count -gt 0}
@@ -441,6 +441,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
+$hostDeadlineMilliseconds=120000
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 
 function Save-Records($Records){
@@ -449,13 +450,23 @@ function Save-Records($Records){
 
 function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $ErrorActionPreference='Continue'
-    $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
-    $code=$global:LASTEXITCODE
-    $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+    $start=[Diagnostics.ProcessStartInfo]::new($hostExe,$HostAction+' '+$(if($Path){'"'+$Path+'"'}else{'-'}))
+    $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $process=[Diagnostics.Process]::Start($start)
+    try {
+        $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
+        try {if(-not $Path){$bytes=[Text.UTF8Encoding]::new($false).GetBytes($Json);$process.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)};$process.StandardInput.Close()} catch {}
+        if(-not ([Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($output,$errors),$hostDeadlineMilliseconds) -and $process.WaitForExit([Math]::Max(0,$hostDeadlineMilliseconds-$clock.ElapsedMilliseconds)))){
+            & (Join-Path $nativeSystem 'taskkill.exe') /PID $process.Id /T /F 2>$null|Out-Null
+            $null=$process.WaitForExit(5000)
+            return [pscustomobject]@{exitCode=$null;text='';stderr=($HostAction+' gave no answer within '+($hostDeadlineMilliseconds/1000)+' seconds, so setup ended it');result=$null}
+        }
+        $text=(($output.Result -split '\r?\n') -join "`n").Trim()
+        $result=$null
+        if($text){try {$result=$text|ConvertFrom-Json} catch {}}
+        return [pscustomobject]@{exitCode=$process.ExitCode;text=$text;stderr=(@($errors.Result -split '\r?\n'|Where-Object {$_}) -join ' ').Trim();result=$result}
+    } finally {$process.Dispose()}
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
