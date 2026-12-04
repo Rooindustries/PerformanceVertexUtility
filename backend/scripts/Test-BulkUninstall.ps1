@@ -2,6 +2,8 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
+$late=New-Object System.Collections.Generic.List[string]
+function Check([bool]$Condition,[string]$Message){if($Condition){Write-Host "PASS $Message"}else{$late.Add($Message)|Out-Null;Write-Host "FAIL $Message"}}
 $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
 $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $reflect="Add-Type -Path '$treeSource';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
@@ -457,7 +459,7 @@ function global:Get-FileHash {
     $case=New-Case 'queue-start-failed' -BrokenExe;$a=$case.args
     $startFailed=Read-Result (& $runScript @a)
     $startChecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
-    Assert ($startFailed.data.entries[0].attemptCount -eq 1 -and $null -eq $startFailed.data.entries[0].invocation -and $startChecked.data.entries[0].launchUnconfirmed -ne $true) "A remover Windows refused to start is not marked as an unconfirmed launch ($($startFailed.data.entries[0].error))"
+    Check ($startFailed.data.entries[0].attemptCount -eq 0 -and $startFailed.data.entries[0].state -eq 'failed-before-start' -and $startChecked.data.entries[0].launchUnconfirmed -ne $true) "A remover Windows refused to start is recorded as never started, not as an unconfirmed launch ($($startFailed.data.entries[0].state), attempt $($startFailed.data.entries[0].attemptCount): $($startFailed.data.entries[0].error))"
     $case=New-Case 'crash-intent';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
@@ -499,8 +501,6 @@ function global:Get-FileHash {
     Assert ($denied.attemptCount -eq 0 -and $denied.error -like '*denied*' -and (Test-Path $case.markers[0]) -and -not(Test-Path $case.counter)) 'A removal whose dispatch can''t be saved launches nothing and records no attempt'
     $resumed=Read-Result (& $runScript @a)
     Assert ($resumed.data.entries[0].attemptCount -eq 1 -and -not(Test-Path $case.markers[0])) 'Applying the list again removes the app that denied save never launched'
-    $late=New-Object System.Collections.Generic.List[string]
-    function Check([bool]$Condition,[string]$Message){if($Condition){Write-Host "PASS $Message"}else{$late.Add($Message)|Out-Null;Write-Host "FAIL $Message"}}
     function New-SaveFaults([string]$First,[string]$Claim,[string]$Journal){
         $fault=@'
 $global:rooStage=0;$global:rooSaves=0
@@ -541,6 +541,13 @@ Set-PSBreakpoint -Command Write-RooIndustriesOperationJson -Action {
     $refused=Read-Result (Invoke-ChildQueue $a (New-SaveFaults 'journal' '' $a.JournalPath) $case.directory)
     $entry=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries[0]
     Check ($refused.errors[0].message -like '*denied*' -and $refused.errors[0].message -notlike '*being used*' -and $entry.attemptCount -eq 0 -and -not(Test-Path $case.counter)) "When the dispatch save and its error record both fail, the first error is the one reported ($($refused.errors[0].message))"
+    $case=New-Case 'resume-failed';$a=$case.args
+    [void](Invoke-ChildQueue $a "Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }" $case.directory)
+    $entry=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries[0]
+    Check ($entry.state -eq 'failed-before-start' -and $entry.attemptCount -eq 0 -and -not(Test-Path $case.counter)) "A remover Windows couldn't resume is recorded as never started ($($entry.state), attempt $($entry.attemptCount))"
+    $retried=Read-Result (& $runScript @a)
+    $launches=@(Get-Content -LiteralPath $case.counter -ErrorAction SilentlyContinue).Count
+    Check (@($retried.data.entries|Where-Object {$_.attemptCount -eq 1 -and $_.registrationAbsent}).Count -eq 2 -and $launches -eq 2) "Applying the same list again after a failed resume launches each app once ($($retried.data.entries[0].state), $launches launches for 2 apps)"
     Assert ($late.Count -eq 0) ('Removal save checks failed: '+($late -join '; '))
     $case=New-Case 'overlapping-queue' 'keep';$a=$case.args
     $first=Read-Result (& $runScript @a)

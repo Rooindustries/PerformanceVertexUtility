@@ -316,7 +316,8 @@ function Invoke-RooIndustriesBulkEntry {
         if ($digest -cne $Entry.executableSha256) {throw 'Removal executable changed after review.'}
         if (Test-RooIndustriesCleanupReparsePath ([string]$Entry.executable)) {throw 'The removal executable is now reached through a link. Create a fresh plan.'}
         $previousState=$JournalEntry.state
-        Save-RooIndustriesLaunchIntent {$JournalEntry.state='dispatching';$JournalEntry.attemptCount++;$JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp} {$JournalEntry.state=$previousState;$JournalEntry.attemptCount--} @(
+        $unmark={$JournalEntry.state=$previousState;$JournalEntry.attemptCount--}
+        Save-RooIndustriesLaunchIntent {$JournalEntry.state='dispatching';$JournalEntry.attemptCount++;$JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp} $unmark @(
             {Write-RooIndustriesOperationJson $Journal $JournalPath},
             {Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath})
         try {
@@ -324,10 +325,10 @@ function Invoke-RooIndustriesBulkEntry {
             $executableLease.Dispose();$executableLease=$null
             $tree=[RooIndustries.Optimization.ProcessOutput.Tree]::new($process)
             $capture=[RooIndustries.Optimization.ProcessOutput.Capture]::new($process.Stdout,$process.Stderr,65536)
-        } catch {$JournalEntry|Add-Member -NotePropertyName startFailed -NotePropertyValue $true -Force;throw}
-        $JournalEntry.invocation=[pscustomobject]@{processId=$process.Id; creationTimeFileTimeUtc=$process.CreationTimeFileTimeUtc; startedAtUtc=Get-RooIndustriesUtcStamp; bootId=(Get-RooIndustriesBootId); treeContained=$tree.Contained; resumed=$false; descendants=@()}
-        Write-RooIndustriesOperationJson $Journal $JournalPath
-        try {$process.Resume()} catch {$JournalEntry|Add-Member -NotePropertyName startFailed -NotePropertyValue $true -Force;throw}
+            $JournalEntry.invocation=[pscustomobject]@{processId=$process.Id; creationTimeFileTimeUtc=$process.CreationTimeFileTimeUtc; startedAtUtc=Get-RooIndustriesUtcStamp; bootId=(Get-RooIndustriesBootId); treeContained=$tree.Contained; resumed=$false; descendants=@()}
+            Write-RooIndustriesOperationJson $Journal $JournalPath
+            $process.Resume()
+        } catch {& $unmark;throw}
         $JournalEntry.invocation.resumed=$true
         $JournalEntry.state='running'; Write-RooIndustriesOperationJson $Journal $JournalPath
         $wait=Wait-RooIndustriesRemoverTree $process $tree $TimeoutSeconds {

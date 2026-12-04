@@ -502,6 +502,13 @@ public class RooIndustriesHandoffFixture {
     Check ($refused.status -eq 'failed' -and -not $saved.executionStarted -and -not $saved.officialRunnerAttempted -and -not (Test-Path -LiteralPath $launches) -and -not (Test-Path -LiteralPath $claimPath)) "An app remover whose claim can't be saved is recorded as never started ($($refused.status))"
     $replay=Read-Result (& $applyScript @a)
     Check (-not $replay.executionReused -and $replay.summary.officialRunnerCompleted -and @(Get-Content -LiteralPath $launches).Count -eq 1) "The same review runs the remover once after a claim that couldn't be saved ($($replay.status))"
+    $case=New-HandoffCase 'official-resume-failed' 'count'; $a=$case.args
+    $resumeOutput=Invoke-ChildApply $a "Add-Type -Path '$(Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs')'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }" $case.root
+    $saved=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
+    $launches=Join-Path $case.root 'remover state.launches'
+    Check ((($resumeOutput -join ' ') -like '*The remover could not be started*') -and -not $saved.executionStarted -and -not $saved.officialRunnerAttempted -and -not (Test-Path -LiteralPath $launches) -and -not (Test-Path -LiteralPath $claimPath)) "An app remover Windows couldn't resume is recorded as never started ($($saved.status), started $($saved.executionStarted))"
+    $replay=Read-Result (& $applyScript @a)
+    Check (-not $replay.executionReused -and $replay.summary.officialRunnerCompleted -and @(Get-Content -LiteralPath $launches -ErrorAction SilentlyContinue).Count -eq 1) "The same review runs the remover once after it couldn't resume ($($replay.status))"
     Assert ($late.Count -eq 0) ('Cleanup save checks failed: ' + ($late -join '; '))
     $case=New-HandoffCase 'handoff' 'handoff'; $a=$case.args
     $handoff=Read-Result (& $applyScript @a)

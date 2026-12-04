@@ -115,7 +115,9 @@ function Copy-ApplyPackageBackup {
 function Write-ApplyPackageIntent {
     param([object]$Journal, [string]$Path, [object]$Item, [string]$Field, [scriptblock[]]$Also = @())
     $started = $Journal.executionStarted
-    Save-RooIndustriesLaunchIntent { $Item.$Field = $true; $Journal.executionStarted = $true } { $Item.$Field = $false; $Journal.executionStarted = $started } (@({ Write-RooIndustriesCleanupJournal $Journal $Path }) + $Also)
+    $unmark = { $Item.$Field = $false; $Journal.executionStarted = $started }.GetNewClosure()
+    Save-RooIndustriesLaunchIntent { $Item.$Field = $true; $Journal.executionStarted = $true } $unmark (@({ Write-RooIndustriesCleanupJournal $Journal $Path }) + $Also)
+    $unmark
 }
 
 function Remove-ApplyPackageTarget {
@@ -300,7 +302,7 @@ try {
                         }
                         Remove-Item -LiteralPath $claimPath -Force
                     }
-                    Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted' @({ Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath })
+                    $unmark = Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted' @({ Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath })
                     $executionStarted = $true
                     $executableLease = $null
                     try {
@@ -315,8 +317,13 @@ try {
                             $journal | Add-Member -NotePropertyName officialInvocation -NotePropertyValue $invocation -Force
                             Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                         } $reviewedCommandLine $executableLease
+                        if (-not $officialResult.processStarted) { throw ('The remover could not be started: ' + [string]$(if ($officialResult.startError) { $officialResult.startError } else { $officialResult.error })) }
                     } catch {
-                        if ($null -eq (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null)) { Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue }
+                        if (-not (Get-RooIndustriesUninstallPropertyValue (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null) 'resumed' $false)) {
+                            & $unmark
+                            $executionStarted = [bool]$journal.executionStarted
+                            Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue
+                        }
                         throw
                     } finally {
                         if ($null -ne $executableLease) { $executableLease.Dispose() }
@@ -336,8 +343,7 @@ try {
                 } elseif ($officialResult.outputIncomplete) {
                     $status = 'needs-reconciliation'
                     $errors = @((New-RooIndustriesUninstallIssue 'OFFICIAL_REMOVER_STILL_RUNNING' 'The remover exited but its output did not finish. A process it started may still be running.' 'warning' 'apps.uninstallCleanupApplyPackage' $appId $true 'Let the app remover finish, then scan for leftovers again before cleaning up.' $null))
-                } elseif (-not $officialResult.processStarted) { throw ('The remover could not be started: ' + [string]$(if ($officialResult.startError) { $officialResult.startError } else { $officialResult.error })) }
-                elseif (-not $journal.officialRunnerCompleted) { throw 'The vendor remover failed; leftover cleanup was not started.' }
+                } elseif (-not $journal.officialRunnerCompleted) { throw 'The vendor remover failed; leftover cleanup was not started.' }
                 else {
                     $journal.postUninstallReview = Get-RooIndustriesPostUninstallReview $fileFolderItems
                     $status = 'cleanup-review-required'
@@ -345,7 +351,7 @@ try {
             }
             foreach ($backup in $backupRecords) {
                 if ((Test-RooIndustriesCleanupReparsePath $backup.source -Recurse) -or (Test-RooIndustriesCleanupReparsePath $backup.backupPath -Recurse)) { throw 'A cleanup or backup path changed to a reparse path.' }
-                Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $backup 'deleteAttempted'
+                $null = Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $backup 'deleteAttempted'
                 $executionStarted = $true
                 $backup.deleted = Remove-ApplyPackageTarget ([pscustomobject]@{ target = $backup.source })
                 $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })

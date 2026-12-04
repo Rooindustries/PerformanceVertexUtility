@@ -33,6 +33,7 @@ static class JournalSaveChecks
         RunRestorePointFrequency(check);
         RunFirmware(check);
         RunTimerWorker(check);
+        RunTimerReleaseError(check);
         RunApplicationCleanup(check);
     }
 
@@ -240,6 +241,37 @@ static class JournalSaveChecks
         }
         finally { Directory.Delete(root, true); }
         check(!Directory.Exists(root), "Journal save validation removes its timer records");
+    }
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtSetTimerResolution(uint requested, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.U1)] bool acquire, out uint current);
+
+    static void RunTimerReleaseError(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("journal-save-timer-release");
+        try
+        {
+            var assembly = System.Reflection.Assembly.GetEntryAssembly()!.Location;
+            var launch = Path.Combine(root, "launch.json");
+            OperationFiles.Write(launch, new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), root, assembly, OperationFiles.HashFile(assembly)));
+            var state = Path.Combine(root, "session.json");
+            var denied = new UnauthorizedAccessException("Access to the timer state is denied.");
+            var saves = 0;
+            OperationFiles.Writing = (path, _) =>
+            {
+                if (!string.Equals(path, state, StringComparison.OrdinalIgnoreCase) || ++saves != 2) return;
+                NtSetTimerResolution(5000, false, out _);
+                throw denied;
+            };
+            Exception? thrown = null;
+            try { TimerControl.RunWorker(launch); }
+            catch (Exception error) { thrown = error; }
+            finally { OperationFiles.Writing = null; }
+            var saved = OperationFiles.Read<TimerWorkerState>(state);
+            check(thrown is null && saved.Error == denied.Message && saved.ReleaseStatus < 0,
+                "A timer worker whose acquired state can't be saved and whose release then fails keeps the first error in its record | got: " + thrown?.Message + " " + saved.Error + " release " + saved.ReleaseStatus);
+        }
+        finally { Directory.Delete(root, true); }
+        check(!Directory.Exists(root), "Journal save validation removes its timer release records");
     }
 
     static void RunApplicationCleanup(Action<bool, string> check)

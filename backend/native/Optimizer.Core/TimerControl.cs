@@ -344,7 +344,7 @@ public static class TimerControl
             if (state.Acquired)
             {
                 var result = NtSetTimerResolution(5000, false, out var interval);
-                state = state with { ReleaseStatus = result, ReturnedInterval = interval, Released = result >= 0, Error = result < 0 ? "NtSetTimerResolution(release) failed with NTSTATUS 0x" + result.ToString("X8") : state.Error };
+                state = state with { ReleaseStatus = result, ReturnedInterval = interval, Released = result >= 0, Error = state.Error ?? (result < 0 ? "NtSetTimerResolution(release) failed with NTSTATUS 0x" + result.ToString("X8") : null) };
             }
             OperationFiles.KeepFirst(failure, () => OperationFiles.Write(StatePath(roots), state));
         }
