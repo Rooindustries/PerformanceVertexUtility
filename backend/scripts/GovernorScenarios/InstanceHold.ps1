@@ -158,8 +158,8 @@ function Test-ScenarioInstanceLockClosedDuringRestore {
             $mutex.Dispose()
         }
         $result=Wait-ClaimsChild $restore 120
-        $closed=if($game){@($result.skippedItems|Where-Object {$_.outcome -eq 'alreadyClosed'})}
-            else {@($result.result.alreadyClosedItems)}
+        $closed=@(if($game){$result.skippedItems|Where-Object {$_.outcome -eq 'alreadyClosed'}}
+            else {$result.result.alreadyClosedItems})
         Note ($name+' restore') $result
         Assert ($closed.Count -eq 1) ('Closing the app while '+$feature+' Restore waits for its lock'+
             ' reports the app as already closed')
