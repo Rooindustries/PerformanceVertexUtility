@@ -44,9 +44,9 @@ if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Co
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 #if GOVERNOR_TEST_HOOKS
-if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); LockedReplaceChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); TestStorageExitChecks.Run(Check); return; }
+if (args is ["--operation-files"]) { LockedReplaceChecks.Run(Check); OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); TestStorageExitChecks.Run(Check); return; }
 #else
-if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); LockedReplaceChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }
+if (args is ["--operation-files"]) { LockedReplaceChecks.Run(Check); OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }
 #endif
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
@@ -243,8 +243,8 @@ finally
 }
 Check(!Directory.Exists(root), "Core validation removes its process and operation files");
 if (processOnly) return;
-OperationFileChecks.Run(Check);
 LockedReplaceChecks.Run(Check);
+OperationFileChecks.Run(Check);
 ReplaceRaceChecks.Run(Check);
 ReplaceFaultChecks.Run(Check);
 KilledWriterChecks.Run(Check);
