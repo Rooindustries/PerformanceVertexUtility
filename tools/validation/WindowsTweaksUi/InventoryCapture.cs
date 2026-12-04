@@ -128,15 +128,16 @@ static class InventoryCapture
             if (feature.Value.ValueKind != JsonValueKind.String || feature.Value.GetString() is not ("Enabled" or "Disabled" or "DisabledWithPayloadRemoved")
                 || !states.TryAdd(feature.Name, feature.Value.GetString()!)) throw Refuse(index, "value");
         if (read.Parents.Any(item => !states.ContainsKey(item.Key) || item.Value is null || item.Value.Any(parent => parent is null))) throw Refuse(index, "parents");
-        var next = new Queue<string>(requested.Where(states.ContainsKey));
-        if (next.Contains("Microsoft-Hyper-V-All"))
-            foreach (var name in read.Parents.Keys.Where(name => name.StartsWith("Microsoft-Hyper-V", StringComparison.Ordinal))) next.Enqueue(name);
         var kept = new SortedSet<string>(StringComparer.Ordinal);
-        while (next.TryDequeue(out var name))
-            if (kept.Add(name)) foreach (var parent in read.Parents.GetValueOrDefault(name) ?? []) next.Enqueue(parent);
+        try
+        {
+            foreach (var name in requested.Where(states.ContainsKey))
+                kept.UnionWith(WindowsFeatures.Expand(read, ControlValues.From(new Dictionary<string, string> { [name] = "Enabled" }), true).EnumerateObject().Select(item => item.Name));
+        }
+        catch (InvalidDataException) { throw Refuse(index, "parents"); }
         if (kept.Any(name => !requested.Contains(name) && !HyperV.Contains(name))) throw Refuse(index, "parents");
-        return (ControlValues.From(kept.Where(states.ContainsKey).ToDictionary(name => name, name => states[name])),
-            kept.Where(read.Parents.ContainsKey).ToDictionary(name => name, name => read.Parents[name].Distinct().Order(StringComparer.Ordinal).ToArray()));
+        return (ControlValues.From(kept.ToDictionary(name => name, name => states[name])),
+            kept.ToDictionary(name => name, name => read.Parents[name].Distinct().Order(StringComparer.Ordinal).ToArray()));
     }
 
     static JsonElement Permissions(JsonElement value, int index)

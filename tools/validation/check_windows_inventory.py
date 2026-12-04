@@ -111,14 +111,11 @@ def permissions(value):
 
 def features(read, requested):
     value, parents = read['value'], read['parents']
-    if not isinstance(value, dict) or not isinstance(parents, dict) or list(value) != sorted(value) or list(parents) != sorted(parents):
+    if not isinstance(value, dict) or not isinstance(parents, dict) or list(value) != sorted(value) or list(parents) != list(value):
         return False
-    if any(state not in FEATURE_STATES for state in value.values()) or not set(parents) <= set(value):
+    if any(state not in FEATURE_STATES for state in value.values()) or not set(value) <= set(requested) | HYPER_V:
         return False
-    if any(not isinstance(items, list) or not all(isinstance(item, str) for item in items) or items != sorted(set(items)) for items in parents.values()):
-        return False
-    names = set(value) | set(parents) | {item for items in parents.values() for item in items}
-    if not names <= set(requested) | HYPER_V:
+    if any(not isinstance(items, list) or not all(isinstance(item, str) and item in parents for item in items) or items != sorted(set(items)) for items in parents.values()):
         return False
     reached, todo = set(), [name for name in requested if name in value]
     if 'Microsoft-Hyper-V-All' in todo:
@@ -127,8 +124,12 @@ def features(read, requested):
         name = todo.pop()
         if name not in reached:
             reached.add(name)
-            todo += parents.get(name, [])
-    return names <= reached
+            todo += parents[name]
+    left = {name: set(items) for name, items in parents.items()}
+    while any(not items for items in left.values()):
+        done = {name for name, items in left.items() if not items}
+        left = {name: items - done for name, items in left.items() if name not in done}
+    return reached == set(value) and not left
 
 
 def control_value(kind, prop, read, requested):

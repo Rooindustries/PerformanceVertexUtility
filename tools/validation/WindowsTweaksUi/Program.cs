@@ -107,8 +107,12 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
 if (args is ["--canonicalize-inventory", var inventoryRepo, var inventoryIn, var inventoryOut])
 {
     var inventoryRoot = Path.GetFullPath(inventoryRepo);
-    File.WriteAllText(inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
-        InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
+    try
+    {
+        File.WriteAllText(inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
+            InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
+    }
+    catch (InvalidDataException error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
     return;
 }
 if (args is ["--freshness"])
