@@ -26,8 +26,9 @@ function Save-GovernorFile([object]$Value, [string]$Path) {
     try { $null = Write-RooIndustriesProcessGovernorJsonFile $Value $Path }
     catch {
         if (Test-RooIndustriesSaveDeferred $_) { return $false }
-        if (-not (Test-RooIndustriesSaveRefused $_)) { throw }
-        $entry = New-RooIndustriesLog $_.Exception.Message 'error'
+        $refusal = Get-RooIndustriesSaveRefusal $_
+        if (-not $refusal) { throw }
+        $entry = New-RooIndustriesLog $refusal.Message 'error'
         if ($null -ne $logs) { $logs.Add($entry) | Out-Null }
         Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $Path -Parent) $entry
         return $false

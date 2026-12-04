@@ -512,6 +512,7 @@ try {
     $crashSaved = Get-Content -LiteralPath $crashFile.FullName -Raw | ConvertFrom-Json
     $recovered = & (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $crashFile.FullName -ConfirmApply | ConvertFrom-Json
     $crashUndone = @($crashProbes | ForEach-Object { (Get-RooIndustriesProcessControlState $_.Id $null).priorityClass })
+    foreach ($probe in $crashProbes) { Stop-RooIndustriesValidationProcess $probe }
     $crashSummary = "changed=$($crashChanged -join ',') saved=$(@($crashSaved.activeRestraints).Count) undone=$($crashUndone -join ',') status=$($recovered.status)"
     $allChanged = @($crashChanged | Where-Object { $_ -ne 'BelowNormal' }).Count -eq 0
     $allUndone = @($crashUndone | Where-Object { $_ -ne 'Normal' }).Count -eq 0
