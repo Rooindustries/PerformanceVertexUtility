@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+Use-RooIndustriesFixtureData -Fixture:([bool]$FixtureUninstallKey) -AllowFixtureExecution:$AllowFixtureExecution
 if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
 
 function Convert-ToStableId {

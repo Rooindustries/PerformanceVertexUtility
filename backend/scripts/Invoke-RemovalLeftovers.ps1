@@ -16,9 +16,8 @@ try {
     Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
-    if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+    Use-RooIndustriesFixtureData -Fixture:([bool]$fixtureStorage) -AllowFixtureExecution:$AllowFixtureExecution
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
-    $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
     $uninstallKey=if($FixtureUninstallKey){Assert-RooIndustriesFixtureKey $FixtureUninstallKey}else{''}
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
@@ -31,6 +30,7 @@ try {
     $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
     Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
     if(($removedFrom[0] -or $removedFrom[1]) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    Use-RooIndustriesFixtureData -Fixture:($removedFrom[0] -or $removedFrom[1]) -AllowFixtureExecution:$AllowFixtureExecution
     if($removedFrom[0]){$removedFrom[0]=Assert-RooIndustriesBulkFixtureRoot $removedFrom[0]}
     $present=Test-RooIndustriesBulkAppPresent $entry.identity @removedFrom
     if($present){throw 'The app registration is present again. Review the current installation instead.'}
@@ -81,7 +81,7 @@ try {
                 ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}+(Get-RooIndustriesFixtureArguments)
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
-            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
+            if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath))){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
             $restore=@{RollbackManifestPath=$data.rollbackPath;ConfirmApply=$ConfirmApply}
             $restore+=@{AllowRealSystemExecution=$ConfirmApply;UserApproved=$ConfirmApply}
             $restore+=@{FixtureMarkerKey=$FixtureMarkerKey;AllowDisposableFixtureApply=$AllowFixtureExecution}

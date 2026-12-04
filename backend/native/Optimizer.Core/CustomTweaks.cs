@@ -14,8 +14,7 @@ public static class CustomTweaks
     public static void UseCustomSettingsFixture(string fixture) =>
         fixtureStore = Path.Combine(TestStorage.Folder(Path.GetDirectoryName(Path.GetFullPath(fixture))!), "settings", "custom-windows-settings.json");
     private static string Store => fixtureStore is { } store ? TestStorage.Data(TestStorage.Folder(store))
-        : TestStorage.DataRoot is null ? throw new InvalidOperationException(TestStorage.Unset)
-        : TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json"));
+        : TestStorage.AppStore(Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json"));
     private static bool Unset => fixtureStore is null && TestStorage.DataRoot is null;
 #else
     private static string Store => Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json");

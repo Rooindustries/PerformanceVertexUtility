@@ -57,7 +57,7 @@ try {
     Assert-RooIndustriesDistinctOperationPaths @($RequestPath,[string]$request.outputPath)
     Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
-    if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+    Use-RooIndustriesFixtureData -Fixture:([bool]$fixtureFields) -AllowFixtureExecution:$AllowFixtureExecution
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
     if($scriptName -ne 'New-BulkUninstallPlan.ps1'){foreach($pair in (Get-RooIndustriesFixtureArguments).GetEnumerator()){$args[$pair.Key]=$pair.Value}}
     & (Join-Path $PSScriptRoot $scriptName) @args

@@ -8,6 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <PlatformTarget>x64</PlatformTarget>
     <DefineConstants Condition="'$(GovernorTestHooks)' == 'true'">$(DefineConstants);GOVERNOR_TEST_HOOKS</DefineConstants>
+    <DefineConstants Condition="'$(RooIndustriesTestHooks)' == 'true'">$(DefineConstants);ROO_INDUSTRIES_TEST_HOOKS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Optimizer.Core/Optimizer.Core.csproj" />

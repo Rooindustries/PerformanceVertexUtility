@@ -381,7 +381,7 @@ function Test-RooIndustriesAppMatch {
 
 function Get-RooIndustriesInstalledAppInventory {
     param([string]$InventoryPath,[switch]$IncludeAllAppxUsers,[string]$FixtureUninstallKey='',[switch]$AllowFixtureExecution)
-    if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+    Use-RooIndustriesFixtureData -Fixture:([bool]$FixtureUninstallKey) -AllowFixtureExecution:$AllowFixtureExecution
     if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
     if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) {
         $resolved = Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath
@@ -713,5 +713,6 @@ function Assert-RooIndustriesCleanupExclusions {
     $saved=$null
     try {$saved=Read-RooIndustriesSharedText $policy|ConvertFrom-Json} catch {$saved=$null}
     if($null -ne $saved -and $saved.schemaVersion -eq 1 -and $null -ne $saved.owner -and [string]$saved.owner.userSid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and [string]$saved.owner.machine -ieq $env:COMPUTERNAME -and $null -ne $saved.exclusions -and $null -ne $saved.exclusions.paths -and $null -ne $saved.exclusions.registry -and @($saved.exclusions.paths).Count -eq 0 -and @($saved.exclusions.registry).Count -eq 0){return}
-    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
+    $fixture=Get-RooIndustriesFixtureArguments
+    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets @fixture|Out-Null
 }

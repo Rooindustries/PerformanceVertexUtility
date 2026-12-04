@@ -31,6 +31,8 @@ public static class TestStorage
         }
     }
 
+    public static string AppStore(string path) => DataRoot is null ? throw new InvalidOperationException(Unset) : Data(path);
+
     public static string Unlinked(string path)
     {
         var full = Path.GetFullPath(path);

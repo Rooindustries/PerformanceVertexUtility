@@ -14,6 +14,7 @@ function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $key=[string]$Plan.fixtureUninstallKey
     foreach($source in $Sources){Assert-RooIndustriesFixtureSource $source @($root,$key)}
     if(($root -or $key) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    Use-RooIndustriesFixtureData -Fixture:($root -or $key) -AllowFixtureExecution:$AllowFixtureExecution
     if($root){$root=Assert-RooIndustriesBulkFixtureRoot $root}
     if($key){$key=Assert-RooIndustriesFixtureKey $key}
     return @($root,$key)
@@ -53,6 +54,7 @@ try {
     $claimRoot=$fixtureRoot
     if($FixtureClaimRoot){
         if(-not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
+        Use-RooIndustriesFixtureData -Fixture -AllowFixtureExecution
         $claimRoot=Assert-RooIndustriesBulkFixtureRoot $FixtureClaimRoot
     }
     if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}

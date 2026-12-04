@@ -371,7 +371,8 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                         }
                     }
                 }
-                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
+                $fixture = Get-RooIndustriesFixtureArguments
+                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply @fixture | ConvertFrom-Json
                 $Session = Read-RooIndustriesJsonFile $SessionPath
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {

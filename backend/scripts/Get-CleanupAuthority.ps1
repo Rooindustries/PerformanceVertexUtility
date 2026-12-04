@@ -17,6 +17,7 @@ try {
     $uninstallKey=[string]$queue.plan.fixtureUninstallKey
     Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
     if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
+    Use-RooIndustriesFixtureData -Fixture:($fixtureRoot -or $uninstallKey) -AllowFixtureExecution:$AllowFixtureExecution
     if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
     Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
     if($entry.identity.kind -eq 'appx' -and $entry.identity.userSid -cne $queue.plan.owner.userSid){throw 'Other-account package removal does not authorize deletion of this user''s leftovers. Review any remaining data in its own account context.'}
