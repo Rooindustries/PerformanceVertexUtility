@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -6,10 +7,11 @@ import subprocess
 import tarfile
 import tempfile
 
-OLDER = {'045ea8cccc16408007c8ea647e5c6c92792df840': ['--plans-carry-no-kept'], '8114f182f9646105c298e3f7c608fa464ddf1ce8': []}
+OLDER = {'045ea8cccc16408007c8ea647e5c6c92792df840': ['--plans-carry-no-kept'], '8114f182f9646105c298e3f7c608fa464ddf1ce8': [],
+         '9c59d7dc2c1ce8552ef9e77464a9de7ba5fc39b5': ['--audio-only']}
 DEPTH = '7'
-SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/catalogs/adobe-hosts.txt', 'backend/catalogs/windows-tweaks.json',
-           'tools/release/update-keys.json']
+SOURCES = ['backend/native/Optimizer.Core', 'backend/native/CpuSets', 'backend/native/ProcessOutput', 'backend/catalogs/adobe-hosts.txt',
+           'backend/catalogs/windows-tweaks.json', 'tools/release/update-keys.json']
 REPORT = []
 
 
@@ -60,13 +62,20 @@ def check(root):
             process.wait()
         REPORT[:] = ['=== head (this tree)\n', *head]
         problems = [] if writer.returncode == 0 else [f'Saved state compatibility (head) failed: {"".join(head).strip()[-4000:]}']
+        back = []
         for label, process in older.items():
             logs[label].seek(0)
-            output = logs[label].read()
+            lines = logs[label].read().splitlines(keepends=True)
             logs[label].close()
+            back.extend(json.dumps({**json.loads(line[5:]), 'reader': label}) + '\n' for line in lines if line.startswith('BACK '))
+            output = ''.join(line for line in lines if not line.startswith('BACK '))
             REPORT.extend([f'=== reader built from {label}\n', output])
             if process.returncode != 0:
                 problems.append(f'Saved state compatibility ({label}) failed: {output.strip()[-4000:]}')
+        upgrade = subprocess.run([*run, str(shapes), '--', str(root), str(work / 'shapes'), 'back'], cwd=root, input=''.join(back), capture_output=True, text=True)
+        REPORT.extend(['=== head again after each older reader\n', upgrade.stdout + upgrade.stderr])
+        if upgrade.returncode != 0:
+            problems.append(f'Saved state compatibility (back in head) failed: {(upgrade.stdout + upgrade.stderr).strip()[-4000:]}')
     return problems
 
 

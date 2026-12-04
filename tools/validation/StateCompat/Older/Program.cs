@@ -7,9 +7,8 @@ using System.Text.Json;
 using RooIndustries.Optimizer;
 
 var (catalog, _) = Row.Load(args[0]);
-var flag = new ControlAddress("scheduled-task", @"\RooIndustriesCompatFixture", "enabled");
-catalog = catalog with { Settings = [.. catalog.Settings, catalog.Settings[0] with { Id = "flag", Name = "flag",
-    Options = [new("off", "Off", [], Controls: [new(flag, ControlValues.From(false))])] }] };
+var flag = Row.Flag("flag");
+catalog = Row.Flags(catalog, "flag", "flag2", "fresh");
 var folder = args[1];
 var failures = new ConcurrentBag<string>();
 var tally = new ConcurrentDictionary<string, int>();
@@ -20,14 +19,27 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
     var name = item.GetProperty("file").GetString()!;
     var older = item.GetProperty("older").GetString()!;
     var devices = item.GetProperty("devices").Deserialize<Dictionary<string, bool>>()!;
-    var expected = args.Length > 2 && !name.EndsWith(".state", StringComparison.Ordinal) ? null : item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
+    var audio = item.TryGetProperty("audio", out _);
+    if (args.Contains("--audio-only") && !audio) return;
+    var expected = args.Contains("--plans-carry-no-kept") && !name.EndsWith(".state", StringComparison.Ordinal) ? null : item.GetProperty("expected").Deserialize<Dictionary<string, bool>?>();
     var bytes = item.TryGetProperty("state", out var saved) ? System.Text.Encoding.UTF8.GetBytes(saved.GetRawText()) : File.ReadAllBytes(Path.Combine(folder, name));
     var store = new MemoryStore(new(devices));
     foreach (var (device, version) in item.TryGetProperty("versions", out var versions) ? versions.Deserialize<Dictionary<string, string>>()! : []) store.Controls.Versions[device] = version;
     var untouched = item.TryGetProperty("untouched", out var gone) ? gone.Deserialize<string[]>()! : [];
     var step = item.TryGetProperty("step", out _);
-    var audio = item.TryGetProperty("audio", out _);
-    if (audio) store.Controls.Native = OlderHelper.Read;
+    var stored = Receipts.Read(store);
+    if (audio)
+    {
+        foreach (var (key, value) in item.GetProperty("flags").Deserialize<Dictionary<string, bool>>()!) store.Controls.Flags[key] = value;
+        foreach (var (key, value) in item.GetProperty("sound").Deserialize<Dictionary<string, uint?>>()!) store.Controls.Audio[key] = value;
+        foreach (var (key, value) in item.GetProperty("values").Deserialize<Dictionary<string, byte[]>>()!) store.Values[key] = value;
+        store.Controls.Native = OlderHelper.Read;
+    }
+    void Commit(TweakPlan plan)
+    {
+        foreach (var change in plan.Controls!.Changes) store.Controls.Write(change.Before, change.After);
+        store.State = Receipts.Save(store, stored, TweakEngine.NextState(plan, "older", store.ReadState()));
+    }
     var since = item.TryGetProperty("since", out var later) ? later.Deserialize<string[]>()! : [];
     string? refused = null;
     try
@@ -35,30 +47,26 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
         if (name.EndsWith(".plan", StringComparison.Ordinal)) OperationFiles.Deserialize<TweakPlan>(bytes);
         else if (name.EndsWith(".state", StringComparison.Ordinal))
         {
-            var state = OperationFiles.Deserialize<TweakState>(bytes);
-            TweakEngine.ValidateState(state, store.Context);
             store.State = bytes;
+            var state = store.ReadState()!;
+            TweakEngine.ValidateState(state, store.Context);
             var flagged = state.Profiles.Any(profile => (profile.Controls ?? []).Any(claim => claim.Target.Address == flag));
             if (flagged) store.Controls.Flags[flag.Key] = false;
+            if (audio) Commit(new TweakEngine(catalog, store).Preview("fresh", [new("fresh", "off")]));
             var kept = new List<string>();
-            foreach (var profile in state.Profiles)
+            foreach (var profile in store.ReadState()!.Profiles)
             {
-                try
-                {
-                    var undo = new TweakEngine(catalog, store).Preview(profile.Id, []);
-                    foreach (var change in undo.Controls!.Changes) store.Controls.Write(change.Before, change.After);
-                    store.State = TweakEngine.SerializeState(TweakEngine.NextState(undo, "undo", store.ReadState()));
-                }
+                try { Commit(new TweakEngine(catalog, store).Preview(profile.Id, [])); }
                 catch (Exception error) when (audio) { kept.Add(profile.Id + ": " + error.Message); }
             }
             var left = store.ReadState()!;
             if (audio)
             {
-                bool Sound(ControlAddress address) => address.Kind == "audio-endpoint";
-                if (store.Controls.Flags[flag.Key] != true || left.Profiles.Any(profile => profile.Claims.Length > 0 || (profile.Controls ?? []).Any(claim => !Sound(claim.Target.Address))) ||
-                    !left.Profiles.SelectMany(profile => profile.Controls ?? []).Any(claim => Sound(claim.Target.Address)) || !(left.Controls ?? []).Any(held => Sound(held.Original.Address)))
-                    throw new InvalidDataException("Undo left another setting changed or lost the audio record: " + string.Join("; ", kept));
-                refused = string.Join("; ", kept);
+                if (store.Controls.Flags.Values.Any(value => !value) || left.Profiles.Any(profile => profile.Claims.Length > 0 || (profile.Controls ?? []).Any(claim => claim.Target.Address.Kind != "audio-endpoint")))
+                    throw new InvalidDataException("Undo left another setting changed: " + string.Join("; ", kept));
+                refused = kept.Count == 0 ? null : string.Join("; ", kept);
+                Console.WriteLine("BACK " + JsonSerializer.Serialize(new { file = name, state = store.State, values = store.Values, flags = store.Controls.Flags, sound = store.Controls.Audio,
+                    profiles = item.GetProperty("profiles") }));
             }
             else if (left.Profiles.Length != 0 || flagged && store.Controls.Flags[flag.Key] != true) throw new InvalidDataException("Undo kept a profile or a row.");
         }
@@ -94,6 +102,28 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
 foreach (var (outcome, count) in tally.OrderBy(item => item.Key, StringComparer.Ordinal)) Console.WriteLine("PASS " + count + " generated " + outcome);
 Console.WriteLine("Older reader: " + failures.Count + " failures.");
 return failures.Count == 0 ? 0 : 1;
+
+static class Receipts
+{
+    private static readonly Type? Saved = typeof(TweakEngine).Assembly.GetType("RooIndustries.Optimizer.TweakReceipts");
+    public static HashSet<string> Read(MemoryStore store)
+    {
+        var stored = new HashSet<string>();
+        if (Saved?.GetMethod("Read")!.CreateDelegate<Func<byte[], Func<string, byte[]?>, TweakState>>() is { } read)
+            store.Decode = bytes => read(bytes, key => { stored.Add(key); return store.Values.GetValueOrDefault(key); });
+        return stored;
+    }
+    public static byte[] Save(MemoryStore store, HashSet<string> stored, TweakState state)
+    {
+        if (Saved?.GetMethod("Store")!.CreateDelegate<Func<TweakState, Dictionary<string, byte[]>, byte[]>>() is not { } save) return TweakEngine.SerializeState(state);
+        var values = new Dictionary<string, byte[]>();
+        var bytes = save(state, values);
+        foreach (var key in stored.Except(values.Keys)) store.Values.Remove(key);
+        foreach (var (key, value) in values) store.Values[key] = value;
+        stored.Clear();
+        return bytes;
+    }
+}
 
 static class OlderHelper
 {

@@ -18,8 +18,12 @@ sealed class Devices(Dictionary<string, bool> live) : IControlStore
     public string Show() => string.Join(",", Live.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => item.Key + "=" + item.Value));
     public TweakControlRead Read(ControlAddress address)
     {
-        if (address.Kind == "audio-endpoint") return Native?.Invoke(address) ?? new(address, address.Kind + ":" + address.Target + ":" + address.Property,
-            address.Kind + ":" + address.Target + ":" + address.Property + ":" + string.Join('|', Audio.Keys.Order(StringComparer.Ordinal)), ControlValues.From(Audio));
+        if (address.Kind == "audio-endpoint")
+        {
+            var endpoints = Audio.Where(item => item.Key.StartsWith(address.Target == "render" ? "{0.0.0." : "{0.0.1.", StringComparison.Ordinal)).ToDictionary();
+            return Native?.Invoke(address) ?? new(address, address.Kind + ":" + address.Target + ":" + address.Property,
+                address.Kind + ":" + address.Target + ":" + address.Property + ":" + string.Join('|', endpoints.Keys.Order(StringComparer.Ordinal)), ControlValues.From(endpoints));
+        }
         if (address.Kind is not ("device-power" or "network-adapter")) return new(address, address.Key, address.Key, ControlValues.From(Flags.GetValueOrDefault(address.Key, true)));
         Seen.UnionWith(Live.Keys);
         var prefix = address.Kind + ":" + address.Target + ":";
@@ -50,9 +54,11 @@ sealed class Devices(Dictionary<string, bool> live) : IControlStore
 sealed class MemoryStore(Devices controls, Func<TweakPlan, string, MemoryStore, TweakState>? commit = null) : ITweakStore
 {
     public byte[]? State { get; set; }
+    public Dictionary<string, byte[]> Values { get; } = [];
+    public Func<byte[], TweakState> Decode { get; set; } = OperationFiles.Deserialize<TweakState>;
     public TweakContext Context { get; } = new(new("FIXTURE-PC", "S-1-5-21-111111111-222222222-333333333-1001"), "fixture:memory", 26100, "Professional");
     public Devices Controls => controls;
-    public TweakState? ReadState() => State is null ? null : OperationFiles.Deserialize<TweakState>(State);
+    public TweakState? ReadState() => State is null ? null : Decode(State);
     public TweakRead Read(RegistryAddress address) => throw new InvalidOperationException("The device row reads no registry values.");
     public TweakAssignment[] Resolve(TweakAssignment assignment) => [assignment];
     public bool[] Writable((TweakRead Target, RegistryValueData?[] Values)[] changes) => changes.Select(_ => true).ToArray();
@@ -70,5 +76,8 @@ static class Row
         var adapter = full.Settings.Single(item => item.Id == "windows.150b88b3d0534e99");
         return (full with { Settings = [row, adapter], Presets = [], Incompatible = null }, new(row.Id, row.Options.Single(option => option.Name == "Disabled").Id));
     }
+    public static ControlAddress Flag(string name) => new("scheduled-task", @"\RooIndustriesCompatFixture" + (name == "flag" ? "" : "-" + name), "enabled");
+    public static TweakCatalog Flags(TweakCatalog catalog, params string[] names) => catalog with { Settings = [.. catalog.Settings, .. names.Select(name => catalog.Settings[0] with { Id = name, Name = name,
+        Options = [new("off", "Off", [], Controls: [new(Flag(name), ControlValues.From(false))])] })] };
     public static TweakSelection Adapter(TweakCatalog catalog) => new("windows.150b88b3d0534e99", catalog.Settings.Single(item => item.Id == "windows.150b88b3d0534e99").Options.Single(option => option.Name == "Disabled").Id);
 }

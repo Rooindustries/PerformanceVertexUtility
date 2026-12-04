@@ -4,10 +4,60 @@ using RooIndustries.Optimizer;
 
 var (catalog, off) = Row.Load(args[0]);
 var on = off with { OptionId = catalog.Settings[0].Options.Single(option => option.Name == "Enabled").Id };
-var flag = new ControlAddress("scheduled-task", @"\RooIndustriesCompatFixture", "enabled");
-catalog = catalog with { Settings = [.. catalog.Settings, catalog.Settings[0] with { Id = "flag", Name = "flag",
-    Options = [new("off", "Off", [], Controls: [new(flag, ControlValues.From(false))])] }] };
+catalog = Row.Flags(catalog, "flag");
+var windows = OperationFiles.Read<TweakCatalog>(Path.Combine(args[0], "backend/catalogs/windows-tweaks.json")).Settings;
+TweakSelection Disabled(string id) => new(id, windows.Single(item => item.Id == id).Options.Single(option => option.Name == "Disabled").Id);
+TweakSelection speakers = Disabled("windows.aaa540980436f504"), microphones = Disabled("windows.09f86440438b2b8e");
+var audible = Row.Flags(catalog with { Settings = [.. catalog.Settings, .. windows.Where(item => item.Id == speakers.SettingId || item.Id == microphones.SettingId)] }, "flag2", "fresh");
+string Json<T>(IEnumerable<T> items, Func<T, string> key) => JsonSerializer.Serialize(items.OrderBy(key, StringComparer.Ordinal), OperationFiles.Json);
+string? Back(byte[] state, Dictionary<string, byte[]> values, Dictionary<string, bool> flags, Dictionary<string, uint?> sound, string[] saved, bool reverse)
+{
+    var store = new MemoryStore(new([])) { State = state };
+    store.Decode = bytes => TweakReceipts.Read(bytes, key => store.Values.GetValueOrDefault(key));
+    foreach (var (key, value) in values) store.Values[key] = value;
+    foreach (var (key, value) in flags) store.Controls.Flags[key] = value;
+    foreach (var (key, value) in sound) store.Controls.Audio[key] = value;
+    var problems = new List<string>();
+    try
+    {
+        var listed = store.ReadState()!.Profiles.Select(profile => profile.Id).ToArray();
+        foreach (var id in reverse ? listed.Reverse() : listed)
+        {
+            try
+            {
+                var plan = new TweakEngine(audible, store).Preview(id, []);
+                if (plan.Controls is { Changes.Length: > 0 }) ControlExecution.Apply(plan.Controls, store.Controls, _ => { });
+                store.State = TweakReceipts.Store(TweakEngine.NextState(plan, "back", store.ReadState()), store.Values);
+            }
+            catch (Exception error) { problems.Add("Undo " + id + ": " + error.Message); }
+        }
+        if (listed.Except(saved).ToArray() is { Length: > 0 } unknown) problems.Add("lists a profile nobody saved: " + string.Join(", ", unknown));
+        var left = store.ReadState()!;
+        if (left.Profiles.Length > 0 || left.Controls?.Length > 0 || store.Controls.Flags.Values.Any(value => !value) || store.Controls.Audio.Values.Any(value => value is not null))
+            problems.Add("Undo of every listed profile left " + left.Profiles.Length + " profiles, " + (left.Controls?.Length ?? 0) + " held controls, flags " +
+                string.Join(",", store.Controls.Flags.Values) + ", audio " + string.Join(",", store.Controls.Audio.Values.Select(value => value?.ToString() ?? "unset")));
+    }
+    catch (Exception error) { problems.Add(error.Message); }
+    return problems.Count == 0 ? null : string.Join("; ", problems);
+}
+if (args.Length > 2 && args[2] == "back")
+{
+    var wrong = 0;
+    for (string? line; (line = Console.In.ReadLine()) is not null;)
+    {
+        if (line.Length == 0) continue;
+        var item = JsonDocument.Parse(line).RootElement;
+        T Get<T>(string key) => item.GetProperty(key).Deserialize<T>()!;
+        var problem = Back(item.GetProperty("state").GetBytesFromBase64(), Get<Dictionary<string, byte[]>>("values"), Get<Dictionary<string, bool>>("flags"),
+            Get<Dictionary<string, uint?>>("sound"), Get<string[]>("profiles"), false);
+        if (problem is not null) wrong++;
+        Console.WriteLine((problem is null ? "PASS " : "FAIL ") + Get<string>("file") + " back from " + Get<string>("reader") + ": " + (problem ?? "this build undoes everything the older PVU left"));
+    }
+    Console.WriteLine("Back in this build: " + wrong + " failures.");
+    return wrong == 0 ? 0 : 1;
+}
 var output = Directory.CreateDirectory(args[1]).FullName;
+var broken = new List<string>();
 var manifest = new List<object>();
 var journals = new List<byte[]>();
 void Save(string name, byte[] bytes, Dictionary<string, bool> devices, Dictionary<string, bool>? expected, string older)
@@ -91,25 +141,45 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
     store.Commit(engine.Preview("p", [off, new("flag", "off")]), "apply");
     Save("mixed.state", store.State!, All(false, "D1", "D2"), All(true, "D1", "D2"), "restores both rows");
 }
+void Audible(string name, string older, Action<Func<string, TweakSelection[], TweakState>, Devices> script)
 {
-    var speakers = OperationFiles.Read<TweakCatalog>(Path.Combine(args[0], "backend/catalogs/windows-tweaks.json")).Settings.Single(item => item.Id == "windows.aaa540980436f504");
-    var controls = new Devices(All(true, "D1"));
+    var controls = new Devices([]);
     controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"] = null;
+    controls.Audio["{0.0.1.00000000}.{11111111-2222-3333-4444-666666666666}"] = null;
     var store = new MemoryStore(controls, (plan, hash, memory) =>
     {
         ControlExecution.Apply(plan.Controls!, memory.Controls, _ => { });
         var next = TweakEngine.NextState(plan, hash, memory.ReadState());
-        memory.State = TweakReceipts.Store(next, []);
+        memory.State = TweakReceipts.Store(next, memory.Values);
         return next;
     });
-    var engine = new TweakEngine(catalog with { Settings = [.. catalog.Settings, speakers] }, store);
-    var applied = store.Commit(engine.Preview("p", [new(speakers.Id, speakers.Options.Single(option => option.Name == "Disabled").Id), new("flag", "off")]), "apply");
-    var read = TweakReceipts.Read(store.State!, _ => null);
-    if (JsonSerializer.Serialize(read.Profiles, OperationFiles.Json) != JsonSerializer.Serialize(applied.Profiles, OperationFiles.Json))
-        throw new InvalidDataException("A saved profile with audio and another setting does not read back as the profile that was applied.");
-    File.WriteAllBytes(Path.Combine(output, "audio-mixed.state"), store.State!);
-    manifest.Add(new { file = "audio-mixed.state", devices = new Dictionary<string, bool>(), expected = new Dictionary<string, bool>(), older = "undoes the other setting and keeps the audio record", audio = true });
+    store.Decode = bytes => TweakReceipts.Read(bytes, key => store.Values.GetValueOrDefault(key));
+    var engine = new TweakEngine(audible, store);
+    var saved = new List<string>();
+    TweakState applied = null!;
+    script((id, rows) => { saved.Add(id); return applied = store.Commit(engine.Preview(id, rows), "apply"); }, controls);
+    var read = store.ReadState()!;
+    var problem = Json(read.Profiles, profile => profile.Id) != Json(applied.Profiles, profile => profile.Id) || Json(read.Controls ?? [], held => held.Original.Id) != Json(applied.Controls ?? [], held => held.Original.Id)
+        ? "the saved profiles don't read back as the ones that were applied" : Back(store.State!, store.Values, controls.Flags, controls.Audio, [.. saved], false) ?? Back(store.State!, store.Values, controls.Flags, controls.Audio, [.. saved], true);
+    if (problem is not null) { broken.Add(name + " (this build): " + problem); Console.WriteLine("FAIL " + name + " in this build: " + problem); }
+    File.WriteAllBytes(Path.Combine(output, name), store.State!);
+    manifest.Add(new { file = name, devices = new Dictionary<string, bool>(), expected = new Dictionary<string, bool>(), older, audio = true, values = store.Values, flags = controls.Flags,
+        sound = controls.Audio, profiles = saved.Append("fresh").Distinct() });
 }
+Audible("audio-mixed.state", "undoes the other setting and keeps the audio record", (apply, _) => apply("p", [speakers, new("flag", "off")]));
+Audible("namesake-plain.state", "undoes p and keeps the audio of the profile named p~audio", (apply, _) => { apply("p", [new("flag", "off")]); apply("p~audio", [speakers]); });
+foreach (var (kind, rows) in new[] { ("audio", new[] { microphones }), ("flag", [new("flag2", "off")]) })
+{
+    Audible("namesake-" + kind + "-before.state", "undoes p and a " + kind + " profile named p~audio saved before it", (apply, _) => { apply("p~audio", rows); apply("p", [speakers, new("flag", "off")]); });
+    Audible("namesake-" + kind + "-after.state", "undoes p and a " + kind + " profile named p~audio saved after it", (apply, _) => { apply("p", [speakers, new("flag", "off")]); apply("p~audio", rows); });
+}
+Audible("long-name.state", "undoes the rest of a profile with a 100-character name", (apply, _) => apply(new string('n', 100), [speakers, new("flag", "off")]));
+Audible("shared-endpoints.state", "restores p and applies a fresh profile when p and q disabled speakers over different endpoints", (apply, controls) =>
+{
+    apply("p", [speakers, new("flag", "off")]);
+    controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-777777777777}"] = null;
+    apply("q", [speakers, new("flag2", "off")]);
+});
 {
     journals.Clear();
     var (store, engine) = Fixture(All(true, "D1", "D2", "D3"));
@@ -234,9 +304,9 @@ MemoryStore Store(byte[]? state, Dictionary<string, bool> live, Dictionary<strin
 }
 static string Key(Node node) => (node.State is null ? "" : JsonSerializer.Serialize(OperationFiles.Deserialize<TweakState>(node.State) with { Revision = "", History = [] }, OperationFiles.Json)) +
     JsonSerializer.Serialize(new object[] { node.Live.OrderBy(item => item.Key), node.Away.OrderBy(item => item.Key), node.Versions.OrderBy(item => item.Key), node.Pvu.OrderBy(item => item.Key), node.Kept });
-foreach (var failure in failures.Take(20)) Console.WriteLine("FAIL " + failure);
-if (failures.Count > 0) { Console.WriteLine(failures.Count + " every-order failures."); return 1; }
 File.WriteAllText(Path.Combine(output, "manifest.json"), JsonSerializer.Serialize(manifest));
+foreach (var failure in failures.Take(20)) Console.WriteLine("FAIL " + failure);
+if (failures.Count + broken.Count > 0) { Console.WriteLine(failures.Count + " every-order failures, " + broken.Count + " saved shapes this build can't undo."); return 1; }
 Console.WriteLine("Wrote " + manifest.Count + " saved shape cases.");
 return 0;
 
