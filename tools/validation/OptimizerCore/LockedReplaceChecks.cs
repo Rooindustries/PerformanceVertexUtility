@@ -71,17 +71,20 @@ static class LockedReplaceChecks
             (error, _) = WriteWhileHeld(path, 5, 700);
             check(error is IOException && error.Message.StartsWith("Another program replaced the temporary file", StringComparison.Ordinal) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
                 "A save whose temporary file another program swaps between retries publishes nothing: " + error?.Message);
-            foreach (var left in OperationFiles.Temporaries(path)) File.Delete(left);
-
-            var started = Stopwatch.StartNew();
-            OperationFiles.RenameRefusal = () => started.Elapsed < TimeSpan.FromSeconds(1.5) ? 32 : NotSupported;
+            OperationFiles.RenameRefusal = null;
             OperationFiles.Replacing = null;
+            foreach (var left in OperationFiles.Temporaries(path)) File.Delete(left);
+            OperationFiles.WriteBytes(path, Bytes(2));
+
+            Stopwatch? started = null;
+            OperationFiles.RenameRefusal = () => (started ??= Stopwatch.StartNew()).Elapsed < TimeSpan.FromSeconds(1.5) ? 32 : NotSupported;
             (error, elapsed) = WriteWhileHeld(path, 6, 5000);
-            elapsed = started.Elapsed;
             Console.WriteLine($"Save refused in both stages: {elapsed.TotalMilliseconds:F0} ms {error?.Message}");
             check(error is not null && error.HResult == SharingViolation && elapsed >= TimeSpan.FromSeconds(1.9) && elapsed < TimeSpan.FromSeconds(2.6) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
                 $"A save refused first by the handle rename and then by the path replace still stops at one 2 s deadline ({elapsed.TotalMilliseconds:F0} ms): " + error?.Message);
 
+            OperationFiles.RenameRefusal = null;
+            OperationFiles.WriteBytes(path, Bytes(2));
             var refusal = new IOException("The save itself was refused.");
             OperationFiles.RenameRefusal = () => NotSupported;
             OperationFiles.Replacing = name =>
