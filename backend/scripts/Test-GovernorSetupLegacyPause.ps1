@@ -75,13 +75,11 @@ public static class FakeHost {
     }
     $record=Join-Path $setupFolder 'governor-suspended.json'
     $suspended=[IO.File]::ReadAllBytes($record)
-    $alone=Join-Path $app 'setup-alone'
-    [IO.Directory]::CreateDirectory($alone)|Out-Null
-    Copy-Item -LiteralPath $script -Destination $alone
-    foreach($copy in @(@{label='Task Scheduler only';path=(Join-Path $alone 'Invoke-GovernorSetup.ps1')},@{label='full';path=$script})){
+    $constrained='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & '''+$script.Replace("'","''")+''' -Action Resume -AppRoot '''+$app.Replace("'","''")+''' -StatePath '''+$record.Replace("'","''")+'''; exit $LASTEXITCODE'
+    foreach($copy in @(@{label='Task Scheduler only';arguments=@('-Command',$constrained)},@{label='full';arguments=@('-File',$script,'-Action','Resume','-AppRoot',$app,'-StatePath',$record)})){
         [IO.File]::WriteAllText($record,'')
         $ErrorActionPreference='Continue'
-        try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy.path -Action Resume -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+        try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass $copy.arguments 2>&1)}finally{$ErrorActionPreference=$previous}
         $kept=$null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)
         Check ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match 'setup file is empty' -and $kept) ('The '+$copy.label+' Resume refuses an empty setup record and keeps setup recovery: '+(($output|Select-Object -Last 2) -join ' / '))
     }
