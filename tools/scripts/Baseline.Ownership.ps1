@@ -174,7 +174,7 @@ function Get-TaskAction($Task) {
 
 function Find-SuiteTask($Task) {
     try { return Get-ScheduledTask -TaskPath $Task.TaskPath -TaskName $Task.TaskName -ErrorAction Stop }
-    catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_Task*,Get-ScheduledTask') { throw } }
+    catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*,Get-ScheduledTask') { throw } }
     $listed = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -eq $Task.TaskPath -and $_.TaskName -eq $Task.TaskName })
     if ($listed.Count) { throw 'the scheduler reported it missing but still lists it' }
     return $null
