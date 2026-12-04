@@ -49,7 +49,9 @@ string? gateRoot = null;
 string? releaseRuns = null;
 const string StandardMarkers = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
 var createdMarkerKeys = new List<string>();
-var foreignMarker = "fixture-foreign-" + Guid.NewGuid().ToString("N");
+var scratchRoot = @"SOFTWARE\RooIndustriesMarkerCleanup-" + Guid.NewGuid().ToString("N");
+var scratchMarkers = scratchRoot + @"\OptimizationSuite\GovernorRoots";
+var scratchKeys = new List<string>();
 LiveDataService? service = null;
 void Check(bool condition, string message)
 {
@@ -58,20 +60,44 @@ void Check(bool condition, string message)
 }
 string[] OwnMarkers() => [.. new[] { "", "|protected-at", "|identity" }
     .Select(suffix => RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns!) + suffix)];
-void RemoveStandardMarkers(IEnumerable<string> values)
+void CreateMarkerKeys(string path, List<string> created)
 {
-    using (var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true))
-        foreach (var value in values) standard?.DeleteValue(value, false);
-    for (var index = createdMarkerKeys.Count - 1; index >= 0; index--)
+    var parts = path.Split('\\');
+    for (var depth = 1; depth <= parts.Length; depth++)
     {
-        using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(createdMarkerKeys[index]))
+        var level = string.Join('\\', parts[..depth]);
+        using (var existing = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(level))
+            if (existing is not null) continue;
+        Microsoft.Win32.Registry.LocalMachine.CreateSubKey(level).Dispose();
+        created.Add(level);
+    }
+}
+void RemoveMarkers(string path, List<string> created, IEnumerable<string> values)
+{
+    using (var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path, true))
+        foreach (var value in values) markers?.DeleteValue(value, false);
+    for (var index = created.Count - 1; index >= 0; index--)
+    {
+        using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(created[index]))
             if (key is not null && (key.SubKeyCount > 0 || key.ValueCount > 0)) return;
-        Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(createdMarkerKeys[index], false);
-        createdMarkerKeys.RemoveAt(index);
+        Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(created[index], false);
+        created.RemoveAt(index);
     }
 }
 try
 {
+    CreateMarkerKeys(scratchMarkers, scratchKeys);
+    using (var own = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers, true)!)
+        own.SetValue("fixture", "own marker");
+    using (var other = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers, true)!)
+        other.SetValue("other", "another marker");
+    RemoveMarkers(scratchMarkers, scratchKeys, ["fixture"]);
+    using (var kept = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers))
+        Check(kept?.GetValue("other") as string == "another marker" && kept.GetValue("fixture") is null,
+            "Test cleanup removes its own marker and keeps one another writer added");
+    RemoveMarkers(scratchMarkers, scratchKeys, ["other"]);
+    using (var gone = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchRoot))
+        Check(gone is null, "Test cleanup removes the keys it created once they are empty");
     var scripts = Path.Combine(fixture, "backend", "scripts");
     Directory.CreateDirectory(scripts);
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
@@ -116,23 +142,13 @@ try
     {
         releaseRuns = Path.Combine(await cleanupOperations.EnsureStorageAsync(), "cleanup-runs");
         RooIndustries.Optimizer.PolicyRootSecurity.Secure(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind);
-        var parts = StandardMarkers.Split('\\');
-        for (var depth = 1; depth <= parts.Length; depth++)
-        {
-            var path = string.Join('\\', parts[..depth]);
-            using (var existing = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path))
-                if (existing is not null) continue;
-            Microsoft.Win32.Registry.LocalMachine.CreateSubKey(path).Dispose();
-            createdMarkerKeys.Add(path);
-        }
+        CreateMarkerKeys(StandardMarkers, createdMarkerKeys);
         var name = RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns);
         using var lease = RooIndustries.Optimizer.PolicyRootLease.Acquire(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind, deep: false);
         using var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true)!;
         standard.SetValue(name + "|protected-at", DateTime.UtcNow.AddMinutes(-1).ToFileTimeUtc(), Microsoft.Win32.RegistryValueKind.QWord);
         standard.SetValue(name + "|identity", lease.Identity, Microsoft.Win32.RegistryValueKind.String);
         standard.SetValue(name, System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value, Microsoft.Win32.RegistryValueKind.String);
-        using (var other = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true)!)
-            other.SetValue(foreignMarker, "another marker", Microsoft.Win32.RegistryValueKind.String);
     }
     var storageGate = (SemaphoreSlim)typeof(OptimizerService).GetField("_storageGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cleanupOperations)!;
     Task<LiveDataResult<string>> applying;
@@ -184,16 +200,6 @@ try
                 && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == gateId && gate.GetProperty("blocking").GetBoolean());
             Check(held, "The app built without test hooks leaves a test fixture rollback blocked through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
         }
-        var made = createdMarkerKeys.Count > 0;
-        RemoveStandardMarkers(OwnMarkers());
-        using (var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers))
-        {
-            var kept = standard?.GetValue(foreignMarker) as string == "another marker";
-            Check(kept, "Test cleanup keeps a marker another writer added to the standard key");
-        }
-        RemoveStandardMarkers([foreignMarker]);
-        using (var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers))
-            Check(made == (standard is null), "Test cleanup removes the standard key only if the test made it and it is empty");
         return;
     }
     var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
@@ -316,7 +322,8 @@ finally
         }
     }
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot);
-    if (releaseRuns is not null) RemoveStandardMarkers([.. OwnMarkers(), foreignMarker]);
+    if (releaseRuns is not null) RemoveMarkers(StandardMarkers, createdMarkerKeys, OwnMarkers());
+    RemoveMarkers(scratchMarkers, scratchKeys, ["fixture", "other"]);
     recoveryRoot ??= savedRollback is { } savedPath ? Path.GetDirectoryName(savedPath) : null;
     if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true);
     if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
