@@ -440,16 +440,8 @@ static JsonElement RunScript(string repoRoot, string script, string[] arguments,
 {
     var parameters = new List<(string, object)>();
     if (arguments.Length % 2 != 0) throw new InvalidDataException("Provider parameters must be name/value pairs.");
-    for (var index = 0; index < arguments.Length; index += 2)
-    {
-        if (!Regex.IsMatch(arguments[index], @"^-[A-Za-z]+\z")) throw new InvalidDataException("Invalid provider parameter name.");
-        parameters.Add((arguments[index], arguments[index + 1]));
-    }
-    foreach (var name in switches)
-    {
-        if (!Regex.IsMatch(name, @"^-[A-Za-z]+\z")) throw new InvalidDataException("Invalid provider switch name.");
-        parameters.Add((name, true));
-    }
+    for (var index = 0; index < arguments.Length; index += 2) parameters.Add((arguments[index], arguments[index + 1]));
+    foreach (var name in switches) parameters.Add((name, true));
     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
     {
         UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
