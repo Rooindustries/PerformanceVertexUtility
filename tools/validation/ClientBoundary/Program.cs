@@ -114,20 +114,18 @@ try
     using var applied = JsonDocument.Parse(json!);
     var status = applied.RootElement.GetProperty("status").GetString();
     if (status != "success") Console.WriteLine(json);
-    Check(status == "success", "Client app identity, hashes and approvals satisfy the executor");
-    Check(!File.Exists(original) && File.Exists(later) && File.ReadAllText(otherApp) == "other app original", "Apply removes only the reviewed app's target after discovery and the selected app change");
-    var rollback = applied.RootElement.GetProperty("rollback").GetProperty("rollbackManifestPath").GetString()!;
-    recoveryRoot = Path.GetDirectoryName(rollback);
-    Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
     if (args is [_, _, "--release-app"])
     {
+        var refusal = applied.RootElement.GetProperty("gates").EnumerateArray().Single(gate => gate.GetProperty("gateId").GetString() == "recovery-storage-trusted");
+        Check(status == "blocked" && refusal.GetProperty("blocking").GetBoolean() && File.Exists(original), "The app built without test hooks saves no backup where only a test fixture key protected the folder, and removes nothing");
+        recoveryRoot = Path.GetDirectoryName(savedRollback);
         var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
         var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
         File.WriteAllText(restoreBackup, "fixture backup");
-        foreach (var (name, manifestPath, run) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>)[]
+        foreach (var (name, manifestPath, run, gateId) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>, string)[]
         {
-            ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync),
-            ("shader cache restore", Path.Combine(restoreRoot, "fixture-rollback.json"), service.RestoreShaderCacheCleanupResultAsync),
+            ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync, "written-after-protection"),
+            ("shader cache restore", Path.Combine(restoreRoot, "fixture-rollback.json"), service.RestoreShaderCacheCleanupResultAsync, "disposable-fixture-flag"),
         })
         {
             var target = Path.Combine(restoreRoot, name.Replace(' ', '-') + ".txt");
@@ -135,11 +133,16 @@ try
             var refused = await run(manifestPath, default);
             using var reply = JsonDocument.Parse(refused.Value ?? "{}");
             var held = !File.Exists(target) && reply.RootElement.TryGetProperty("status", out var replyStatus) && replyStatus.GetString() == "blocked"
-                && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == "disposable-fixture-flag" && gate.GetProperty("blocking").GetBoolean());
+                && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == gateId && gate.GetProperty("blocking").GetBoolean());
             Check(held, "The app built without test hooks leaves a test fixture rollback blocked through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
         }
         return;
     }
+    Check(status == "success", "Client app identity, hashes and approvals satisfy the executor");
+    Check(!File.Exists(original) && File.Exists(later) && File.ReadAllText(otherApp) == "other app original", "Apply removes only the reviewed app's target after discovery and the selected app change");
+    var rollback = applied.RootElement.GetProperty("rollback").GetProperty("rollbackManifestPath").GetString()!;
+    recoveryRoot = Path.GetDirectoryName(rollback);
+    Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
     var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
     using var restore = JsonDocument.Parse(restored!);
     Check(restore.RootElement.GetProperty("status").GetString() == "success" && File.ReadAllText(original) == "reviewed original", "Client restores the original bytes through the real restore command");
