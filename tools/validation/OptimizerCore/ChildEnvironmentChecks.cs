@@ -345,12 +345,14 @@ static class ChildEnvironmentChecks
             var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
             var crafted = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019.dll";
             File.WriteAllText(Path.Combine(selected, crafted), "fixture");
+            var components = Enumerable.Range(1, 200).Select(index => "O\u2019Neil caf\u00e9 vendor component " + index.ToString("D3") + ".dll").ToArray();
+            foreach (var component in components) File.WriteAllText(Path.Combine(selected, component), "fixture");
             try
             {
                 var inspected = ScewinProvider.Inspect(selected);
                 check(!File.Exists(marker), "A package file named with a typographic apostrophe runs no command during the signature check");
-                check(inspected.Files.Select(file => file.Name).Order(StringComparer.Ordinal).SequenceEqual(new[] { "SCEWIN64.exe", crafted }.Order(StringComparer.Ordinal)),
-                    "The signature check reads every package file byte for byte from a folder named with a typographic apostrophe: " + string.Join(" | ", inspected.Files.Select(file => file.Name)));
+                check(inspected.Files.Select(file => file.Name).Order(StringComparer.Ordinal).SequenceEqual(components.Append("SCEWIN64.exe").Append(crafted).Order(StringComparer.Ordinal)),
+                    "The signature check reads all " + (components.Length + 2) + " package files byte for byte from a folder named with a typographic apostrophe: " + string.Join(" | ", inspected.Files.Select(file => file.Name).Take(5)));
             }
             finally { File.Delete(marker); }
             var package = ScewinProvider.Inspect(fixture);
@@ -399,6 +401,12 @@ static class ChildEnvironmentChecks
 
     static void HostScript(Action<bool, string> check, string mode, string hostDirectory)
     {
+        string? NameRefusal(string name)
+        {
+            try { RuntimeEnvironment.PowerShellScript(new ProcessStartInfo(), "fixture.ps1", [(name, "value")]); return null; }
+            catch (InvalidDataException error) { return error.Message; }
+        }
+        check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");
         var root = Temporary("host-script");
         var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
         var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));

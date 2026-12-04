@@ -78,23 +78,31 @@ public static class RuntimeEnvironment
         ;
 
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
-    private static readonly Regex ParameterName = new("^-[A-Za-z][A-Za-z0-9]*$", RegexOptions.CultureInvariant);
+    private static readonly Regex ParameterName = new(@"^-[A-Za-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant);
     private const string ValuePrefix = "ROO_INDUSTRIES_VALUE_";
 
     public static string PowerShellLiteral(string value) => "'" + SingleQuotes.Replace(value, "$0$0") + "'";
 
     public static string PowerShellValues(ProcessStartInfo start, IReadOnlyList<string> values, string body)
     {
-        var names = values.Select((value, index) => (Name: ValuePrefix + index, Value: value)).ToArray();
-        foreach (var (name, value) in names) start.Environment[name] = value;
-        return "$rooIndustriesValues=@(" + string.Join(",", names.Select(item => "[string]$env:" + item.Name)) + "); " +
-            string.Concat(names.Select(item => "$env:" + item.Name + "=$null; ")) + body;
+        for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
+        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +
+            "[string][Environment]::GetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex); [Environment]::SetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex,[NullString]::Value)}); " +
+            "$env:" + ValuePrefix + "COUNT=$null; " + body;
     }
 
     public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
     {
         var values = new List<string> { script };
         string Value(string value) { values.Add(value); return "$rooIndustriesValues[" + (values.Count - 1) + "]"; }
+        string Range(string[] items)
+        {
+            if (items.Length == 0) return "";
+            var first = values.Count;
+            values.AddRange(items);
+            return "$rooIndustriesValues[" + first + ".." + (values.Count - 1) + "]";
+        }
         var call = "& $rooIndustriesValues[0]";
         foreach (var (name, value) in parameters)
         {
@@ -103,7 +111,7 @@ public static class RuntimeEnvironment
             {
                 true => "",
                 string text => " " + Value(text),
-                string[] items => " @(" + string.Join(",", items.Select(Value)) + ")",
+                string[] items => " @(" + Range(items) + ")",
                 _ => throw new InvalidDataException("Unsupported PowerShell parameter value."),
             };
         }
