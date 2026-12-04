@@ -230,11 +230,11 @@ function Remove-Governor {
         }
     } catch { $problems.Add("task: $($_.Exception.Message)") }
     try {
-        $inventory = Get-RooIndustriesResidentGovernors $policyRoot $hostExe -Terminate
+        $inventory = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
         foreach ($problem in $inventory.errors) { $problems.Add($problem) }
         foreach ($found in $inventory.governors) {
             try {
-                if (-not $found.Terminate()) { $problems.Add("governor $($found.ProcessId) did not end") }
+                if ((Stop-RooIndustriesProcess $found.ProcessId $found.CreationFileTime 10 $hostExe 10000) -notin 'Stopped', 'Gone') { $problems.Add("governor $($found.ProcessId) did not end") }
             } catch {
                 $problems.Add("governor $($found.ProcessId): $($_.Exception.Message)")
             } finally { $found.Dispose() }
@@ -548,6 +548,17 @@ exit $code
                 Add-Failure "A governor $($case.label) was not reported as not identified yet: $($starting.result.status) reads=$reads warnings=$startingWarnings $startingErrors"
             }
         }
+        if (-not ('RooIndustriesProcessFixture' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs') }
+        $unreadableStart = 0L
+        $unreadableId = [RooIndustriesProcessFixture]::Unreadable([ref]$unreadableStart)
+        $unreadable = Invoke-Footprint $policyRoot $unreadableId 2 ([string]$unreadableStart)
+        $unreadableWarnings = @($unreadable.result.warnings | ForEach-Object { $_.code }) -join ' '
+        $unreadableErrors = @($unreadable.result.errors | ForEach-Object { $_.message }) -join ' '
+        if ($unreadableId -gt 0 -and $unreadable.result.status -eq 'completed' -and $null -eq $unreadable.result.residentProcess -and $unreadableWarnings -eq 'RESIDENT_GOVERNOR_NOT_READY') {
+            Add-Pass "A governor whose program path cannot be read is reported as not identified yet (process $unreadableId)"
+        } else {
+            Add-Failure "A governor whose program path cannot be read was not reported as not identified yet (process $unreadableId): $($unreadable.result.status) warnings=$unreadableWarnings $unreadableErrors"
+        }
     }
     $lastCreated = [string]$script:governor.CreationFileTime
     $statePath = Join-Path $policyRoot 'host.json'
@@ -637,9 +648,7 @@ exit $code
     Stop-RooIndustriesValidationProcess $impostor
 
     Assert-GovernorStarted (Start-Governor) 'before it is replaced'
-    $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
-    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
-    if ($first) { $first.Dispose() }
+    $null = Stop-RooIndustriesProcess $script:governor.ProcessId $script:governor.CreationFileTime 1 $hostExe 10000
     $replacement = Start-ManualGovernor
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
     try { $cleanup = Remove-Governor } finally { $hold.Dispose() }
@@ -687,7 +696,7 @@ exit $code
     $refused = $false
     try {
         if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege(0) }
-        try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
+        try { $null = Stop-RooIndustriesProcess $denied.Id ([Diagnostics.Process]::GetProcessById($denied.Id).StartTime.ToUniversalTime().ToFileTimeUtc()) 1 $hostExe 10000 } catch { $refused = $true }
         $partial = Remove-Governor
     } finally {
         if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege($tokenBefore -band 2) }
@@ -698,12 +707,12 @@ exit $code
     } else {
         Add-Failure "The denial case changed the test's debug privilege: before=$tokenBefore after=$tokenAfter"
     }
-    $named = @($partial.problems | Where-Object { $_ -like "process $($denied.Id):*" }).Count -gt 0
+    $named = @($partial.problems | Where-Object { $_ -like "governor $($denied.Id):*" }).Count -gt 0
     if ($refused -and -not $partial.clean -and $named -and $open.Exited) {
-        Add-Pass 'When one governor of these rules cannot be opened, cleanup still ends the others and reports that one'
+        Add-Pass 'When one governor of these rules refuses to stop, cleanup still ends the others and reports that one'
     } else {
         $seen = "refused=$refused clean=$($partial.clean) named=$named firstEnded=$($open.Exited)"
-        Add-Failure "One governor that could not be opened stopped cleanup of the others: $seen"
+        Add-Failure "One governor that refused to stop stopped cleanup of the others: $seen"
     }
     $denied.Dispose()
     Assert-Clean (Remove-Governor)
@@ -771,9 +780,7 @@ exit $code
     Assert-Clean (Remove-Governor)
 
     Assert-GovernorStarted (Start-Governor) 'before its task launches again'
-    $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
-    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
-    if ($first) { $first.Dispose() }
+    $null = Stop-RooIndustriesProcess $script:governor.ProcessId $script:governor.CreationFileTime 1 $hostExe 10000
     $taskName = Get-FixtureTaskName
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {

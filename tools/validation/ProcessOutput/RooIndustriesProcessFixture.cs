@@ -29,6 +29,30 @@ public static class RooIndustriesProcessFixture
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, System.Text.StringBuilder path, ref int size);
+    [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    public static int Unreadable(out long created)
+    {
+        foreach (System.Diagnostics.Process listed in System.Diagnostics.Process.GetProcesses())
+        {
+            int id = listed.Id;
+            listed.Dispose();
+            IntPtr handle = OpenProcess(0x101000, false, id);
+            if (handle == IntPtr.Zero) continue;
+            try
+            {
+                long exit, kernel, user;
+                System.Text.StringBuilder path = new System.Text.StringBuilder(32768);
+                int size = path.Capacity;
+                if (GetProcessTimes(handle, out created, out exit, out kernel, out user) && WaitForSingleObject(handle, 0) == 0x102 && !QueryFullProcessImageNameW(handle, 0, path, ref size)) return id;
+            }
+            finally { CloseHandle(handle); }
+        }
+        created = 0;
+        return 0;
+    }
 
     public static void Allow(IntPtr process, int rights)
     {

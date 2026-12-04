@@ -386,6 +386,30 @@ public class RooIndustriesBulkFixture {
         }
     } finally {$tree::NeverRanGraceSeconds=60}
     Assert ($probeFailures.Count -eq 0) ('Every never-ran stop order counts a remover that ended as stopped (failed: '+($probeFailures -join ', ')+')')
+    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){Add-Type -Path $stopSource}
+    if(-not ('RooIndustriesProcessFixture' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot '..\..\tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs')}
+    if(-not ('RooIndustriesEndLater' -as [type])){Add-Type 'public static class RooIndustriesEndLater { public static void After(System.Diagnostics.Process process, int milliseconds) { System.Threading.Tasks.Task.Delay(milliseconds).ContinueWith(_ => { try { process.Kill(); } catch (System.Exception) { } }); } }'}
+    $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
+    $disagreed=@()
+    $tree::NeverRanGraceSeconds=0
+    $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+    try {
+        foreach($case in @(@('stops',$false,0),@('refused, stays',$true,0),@('refused, ends 300 ms later',$true,300),@('refused, ends 1500 ms later',$true,1500))){
+            $seen=foreach($copy in 'tree','shared'){
+                $suspended=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
+                $end=[Diagnostics.Process]::GetProcessById($suspended.Id)
+                try {
+                    if($case[1]){[RooIndustriesProcessFixture]::Allow($end.Handle,0x101000)}
+                    if($case[2]){[RooIndustriesEndLater]::After($end,$case[2])}
+                    if($copy -eq 'tree'){$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc) -eq 0}
+                    else{$code=0;[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Stop($suspended.Id,[long]$suspended.CreationTimeFileTimeUtc,1,$ping,5000,[ref]$code) -in 'Stopped','Gone'}
+                } finally {if(-not $end.HasExited){$end.Kill()};[void]$end.WaitForExit(10000);$end.Dispose();$suspended.Dispose()}
+            }
+            Write-Host ('INFO never-ran stop '+$case[0]+': tree stopped '+$seen[0]+', shared stopped '+$seen[1])
+            if($seen[0] -ne $seen[1]){$disagreed+=$case[0]}
+        }
+    } finally {[RooIndustriesProcessFixture]::RestoreDebug($debug);$tree::NeverRanGraceSeconds=60}
+    Assert ($disagreed.Count -eq 0) ('The remover tree''s own never-ran stop decides every case the way the shared stop does (disagreed: '+($disagreed -join ', ')+')')
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {

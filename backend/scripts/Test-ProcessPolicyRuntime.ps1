@@ -597,6 +597,30 @@ try {
 }
 
 try {
+    $named = 'RooIndustriesPathProbe.exe'
+    $folder = 'C:\RooIndustriesPathProbe'
+    $pathRule = [pscustomobject]@{ ruleId = 'path-probe'; enabled = $true; match = [pscustomobject]@{ processNames = @($named); excludePathPatterns = @($folder + '\*') }; controls = [pscustomobject]@{ priorityClass = 'BelowNormal' } }
+    $pathProfile = [pscustomobject]@{ policy = [pscustomobject]@{ rules = @($pathRule) } }
+    $pathCatalog = [pscustomobject]@{ protectedProcesses = @([pscustomobject]@{ pathPatterns = @($folder + '\*') }) }
+    $started = [DateTime]::UtcNow.ToString('o')
+    $elsewhere = 'D:\Elsewhere\' + $named
+    $seen = @(foreach ($case in @(@('path read', ($folder + '\' + $named), $started), @('path unreadable', $null, $started), @('start time unreadable', $elsewhere, $null), @('read elsewhere', $elsewhere, $started))) {
+        $probe = [pscustomobject]@{ pid = 999999; name = $named; executablePath = $case[1]; startTimeUtc = $case[2]; commandLine = $null; category = 'unknown'; priorityClass = 'Normal' }
+        $entry = New-RooIndustriesProcessPolicyPreviewEntry $probe $pathProfile $pathCatalog
+        $action = if ($entry) { [string]$entry.proposedAction } else { 'none' }
+        "$($case[0]): $action, catalog $([bool](Get-RooIndustriesProtectedCatalogMatch $probe $pathCatalog).matched)"
+    })
+    $wanted = 'path read: none, catalog True', 'path unreadable: none, catalog True', 'start time unreadable: none, catalog False', 'read elsewhere: setPriority, catalog False'
+    if (($seen -join ' | ') -eq ($wanted -join ' | ')) {
+        Add-Pass 'A policy poll changes nothing when the path an exclusion or protection depends on, or the start time, cannot be read'
+    } else {
+        Add-Failure "A policy poll decided a process from an unreadable path or start time: $($seen -join ' | ')"
+    }
+} catch {
+    Add-Failure "Policy unreadable identity check failed: $($_.Exception.Message)"
+}
+
+try {
     $status = & (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') `
         -StateRoot (Join-Path $repoRoot 'backend\state\missing-process-policy-validation') | ConvertFrom-Json
     if ($status.actionId -eq 'performance.policy.sessionStatus' -and $status.status -eq 'notFound') {
