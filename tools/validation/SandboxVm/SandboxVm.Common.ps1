@@ -18,10 +18,12 @@ function Assert-ValidationVmHost {
     }
 }
 
+function Test-Link([string]$Path, [IO.FileAttributes]$Attributes) { if (-not ($Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }; Add-OwnedTreeType; try { [bool]([BitConverter]::ToUInt32([RooIndustriesOwnedTree]::Reparse($Path), 0) -band 0x20000000) } catch [ComponentModel.Win32Exception] { $true } }
+
 function Assert-NoLinkAbove([string]$Path) {
     for ($at = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path); $at; $at = Split-Path -Parent $at) {
         try { $attributes = [IO.File]::GetAttributes($at) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
-        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing a path through a link or mount: $at" }
+        if (Test-Link $at $attributes) { throw "Refusing a path through a link or mount: $at" }
     }
 }
 
@@ -222,16 +224,18 @@ public static class RooIndustriesOwnedTree {
         if (!GetDiskFreeSpaceExW(folder.TrimEnd('\\') + @"\", out available, out total, out free)) throw new Win32Exception(Marshal.GetLastWin32Error(), folder);
         return (long)available;
     }
-    public static string MountedVolume(string link) {
+    public static byte[] Reparse(string link) {
         using (SafeFileHandle handle = CreateFileW(link, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
-            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), link);
             byte[] data = new byte[16384];
             uint length;
-            if (!DeviceIoControl(handle, 0x900A8, IntPtr.Zero, 0, data, (uint)data.Length, out length, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), link);
-            if (BitConverter.ToUInt32(data, 0) != 0xA0000003) return null;
-            string target = Encoding.Unicode.GetString(data, 16 + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
-            return target.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase) ? @"\\?\" + target.Substring(4).TrimEnd('\\') + @"\" : null;
+            if (handle.IsInvalid || !DeviceIoControl(handle, 0x900A8, IntPtr.Zero, 0, data, (uint)data.Length, out length, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), link);
+            return data;
         }
+    }
+    public static string MountedVolume(string link) {
+        byte[] data = Reparse(link);
+        string target = BitConverter.ToUInt32(data, 0) == 0xA0000003 ? Encoding.Unicode.GetString(data, 16 + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10)) : "";
+        return target.StartsWith(@"\??\Volume{", StringComparison.OrdinalIgnoreCase) ? @"\\?\" + target.Substring(4).TrimEnd('\\') + @"\" : null;
     }
     public static bool Lists(string volume, string path) {
         char[] names = new char[32768];
@@ -270,7 +274,7 @@ function Get-OwnedTree([string]$Path) {
     $pending.Push(@($root, $attributes))
     while ($pending.Count) {
         $entry, $attributes = $pending.Pop()
-        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { $tree.Links.Add($entry); continue }
+        if (Test-Link $entry $attributes) { $tree.Links.Add($entry); continue }
         if (-not ($attributes -band [IO.FileAttributes]::Directory)) { $tree.Files.Add($entry); continue }
         $tree.Folders.Add($entry)
         foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($entry)) { $pending.Push(@($child, [IO.File]::GetAttributes($child))) }

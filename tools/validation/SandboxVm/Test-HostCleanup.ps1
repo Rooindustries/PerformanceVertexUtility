@@ -305,6 +305,17 @@ try {
     Expect ((Refuses { Expand-PlainArchive (Join-Path $scratch 'results.zip') (Join-Path $scratch 'results-link\out') }) -and -not (Test-Path -LiteralPath (Join-Path $elsewhere 'out'))) 'the unpacker refuses a destination with a link above it and writes nothing'
     $refusal = try { & $launcher -CacheRoot $CacheRoot -Minutes 5 -OutRoot (Join-Path $scratch 'results-link\run') -Command 'cmd.exe', '/c', 'exit' | Out-Host; '' } catch { $_.Exception.Message }
     Expect ($refusal.StartsWith('Refusing a path through a link or mount') -and -not (Test-Path -LiteralPath (Join-Path $elsewhere 'run')) -and -not @(Get-VM -Name 'RooIndustriesValidation-*').Count) "the launcher refuses an -OutRoot with a link above it before it starts a VM: $refusal"
+    Add-Type -Path (Join-Path $PSScriptRoot 'CloudFolder.cs')
+    $cloud = Join-Path $scratch 'cloud'
+    [void][IO.Directory]::CreateDirectory((Join-Path $cloud 'owned\synced'))
+    Set-Content -LiteralPath (Join-Path $cloud 'owned\synced\file.txt') -Value 'synced'
+    [RooIndustriesCloudFolder]::Register($cloud)
+    try {
+        foreach ($synced in 'owned\synced', 'owned\synced\file.txt') { [RooIndustriesCloudFolder]::Convert((Join-Path $cloud $synced)) }
+        $placed = @($cloud, (Join-Path $cloud 'owned\synced'), (Join-Path $cloud 'owned\synced\file.txt') | Where-Object { [IO.File]::GetAttributes($_) -band [IO.FileAttributes]::ReparsePoint }).Count -eq 3
+        Expect ($placed -and -not (Refuses { Expand-PlainArchive (Join-Path $scratch 'results.zip') (Join-Path $cloud 'out') }) -and (Test-Path -LiteralPath (Join-Path $cloud 'out\result.txt'))) 'the unpacker writes below a cloud-file folder, a reparse point that leads nowhere else'
+        Expect ($placed -and -not (Refuses { Remove-OwnedTree (Join-Path $cloud 'owned') }) -and -not (Test-Path -LiteralPath (Join-Path $cloud 'owned'))) 'a folder holding cloud-file placeholders is walked and removed like a plain one'
+    } finally { [RooIndustriesCloudFolder]::Unregister($cloud) }
 
     Write-Host 'Host tools started directly where they do not belong refuse before doing anything'
     $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
