@@ -45,7 +45,7 @@ function Publish-RooIndustriesValidationHost {
             if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('A build input passes through a link: '+$relative)}
         }
     }
-    $inputs=@('global.json','NuGet.config')
+    $inputs=@('global.json','NuGet.config','.editorconfig')
     $base=$RepoRoot.TrimEnd('\')+'\'
     $projects=New-Object Collections.Generic.Queue[string]
     $projects.Enqueue('backend/native/Optimizer.Host/Optimizer.Host.csproj')
@@ -54,17 +54,26 @@ function Publish-RooIndustriesValidationHost {
         $folder=$project.Substring(0,$project.LastIndexOf('/'))
         if($folder -in $inputs){continue}
         $inputs+=$folder
-        & $refuseLinks $project
-        $xml=[xml][IO.File]::ReadAllText((Join-Path $RepoRoot $project))
-        $kinds=@('Compile','EmbeddedResource','None','Content','ProjectReference')
-        foreach($item in @($xml.SelectNodes('//*[@Include]')|Where-Object {$_.LocalName -in $kinds})){
-            if($item.Include -match '[*?$%@;]'){throw ('A build input of '+$project+' is not a plain path: '+$item.Include)}
-            $full=[IO.Path]::GetFullPath((Join-Path (Join-Path $RepoRoot $folder) $item.Include))
-            $inside=$full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)
-            if(-not $inside){throw ('A build input of '+$project+' is outside the repository: '+$item.Include)}
-            $relative=$full.Substring($base.Length).Replace('\','/')
-            if($item.LocalName -eq 'ProjectReference'){$projects.Enqueue($relative)}
-            elseif(-not $relative.StartsWith($folder+'/',[StringComparison]::OrdinalIgnoreCase)){$inputs+=$relative}
+        $documents=@($project)
+        for($index=0;$index -lt $documents.Count;$index++){
+            $document=$documents[$index]
+            $at=$document.Substring(0,$document.LastIndexOf('/'))
+            & $refuseLinks $document
+            $xml=[xml][IO.File]::ReadAllText((Join-Path $RepoRoot $document))
+            $kinds=@('Compile','EmbeddedResource','None','Content','AdditionalFiles','ProjectReference','Import')
+            foreach($item in @($xml.SelectNodes('//*[@Include or @Project]')|Where-Object {$_.LocalName -in $kinds})){
+                $value=if($item.LocalName -eq 'Import'){$item.Project}else{$item.Include}
+                $from=if($item.LocalName -eq 'Import'){$at}else{$folder}
+                if($value.StartsWith('$(MSBuildThisFileDirectory)')){$value=$value.Substring(27);$from=$at}
+                if($value -match '[*?$%@;]'){throw ('A build input of '+$document+' is not a plain path: '+$value)}
+                $full=[IO.Path]::GetFullPath((Join-Path (Join-Path $RepoRoot $from) $value))
+                $inside=$full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)
+                if(-not $inside){throw ('A build input of '+$document+' is outside the repository: '+$value)}
+                $relative=$full.Substring($base.Length).Replace('\','/')
+                if($item.LocalName -eq 'ProjectReference'){$projects.Enqueue($relative)}
+                elseif($item.LocalName -eq 'Import' -and $relative -notin $documents){$documents+=$relative;$inputs+=$relative}
+                elseif(-not $relative.StartsWith($folder+'/',[StringComparison]::OrdinalIgnoreCase)){$inputs+=$relative}
+            }
         }
     }
     $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
