@@ -14,6 +14,8 @@ $hostDirectory=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-gate-host-'
 $hookDirectory=$hostDirectory+'-hooks'
 $real=Join-Path $local ('RooIndustriesDataFix-gate-'+$id+'-real')
 $away=$real+'-away'
+$held=$real+'-held'
+$heldAway=$held+'-away'
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 function Invoke-Host([string]$Action,[hashtable]$Fields){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
@@ -32,7 +34,7 @@ function Get-Sites([string]$Root){
     )
 }
 $siteFiles=@('cleanup-1\journal.json','cleanup-batch-2\journal.json','process-1\journal.json','game-session-1\session\session.json','cleanup-batch-1\journal.json')
-function Invoke-HeldHost($Site,[string]$Signal){
+function Invoke-HeldHost($Site,[string]$Signal,[string]$Root){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
     foreach($key in $Site.fields.Keys){$request[$key]=$Site.fields[$key]}
     $start=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $hookDirectory 'Optimizer.Host.dll')+'" '+$Site.action+' -'))
@@ -44,12 +46,12 @@ function Invoke-HeldHost($Site,[string]$Signal){
         $output=$process.StandardOutput.ReadToEndAsync()
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while(-not (Test-Path -LiteralPath ($Signal+'.held')) -and -not $process.HasExited -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
-        $held=Test-Path -LiteralPath ($Signal+'.held')
-        $during=Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '"+$real+"' -NewName '"+(Split-Path $away -Leaf)+"'")
+        $paused=Test-Path -LiteralPath ($Signal+'.held')
+        $during=Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '"+$Root+"' -NewName '"+(Split-Path $Root -Leaf)+"-away'")
     } finally {[IO.File]::WriteAllText($Signal+'.release','')}
     if(-not $process.WaitForExit(90000)){$process.Kill();throw ($Site.label+' did not finish after its pause')}
     $result=$output.Result|ConvertFrom-Json
-    return [pscustomobject]@{held=$held;during=$during;message=[string]$result.error.message}
+    return [pscustomobject]@{held=$paused;during=$during;message=[string]$result.error.message}
 }
 try {
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
@@ -87,10 +89,8 @@ try {
     Start-Sleep -Milliseconds 300
     foreach($file in $siteFiles){$path=Join-Path $real $file;[IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null;[IO.File]::WriteAllText($path,'{}')}
     foreach($site in (Get-Sites $real)){
-        $signal=Join-Path $hookDirectory ('signal-'+$site.label)
-        $run=Invoke-HeldHost $site $signal
-        Check ($run.held -and $run.during -like 'REFUSED*') ($site.label+' keeps the protected folder in place from its check to its use: '+$run.during)
-        Check ($run.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$run.message)
+        $trusted=Invoke-Host $site.action $site.fields
+        Check ($trusted.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$trusted.message)
     }
     $replace="Rename-Item -LiteralPath '"+$real+"' -NewName '"+(Split-Path $away -Leaf)+"'"
     $replace+="; foreach(`$file in '"+($siteFiles -join "','")+"'){`$path=Join-Path '"+$real+"' `$file"
@@ -101,13 +101,23 @@ try {
         $refused=Invoke-Host $site.action $site.fields
         Check ((-not $refused.ok) -and $refused.message -like ('*'+$site.refusal+'*')) ($site.label+' does not trust a replaced data folder: '+$refused.message)
     }
+    $secured=Invoke-Host 'operations-secure' @{operationsRoot=$held;confirm=$true}
+    Check $secured.ok ('A third data folder is protected: '+$secured.message)
+    Start-Sleep -Milliseconds 300
+    foreach($file in $siteFiles){$path=Join-Path $held $file;[IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null;[IO.File]::WriteAllText($path,'{}')}
+    foreach($site in (Get-Sites $held)){
+        $signal=Join-Path $hookDirectory ('signal-'+$site.label)
+        $run=Invoke-HeldHost $site $signal $held
+        Check ($run.held -and $run.during -like 'REFUSED*') ($site.label+' keeps the protected folder in place from its check to its use: '+$run.during)
+        Check ($run.message -notlike ('*'+$site.refusal+'*')) ($site.label+' then works from the protected folder it held: '+$run.message)
+    }
 } finally {
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
     if($key){
-        foreach($path in @($data,$operations,$real)){$name=Get-RooIndustriesDataRootMarkerName $path;foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
+        foreach($path in @($data,$operations,$real,$held)){$name=Get-RooIndustriesDataRootMarkerName $path;foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
         $key.Dispose()
     }
-    foreach($path in @($data,$hostDirectory,$hookDirectory,$real,$away)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
+    foreach($path in @($data,$hostDirectory,$hookDirectory,$real,$away,$held,$heldAway)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     foreach($leftover in @(Get-ChildItem -LiteralPath $local -Directory -Filter ('RooIndustriesDataFix-gate-'+$id+'*') -ErrorAction SilentlyContinue)){Remove-Item -LiteralPath $leftover.FullName -Recurse -Force}
 }
-Check (@($data,$hostDirectory,$hookDirectory,$real,$away|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) 'The scenario removes its folders and marker values'
+Check (@($data,$hostDirectory,$hookDirectory,$real,$away,$held,$heldAway|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0) 'The scenario removes its folders and marker values'

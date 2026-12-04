@@ -209,7 +209,7 @@ function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[Da
 
 function Invoke-RooIndustriesStandard([string]$Script) {
     $result=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-standard-'+[Guid]::NewGuid().ToString('N')+'.txt')
-    $body='try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
+    $body='$ErrorActionPreference=''Stop'';try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
     $body+=';[IO.File]::WriteAllText('''+$result+'.tmp'',$outcome);[IO.File]::Move('''+$result+'.tmp'','''+$result+''')'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
     $system=[Environment]::SystemDirectory

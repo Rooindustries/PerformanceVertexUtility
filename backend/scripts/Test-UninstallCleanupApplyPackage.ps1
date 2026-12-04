@@ -348,6 +348,20 @@ try {
     Set-FixtureProtection $swapRoot ([DateTime]::UtcNow.AddMinutes(-1))
     $swapManifest = Join-Path $swapRoot 'rollback.json'
     Copy-Item -LiteralPath $a.RollbackManifestPath -Destination $swapManifest
+    $trusted = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
+    if ($trusted.status -ne 'success') { Write-Host ($trusted | ConvertTo-Json -Depth 12) }
+    Assert ($trusted.status -eq 'success') 'A backup in the real protected data folder is restored'
+    $replace = "Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'"
+    $replace += "; [IO.Directory]::CreateDirectory('" + $swapRoot + "') | Out-Null"
+    $replace += "; foreach (`$name in 'rollback.json','" + $script:RooIndustriesFixtureMarker + "') { [IO.File]::WriteAllText('" + $swapRoot + "\' + `$name, [IO.File]::ReadAllText('" + $swapAway + "\' + `$name)) }"
+    $swapped = Invoke-RooIndustriesStandard $replace
+    $replaced = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
+    $gate = @($replaced.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
+    Assert ($swapped -eq 'DONE' -and $replaced.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($replaced.gates | Where-Object { $_.blocking }).Count -eq 1) ("A replaced data folder isn't trusted: its recent backup is refused by the protection gate alone (" + $swapped + ')')
+    foreach ($folder in @($swapRoot, $swapAway)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
+    New-RooIndustriesFixtureFolder $swapRoot
+    Set-FixtureProtection $swapRoot ([DateTime]::UtcNow.AddMinutes(-1))
+    Copy-Item -LiteralPath $a.RollbackManifestPath -Destination $swapManifest
     $signal = Join-Path $tempRoot 'swap-signal'
     $heldArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $restoreScript + '" -RollbackManifestPath "' + $swapManifest + '"'
     $heldArgs += ' -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply -FixtureMarkerKey "' + $markerKey + '"'
@@ -362,13 +376,6 @@ try {
     if (-not $heldRestore.WaitForExit(90000)) { $heldRestore.Kill(); throw 'The held restore did not finish.' }
     $kept = Get-Content -LiteralPath ($signal + '.json') -Raw | ConvertFrom-Json
     Assert ($reachedCopy -and $during -like 'REFUSED*' -and $kept.status -eq 'success') ('A restore keeps its protected folder in place from its check to its copy, then restores from it (' + $during + ')')
-    $replace = "Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'"
-    $replace += "; [IO.Directory]::CreateDirectory('" + $swapRoot + "') | Out-Null"
-    $replace += "; foreach (`$name in 'rollback.json','" + $script:RooIndustriesFixtureMarker + "') { [IO.File]::WriteAllText('" + $swapRoot + "\' + `$name, [IO.File]::ReadAllText('" + $swapAway + "\' + `$name)) }"
-    $swapped = Invoke-RooIndustriesStandard $replace
-    $replaced = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
-    $gate = @($replaced.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
-    Assert ($swapped -eq 'DONE' -and $replaced.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($replaced.gates | Where-Object { $_.blocking }).Count -eq 1) ("A replaced data folder isn't trusted: its recent backup is refused by the protection gate alone (" + $swapped + ')')
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
