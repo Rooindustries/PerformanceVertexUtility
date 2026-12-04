@@ -46,7 +46,11 @@ public static class TweakReceipts
         while (true)
         {
             var saved = state();
-            try { return decode(saved); }
+            try
+            {
+                var read = decode(saved);
+                if (TweakRead.SameValue(saved, state())) return read;
+            }
             catch (InvalidDataException) when (!TweakRead.SameValue(saved, state())) { }
         }
     }
