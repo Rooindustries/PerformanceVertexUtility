@@ -58,6 +58,10 @@ static class TestStorageExitChecks
             var untouched = Directory.EnumerateFileSystemEntries(outside, "*", SearchOption.AllDirectories).Count() == 3;
             check(refused && untouched, "Reading rules outside the test fixture ends the process before it writes there");
             Directory.Delete(elsewhere, true);
+            var records = Damaged(Path.Combine(outside, "records"));
+            check(Stopped(data, Path.Combine(records, "rules"), "--record-states-child"), "Listing record states outside the test fixture ends the process before it reads there");
+            check(Stopped(data, Path.Combine(records, "rules", "game.json"), "--record-state-child"), "Classifying a record outside the test fixture ends the process before it reads there");
+            Directory.Delete(records, true);
             var inner = Path.Combine(fixture, "roo-industries-inner");
             Directory.CreateDirectory(Path.Combine(inner, "data"));
             File.WriteAllText(Path.Combine(inner, "roo-industries-fixture.marker"), "");
@@ -154,7 +158,7 @@ static class TestStorageExitChecks
     }
 
     public static readonly string[] Modes =
-        ["--log-link-child", "--fixture-store-child", "--timer-child", "--secure-child"];
+        ["--log-link-child", "--fixture-store-child", "--timer-child", "--secure-child", "--record-states-child", "--record-state-child"];
     private static readonly string Markers = "Software\\RooIndustriesStorageFixture-" + Guid.NewGuid().ToString("N");
 
     public static void Child(string mode, string path)
@@ -168,6 +172,8 @@ static class TestStorageExitChecks
                 "--fixture-store-child" => CustomTweaks.Merge(empty).Settings.Length.ToString(),
                 "--timer-child" => OperationsFolder.EnsureTimerFolder(path),
                 "--secure-child" => PolicyRootSecurity.Secure(path, OperationsFolder.Kind).ToString(),
+                "--record-states-child" => OperationFiles.States(path, "*.json", OperationFiles.Complete).Length.ToString(),
+                "--record-state-child" => OperationFiles.Classify(path, OperationFiles.Complete).State.ToString(),
                 _ => new ProcessPolicyStore(path).ReadRules().Length.ToString(),
             }));
         }
