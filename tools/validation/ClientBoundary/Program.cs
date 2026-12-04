@@ -221,7 +221,7 @@ try
         entries = new[] { new { appId = removedApp, state = "removed", registrationAbsent = true } },
     }));
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", repo);
-    var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
+    var removal = BoundChecks.Leased(fixtureOperations!);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
     try
     {
