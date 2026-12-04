@@ -36,11 +36,21 @@ public static class RooIndustriesFolderIdentity
     const uint ShareAll = 7;
     const uint BackupSemantics = 0x02000000;
     const uint OpenReparsePoint = 0x00200000;
+    static string FinalPath(SafeFileHandle handle, uint flags)
+    {
+        var path = new StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, flags);
+        if (length == 0 || length >= path.Capacity) throw new Win32Exception();
+        return path.ToString();
+    }
     static string Read(SafeFileHandle handle)
     {
         FileIdInfo info;
         if (!GetFileInformationByHandleEx(handle, 18, out info, (uint)Marshal.SizeOf(typeof(FileIdInfo)))) throw new Win32Exception();
-        return info.Volume.ToString("x16") + ":" + info.High.ToString("x16") + info.Low.ToString("x16");
+        var volume = FinalPath(handle, 1);
+        int close = volume.IndexOf('}');
+        if (!volume.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) || close < 0) throw new IOException("No volume name for " + volume);
+        return info.Volume.ToString("x16") + ":" + info.High.ToString("x16") + info.Low.ToString("x16") + ":" + volume.Substring(10, close - 9).ToLowerInvariant();
     }
     static SafeFileHandle Open(string path, uint flags)
     {
@@ -52,12 +62,13 @@ public static class RooIndustriesFolderIdentity
     {
         using (var handle = Open(path, BackupSemantics | OpenReparsePoint)) return Read(handle);
     }
-    public static string Find(string root, string id)
+    public static string Find(string id)
     {
         var parts = id.Split(':');
-        using (var hint = Open(root, BackupSemantics))
+        using (var hint = Open(@"\\?\Volume" + parts[2] + @"\", BackupSemantics))
         {
-            if (Read(hint).Split(':')[0] != parts[0]) throw new IOException(root + " is not the volume the folder was made on.");
+            var volume = Read(hint).Split(':');
+            if (volume[0] != parts[0] || volume[2] != parts[2]) throw new IOException("The volume " + parts[2] + " is not the one the folder was made on.");
             var descriptor = new FileIdDescriptor();
             descriptor.Size = 24;
             descriptor.Type = 2;
@@ -71,10 +82,7 @@ public static class RooIndustriesFolderIdentity
                     if (error == 2 || error == 87) return null;
                     throw new Win32Exception(error);
                 }
-                var path = new StringBuilder(32768);
-                uint length = GetFinalPathNameByHandleW(file, path, (uint)path.Capacity, 0);
-                if (length == 0 || length >= path.Capacity) throw new Win32Exception();
-                return path.ToString();
+                return FinalPath(file, 0);
             }
         }
     }

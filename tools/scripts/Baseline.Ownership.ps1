@@ -184,7 +184,7 @@ function Get-FolderFate([string]$Path, [string]$Id) {
     }
     try {
         Initialize-RooIndustriesFolderIdentity
-        $moved = [RooIndustriesFolderIdentity]::Find([IO.Path]::GetPathRoot($Path), $Id)
+        $moved = [RooIndustriesFolderIdentity]::Find($Id)
     } catch { return '(kept: could not check whether it was removed: ' + $_.Exception.Message + ')' }
     if ($moved) { return '(kept: it was moved to ' + $moved + ')' }
     return 'gone'
@@ -193,7 +193,7 @@ function Get-FolderFate([string]$Path, [string]$Id) {
 function Get-SuiteFolders($Record) {
     if (-not [IO.File]::Exists($Record.fixtures)) { return }
     foreach ($line in [IO.File]::ReadAllLines($Record.fixtures)) {
-        $shape = '^([0-9a-f]{32})\|([0-9a-f]{16}:[0-9a-f]{32})\|([A-Za-z]:\\[^|]+)$'
+        $shape = '^([0-9a-f]{32})\|([0-9a-f]{16}:[0-9a-f]{32}:\{[0-9a-f-]{36}\})\|([A-Za-z]:\\[^|]+)$'
         if ($line -cnotmatch $shape -or $Matches[1] -cne $Record.token) {
             [pscustomobject]@{ path = $line; marker = $null; fate = '(kept: not the folder this suite recorded making)' }
             continue
@@ -210,7 +210,10 @@ function Clear-SuiteRecord($Record) {
     $folders = @(Get-SuiteFolders $Record)
     $owned = @($folders | Where-Object { $_.fate -eq 'present' })
     $messages = New-Object System.Collections.Generic.List[string]
-    foreach ($folder in @($folders | Where-Object { $_.fate -ne 'present' })) { $messages.Add($folder.path + ' ' + $folder.fate) }
+    foreach ($folder in $folders) {
+        $fate = if ($folder.fate -eq 'present') { '(kept: the folder this suite made is still there)' } else { $folder.fate }
+        $messages.Add($folder.path + ' ' + $fate)
+    }
     foreach ($trace in @(Get-SuiteTraces | Where-Object { $_.id -notin $Record.before })) {
         if (-not (Test-SuiteTrace $trace $owned)) {
             $messages.Add($trace.id + ' (kept: not tied to a test folder this suite made)')
