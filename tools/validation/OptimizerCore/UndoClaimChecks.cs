@@ -246,7 +246,12 @@ static class UndoClaimChecks
         var pinned = "0x" + Lowest(allowed).ToString("x", CultureInfo.InvariantCulture);
         check(got == pinned, "A probe started on CPUs " + mask + " is pinned to one CPU it may use, " + pinned
             + " | got: " + got);
-        Deadline(check, engine, root, probe, Desired(probe, out _), 1, int.MaxValue, 0, "An Undo on a process"
+        var desired = Desired(probe, out _);
+        var planned = desired.TryGetValue("affinity", out var target)
+            ? target.Deserialize<AffinityState>(OperationFiles.Json)!.Mask : "none";
+        check(planned == "none", "A process pinned to " + pinned + " gets no affinity target, so Undo never moves it"
+            + " to another CPU | got: " + planned);
+        Deadline(check, engine, root, probe, desired, 1, int.MaxValue, 0, "An Undo on a process"
             + " started on " + mask + " and pinned to one CPU leaves affinity alone and writes every other setting");
     }
 
