@@ -106,10 +106,10 @@ static class WriterCutChecks
             collisions.Add((name, kept && outcome == "new"));
             Console.WriteLine($"Collision {label} {name}: file at the temporary name {(planted is null ? "never planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
         }
-        var scores = new List<(string Name, int Lost, int Cuts, bool Published)>();
+        var scores = new List<(string Name, int Lost, int Cuts, bool Published, bool Finished)>();
         foreach (var (name, start, seed) in kinds)
         {
-            var (lost, cuts, published) = (0, 0, false);
+            var (lost, cuts, published, finished) = (0, 0, false, false);
             for (var at = 1; at <= 64; at++)
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
@@ -117,7 +117,7 @@ static class WriterCutChecks
                 string cut;
                 try { cut = Cut(start(path), at).Cut; }
                 catch (InvalidOperationException error) { (lost, cuts) = (lost + 1, cuts + 1); Console.WriteLine($"Cut {label} {name} {at}: {error.Message}"); break; }
-                if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
+                if (cut == "none") { var left = Saved(name, path); finished = left == "new"; Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls and the file reads {left}, so the cuts end"); break; }
                 var outcome = Saved(name, path);
                 (cuts, published) = (cuts + 1, published || cut == "rename");
                 if (outcome is not ("old" or "new")) lost++;
@@ -126,7 +126,7 @@ static class WriterCutChecks
             published |= name == "setup fallback";
             var publish = name == "setup fallback" ? "its publish runs in cmd (setup fallback move)" : published ? "the publish was cut" : "the publish was never cut";
             Console.WriteLine($"Cut score {label} {name}: {lost} of {cuts} cuts lost the saved file, {publish}");
-            scores.Add((name, lost, cuts, published));
+            scores.Add((name, lost, cuts, published, finished));
         }
         var races = new List<(string Name, string Order, bool Held)>();
         var refusals = label == "NTFS" ? new[] { "extended rename refused with 50", "extended rename refused with 1" } : [];
@@ -174,8 +174,8 @@ static class WriterCutChecks
             check(outcome == "new", $"{label}: a {name} writer saves a file whose name is 221 characters long");
         foreach (var (name, kept) in collisions)
             check(kept, $"{label}: a {name} writer leaves a file already at its temporary name untouched and still saves");
-        foreach (var (name, lost, cuts, published) in scores)
-            check(cuts > 0 && published && lost == 0, $"{label}: a {name} writer killed before each file call of a write, its publish included, leaves the whole old or new file");
+        foreach (var (name, lost, cuts, published, finished) in scores)
+            check(cuts > 0 && published && lost == 0 && finished, $"{label}: a {name} writer killed before each file call of a write, its publish included, leaves the whole old or new file, and saves the new file when not killed");
         foreach (var (name, order, held) in races)
             check(held, order switch
             {
