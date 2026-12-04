@@ -58,7 +58,7 @@ static class LockedReplaceChecks
             using (RooIndustriesFileReplace.Attempt())
             {
                 try { OperationFiles.WriteBytes(path, Bytes(3)); } catch (RooIndustriesFileReplace.Deferred) { }
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
                 try { RooIndustriesFileReplace.Run(path, () => tries++); } catch (Exception failure) { again = failure; }
             }
             check(again is RooIndustriesFileReplace.Deferred && tries == 0 && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
@@ -72,7 +72,7 @@ static class LockedReplaceChecks
                 refusedAt.Start();
                 using (RooIndustriesFileReplace.Defer())
                     try { OperationFiles.WriteBytes(path, Bytes(3)); } catch (RooIndustriesFileReplace.Deferred) { }
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             File.SetAttributes(path, FileAttributes.ReadOnly);
             using (RooIndustriesFileReplace.Wait())
@@ -84,7 +84,7 @@ static class LockedReplaceChecks
             {
                 using (RooIndustriesFileReplace.Wait())
                     try { OperationFiles.WriteBytes(path, Bytes(4)); } catch (Exception failure) { fresh = failure; }
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             check(terminal is UnauthorizedAccessException && fresh is null && File.ReadAllBytes(path).SequenceEqual(Bytes(4)),
                 $"An error other than a hold ends the refused save, so a later save gets its own 2 s: {terminal?.GetType().Name} then {fresh?.Message}");
@@ -97,7 +97,7 @@ static class LockedReplaceChecks
             {
                 try { OperationFiles.WriteBytes(path, Bytes(4)); } catch (Exception failure) { deferred = failure; }
                 clock.Stop();
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             Console.WriteLine($"Locked replace in a loop: {clock.ElapsedMilliseconds} ms {deferred?.Message}");
             check(deferred is RooIndustriesFileReplace.Deferred && clock.Elapsed < TimeSpan.FromSeconds(1) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)) && !OperationFiles.Temporaries(path).Any(),
@@ -113,7 +113,7 @@ static class LockedReplaceChecks
             using (RooIndustriesFileReplace.Wait())
             {
                 RooIndustriesFileReplace.Move(log, log + ".1");
-                rotation.WaitForExit();
+                rotation.Finish(30000, "The lock holder");
             }
             check(!File.Exists(log) && File.ReadAllText(log + ".1") == "new" && clock.Elapsed >= TimeSpan.FromMilliseconds(500),
                 $"A log rotation waits for another program's brief hold on the older log ({clock.ElapsedMilliseconds} ms)");
@@ -125,7 +125,7 @@ static class LockedReplaceChecks
             {
                 try { RooIndustriesFileReplace.Move(log, log + ".1"); } catch (Exception failure) { source = failure; }
                 clock.Stop();
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             check(source is IOException && source.Message.Contains(log, StringComparison.Ordinal) && clock.Elapsed < TimeSpan.FromMilliseconds(500),
                 $"A move whose source another program holds fails at once and names the source ({clock.ElapsedMilliseconds} ms): {source?.Message}");
@@ -138,7 +138,7 @@ static class LockedReplaceChecks
             {
                 rotated = RooIndustriesFileReplace.Rotate(log, log + ".1");
                 clock.Stop();
-                rotation.WaitForExit();
+                rotation.Finish(30000, "The lock holder");
             }
             check(!rotated && File.ReadAllText(log) == "newer" && File.ReadAllText(log + ".1") == "new" && clock.Elapsed < TimeSpan.FromMilliseconds(500),
                 $"A log rotation never waits: under a hold it keeps writing the current log ({clock.ElapsedMilliseconds} ms)");
@@ -153,7 +153,7 @@ static class LockedReplaceChecks
                     try { OperationFiles.WriteBytes(file, Bytes(7)); } catch (RooIndustriesFileReplace.Deferred) { deferredFiles++; }
             clock.Stop();
             var heldPass = clock.Elapsed;
-            foreach (var holder in holders) { holder.WaitForExit(); holder.Dispose(); }
+            foreach (var holder in holders) { holder.Finish(30000, "The lock holder"); holder.Dispose(); }
             clock.Restart();
             using (RooIndustriesFileReplace.Defer())
                 foreach (var file in files) OperationFiles.WriteBytes(file, Bytes(7));
@@ -172,7 +172,7 @@ static class LockedReplaceChecks
                 using (RooIndustriesFileReplace.Wait())
                     try { OperationFiles.WriteBytes(path, Bytes(8)); } catch (Exception failure) { settled = failure; }
                 final.Stop();
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             check(settled is IOException && final.Elapsed < TimeSpan.FromMilliseconds(1500) && File.ReadAllBytes(path).SequenceEqual(Bytes(7)),
                 $"The last save after a deferred pass keeps the first refusal's 2 s deadline instead of starting a new one ({final.ElapsedMilliseconds} ms): {settled?.Message}");
@@ -183,7 +183,7 @@ static class LockedReplaceChecks
             {
                 using (RooIndustriesFileReplace.Defer())
                     try { OperationFiles.WriteBytes(path, Bytes(9)); } catch (RooIndustriesFileReplace.Deferred) { }
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             using (RooIndustriesFileReplace.Defer())
                 try { OperationFiles.WriteBytes(path, Bytes(9)); } catch (Exception failure) { late = failure; }
@@ -211,7 +211,6 @@ static class LockedReplaceChecks
                 drained = RooIndustriesFileReplace.Settle(second).Result;
                 clock.Stop();
                 holder.Kill();
-                holder.WaitForExit();
             }
             check(drained is not null && drained.Contains("Another program kept", StringComparison.Ordinal) && clock.Elapsed < TimeSpan.FromSeconds(2.6) && writes == 2 && File.ReadAllBytes(second).SequenceEqual(Bytes(1)),
                 $"Two changes queued for one held file share one 2 s from the first change, and settling reports the real error once ({clock.ElapsedMilliseconds} ms, {writes} writes): {drained}");
@@ -225,7 +224,7 @@ static class LockedReplaceChecks
             {
                 RooIndustriesFileReplace.Later(second, queued(4));
                 drained = RooIndustriesFileReplace.Settle(second).Result;
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             check(drained is null && File.ReadAllBytes(second).SequenceEqual(Bytes(4)), "A queued change saves once a brief hold ends: " + drained);
 
@@ -235,7 +234,6 @@ static class LockedReplaceChecks
                 RooIndustriesFileReplace.Later(second, () =>
                 {
                     holder.Kill();
-                    holder.WaitForExit();
                     return queued(6)();
                 });
                 drained = RooIndustriesFileReplace.Settle(second).Result;
@@ -251,14 +249,13 @@ static class LockedReplaceChecks
                 during = RooIndustriesFileReplace.Later(second, queued(8));
                 drained = settling.Result;
                 holder.Kill();
-                holder.WaitForExit();
             }
             during.Wait();
             string? after;
             using (var holder = Hold(second, 700))
             {
                 after = RooIndustriesFileReplace.Later(second, queued(9)).Result;
-                holder.WaitForExit();
+                holder.Finish(30000, "The lock holder");
             }
             check(drained is not null && after is null && File.ReadAllBytes(second).SequenceEqual(Bytes(9)),
                 "A change queued while a settle waits leaves later changes their own 2 s once both finish: " + after);
@@ -284,19 +281,18 @@ static class LockedReplaceChecks
         using (mode?.Invoke())
             try { OperationFiles.WriteBytes(path, Bytes(generation)); } catch (Exception failure) { error = failure; }
         clock.Stop();
-        holder.WaitForExit();
+        holder.Finish(30000, "The lock holder");
         return (error, clock.Elapsed);
     }
 
-    private static Process Hold(string path, int milliseconds)
+    private static RooIndustriesJobChild Hold(string path, int milliseconds)
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No holder executable.")) { RedirectStandardOutput = true, UseShellExecute = false };
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No holder executable.")) { RedirectStandardOutput = true };
         start.ArgumentList.Add("--lock-holder");
         start.ArgumentList.Add(path);
         start.ArgumentList.Add(milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var holder = Process.Start(start) ?? throw new InvalidOperationException("No lock holder started.");
-        var held = holder.StandardOutput.ReadLineAsync();
-        if (!held.Wait(TimeSpan.FromSeconds(60)) || held.Result != "held") { holder.Kill(); throw new InvalidOperationException("The lock holder never held the file."); }
+        var holder = RooIndustriesJobChild.Start(start);
+        if (holder.ReadLine(60000, "The lock holder") != "held") holder.Stop("The lock holder never held the file.");
         return holder;
     }
 

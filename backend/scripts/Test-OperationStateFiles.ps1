@@ -156,11 +156,9 @@ try {
         $code+=";Start-Sleep -Milliseconds $($case.hold);`$s.Dispose()"
         $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
         $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
-        $start.UseShellExecute=$false
         $start.RedirectStandardOutput=$true
-        $start.CreateNoWindow=$true
-        $lockHolder=[Diagnostics.Process]::Start($start)
-        if($lockHolder.StandardOutput.ReadLine() -ne 'held'){throw 'The lock holder never held the file'}
+        $lockHolder=[RooIndustriesJobChild]::Start($start)
+        if($lockHolder.ReadLine(30000,'The lock holder') -ne 'held'){$lockHolder.Stop('The lock holder never held the file')}
         $clock=[Diagnostics.Stopwatch]::StartNew()
         $failure=$null
         $saveMode=if($case.mode){Enter-RooIndustriesSaveMode $case.mode}
@@ -171,7 +169,7 @@ try {
         $saved=(Read-RooIndustriesJsonFile $locked).generation
         $left=@(Get-RooIndustriesOperationTemporaries $locked).Count
         $held[$case.hold]=@{elapsed=$elapsed;failure=$failure;saved=$saved;left=$left}
-        $lockHolder.WaitForExit()
+        $lockHolder.Finish(30000,'The lock holder')
         $lockHolder.Dispose()
         $lockHolder=$null
         Write-Output ('Locked replace, held '+$case.hold+' ms: '+[int]$elapsed.TotalMilliseconds+' ms '+$failure)
@@ -212,7 +210,7 @@ try {
 } finally {
     if($writer){$writer.Dispose()}
     foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
-    if($lockHolder){if(-not $lockHolder.HasExited){$lockHolder.Kill()};$lockHolder.WaitForExit();$lockHolder.Dispose()}
+    if($lockHolder){$lockHolder.Dispose()}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'Operation-state validation removes its fixture'
