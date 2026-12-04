@@ -486,7 +486,8 @@ try {
     $forgedManifest = Join-Path $side.root 'forged\rollback.json'
     New-Item -ItemType Directory -Path (Split-Path $forgedManifest) -Force | Out-Null
     [IO.File]::WriteAllText($forgedManifest, 'not a saved manifest')
-    $unread = Read-Result (& $restoreScript -RollbackManifestPath $forgedManifest @realRestore)
+    $plainRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
+    $unread = Read-Result (& $restoreScript -RollbackManifestPath $forgedManifest @plainRestore)
     $gate = @($unread.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     $message = 'A restore checks its folder before it reads the saved manifest'
     Assert ($unread.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking) $message

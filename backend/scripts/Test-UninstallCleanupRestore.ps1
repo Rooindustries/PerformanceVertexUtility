@@ -280,14 +280,16 @@ try {
             Add-Pass 'Without the disposable fixture switch, cleanup fixture preview keeps its earlier temp-root gate'
         } else { Add-Failure 'Without the disposable fixture switch, cleanup fixture preview must keep its earlier temp-root gate' }
         $plainManifest = Join-Path $plainRoot 'rollback.json'
-        foreach ($case in @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))) {
+        foreach ($case in @(@('an empty', ''), @('a blank', ' '), @('a legacy temp', $plainRoot))) {
             ([pscustomobject]@{ manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
             $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
-            $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
-            $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.' -and $restoreGate[0].satisfied -eq $case[2]
-            if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
-                Add-Pass ('Without the disposable fixture switch, cleanup restore keeps its earlier root gate for ' + $case[0] + ' root')
-            } else { Add-Failure ('Without the disposable fixture switch, cleanup restore must keep its earlier root gate for ' + $case[0] + ' root') }
+            $refusal = @($plainRestore.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
+            $refusal = @($refusal | Where-Object { $_.blocking })
+            $unread = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' }).Count -eq 0
+            $label = 'Without the disposable fixture switch, cleanup restore refuses an unprotected manifest with '
+            if ($plainRestore.status -eq 'blocked' -and $refusal.Count -eq 1 -and $unread) {
+                Add-Pass ($label + $case[0] + ' root before reading it')
+            } else { Add-Failure ($label + $case[0] + ' root before reading it') }
         }
     } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
 

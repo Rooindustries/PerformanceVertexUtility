@@ -629,9 +629,11 @@ function global:Get-FileHash {
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
         $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
-        $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
+        $gate=if($held[0] -like 'Restore-Uninstall*'){'written-after-protection'}else{'disposable-fixture-flag'}
+        $flag=@($blocked.gates|Where-Object {$_.gateId -eq $gate -and $_.blocking})
         $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
-        Assert $kept ('Without its fixture switch, '+$held[0]+' answers a fixture manifest as before: blocked, nothing restored')
+        $message='Without its fixture switch, '+$held[0]+' refuses a fixture manifest at '+$gate
+        Assert $kept ($message+', nothing restored')
     }
     $productionKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
     $keyRefusal=Get-Refusal {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply -AllowDisposableFixtureApply -FixtureMarkerKey $productionKey}
