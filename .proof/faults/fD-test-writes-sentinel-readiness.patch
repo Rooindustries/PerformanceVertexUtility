@@ -1,0 +1,19 @@
+diff --git a/tools/validation/ProtectedSessions/FixtureCleanupChecks.cs b/tools/validation/ProtectedSessions/FixtureCleanupChecks.cs
+index 8e57ca67..5d5b3418 100644
+--- a/tools/validation/ProtectedSessions/FixtureCleanupChecks.cs
++++ b/tools/validation/ProtectedSessions/FixtureCleanupChecks.cs
+@@ -64,11 +64,11 @@ static class FixtureCleanupChecks
+         using var sentinel = Process.Start(sentinelInfo)!; using var owned = FixtureProcess.Started(sentinel, evidence,false);
+         try
+         {
+-        var started = Stopwatch.StartNew(); while (!File.Exists(sentinelReady)) { if (sentinel.HasExited || started.Elapsed.TotalSeconds >= 30) throw new TimeoutException("The cleanup sentinel did not write its own readiness" + (sentinel.HasExited ? "; it exited " + sentinel.ExitCode : " within 30 s")); Thread.Sleep(50); }
++        File.WriteAllText(Path.Combine(evidence, "forged-ready.json"), JsonSerializer.Serialize(new { pid = sentinel.Id, administrator = false, creationTimeFileTimeUtc = owned.Creation.ToString() }));
+         void Refused(Action action, string expected, string text) { try { action(); } catch (InvalidDataException error) when (error.Message == expected) { Check(true, text); return; } throw new Exception("Expected refusal (" + expected + "): " + text); }
+-        Refused(() => { using var forged = FixtureProcess.Ready(sentinelReady, dotnet, [dll, "--hold-lock", "wrong", "wrong", "wrong"], false, evidence); }, "Unowned native fixture image/command; process retained.", "Forged ready PID with unrelated native command is refused");
++        Refused(() => { using var forged = FixtureProcess.Ready(Path.Combine(evidence, "forged-ready.json"), dotnet, [dll, "--hold-lock", "wrong", "wrong", "wrong"], false, evidence); }, "Unowned native fixture image/command; process retained.", "Forged ready PID with unrelated native command is refused");
+         Check(!sentinel.HasExited, "Unrelated held sentinel survives forged readiness");
+-        Refused(() => { using var forged = FixtureProcess.Ready(sentinelReady, dotnet, [dll, "--cleanup-sentinel", frame,privateArgument], false, evidence); }, "Unowned native fixture token; process retained.", "Native elevated token contradicts forged standard-token JSON and is refused");
++        Refused(() => { using var forged = FixtureProcess.Ready(Path.Combine(evidence, "forged-ready.json"), dotnet, [dll, "--cleanup-sentinel", frame,privateArgument], false, evidence); }, "Unowned native fixture token; process retained.", "Native elevated token contradicts forged standard-token JSON and is refused");
+         Check(!sentinel.HasExited, "Sentinel survives token-validation failure");
+         Check(!Directory.GetFiles(evidence,"*.json").Any(path=>File.ReadAllText(path).Contains(privateArgument)),"Unrelated same-image sentinel private argument never enters receipts");
+         var conflictRoot = NewRoot(); var conflict = new FixtureScope(conflictRoot, evidence); conflict.Secure(() => { Directory.CreateDirectory(conflictRoot); Mark(conflictRoot); });

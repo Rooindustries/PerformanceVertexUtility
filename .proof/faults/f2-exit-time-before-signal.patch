@@ -1,0 +1,15 @@
+diff --git a/backend/native/ProcessOutput/RooIndustriesProcessStop.cs b/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
+index a973cfca..9e4b53dd 100644
+--- a/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
++++ b/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
+@@ -120,8 +120,8 @@ namespace RooIndustries.Optimization.ProcessOutput
+             RefusalHook(processId);
+             exited = Task.Factory.StartNew(() =>
+             {
+-                long left = 1000 - (Stopwatch.GetTimestamp() - refused) * 1000 / Stopwatch.Frequency;
+-                return left >= 0 && WaitForSingleObject(process, (uint)left) == 0;
++                long start, exit, kernel, user;
++                return GetProcessTimes(process, out start, out exit, out kernel, out user) && exit <= DateTime.UtcNow.ToFileTimeUtc() + 10000000;
+             }, TaskCreationOptions.LongRunning);
+             return ProcessStopResult.Error;
+         }

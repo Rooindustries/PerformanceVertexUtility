@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/GovernorScenarios/Launcher.ps1 b/backend/scripts/GovernorScenarios/Launcher.ps1
+index 6d7a5706..b420afb8 100644
+--- a/backend/scripts/GovernorScenarios/Launcher.ps1
++++ b/backend/scripts/GovernorScenarios/Launcher.ps1
+@@ -277,7 +277,7 @@ function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
+     $null=Wait-Until {Test-Path -LiteralPath $ready} $Seconds 200
+     $found=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})
+     foreach($process in $found){$script:probes.Add($process)}
+-    if(-not (Test-Path -LiteralPath $ready)){return $null}
++    if(-not (Test-Path -LiteralPath $ready)){return $found[0]}
+     $id=[int][IO.File]::ReadAllText($ready)
+     Remove-Item -LiteralPath $ready
+     return @($found|Where-Object {$_.Id -eq $id})[0]

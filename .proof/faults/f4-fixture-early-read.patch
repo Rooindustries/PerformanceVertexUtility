@@ -1,0 +1,13 @@
+diff --git a/tools/validation/ProtectedSessions/FixtureOwnership.cs b/tools/validation/ProtectedSessions/FixtureOwnership.cs
+index fa74ea8a..c5755485 100644
+--- a/tools/validation/ProtectedSessions/FixtureOwnership.cs
++++ b/tools/validation/ProtectedSessions/FixtureOwnership.cs
+@@ -167,7 +167,7 @@ sealed class FixtureProcess : IDisposable
+     {
+         Directory.CreateDirectory(evidence);
+         this.pid=pid;this.handle = handle; Check(GetProcessTimes(handle, out var created, out _, out _, out _)); Creation = created;
+-        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); this.command = command ?? Command(handle);
++        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); this.command = Command(handle);
+     }
+     void Token()
+     {

@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/BrandCompatibility.Common.ps1 b/backend/scripts/BrandCompatibility.Common.ps1
+index addce65a..4b67f3ed 100644
+--- a/backend/scripts/BrandCompatibility.Common.ps1
++++ b/backend/scripts/BrandCompatibility.Common.ps1
+@@ -295,6 +295,7 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
+                 $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code,[ref]$exited)
+                 $outcome.handle=$handle
+                 if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,[ref]$code,[ref]$exited)}
++                if($exited){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Settle($exited,-1,[ref]$code);$exited=$null}
+                 $outcome.result=[string]$result;$outcome.code=$code;$outcome.exited=$exited
+             } catch {$outcome.result='Error';$outcome.exception=$_}
+         }

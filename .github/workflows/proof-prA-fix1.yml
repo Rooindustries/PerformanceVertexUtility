@@ -1,0 +1,43 @@
+name: Proof prA fix1
+on:
+  push:
+    branches: ['servi/proof-prA-fix1']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: 'head stop, sessions, child env, cleanup', steps: 'head-stop::stop,head-sessions::sessions,head-childenv::childenv,head-cleanup::cleanup,head-driver::driver-after'}
+          - {label: 'head launcher scenarios', steps: 'head-launcher::launcher'}
+          - {label: 'before f35a6b95 and main', steps: 'f35a6b95-stop:ref=f35a6b95:stop,main-stop:ref=bfa64b30:stop,f35a6b95-running::driver-before'}
+          - {label: 'faults stop', steps: 'fA:patch=fA-refusal-wait-in-request-loop:stop,fB:patch=fB-window-decided-by-exit-time:stop,f1:patch=f1-any-refusal-stopped:stop,f2:patch=f2-exit-time-before-signal:stop,f3:patch=f3-fresh-pid-lookup:stop'}
+          - {label: 'faults fixtures', steps: 'fC:patch=fC-fixture-reads-after-timeout:launcher-cleans,fD:patch=fD-test-writes-sentinel-readiness:cleanup,f4:patch=f4-fixture-early-read:sessions'}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Run
+        run: .\.proof\run.ps1 -Steps '${{ matrix.steps }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ strategy.job-index }}
+          path: artifacts/validation/

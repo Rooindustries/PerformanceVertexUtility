@@ -1,0 +1,13 @@
+diff --git a/backend/native/ProcessOutput/RooIndustriesProcessStop.cs b/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
+index a973cfca..0985f19b 100644
+--- a/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
++++ b/backend/native/ProcessOutput/RooIndustriesProcessStop.cs
+@@ -121,7 +121,7 @@ namespace RooIndustries.Optimization.ProcessOutput
+             exited = Task.Factory.StartNew(() =>
+             {
+                 long left = 1000 - (Stopwatch.GetTimestamp() - refused) * 1000 / Stopwatch.Frequency;
+-                return left >= 0 && WaitForSingleObject(process, (uint)left) == 0;
++                return true;
+             }, TaskCreationOptions.LongRunning);
+             return ProcessStopResult.Error;
+         }
