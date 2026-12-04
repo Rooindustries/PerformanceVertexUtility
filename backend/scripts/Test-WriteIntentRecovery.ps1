@@ -10,14 +10,14 @@ function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { $script:passes++; Write-Host "PASS $Message" }
     else { $failures.Add($Message) | Out-Null; Write-Host "FAIL $Message" }
 }
-function Wait-For([scriptblock]$Probe) {
+function Wait-For([string]$Step, [scriptblock]$Probe) {
     $deadline = [datetime]::UtcNow.AddSeconds(45)
     while ([datetime]::UtcNow -lt $deadline) {
         $value = & $Probe
         if ($value) { return $value }
         Start-Sleep -Milliseconds 100
     }
-    throw 'The disposable session did not reach its checkpoint.'
+    throw "The disposable session did not reach its checkpoint: $Step."
 }
 function Priority($Process) { $Process.Refresh(); return [string]$Process.PriorityClass }
 function Probe([string]$Directory) {
@@ -78,6 +78,9 @@ try {
     function KilledBy([string]$Hook, [string]$Command) { return Stopped (StartedWith $Hook $Command) }
     function OnBreak([string]$Command, [string]$When, [string]$Then) {
         return "Set-PSBreakpoint -Command $Command -Action { if ($When) { $Then } } | Out-Null"
+    }
+    function Held([string]$Release) {
+        return OnBreak 'Exit-RooIndustriesGovernorGate' "-not (Test-Path -LiteralPath '$Release')" '$stopwatch.Restart()'
     }
     foreach ($control in 'priorityClass', 'memoryPriority') {
         $write = 'Write-RooIndustriesGameTuneJsonFile'
@@ -202,9 +205,9 @@ try {
             Write-RooIndustriesOperationJson $probeProfile $profile
             $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
                 "-PollIntervalSeconds 1 -MaxDurationSeconds 120 -ConfirmApply"
-            $controller = StartedWith $point.hook $command
+            $controller = StartedWith ((Held (Join-Path $directory 'release')) + '; ' + $point.hook) $command
             $sessions = Join-Path $state 'game-tune-sessions'
-            $path = Wait-For {
+            $path = Wait-For "$name first CPU priority apply" {
                 try {
                     $found = Get-RooIndustriesGameTuneLatestSessionFile $sessions
                     $session = Read-RooIndustriesJsonFile $found
@@ -269,12 +272,13 @@ try {
         Write-RooIndustriesOperationJson $data $profile
         $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
             "-PollIntervalSeconds 1 -MaxDurationSeconds $Duration -ConfirmApply"
-        $controller = StartedWith $Hook $command
+        $release = Join-Path $directory 'release'
+        $controller = StartedWith ((Held $release) + '; ' + $Hook) $command
         $sessions = Join-Path $state 'game-tune-sessions'
         $next = @($Targets | Select-Object -Skip 1) + @($Final | Where-Object { $_ })
         $index = 0
         foreach ($target in $Targets) {
-            $path = Wait-For {
+            $path = Wait-For "$Name CPU priority $target apply" {
                 try {
                     $found = Get-RooIndustriesGameTuneLatestSessionFile $sessions
                     $cpu = CpuRecord $found
@@ -287,7 +291,7 @@ try {
             }
             $index++
         }
-        return [pscustomobject]@{ Path = $path; Game = $game; Controller = $controller }
+        return [pscustomobject]@{ Path = $path; Game = $game; Controller = $controller; Release = $release }
     }
     function Closed($Run, [string]$Name, [string]$Kept) {
         $values = (Priority $Run.Game) + ' ' + (Memory $Run.Game)
@@ -316,6 +320,7 @@ try {
     Refused $run 'old-value-recover' 'AboveNormal'
 
     $run = Targeted 'old-value-restore' 'Normal' @('AboveNormal', 'High') '' '' 12
+    New-Item -ItemType File -Path $run.Release | Out-Null
     $ended = $run.Controller.WaitForExit(60000) -and $run.Controller.ExitCode -eq 0
     $run.Game.PriorityClass = 'AboveNormal'
     $offered = (Status $run).restorable
@@ -377,15 +382,19 @@ try {
         $duration = if ($ended) { 4 } else { 120 }
         $command = "& '$from\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
             "-PollIntervalSeconds 1 -MaxDurationSeconds $duration -ConfirmApply"
-        $controller = StartedWith '' $command
+        $release = Join-Path $directory 'release'
+        $controller = StartedWith (Held $release) $command
         $sessions = Join-Path $state 'game-tune-sessions'
-        $path = Wait-For {
+        $path = Wait-For "$name first poll" {
             try {
                 $found = Get-RooIndustriesGameTuneLatestSessionFile $sessions
                 if ([int](Read-RooIndustriesJsonFile $found).pollCount -ge 1) { $found }
             } catch { $null }
         }
-        if ($ended) { $stopped = $controller.WaitForExit(60000) -and $controller.ExitCode -eq 0 }
+        if ($ended) {
+            New-Item -ItemType File -Path $release | Out-Null
+            $stopped = $controller.WaitForExit(60000) -and $controller.ExitCode -eq 0
+        }
         else {
             Stop-RooIndustriesValidationProcess $controller
             $stopped = $controller.HasExited
