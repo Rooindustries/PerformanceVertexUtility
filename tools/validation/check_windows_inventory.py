@@ -208,6 +208,8 @@ def check_file(path, bands, expected, requested, editions):
         lines = path.read_bytes().decode('utf-8').split('\n')
     except UnicodeDecodeError:
         return [f'{path.name} is not UTF-8']
+    except OSError as error:
+        return [f'{path.name} could not be read ({error.strerror or type(error).__name__})']
     if lines.pop():
         return [f'{path.name} does not end with a line feed']
     if not lines:

@@ -42,6 +42,23 @@ static class InventoryCapture
         return known.RootElement.GetProperty("knownEditions").EnumerateArray().Select(edition => edition.GetString()!).ToArray();
     }
 
+    public static int Publish(string path, Func<string> text)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, text());
+            File.Move(temporary, path, true);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            Console.Error.WriteLine(error.Message.ReplaceLineEndings(" "));
+            return 1;
+        }
+    }
+
     public static string Canonicalize(TweakCatalog catalog, string[] editions, string text)
     {
         var lines = text.Split('\n');
