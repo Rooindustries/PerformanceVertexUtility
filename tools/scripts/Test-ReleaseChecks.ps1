@@ -56,11 +56,15 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('FixtureRestoreStore'))
     $restore = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'FixtureRestoreStore'
     Assert $restore 'The build refuses the helper restore-point fixture switch'
-    foreach ($member in 'FixturePoints', 'TweakFixturePath') {
+    $appHooks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'fixture-authority', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'FixturePoints', 'TweakFixturePath')
+    foreach ($member in $appHooks) {
         [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes($member))
         $refused = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly } $member
         Assert $refused ('The build refuses the ' + $member + ' test hook')
     }
+    [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::Unicode.GetBytes($appHooks -join ' '))
+    Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks
+    Write-Output 'PASS A test installer accepts what an app test build adds'
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
     [IO.File]::WriteAllText($unlisted, '# unlisted')
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'does not list') 'The build refuses a staged script that the release list does not name' } finally { Remove-Item -LiteralPath $unlisted -Force }
