@@ -591,6 +591,7 @@ function Remove-HarnessEntry($Entry){
      else{$actual=Get-HarnessFolderIdentity $Entry.identity.path;if($actual.creationTimeFileTimeUtc -cne $Entry.identity.creationTimeFileTimeUtc){throw 'Folder identity changed; retained.'};if(@(Get-HarnessEntries|Where-Object {$_.state -eq 'error' -and $_.identity.path -and $_.identity.path.StartsWith($Entry.identity.path+'\',[StringComparison]::OrdinalIgnoreCase)}).Count){throw 'Folder has a child with a failed cleanup identity; retained.'};Remove-HarnessDirectory $Entry.identity.path}
     }
    }
+   'machine-key'{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($Entry.identity.path,$false)}
    'trace'{}
    'trace-refusal'{}
    'firewall'{$rule=Get-NetFirewallRule -Name $Entry.identity.name -ErrorAction SilentlyContinue;if($rule){if($rule.Description -cne $Entry.identity.nonce){throw 'Firewall ownership changed; retained.'};$rule|Remove-NetFirewallRule}}
@@ -812,19 +813,24 @@ public static class RooIndustriesHarnessKey {
 '@
 }
 function New-HarnessAppData([string]$Name){
- $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
- $entries=@(New-HarnessDirectory $marked ($Name+'-fixture'))
- $entries+=New-HarnessText (Join-Path $marked 'roo-industries-fixture.marker') '' ($Name+'-marker')
- $data=Join-Path $marked 'data';$entries+=New-HarnessDirectory $data ($Name+'-data')
- $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
- $owned=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
- if($owned -and -not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
- return [pscustomobject]@{Data=$data;Key=$(if($owned){$key});Entries=$entries}
+ $appData=[pscustomobject]@{Data=$null;Entries=[Collections.Generic.List[object]]::new();Previous=@($env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT)}
+ try{
+  $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
+  $appData.Entries.Add((New-HarnessDirectory $marked ($Name+'-fixture') 'invocation'))
+  $appData.Entries.Add((New-HarnessText (Join-Path $marked 'roo-industries-fixture.marker') '' ($Name+'-marker') 'invocation'))
+  $appData.Data=Join-Path $marked 'data';$appData.Entries.Add((New-HarnessDirectory $appData.Data ($Name+'-data') 'invocation'))
+  $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
+  if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
+   if(-not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
+   $appData.Entries.Add((Add-HarnessEntry 'machine-key' @{path=$key} ($Name+'-key') 'invocation'))
+  }
+  $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$appData.Data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
+  return $appData
+ }catch{Remove-HarnessAppData $appData;throw}
 }
 function Remove-HarnessAppData($AppData){
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null
  if(-not$AppData){return}
- if($AppData.Key){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($AppData.Key,$false)}
- foreach($entry in $AppData.Entries){Remove-HarnessEntry $entry}
+ $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$AppData.Previous[0];$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$AppData.Previous[1]
+ $entries=@($AppData.Entries);[array]::Reverse($entries)
+ foreach($entry in $entries){Remove-HarnessEntry $entry}
 }
