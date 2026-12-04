@@ -155,6 +155,46 @@ $reader='function Read-SetupJson([string]$Path){'
 $planted=Get-SetupCalls ($source.Replace($reader,$reader+"`n    `$null='{}'|ConvertFrom-Json"))
 $planted=@($planted|Where-Object {$_ -like 'converts *'}) -join ','
 Check ($source.Contains($reader) -and $planted -ne $approved) 'The audit notices a second conversion inside an approved function'
+function Get-SetupTypes([string]$Source){
+    $tree=[Management.Automation.Language.Parser]::ParseInput($Source,[ref]$null,[ref]$null)
+    $named={param($node) if($node -is [Management.Automation.Language.StringConstantExpressionAst]){$node.Value}else{$node.Extent.Text}}
+    return @($tree.FindAll({$true},$true)|ForEach-Object {
+        $owner=$_.Parent
+        if($_ -is [Management.Automation.Language.AttributeBaseAst] -or $_ -is [Management.Automation.Language.TypeExpressionAst]){
+            if($_.TypeName.FullName -ne 'type'){$_.TypeName.FullName}
+            elseif($owner -is [Management.Automation.Language.ConvertExpressionAst]){& $named $owner.Child}
+            elseif($owner -is [Management.Automation.Language.BinaryExpressionAst] -and $owner.Operator -eq 'As'){& $named $owner.Left}
+            else{'type'}
+        }
+        elseif($_ -is [Management.Automation.Language.BinaryExpressionAst] -and $_.Operator -eq 'As' -and $_.Right -isnot [Management.Automation.Language.TypeExpressionAst]){& $named $_.Right}
+        elseif($_ -is [Management.Automation.Language.MemberExpressionAst]){
+            $member=if($_.Member -is [Management.Automation.Language.StringConstantExpressionAst]){$_.Member.Value}
+            $reflects=$member -eq 'GetType' -and $_ -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $_.Arguments
+            $static=$_.Static -and $_.Expression -isnot [Management.Automation.Language.TypeExpressionAst]
+            if($static -or $reflects -or -not $member -or $member -in 'InvokeCommand','Runspace','Assembly','Module'){$_.Extent.Text}
+        }
+        elseif($_ -is [Management.Automation.Language.CommandAst]){
+            $name=@($_.GetCommandName() -split '\\')[-1]
+            $bound=[Management.Automation.Language.StaticParameterBinder]::BindCommand($_,$true).BoundParameters
+            if($name -in 'Add-Type','powershell','powershell.exe','pwsh','pwsh.exe'){$name}
+            elseif($bound.ContainsKey('TypeName')){& $named $bound['TypeName'].Value}
+            elseif($name -eq 'New-Object'){$_.Extent.Text}
+        }
+    }|Sort-Object -Unique)
+}
+$types=@(
+    'bool','char','ComponentModel.Win32Exception','DateTime','Diagnostics.Process','Diagnostics.Stopwatch','double','Environment'
+    'Guid','hashtable','int','IO.Directory','IO.File','IO.Path','long','Management.Automation.ErrorRecord'
+    'Management.Automation.PSCustomObject','Math','ordered','Parameter','PSObject','pscustomobject','regex'
+    'RooIndustries.Optimization.ProcessOutput.ProcessStop','Security.AccessControl.DirectorySecurity'
+    'Security.AccessControl.FileSystemAccessRule','Security.Principal.NTAccount','Security.Principal.SecurityIdentifier'
+    'Security.Principal.WindowsIdentity','string','System.Collections.Generic.List[object]','Text.UTF8Encoding','TimeSpan'
+    'ValidateSet','void'
+)
+$unlisted=@(Get-SetupTypes $source|Where-Object {$_ -notin $types})
+Check ($unlisted.Count -eq 0) ('Setup names only the .NET types it uses today and runs no script text: '+($unlisted -join ', '))
+$planted=@(Get-SetupTypes ($source.Replace($reader,$reader+"`n    `$null=[System.Text.Json.JsonDocument]::Parse('{}')")))
+Check ($planted -contains 'System.Text.Json.JsonDocument') 'The type audit notices a .NET decoder inside an approved function'
 $tools=@(
     ':$common'
     ':$workerScript'
