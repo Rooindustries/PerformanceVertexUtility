@@ -21,7 +21,6 @@ exceptions=(
   'backend/catalogs/*|*|the app catalogs list installed apps by their real names'
   'tools/catalogs/*|*|the app catalogs list installed apps by their real names'
   'docs/internal/frontend/*/Assets/Tweaks/*|*|the app catalogs list installed apps by their real names'
-  'tools/validation/WindowsTweaksUi/offer-snapshot.txt|*|the pinned offer list quotes catalog rows by their real names'
   'scripts/capture-landing-run.mjs|*|the browser runner starts a local desktop tool by that name'
   'scripts/design-e2e-run.mjs|*|the browser runner starts a local desktop tool by that name'
   'scripts/keyring-e2e-run.mjs|*|the browser runner starts a local desktop tool by that name'
@@ -395,10 +394,36 @@ done <"$work/paths"
     /<!-- end of auto-generated comment/ { bot = 0 }'
 } >"$work/texts"
 
+git cat-file -p "$head:backend/catalogs/windows-tweaks.json" 2>/dev/null | awk '
+{
+  l = $0
+  while (match(l, /"name"[ \t]*:[ \t]*"([^"\\]|\\.)*"/)) {
+    v = substr(l, RSTART, RLENGTH); l = substr(l, RSTART + RLENGTH)
+    sub(/^"name"[ \t]*:[ \t]*"/, "", v); v = substr(v, 1, length(v) - 1); s = ""
+    for (i = 1; i <= length(v); i++) {
+      c = substr(v, i, 1)
+      if (c == "\\" && substr(v, i + 1, 1) ~ /["\\\/]/) c = substr(v, ++i, 1)
+      s = s c
+    }
+    if (s != "") print s
+  }
+}' | sort -u >"$work/catalog"
+
 awk -v names="$names" -v conames="$coauthor_names" \
   -v exemptf="$work/exempt" -v oldf="$work/old" -v commentsf="$work/comments" \
-  -v addedf="$work/added" -v textsf="$work/texts" '
+  -v addedf="$work/added" -v textsf="$work/texts" -v catalogf="$work/catalog" '
 function rest(s, k,   j) { while (k-- > 0) { j = index(s, "\t"); if (!j) return ""; s = substr(s, j + 1) } return s }
+function uncatalogued(s,   k, j, t, best, nc, cand) {
+  nc = 0
+  for (k = 1; k <= ncat; k++) if (index(s, cat[k])) cand[++nc] = cat[k]
+  while (nc) {
+    best = 1
+    for (k = 2; k <= nc; k++) if (length(cand[k]) > length(cand[best])) best = k
+    t = cand[best]; cand[best] = cand[nc--]
+    while ((j = index(s, t))) s = substr(s, 1, j - 1) "\001" substr(s, j + length(t))
+  }
+  return s
+}
 function strip(s) {
   sub(/^[ \t]+/, "", s)
   sub(/^(\/\/+|\/\*+|<!--|<#|#+|--+|;+|::|[Rr][Ee][Mm]([ \t]|$)|\*+)/, "", s)
@@ -473,6 +498,7 @@ function say(where, why, s) { printf "%s: %s: %s\n", where, why, short(s); bad++
 BEGIN {
   nn = split(names, nm, " "); nc = split(conames, cn, " ")
   while ((getline l < exemptf) > 0) { split(l, a, "\t"); ex[a[1] SUBSEP a[2]] = 1 }
+  while ((getline l < catalogf) > 0) cat[++ncat] = l
   rs = RS; RS = "\001"
   corpus = ""
   if ((getline corpus < oldf) > 0) { }
@@ -492,7 +518,7 @@ BEGIN {
     }
     h = named(text, a[1])
     if (h != "") say(a[1] ":" a[2], "names an assistant or model (" h ")", text)
-    else if (labelled(text) && !((a[1] SUBSEP "*") in ex)) say(a[1] ":" a[2], "carries an authorship label", text)
+    else if (labelled(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || labelled(uncatalogued(text)))) say(a[1] ":" a[2], "carries an authorship label", text)
   }
   while ((getline l < textsf) > 0) {
     split(l, a, "\t"); text = rest(l, 2)

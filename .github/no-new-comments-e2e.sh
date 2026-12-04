@@ -30,6 +30,13 @@ EOF
 put src/conf.js <<'EOF'
 export const fallback = load();
 EOF
+put src/edge.js <<'EOF'
+// AI-generated themes in Edge
+export const edge = 1;
+EOF
+put backend/catalogs/windows-tweaks.json <<'EOF'
+{ "settings": [ { "id": "windows.447cb476fb1e7015", "name": "AI-generated themes in Edge" } ] }
+EOF
 put docs/guide.md <<'EOF'
 Prices skip the free items.
 EOF
@@ -279,15 +286,43 @@ printf 'export const who = "%s";\n' "$name" >src/c.js
 commit "feat: add c"
 expect "src/c.js:1: names an assistant or model ($name)" "code naming a model fails"
 
-case_branch offers
-put tools/validation/WindowsTweaksUi/offer-snapshot.txt <<'EOF'
-Edge: AI-generated themes in Edge
+snap=tools/validation/WindowsTweaksUi/offer-snapshot.txt
+case_branch catalogname
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · 36 combinations
 EOF
 commit "test: pin the offers"
-expect pass "the pinned offer list quoting a catalog row passes"
-cp tools/validation/WindowsTweaksUi/offer-snapshot.txt tools/validation/WindowsTweaksUi/offers.txt
-commit "test: copy the offers"
-expect "WindowsTweaksUi/offers.txt:1: carries an authorship label" "the same row elsewhere under tools/validation fails"
+expect pass "a pinned data file quoting a catalog name passes"
+
+case_branch catalogcomment
+put src/edge.js <<'EOF'
+export const edge = 1;
+// AI-generated themes in Edge
+EOF
+commit "refactor: move the edge note"
+expect "src/edge.js:2: carries an authorship label" "a catalog name in a code comment fails"
+
+case_branch catalognearmiss
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated code in Edge · 36 combinations
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "a near miss of a catalog name fails"
+
+case_branch catalogrenamed
+sed -i 's/"AI-generated themes in Edge"/"Generated themes in Edge"/' backend/catalogs/windows-tweaks.json
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · 36 combinations
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "a name the checked catalog no longer has fails"
+
+case_branch catalogextra
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · AI-generated notes
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "label text beside a catalog name fails"
 
 case_branch reused
 put src/conf.js <<'EOF'
