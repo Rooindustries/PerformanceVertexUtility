@@ -284,6 +284,7 @@ function Test-RooIndustriesGovernorIdentity {
 
 function Open-RooIndustriesResidentGovernor {
     param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [ref]$Unknown)
+    if ((ConvertTo-RooIndustriesFileTime $CreationFileTime) -le 0) { return $null }
     $governor = Open-RooIndustriesKnownGovernor $ProcessId $CreationFileTime 1 $HostExecutable
     if ($null -eq $governor) { return $null }
     try {
@@ -297,6 +298,7 @@ function Open-RooIndustriesResidentGovernor {
 
 function Open-RooIndustriesKnownGovernor {
     param([int]$ProcessId, $CreationFileTime, [long]$Precision, [string]$HostExecutable)
+    $null = [RooIndustriesGovernorHandle]::FileKey($HostExecutable)
     $handle = [RooIndustriesGovernorHandle]::Open($ProcessId)
     if ($null -eq $handle) { return $null }
     Import-RooIndustriesProcessStop
