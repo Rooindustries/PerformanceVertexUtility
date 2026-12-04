@@ -182,12 +182,13 @@ static partial class DataFolderChecks
         {
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
             var marker = PolicyRootSecurity.MarkerName(root);
+            string[] own;
+            var identified = Identified(root);
             using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)!)
             {
-                var own = key.GetValueNames().Where(name => name == marker || name.StartsWith(marker + "|", StringComparison.Ordinal)).ToArray();
+                own = key.GetValueNames().Where(name => name == marker || name.StartsWith(marker + "|", StringComparison.Ordinal)).ToArray();
                 check(key.GetValueKind(marker) == RegistryValueKind.String && Equals(key.GetValue(marker), WindowsIdentity.GetCurrent().User!.Value) &&
                     key.GetValueKind(marker + PolicyRootSecurity.ProtectedAtSuffix) == RegistryValueKind.QWord, "Older versions still read the marker: its own value is the Windows user and its protection time keeps its form");
-                check(Identified(root) && own.All(name => name == marker || name.Contains('|')), "The folder identity sits in its own value, which older versions skip: " + string.Join(", ", own));
             }
             Thread.Sleep(100);
             var journal = Path.Combine(root, "journal.json");
@@ -197,6 +198,7 @@ static partial class DataFolderChecks
             var planted = H.Standard("plant", root, "journal.json|{}");
             check(moved == "RENAMED" && planted == "PLANTED", "The data folder is replaced while the app is stopped (" + moved + ", " + planted + ")");
             check(!PolicyRootSecurity.WrittenAfterProtection(journal) && PolicyRootSecurity.SavedBeforeProtection(journal), "A replaced data folder isn't trusted: its recent file needs the earlier-version confirmation");
+            check(identified && own.All(name => name == marker || name.Contains('|')), "The folder identity sits in its own value, which older versions skip: " + string.Join(", ", own));
             PolicyRootSecurity.Secure(other, DataFolder.Kind);
             Thread.Sleep(100);
             File.WriteAllText(Path.Combine(other, "journal.json"), "{}");

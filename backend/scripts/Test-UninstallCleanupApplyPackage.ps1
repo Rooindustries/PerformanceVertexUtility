@@ -6,6 +6,7 @@ $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-appl
 $markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
 $swapRoot = $tempRoot + '-swap'
 $swapAway = $swapRoot + '-away'
+$swapOther = $swapRoot + '-other'
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
@@ -298,7 +299,7 @@ function Refresh-Hashes($Case) {
 function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) { Protect-RooIndustriesFixtureFolder $Root $markerKey $ProtectedAtUtc }
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot,$swapRoot,$swapAway)
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot,$swapRoot,$swapAway,$swapOther)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
@@ -358,6 +359,14 @@ try {
     $replaced = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
     $gate = @($replaced.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($swapped -eq 'DONE' -and $replaced.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($replaced.gates | Where-Object { $_.blocking }).Count -eq 1) ("A replaced data folder isn't trusted: its recent backup is refused by the protection gate alone (" + $swapped + ')')
+    Remove-Item -LiteralPath $swapRoot -Recurse -Force -ErrorAction Stop
+    New-RooIndustriesFixtureFolder $swapOther
+    Set-FixtureProtection $swapOther ([DateTime]::UtcNow.AddMinutes(-1))
+    Copy-Item -LiteralPath $a.RollbackManifestPath -Destination (Join-Path $swapOther 'rollback.json')
+    $moved = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $swapOther + "' -NewName '" + (Split-Path $swapRoot -Leaf) + "'")
+    $other = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
+    $gate = @($other.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
+    Assert ($moved -eq 'DONE' -and $other.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($other.gates | Where-Object { $_.blocking }).Count -eq 1) ("Another protected folder moved into the path isn't trusted either (" + $moved + ')')
     foreach ($folder in @($swapRoot, $swapAway)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
     New-RooIndustriesFixtureFolder $swapRoot
     Set-FixtureProtection $swapRoot ([DateTime]::UtcNow.AddMinutes(-1))
@@ -795,7 +804,7 @@ try {
         Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
     }
     try {
-        foreach ($folder in @($tempRoot, $swapRoot, $swapAway)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
+        foreach ($folder in @($tempRoot, $swapRoot, $swapAway, $swapOther)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
     }
     catch {
         if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }
