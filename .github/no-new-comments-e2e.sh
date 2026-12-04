@@ -279,6 +279,16 @@ printf 'export const who = "%s";\n' "$name" >src/c.js
 commit "feat: add c"
 expect "src/c.js:1: names an assistant or model ($name)" "code naming a model fails"
 
+case_branch offers
+put tools/validation/WindowsTweaksUi/offer-snapshot.txt <<'EOF'
+Edge: AI-generated themes in Edge
+EOF
+commit "test: pin the offers"
+expect pass "the pinned offer list quoting a catalog row passes"
+cp tools/validation/WindowsTweaksUi/offer-snapshot.txt tools/validation/WindowsTweaksUi/offers.txt
+commit "test: copy the offers"
+expect "WindowsTweaksUi/offers.txt:1: carries an authorship label" "the same row elsewhere under tools/validation fails"
+
 case_branch reused
 put src/conf.js <<'EOF'
 export const fallback = loadAgain();

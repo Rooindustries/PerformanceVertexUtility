@@ -21,6 +21,7 @@ exceptions=(
   'backend/catalogs/*|*|the app catalogs list installed apps by their real names'
   'tools/catalogs/*|*|the app catalogs list installed apps by their real names'
   'docs/internal/frontend/*/Assets/Tweaks/*|*|the app catalogs list installed apps by their real names'
+  'tools/validation/WindowsTweaksUi/offer-snapshot.txt|*|the pinned offer list quotes catalog rows by their real names'
   'scripts/capture-landing-run.mjs|*|the browser runner starts a local desktop tool by that name'
   'scripts/design-e2e-run.mjs|*|the browser runner starts a local desktop tool by that name'
   'scripts/keyring-e2e-run.mjs|*|the browser runner starts a local desktop tool by that name'
