@@ -577,6 +577,25 @@ try {
     Add-Failure "Dry-run persistent policy session failed: $($_.Exception.Message)"
 }
 
+$catalogMatch = ${function:Get-RooIndustriesProtectedCatalogMatch}
+try {
+    $script:catalogChecks = 0
+    function Get-RooIndustriesProtectedCatalogMatch { $script:catalogChecks++; & $catalogMatch @args }
+    $policyProfilePath = Join-Path $repoRoot 'backend\profiles\persistent-policy.profile.json'
+    $policyProfile = Read-RooIndustriesJsonFile $policyProfilePath
+    $preview = Get-RooIndustriesProcessPolicyPreview -Profile $policyProfile -ProfilePath $policyProfilePath -ProtectedCatalog (Read-RooIndustriesJsonFile (Resolve-RooIndustriesProcessPolicyProtectedCatalog $policyProfile $policyProfilePath))
+    $selected = @($preview.preview).Count
+    if ($selected -lt $preview.processCount -and $script:catalogChecks -le $selected) {
+        Add-Pass "A policy poll checks the protected catalog only for the $selected of $($preview.processCount) processes its rules or profile select"
+    } else {
+        Add-Failure "A policy poll checked the protected catalog $($script:catalogChecks) times for $selected selected of $($preview.processCount) processes"
+    }
+} catch {
+    Add-Failure "Policy preview catalog check failed: $($_.Exception.Message)"
+} finally {
+    Set-Item -Path function:Get-RooIndustriesProtectedCatalogMatch -Value $catalogMatch
+}
+
 try {
     $status = & (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') `
         -StateRoot (Join-Path $repoRoot 'backend\state\missing-process-policy-validation') | ConvertFrom-Json

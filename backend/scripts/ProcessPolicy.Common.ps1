@@ -633,9 +633,9 @@ function New-RooIndustriesProcessPolicyPreviewEntry {
         [object]$ProtectedCatalog
     )
     $ruleMatch = Get-RooIndustriesProcessPolicyRuleMatch $Process $Profile
+    if ($ruleMatch.unknown -or (-not $ruleMatch.matched -and -not (Get-RooIndustriesProcessPolicyProfileProtectedMatch $Process $Profile).matched)) { return $null }
     $protection = Get-RooIndustriesProcessPolicyProtection $Process $Profile $ProtectedCatalog
-    if ($ruleMatch.unknown -or $protection.unknown) { return $null }
-    if (-not $ruleMatch.matched -and -not $protection.profileProtected) { return $null }
+    if ($protection.unknown) { return $null }
 
     $processId = [int](Get-RooIndustriesPropertyValue $Process 'pid' 0)
     $processName = [string](Get-RooIndustriesPropertyValue $Process 'name' '')
