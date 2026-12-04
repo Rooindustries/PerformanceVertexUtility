@@ -104,6 +104,17 @@ static class TimerChecks
             check(state.Acquired && state.AcquireStatus >= 0 && state.ReturnedInterval <= 5000, "Native timer worker confirms its 0.5 ms request and returned interval");
             Thread.Sleep(1500);
             check(store.Read(address).Value.GetBoolean(), "Timer remains active after the start call returns");
+            using (var worker = Process.GetProcessById(state.ProcessId))
+            {
+                RooIndustriesProcessFixture.Allow(worker.Handle, 0x101000);
+                var debug = RooIndustriesProcessFixture.SetDebug(false);
+                try
+                {
+                    var guarded = store.Read(address);
+                    check(guarded.Value.GetBoolean() && !guarded.LostLease, "A live timer worker whose module Windows will not read still counts as active, not as a lost request");
+                }
+                finally { RooIndustriesProcessFixture.RestoreDebug(debug); }
+            }
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(address).Value.GetBoolean() && !File.Exists(Path.Combine(root, "timer", "session.json")), "Stopping releases the identified worker request and removes its session record");
             ControlExecution.Apply(plan, store, _ => { });
