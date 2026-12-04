@@ -30,6 +30,9 @@ $baselineProcess = [Diagnostics.Process]::GetCurrentProcess()
 $baselineProcess.PriorityClass = [Diagnostics.ProcessPriorityClass]::Normal
 Set-RooIndustriesProcessIoPriority $baselineProcess 'Normal'
 $baselineProcess.Dispose()
+. (Join-Path $PSScriptRoot 'Baseline.Ownership.ps1')
+Enter-BaselineLock
+$abandonedLeftovers = @(Clear-AbandonedSuites)
 $tempBefore = @(Get-ValidationTempPaths)
 $results = New-Object System.Collections.Generic.List[object]
 $outputReaderFailure = $false
@@ -100,6 +103,7 @@ foreach ($test in $testScripts) {
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
     $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
     $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
+    $suiteRecord = Start-SuiteRecord
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
@@ -199,13 +203,14 @@ foreach ($test in $testScripts) {
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
+    $machineLeftovers = @(Complete-SuiteRecord $suiteRecord)
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
     if ($missedDeadline) {
         Write-Host "DEADLINE $($test.Name) missed a child deadline:"
         foreach ($item in $shown) { Write-Host $item }
     }
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $results.Add([pscustomobject]@{ test=$test.Name; machineLeftovers=$machineLeftovers; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
 $buildExit = $null
 if ($BuildFrontend) {
@@ -227,7 +232,7 @@ if ($BuildFrontend) {
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }
 $newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
-$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut -or $_.missedDeadline}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
+$summary = [pscustomobject]@{ abandonedLeftovers = $abandonedLeftovers; newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut -or $_.missedDeadline}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
 Write-Host "Summary: $ResultsRoot\summary.json"
-if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 }).Count -gt 0 -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }
+if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 -or $_.machineLeftovers.Count -gt 0 }).Count -gt 0 -or $abandonedLeftovers.Count -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }
