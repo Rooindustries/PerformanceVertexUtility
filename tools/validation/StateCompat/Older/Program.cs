@@ -29,6 +29,12 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
     foreach (var (device, version) in item.TryGetProperty("versions", out var versions) ? versions.Deserialize<Dictionary<string, string>>()! : []) store.Controls.Versions[device] = version;
     var untouched = item.TryGetProperty("untouched", out var gone) ? gone.Deserialize<string[]>()! : [];
     var step = item.TryGetProperty("step", out _);
+    var owed = item.TryGetProperty("owed", out var recovering) && recovering.GetBoolean();
+    if (owed && !Receipts.Owes)
+    {
+        Console.WriteLine("PASS " + name + " older PVU " + older + ": this PVU writes no profile while it recovers");
+        return;
+    }
     Receipts.Read(store);
     if (audio)
     {
@@ -51,6 +57,9 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
         {
             store.State = bytes;
             if (audio) Receipts.Recover(store);
+            var saves = item.TryGetProperty("saves", out var repeat) ? repeat.GetInt32() : 0;
+            for (var index = 0; index < saves; index++)
+                Commit(new TweakEngine(catalog, store).Preview("fresh", index % 2 == 0 ? [new("fresh", "off")] : []));
             var state = store.ReadState()!;
             TweakEngine.ValidateState(state, store.Context);
             var flagged = state.Profiles.Any(profile => (profile.Controls ?? []).Any(claim => claim.Target.Address == flag));
@@ -64,10 +73,13 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
                 if (store.Controls.Flags.Values.Any(value => !value) || left.Profiles.Length > 0)
                     throw new InvalidDataException("Undo left a profile or a setting changed.");
                 var again = item.TryGetProperty("again", out var remade) ? remade.GetString() : null;
-                if (again is not null) Commit(new TweakEngine(catalog, store).Preview(again, [new("flag2", "off")]));
+                if (again is not null && owed) Receipts.Owed(store, catalog, again);
+                else if (again is not null)
+                    Commit(new TweakEngine(catalog, store).Preview(again, [new("flag2", "off")]));
                 var unplug = item.TryGetProperty("unplug", out var away) ? away.GetString() : null;
                 var back = new { file = name, state = store.State, values = store.Values, flags = store.Controls.Flags,
-                    sound = store.Controls.Audio, profiles = item.GetProperty("profiles"), again, unplug };
+                    sound = store.Controls.Audio, devices = store.Controls.Live, profiles = item.GetProperty("profiles"),
+                    again, unplug };
                 Console.WriteLine("BACK " + JsonSerializer.Serialize(back));
             }
             else if (left.Profiles.Length != 0 || flagged && store.Controls.Flags[flag.Key] != true) throw new InvalidDataException("Undo kept a profile or a row.");
@@ -118,10 +130,17 @@ static class Receipts
     public static void Save(MemoryStore store, TweakState state) =>
         store.Save(values => Saved is null
             ? TweakEngine.SerializeState(state) : (byte[])Call(Saved, "Store", state, values)!);
+    public static bool Owes => typeof(ControlPlanning).GetMethod("Owe") is not null;
     public static void Recover(MemoryStore store)
     {
         if (!store.Values.TryGetValue("Pending", out var bytes)) return;
         var journal = OperationFiles.Deserialize<ControlJournal>(bytes);
+        var committed = store.ReadState()?.History.Any(item => item.OperationId == journal.Plan.OperationId) == true;
+        if (journal.Phase == "awaiting-restart" && committed)
+        {
+            store.Values.Remove("Pending");
+            return;
+        }
         var controls = journal.Plan.Controls;
         if (journal.Plan.Context.Owner != store.Context.Owner || controls is null || journal.Attempted < 0 ||
             journal.Attempted > controls.Changes.Length || journal.Phase != "applying")
@@ -131,6 +150,22 @@ static class Receipts
         if (undone is not null) state = (TweakState?)Call(typeof(ControlPlanning), "Owe", state, journal.Plan, undone);
         if (state is not null) Save(store, state);
         store.Values.Remove("Pending");
+    }
+    public static void Owed(MemoryStore store, TweakCatalog catalog, string id)
+    {
+        var plan = new TweakEngine(catalog, store).Preview(id, [Row.Adapter(catalog)]);
+        var journal = new ControlJournal(plan, "older", 0);
+        Action<int> attempted = count => journal = journal with { Attempted = count };
+        Action<int, string[]> intended = (index, devices) => journal = journal with { Plan = journal.Plan with
+        {
+            Controls = (ControlPlan)Call(typeof(ControlExecution), "Intended", journal.Plan.Controls, index, devices)!,
+        } };
+        Call(typeof(ControlExecution), "Apply", plan.Controls, store.Controls, attempted, intended);
+        store.Values["Pending"] = JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+        var gone = store.Controls.Live.Keys.Order(StringComparer.Ordinal).Last();
+        store.Controls.Live.Remove(gone, out var was);
+        Recover(store);
+        store.Controls.Live[gone] = was;
     }
 }
 

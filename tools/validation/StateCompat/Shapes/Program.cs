@@ -10,11 +10,15 @@ TweakSelection Disabled(string id) => new(id, windows.Single(item => item.Id == 
 TweakSelection speakers = Disabled("windows.aaa540980436f504"), microphones = Disabled("windows.09f86440438b2b8e");
 var audible = Row.Flags(catalog with { Settings = [.. catalog.Settings, .. windows.Where(item => item.Id == speakers.SettingId || item.Id == microphones.SettingId)] }, "flag2", "fresh");
 string Json<T>(IEnumerable<T> items, Func<T, string> key) => JsonSerializer.Serialize(items.OrderBy(key, StringComparer.Ordinal), OperationFiles.Json);
+TweakPlan? landed = null;
 MemoryStore Newer(Devices controls)
 {
     var store = new MemoryStore(controls, (plan, hash, memory) =>
     {
-        ControlExecution.Apply(plan.Controls!, memory.Controls, _ => { });
+        var intended = plan.Controls!;
+        ControlExecution.Apply(intended, memory.Controls, _ => { },
+            (index, devices) => intended = ControlExecution.Intended(intended, index, devices));
+        landed = plan with { Controls = intended };
         var next = TweakEngine.NextState(plan, hash, memory.ReadState());
         memory.Save(values => TweakReceipts.Store(next, values));
         return next;
@@ -33,9 +37,15 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
         while (TweakReceipts.Pending(store.Values.GetValueOrDefault("Pending"),
             store.Values.GetValueOrDefault(TweakReceipts.PendingAudio), store.ReadState()) is { } journal)
         {
-            var undone = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, store.Controls);
-            var owed = ControlPlanning.Owe(store.ReadState(), journal.Plan, undone);
-            if (owed is not null) store.Save(values => TweakReceipts.Store(owed, values));
+            var state = store.ReadState();
+            var waiting = journal.Phase == "awaiting-restart" &&
+                state?.History.Any(item => item.OperationId == journal.Plan.OperationId) == true;
+            if (!waiting)
+            {
+                var undone = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, store.Controls);
+                var owed = ControlPlanning.Owe(state, journal.Plan, undone);
+                if (owed is not null) store.Save(values => TweakReceipts.Store(owed, values));
+            }
             foreach (var name in new[] { "Pending", TweakReceipts.PendingAudio })
             {
                 var same = store.Values.TryGetValue(name, out var bytes) &&
@@ -47,6 +57,12 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
         if (listed.FirstOrDefault(profile => profile.Id == again) is { } remade && remade.Controls?.Any(Sound) == true)
             problems.Add("merged the old audio into the profile the older PVU made again under the same name");
         if (unplugged) store.Controls.Audio[unplug!] = was;
+        uint? Wanted(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetUInt32();
+        var undid = listed.SelectMany(profile => profile.Controls ?? []).Where(Sound)
+            .SelectMany(claim => claim.Desired.EnumerateObject())
+            .Where(device => store.Controls.Audio.TryGetValue(device.Name, out var now) && now != Wanted(device.Value))
+            .Select(device => device.Name).Distinct().ToArray();
+        if (undid.Length > 0) problems.Add("recovery put back the saved audio of " + string.Join(", ", undid));
         var ids = listed.Select(profile => profile.Id).ToArray();
         foreach (var id in reverse ? ids.Reverse() : ids)
         {
@@ -63,21 +79,23 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
             problems.Add("lists a profile nobody saved: " + string.Join(", ", unknown));
         var left = store.ReadState()!;
         if (left.Profiles.Length > 0 || left.Controls?.Length > 0 || store.Values.Count > 0 ||
-            store.Controls.Flags.Values.Any(value => !value) || store.Controls.Audio.Values.Any(value => value is not null))
+            store.Controls.Flags.Values.Any(value => !value) || store.Controls.Live.Values.Any(value => !value) ||
+            store.Controls.Audio.Values.Any(value => value is not null))
         {
             var audio = string.Join(",", store.Controls.Audio.Values.Select(value => value?.ToString() ?? "unset"));
             problems.Add("Undo of every listed profile left " + left.Profiles.Length + " profiles, " + (left.Controls?.Length ?? 0) +
                 " held controls, values " + string.Join(",", store.Values.Keys) + ", flags " +
-                string.Join(",", store.Controls.Flags.Values) + ", audio " + audio);
+                string.Join(",", store.Controls.Flags.Values) + ", audio " + audio + ", adapters " +
+                string.Join(",", store.Controls.Live.Values));
         }
     }
     catch (Exception error) { problems.Add(error.Message); }
     return problems.Count == 0 ? null : string.Join("; ", problems);
 }
 MemoryStore Loaded(byte[] state, Dictionary<string, byte[]> values, Dictionary<string, bool> flags,
-    Dictionary<string, uint?> sound)
+    Dictionary<string, uint?> sound, Dictionary<string, bool> devices)
 {
-    var store = Newer(new([]));
+    var store = Newer(new(new(devices)));
     store.State = state;
     foreach (var (key, value) in values) store.Values[key] = value;
     foreach (var (key, value) in flags) store.Controls.Flags[key] = value;
@@ -93,7 +111,8 @@ if (args.Length > 2 && args[2] == "back")
         var item = JsonDocument.Parse(line).RootElement;
         T Get<T>(string key) => item.GetProperty(key).Deserialize<T>()!;
         var store = Loaded(item.GetProperty("state").GetBytesFromBase64(), Get<Dictionary<string, byte[]>>("values"),
-            Get<Dictionary<string, bool>>("flags"), Get<Dictionary<string, uint?>>("sound"));
+            Get<Dictionary<string, bool>>("flags"), Get<Dictionary<string, uint?>>("sound"),
+            Get<Dictionary<string, bool>>("devices"));
         var problem = Back(store, Get<string[]>("profiles"), Get<string?>("again"), false, Get<string?>("unplug"));
         if (problem is not null) wrong++;
         Console.WriteLine((problem is null ? "PASS " : "FAIL ") + Get<string>("file") + " back from " + Get<string>("reader") + ": " +
@@ -187,8 +206,9 @@ Dictionary<string, bool> All(bool value, params string[] names) => names.ToDicti
     store.Commit(engine.Preview("p", [off, new("flag", "off")]), "apply");
     Save("mixed.state", store.State!, All(false, "D1", "D2"), All(true, "D1", "D2"), "restores both rows");
 }
+string[] nics = ["{44444444-4444-4444-4444-444444444444}", "{55555555-5555-5555-5555-555555555555}"];
 void Audible(string name, string older, Action<Func<string, TweakSelection[], TweakState>, MemoryStore> script,
-    string? again = null, string[]? also = null, string? unplug = null)
+    string? again = null, string[]? also = null, string? unplug = null, bool owed = false, int saves = 0)
 {
     var controls = new Devices([]);
     controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"] = null;
@@ -202,7 +222,8 @@ void Audible(string name, string older, Action<Func<string, TweakSelection[], Tw
         saved.Add(OperationFiles.Deserialize<ControlJournal>(store.Values["Pending"]).Plan.ProfileId);
     var read = store.ReadState()!;
     string? Again(bool reverse) =>
-        Back(Loaded(store.State!, store.Values, controls.Flags, controls.Audio), [.. saved], null, reverse, unplug);
+        Back(Loaded(store.State!, store.Values, controls.Flags, controls.Audio, controls.Live), [.. saved], null,
+            reverse, unplug);
     var problem = Json(read.Profiles, profile => profile.Id) != Json(applied.Profiles, profile => profile.Id) ||
         Json(read.Controls ?? [], held => held.Original.Id) != Json(applied.Controls ?? [], held => held.Original.Id)
         ? "the saved profiles don't read back as the ones that were applied" : Again(false) ?? Again(true);
@@ -210,9 +231,10 @@ void Audible(string name, string older, Action<Func<string, TweakSelection[], Tw
     File.WriteAllBytes(Path.Combine(output, name), store.State!);
     var profiles = saved.Append("fresh").Concat(also ?? []).Distinct();
     var journal = store.Values.ContainsKey("Pending");
-    manifest.Add(new { file = name, devices = new Dictionary<string, bool>(), expected = new Dictionary<string, bool>(), older,
+    var devices = owed ? nics.ToDictionary(nic => nic, _ => true) : new Dictionary<string, bool>();
+    manifest.Add(new { file = name, devices, expected = new Dictionary<string, bool>(), older,
         audio = true, values = store.Values, flags = controls.Flags, sound = controls.Audio, profiles, again, journal,
-        unplug });
+        unplug, owed, saves });
 }
 Audible("audio-mixed.state", "undoes the other setting; the audio left behind stays listed under p",
     (apply, _) => apply("p", [speakers, new("flag", "off")]));
@@ -262,6 +284,21 @@ Audible("interrupted.state", "puts back the other setting of an apply cut short 
     Interrupted);
 Audible("interrupted-again.state", "recovers an apply cut short, then saves a different profile under the same name p",
     Interrupted, "p", ["p (audio)"], "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}");
+Audible("owed-pending.state", "recovers p cut short, then recovers an adapter apply under p whose adapter is gone",
+    Interrupted, "p", ["p (audio)"], "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}", owed: true);
+Audible("owed-saved.state", "keeps an audio-only p, then recovers an adapter apply under p whose adapter is gone",
+    (apply, _) => apply("p", [speakers]), "p", ["p (audio)"], owed: true);
+Audible("restarted.state", "finishes the restart check of p, then saves 128 times so p's apply leaves history",
+    (apply, store) =>
+    {
+        var after = store.ReadState()?.History.LastOrDefault()?.OperationId;
+        apply("p", [speakers, new("flag", "off")]);
+        var boot = "boot:" + Guid.Empty.ToString("N");
+        var journal = new ControlJournal(landed!, "apply", landed!.Controls!.Changes.Length, "awaiting-restart", boot);
+        var values = new Dictionary<string, byte[]>();
+        store.Values["Pending"] = TweakReceipts.Journal(journal, values, after);
+        foreach (var (key, bytes) in values) store.Values[key] = bytes;
+    }, saves: 128);
 Audible("shared-endpoints.state", "restores p and applies a fresh profile when p and q disabled speakers over different endpoints", (apply, store) =>
 {
     apply("p", [speakers, new("flag", "off")]);

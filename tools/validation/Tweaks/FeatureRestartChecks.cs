@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
@@ -6,6 +7,11 @@ static class FeatureRestartChecks
 {
     static readonly ControlAddress Features = new("windows-features", "system", "features");
     static readonly ControlAddress Service = new("service", "RooIndustriesRestartFixture", "startup");
+    static readonly ControlAddress Speaker = new("audio-endpoint", "render", "disable-sysfx");
+    const string Endpoint = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
+    static TweakControlRead Speakers(uint? value) => new(Speaker, "audio-endpoint:render:disable-sysfx",
+        "audio-endpoint:render:disable-sysfx:" + Endpoint,
+        ControlValues.From(new Dictionary<string, uint?> { [Endpoint] = value }));
     const string Parent = @"Software\RooIndustriesTweakTests";
     public static void Run(string files, Action<bool, string> check)
     {
@@ -282,6 +288,27 @@ static class FeatureRestartChecks
                 check(undo.Plan.LeftAsChanged.SequenceEqual(["service"]) && f.Store.ReadControl(Service).Value.GetInt32() == 4 && f.Dism.Calls.SequenceEqual(["disable HypervisorPlatform"]),
                     "Undo restores the feature and leaves the other program's value");
             });
+            Scenario("An older PVU finished the restart check of an apply that also saved audio", f =>
+            {
+                f.Others = [Speakers(null)];
+                f.Boot(("HypervisorPlatform", 2)); f.Dism.ChangeResult = 3010;
+                f.Apply("mine", ("platform", "on"), ("speaker", "off"));
+                var waiting = f.Store.Recovery().Pending;
+                check(waiting is { Phase: "awaiting-restart" } && f.Raw(TweakReceipts.PendingAudio) is null,
+                    "Audio saved with a feature that finishes at restart leaves only the feature waiting");
+                f.Older();
+                f.Others = [Speakers(1)]; f.Boot(("HypervisorPlatform", 4));
+                var audio = f.Store.ReadState()!.Profiles.SingleOrDefault(profile => profile.Id == "mine (audio)");
+                check(f.Store.Recovery().Pending is null && audio?.Controls?.Single().Target.Address == Speaker,
+                    "After an older PVU closes the restart check and its saves drop the apply from history, " +
+                    "the audio stays saved as its own profile");
+                f.Apply("mine (audio)");
+                var speaker = f.Store.ReadControl(Speaker).Value.GetProperty(Endpoint);
+                check(speaker.ValueKind == JsonValueKind.Null, "Undo of the audio profile restores the speaker");
+                f.Apply("mine");
+                check(f.Dism.Listed["HypervisorPlatform"] == 2 && f.Store.ReadState()!.Profiles.Length == 0,
+                    "Undo of the feature profile restores the feature and leaves nothing saved");
+            });
         }
         finally
         {
@@ -345,6 +372,7 @@ static class FeatureRestartChecks
                 Setting("machine", ("on", Features, Map("VirtualMachinePlatform=Enabled"), true), ("off", Features, Map("VirtualMachinePlatform=Disabled"), true)),
                 Setting("pair", ("swap", Features, Map("HypervisorPlatform=Enabled", "TelnetClient=Disabled"), true)),
                 Setting("service", ("set", Service, 2, false)),
+                Setting("speaker", ("off", Speaker, 1, false)),
                 new("flag", "flag", "Fixture", "Disposable registry setting", 10240, null, ["*"], "none", [new("one", "One", [new(_flag, 1)])], [new("Roo Industries", "feature restart fixture", "disposable registry value")])], []);
         }
         public void Boot(params (string Name, int State)[] features)
@@ -366,6 +394,15 @@ static class FeatureRestartChecks
         {
             using var key = _hive.OpenSubKey(_recovery.KeyPath, true)!;
             key.SetValue("State", previous, RegistryValueKind.Binary);
+        }
+        public void Older()
+        {
+            using var key = _hive.OpenSubKey(_recovery.KeyPath, true)!;
+            var state = JsonNode.Parse((byte[])key.GetValue("State")!)!;
+            state["revision"] = Guid.NewGuid().ToString("N");
+            state["history"] = new JsonArray();
+            key.SetValue("State", JsonSerializer.SerializeToUtf8Bytes(state), RegistryValueKind.Binary);
+            key.DeleteValue("Pending");
         }
         public byte[]? Raw(string name) { using var key = _hive.OpenSubKey(_recovery.KeyPath); return key?.GetValue(name) as byte[]; }
         public int? Flag() { using var key = _hive.OpenSubKey(_flag.KeyPath); return key?.GetValue("Flag") as int?; }
