@@ -92,10 +92,13 @@ function Publish-RooIndustriesValidationHost {
         $files=@($listed|Where-Object {$name=$_;@($inputs|Where-Object {$name -eq $_ -or $name.StartsWith($_+'/')}).Count})
     }
     foreach($file in $files){
+        $from=Join-Path $RepoRoot $file
+        try {[void][IO.File]::GetAttributes($from)}
+        catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
         & $refuseLinks $file
         $target=Join-Path $copy $file
         [IO.Directory]::CreateDirectory((Split-Path $target -Parent))|Out-Null
-        Copy-Item -LiteralPath (Join-Path $RepoRoot $file) -Destination $target
+        Copy-Item -LiteralPath $from -Destination $target
     }
     $extensions=[IO.Directory]::CreateDirectory((Join-Path $BuildRoot 'user-extensions')).FullName
     $off=@('ImportUserLocationsByWildcardBeforeMicrosoftCommonProps','ImportUserLocationsByWildcardAfterMicrosoftCommonProps')

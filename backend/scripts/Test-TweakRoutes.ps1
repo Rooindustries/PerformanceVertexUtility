@@ -21,7 +21,7 @@ function Assert([bool]$condition,[string]$name){if(-not $condition){throw $name}
 function Read-Json($lines){($lines -join [Environment]::NewLine)|ConvertFrom-Json}
 function Save($path,$value){[IO.File]::WriteAllText($path,($value|ConvertTo-Json -Depth 20),[Text.UTF8Encoding]::new($false))}
 function Get-SourceBuildState {
-    $files=@(Get-ChildItem -LiteralPath (Join-Path $source 'backend\native') -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $files=@(Get-ChildItem -LiteralPath (Join-Path $source 'backend\native') -Recurse -File -Force)
     $lines=@($files|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$_.Length+'|'+$_.LastWriteTimeUtc.Ticks})
     return ($lines -join "`n")
 }
@@ -47,10 +47,12 @@ try {
     $console='<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
     $console+='<TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>'
     [IO.File]::WriteAllText((Join-Path $scratchProject 'Optimizer.Host.csproj'),$console)
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'Before.cs'),'static class Moved { public const string Name = "moved"; }')
     $git=(Get-Command -Name git.exe -CommandType Application|Select-Object -First 1).Source
     & $git -C $scratch init -q
-    & $git -C $scratch add -- 'backend/native/Optimizer.Host/Optimizer.Host.csproj'
-    [IO.File]::WriteAllText((Join-Path $scratchProject 'Program.cs'),'System.Console.WriteLine(Untracked.Name);')
+    & $git -C $scratch add -- 'backend/native/Optimizer.Host/Optimizer.Host.csproj' 'backend/native/Optimizer.Host/Before.cs'
+    [IO.File]::Move((Join-Path $scratchProject 'Before.cs'),(Join-Path $scratchProject 'After.cs'))
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'Program.cs'),'System.Console.WriteLine(Untracked.Name+Moved.Name);')
     $accented='Caf'+[char]0xE9+'.cs'
     $untracked='static class Untracked { public const string Name = "untracked"; }'
     [IO.File]::WriteAllText((Join-Path $scratchProject $accented),$untracked)
@@ -63,6 +65,8 @@ try {
     $reached=$reached -and (Test-Path -LiteralPath (Join-Path $staged $accented))
     $strayed=Test-Path -LiteralPath (Join-Path $staged 'obj\stray.txt')
     Assert ($reached -and -not $strayed) 'Untracked sources, a non-ASCII name too, reach the staged build without build output'
+    $renamed=(Test-Path -LiteralPath (Join-Path $staged 'After.cs')) -and -not(Test-Path -LiteralPath (Join-Path $staged 'Before.cs'))
+    Assert $renamed 'A source renamed without staging builds from its new name only'
     $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
     $core=[IO.File]::ReadAllBytes((Join-Path $hostDirectory 'Optimizer.Core.dll'))
     $coreText=[Text.Encoding]::Unicode.GetString($core)+[Text.Encoding]::Unicode.GetString($core,1,$core.Length-1)
@@ -160,8 +164,9 @@ try {
     Assert ($sourceAfter -ceq $sourceBefore) 'The run leaves the source build files untouched'
 } finally {
     foreach($link in $links){
-        $item=Get-Item -LiteralPath $link[1] -Force -ErrorAction SilentlyContinue
-        $isLink=$item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        try {$attributes=[IO.File]::GetAttributes($link[1])}
+        catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
+        $isLink=$attributes -band [IO.FileAttributes]::ReparsePoint
         if($isLink -and $link[0] -eq 'folder'){[IO.Directory]::Delete($link[1])}
         elseif($isLink){[IO.File]::Delete($link[1])}
     }
