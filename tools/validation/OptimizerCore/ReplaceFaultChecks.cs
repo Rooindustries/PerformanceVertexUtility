@@ -17,14 +17,14 @@ static class ReplaceFaultChecks
             File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddSeconds(-30));
             Snapshot? recovered = null; Exception? lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
-            check(recovered?.Generation == 3 && File.Exists(path) && !File.Exists(orphan), "A complete new generation left under its temporary name while the file is missing is recovered by the next read: " + lost?.Message);
-            File.Delete(path);
+            check(recovered?.Generation == 3 && !File.Exists(path) && File.Exists(orphan), "A complete new generation left under its temporary name while the file is missing is read where it lies, without publishing it: " + lost?.Message);
+            File.Delete(orphan);
             orphan = OperationFiles.TemporaryPath(path);
             File.WriteAllText(orphan, JsonSerializer.Serialize(new Snapshot(4, "orphan"), OperationFiles.Json));
             File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddSeconds(-30));
             recovered = OperationFiles.Read<Snapshot>(path);
-            check(recovered.Generation == 4 && !File.Exists(orphan), "A write left under the writer's short temporary name is recovered the same way");
-            File.Delete(path);
+            check(recovered.Generation == 4 && !File.Exists(path) && File.Exists(orphan), "A write left under the writer's short temporary name is read the same way");
+            File.Delete(orphan);
             var stranger = Path.Combine(root, OperationFiles.TemporaryPrefix(path) + "backup-copy.tmp");
             var strangerBytes = Aged(stranger, JsonSerializer.Serialize(new Snapshot(5, "another program"), OperationFiles.Json), 30);
             lost = null;
@@ -38,13 +38,13 @@ static class ReplaceFaultChecks
             var unrelatedBytes = Aged(unrelated, "{\"other\":true}", 30);
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
-            check(lost is null && recovered?.Generation == 6 && !File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
-                "A newer file of another kind under a temporary name is left in place and the complete write beside it is recovered: " + lost?.Message);
+            check(lost is null && recovered?.Generation == 6 && File.Exists(genuine) && !File.Exists(path) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
+                "A newer file of another kind under a temporary name is left in place and the complete write beside it is read: " + lost?.Message);
             var cased = OperationFiles.TemporaryPath(Path.Combine(root, "Journal.json"));
             Aged(cased, JsonSerializer.Serialize(new Snapshot(7, "orphan"), OperationFiles.Json), 30);
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(Path.Combine(root, "journal.json")); } catch (Exception error) { lost = error; }
-            check(lost is null && recovered?.Generation == 7 && !File.Exists(cased),
+            check(lost is null && recovered?.Generation == 7 && File.Exists(cased),
                 "A write left for Journal.json is found by a reader of journal.json, the same file on Windows: " + lost?.Message);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

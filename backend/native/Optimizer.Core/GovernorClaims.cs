@@ -323,7 +323,6 @@ internal static class GovernorClaims
         foreach (var directory in Directory.EnumerateDirectories(root))
         {
             var sessionPath = Path.Combine(directory, "session.json");
-            if (!File.Exists(sessionPath)) continue;
             using var session = Open(sessionPath, feature, OriginalFields, evidence);
             if (session is null) continue;
             var state = session.RootElement;
@@ -340,11 +339,10 @@ internal static class GovernorClaims
                 else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields));
             }
             var backupPath = Path.Combine(directory, "backup.json");
-            if (!File.Exists(backupPath) && Text(state, "backupManifestPath") is { } recorded && Path.IsPathFullyQualified(recorded)) backupPath = recorded;
-            if (!File.Exists(backupPath)) continue;
-            using var backup = Open(backupPath, feature, OriginalFields, evidence);
+            var backup = Open(backupPath, feature, OriginalFields, evidence);
+            if (backup is null && Text(state, "backupManifestPath") is { } recorded && Path.IsPathFullyQualified(recorded)) backup = Open(backupPath = recorded, feature, OriginalFields, evidence);
             if (backup is null) continue;
-            foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, feature, backupPath, evidence);
+            using (backup) foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, feature, backupPath, evidence);
         }
     }
 
@@ -467,8 +465,7 @@ internal static class GovernorClaims
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                if (attempt > 0 || !OperationFiles.WriteStarted<JsonElement>(path)) return null;
-                try { OperationFiles.Read<JsonElement>(path); }
+                try { return OperationFiles.TryReadBytes<JsonElement>(path, out var saved) ? JsonDocument.Parse(new MemoryStream(saved)) : null; }
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
                     or InvalidDataException or JsonException)
                 {

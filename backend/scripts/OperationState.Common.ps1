@@ -23,96 +23,27 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
-function Get-RooIndustriesOperationTemporaries([string]$Full) {
-    $directory = [IO.Path]::GetDirectoryName($Full)
-    if (-not [IO.Directory]::Exists($directory)) { return @() }
-    $current = [regex]::Escape((Get-RooIndustriesTemporaryPrefix $Full)) + '[0-9a-f]{8}'
-    $earlier = '(?i:' + [regex]::Escape([IO.Path]::GetFileName($Full)) + ')\.[0-9a-f]{32}'
-    $shape = '^(?:' + $current + '|' + $earlier + ')\.tmp$'
-    $files = Get-ChildItem -LiteralPath $directory -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
-    return @($files | Where-Object { $_.Name -cmatch $shape })
+function Write-RooIndustriesOperationResult {
+    param([Parameter(Mandatory=$true)]$Value, [Parameter(Mandatory=$true)][string]$Path)
+    $lease = Lock-RooIndustriesOperation $Path
+    try { Write-RooIndustriesOperationJson $Value $Path } finally { $lease.Dispose() }
 }
 
-function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha256 = '') {
-    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-    try {
-        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
-        $buffer = [IO.MemoryStream]::new()
-        try { $stream.CopyTo($buffer) }
-        finally { $stream.Dispose() }
-        $bytes = $buffer.ToArray()
-        $hash = [Security.Cryptography.SHA256]::Create()
-        try { $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '') }
-        finally { $hash.Dispose() }
-        if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { return $false }
-        $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
-        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
-        return $null -ne ($text | ConvertFrom-Json)
-    } catch { return $false }
-}
-
-function Test-RooIndustriesOperationWriteStarted([string]$Path) {
+function Remove-RooIndustriesOperationRecord {
+    param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][IO.FileStream]$Lease)
     $full = [IO.Path]::GetFullPath($Path)
-    if ([IO.File]::Exists($full)) { return $true }
-    $started = Get-RooIndustriesOperationTemporaries $full
-    if (@($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0) { return $true }
-    return [IO.File]::Exists($full)
+    Assert-RooIndustriesOperationLease $full $Lease
+    [IO.File]::Delete($full)
+    Clear-RooIndustriesOperationLeftovers $full
 }
 
-function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
-    $settled = [DateTime]::UtcNow.AddSeconds(-5)
-    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
-    foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
-        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
-        try {
-            [IO.File]::Move($candidate.FullName, $Full)
-            return $true
-        } catch {
-            if ([IO.File]::Exists($Full)) { return $true }
-        }
+function Get-RooIndustriesOperationRecords([string]$Root, [string]$Name) {
+    if (-not [IO.Directory]::Exists($Root)) { return @() }
+    $folders = @(Get-Item -LiteralPath $Root -Force) + @(Get-ChildItem -LiteralPath $Root -Directory -Recurse -Force -ErrorAction SilentlyContinue)
+    foreach ($folder in $folders) {
+        $record = Get-RooIndustriesOperationState (Join-Path $folder.FullName $Name)
+        if (Test-RooIndustriesOperationPresent $record) { [pscustomobject]@{ FullName = $record.path; LastWriteTimeUtc = $record.time; State = $record.state } }
     }
-    return $false
-}
-
-function Read-RooIndustriesOperationJson {
-    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
-    $full = [IO.Path]::GetFullPath($Path)
-    $bytes = $null
-    for ($attempt = 0; $null -eq $bytes; $attempt++) {
-        try {
-            $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-            try { $buffer = [IO.MemoryStream]::new(); $stream.CopyTo($buffer); $bytes = $buffer.ToArray() } finally { $stream.Dispose() }
-        }
-        catch {
-            $failure = $_.Exception
-            if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
-            if ($failure -is [IO.FileNotFoundException]) {
-                $recent = [DateTime]::UtcNow.AddSeconds(-5)
-                $started = Get-RooIndustriesOperationTemporaries $full
-                $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
-                $finishing = 'The last apply is still finishing. Try again in a moment.'
-                if ($attempt -ge 40 -and $pending.Count -gt 0) {
-                    throw [IO.FileNotFoundException]::new($finishing, $full)
-                }
-                $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
-                $recovered = $settled -and $attempt -lt 40
-                if ($recovered) {
-                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
-                    $recovered = $recovered -or [IO.File]::Exists($full)
-                }
-                if ($settled -and -not $recovered) { throw }
-                Start-Sleep -Milliseconds 5
-            } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
-                Start-Sleep -Milliseconds 25
-            } else { throw }
-        }
-    }
-    $hash = [Security.Cryptography.SHA256]::Create()
-    try { $digest = ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
-    if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }
-    $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
-    if ([string]::IsNullOrWhiteSpace($text)) { throw ('The operation file is empty: ' + $full) }
-    return [pscustomobject]@{ sha256=$digest; data=($text | ConvertFrom-Json) }
 }
 
 function Lock-RooIndustriesOperation {

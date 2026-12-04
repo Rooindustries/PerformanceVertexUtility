@@ -322,8 +322,51 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
 }
 
 function New-RooIndustriesTemporaryPath([string]$Path) {
-    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
+    $temporary = [IO.Path]::GetFullPath($Path) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+    return Get-RooIndustriesExtendedPath $temporary
+}
+
+function Get-RooIndustriesExtendedPath([string]$Full) {
+    if ($Full.Length -le 259 -or $Full.StartsWith('\\') -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $Full }
+    return '\\?\' + $Full
+}
+
+function Get-RooIndustriesRecordName([string]$Leaf) {
+    if ($Leaf -cmatch '^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$' -or $Leaf -cnotmatch '^(.+)\.(?:[0-9a-f]{8}|[0-9a-fA-F]{32})\.tmp$') { return $null }
+    return $Matches[1]
+}
+
+function Get-RooIndustriesOperationState([string]$Path, [string]$ExpectedSha256 = '', [double]$SettleSeconds = 5) {
+    $full = [IO.Path]::GetFullPath($Path)
+    while ($true) {
+        $real = [IO.FileInfo]::new($full)
+        if ($real.Exists) { return [pscustomobject]@{ path=$full; state='Live'; source=$full; time=$real.LastWriteTimeUtc } }
+        $left = @(Get-RooIndustriesOperationTemporaries $full | Sort-Object @{e={$_.LastWriteTimeUtc};Descending=$true}, Name)
+        $fresh = @($left | Where-Object { ([DateTime]::UtcNow - $_.LastWriteTimeUtc).TotalSeconds -lt $SettleSeconds })
+        if ($fresh.Count -gt 0) { return [pscustomobject]@{ path=$full; state='Finishing'; source=$null; time=$fresh[0].LastWriteTimeUtc } }
+        $plain = { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Test-RooIndustriesOperationComplete $_.FullName $ExpectedSha256) }
+        $settled = @($left | Where-Object $plain)
+        if ($settled.Count -gt 0) { return [pscustomobject]@{ path=$full; state='Recoverable'; source=$settled[0].FullName; time=$settled[0].LastWriteTimeUtc } }
+        if ([IO.File]::Exists($full)) { continue }
+        if ($left.Count -gt 0) { return [pscustomobject]@{ path=$full; state='Corrupt'; source=$null; time=$left[0].LastWriteTimeUtc } }
+        return [pscustomobject]@{ path=$full; state='Missing'; source=$null; time=$null }
+    }
+}
+
+function Test-RooIndustriesOperationPresent($Record) { return $Record.state -in @('Live', 'Finishing', 'Recoverable') }
+
+function Get-RooIndustriesOperationStates([string]$Folder, [string]$Filter) {
+    if (-not [IO.Directory]::Exists($Folder)) { return @() }
+    $names = @(Get-ChildItem -LiteralPath (Get-RooIndustriesExtendedPath $Folder) -Filter $Filter -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    foreach ($left in @(Get-RooIndustriesFolderTemporaries $Folder)) {
+        $name = Get-RooIndustriesRecordName $left.Name
+        if ($null -ne $name -and $name -like $Filter) { $names += $name }
+    }
+    return @($names | Sort-Object -Unique | ForEach-Object { Get-RooIndustriesOperationState (Join-Path $Folder $_) })
+}
+
+function Get-RooIndustriesOperationListing([string]$Folder, [string]$Filter) {
+    return @(Get-RooIndustriesOperationStates $Folder $Filter | Where-Object { Test-RooIndustriesOperationPresent $_ } | ForEach-Object { $_.path })
 }
 
 function New-RooIndustriesTemporaryFile([string]$Path) {
@@ -430,7 +473,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
-        $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full)), $full)
+        $file = [RooIndustriesTemporaryFile]::Create((New-RooIndustriesTemporaryPath $full), $full)
         if ($file) { return $file }
     }
     throw ('Every temporary name next to ' + $full + ' is taken.')
@@ -446,4 +489,103 @@ function Read-RooIndustriesSharedText([string]$Path) {
     $stream = Open-RooIndustriesSharedRead (Convert-Path -LiteralPath $Path)
     $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+function ConvertFrom-RooIndustriesOperationBytes([byte[]]$Bytes) {
+    $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($Bytes), [Text.UTF8Encoding]::new($false), $true)
+    try { return $reader.ReadToEnd().TrimStart([char]0xfeff) } finally { $reader.Dispose() }
+}
+
+function Get-RooIndustriesFolderTemporaries([string]$Directory) {
+    $files = Get-ChildItem -LiteralPath (Get-RooIndustriesExtendedPath $Directory) -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
+    return @($files | ForEach-Object { $long = Get-RooIndustriesExtendedPath $_.FullName; if ($long -ceq $_.FullName) { $_ } else { [IO.FileInfo]::new($long) } })
+}
+
+function Get-RooIndustriesOperationTemporaries([string]$Full) {
+    $directory = [IO.Path]::GetDirectoryName($Full)
+    if (-not [IO.Directory]::Exists($directory)) { return @() }
+    $prefix = Get-RooIndustriesTemporaryPrefix $Full
+    $name = [IO.Path]::GetFileName($Full)
+    $legacy = { $_.Name -cmatch '^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$' -and $_.Name.StartsWith($prefix, [StringComparison]::Ordinal) }
+    return @(Get-RooIndustriesFolderTemporaries $directory | Where-Object { (& $legacy) -or (Get-RooIndustriesRecordName $_.Name) -ieq $name })
+}
+
+function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha256 = '') {
+    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    try {
+        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+        $buffer = [IO.MemoryStream]::new()
+        try { $stream.CopyTo($buffer) }
+        finally { $stream.Dispose() }
+        $bytes = $buffer.ToArray()
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '') }
+        finally { $hash.Dispose() }
+        if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { return $false }
+        $text = ConvertFrom-RooIndustriesOperationBytes $bytes
+        if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+        return $null -ne ($text | ConvertFrom-Json)
+    } catch { return $false }
+}
+
+function Test-RooIndustriesOperationWriteStarted([string]$Path) {
+    return Test-RooIndustriesOperationPresent (Get-RooIndustriesOperationState $Path)
+}
+
+function Assert-RooIndustriesOperationLease([string]$Full, [IO.FileStream]$Lease) {
+    if (-not $Lease.CanWrite -or $Lease.Name -ne ($Full + '.lock')) { throw ('Only the lock for ' + $Full + ' may publish it.') }
+}
+
+function Clear-RooIndustriesOperationLeftovers([string]$Full) {
+    foreach ($left in @(Get-RooIndustriesOperationTemporaries $Full)) {
+        try { [IO.File]::Delete($left.FullName) } catch { }
+    }
+}
+
+function Read-RooIndustriesOperationBytes {
+    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '', [switch]$Optional)
+    $full = [IO.Path]::GetFullPath($Path)
+    for ($attempt = 0; ; $attempt++) {
+        $record = Get-RooIndustriesOperationState $full $ExpectedSha256
+        $source = $record.source
+        if ($record.state -eq 'Finishing' -and $attempt -ge 40) {
+            throw [IO.FileNotFoundException]::new('The last apply is still finishing. Try again in a moment.', $full)
+        }
+        if ($null -eq $source -and $record.state -ne 'Finishing' -and $attempt -ge 2) {
+            if ($Optional) { return $null }
+            $source = $full
+        }
+        if ($null -eq $source) { Start-Sleep -Milliseconds 5; continue }
+        try {
+            $stream = [IO.FileStream]::new($source, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try { $buffer = [IO.MemoryStream]::new(); $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+            return [pscustomobject]@{ full=$full; source=$source; bytes=$buffer.ToArray() }
+        }
+        catch {
+            $failure = $_.Exception
+            if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
+            if ($failure -is [IO.FileNotFoundException] -and $null -ne $record.source) { continue }
+            if ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) { Start-Sleep -Milliseconds 25; continue }
+            throw
+        }
+    }
+}
+
+function Read-RooIndustriesOperationJson {
+    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '', [IO.FileStream]$Lease, [switch]$Optional)
+    if ($Lease) { Assert-RooIndustriesOperationLease ([IO.Path]::GetFullPath($Path)) $Lease }
+    $read = Read-RooIndustriesOperationBytes $Path $ExpectedSha256 -Optional:$Optional
+    if ($null -eq $read) { return $null }
+    $full, $source, $bytes = $read.full, $read.source, $read.bytes
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $digest = ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
+    if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }
+    $text = ConvertFrom-RooIndustriesOperationBytes $bytes
+    if ([string]::IsNullOrWhiteSpace($text)) { throw ('The operation file is empty: ' + $full) }
+    $data = $text | ConvertFrom-Json
+    if ($Lease) {
+        if ($source -ne $full) { [IO.File]::Move($source, $full) }
+        Clear-RooIndustriesOperationLeftovers $full
+    }
+    return [pscustomobject]@{ sha256=$digest; data=$data }
 }
