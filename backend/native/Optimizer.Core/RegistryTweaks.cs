@@ -112,13 +112,13 @@ public sealed class RegistryTweakStore : ITweakStore
     public TweakState? ReadState()
     {
         var state = Saved();
-        var pending = ReadPending();
+        var pending = ReadPending(state);
         if (pending is not null && (pending.Phase != "awaiting-restart" || state?.History.Any(item => item.OperationId == pending.Plan.OperationId) != true))
             throw new InvalidDataException("A Windows settings operation was interrupted. Recover the incomplete changes before continuing.");
         return state;
     }
     private RegistryAddress PendingAudioAddress => _stateAddress with { ValueName = TweakReceipts.PendingAudio };
-    private ControlJournal? ReadPending()
+    private ControlJournal? ReadPending(TweakState? state = null)
     {
         byte[]? Bytes(RegistryAddress address)
         {
@@ -127,18 +127,18 @@ public sealed class RegistryTweakStore : ITweakStore
                 throw new InvalidDataException("Windows control recovery has an unexpected registry type.");
             return value?.Bytes;
         }
-        var journal = TweakReceipts.Pending(Bytes(PendingAddress), Bytes(PendingAudioAddress));
+        var journal = TweakReceipts.Pending(Bytes(PendingAddress), Bytes(PendingAudioAddress), state);
         if (journal is null) return null;
         if (journal.Plan.Context.Owner != Context.Owner || journal.Plan.Context.StoreId != Context.StoreId || journal.Plan.Controls is null ||
             journal.Attempted < 0 || journal.Attempted > journal.Plan.Controls.Changes.Length || journal.Phase is not ("applying" or "awaiting-restart")) throw new InvalidDataException("Windows control recovery is incomplete or belongs to another store.");
         return journal;
     }
-    private void WritePending(ControlJournal? journal)
+    private void WritePending(ControlJournal? journal, string? after)
     {
         using var transaction = RegistryTransaction.Begin();
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
         var values = new Dictionary<string, byte[]>();
-        var bytes = journal is null ? null : TweakReceipts.Journal(journal, values);
+        var bytes = journal is null ? null : TweakReceipts.Journal(journal, values, after);
         var sound = values.GetValueOrDefault(TweakReceipts.PendingAudio);
         if (bytes?.Length > TweakEngine.RecoveryBytes || sound?.Length > TweakEngine.RecoveryBytes)
             throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
@@ -153,35 +153,36 @@ public sealed class RegistryTweakStore : ITweakStore
         {
             var read = RegistryNative.ReadTweak(address, transaction);
             if (read.Value is null) continue;
-            var journal = operationId is null ? null : OperationFiles.Deserialize<ControlJournal>(read.Value.Bytes);
-            if (journal is not null && journal.Plan.OperationId != operationId) continue;
+            var operation = operationId is null ? null : TweakReceipts.Operation(address.ValueName!, read.Value.Bytes);
+            if (operation != operationId) continue;
             RegistryNative.SetTweak(address, read.NativeKey, null, transaction);
         }
     }
     private Mutex Guard()
     {
         var mutex = new Mutex(false, "Global\\RooIndustriesWindowsSettings-" + Context.StoreId.Split(':')[1]);
-        try { if (!mutex.WaitOne(0)) { mutex.Dispose(); throw new IOException("Another Windows settings operation is in progress."); } }
+        try { if (!mutex.WaitOne(0)) { mutex.Dispose(); throw new IOException(Busy); } }
         catch (AbandonedMutexException) { }
         return mutex;
     }
     public TweakRecovery Recovery()
     {
-        var pending = ReadPending();
+        var state = Saved();
+        var pending = ReadPending(state);
         var bytes = pending is null ? null : JsonSerializer.SerializeToUtf8Bytes(pending, OperationFiles.Json);
         var hash = bytes is null ? null : OperationFiles.Hash(bytes);
-        return new(Saved(), pending, hash);
+        return new(state, pending, hash);
     }
     public bool Recover(string reviewHash)
     {
         using var guard = Guard();
         try
         {
-            var journal = ReadPending();
-            if (journal is null) return false;
-            if (!string.Equals(reviewHash, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json)), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The interrupted operation changed after review.");
             var stored = new HashSet<string>();
             var state = Decode(RegistryNative.ReadTweak(_stateAddress).Value, stored);
+            var journal = ReadPending(state);
+            if (journal is null) return false;
+            if (!string.Equals(reviewHash, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json)), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The interrupted operation changed after review.");
             var notices = new List<string>();
             if (journal.Phase == "awaiting-restart" && state?.History.Any(item => item.OperationId == journal.Plan.OperationId) == true)
             {
@@ -257,6 +258,7 @@ public sealed class RegistryTweakStore : ITweakStore
         ClearPending(transaction);
         transaction.Commit();
     }
+    public const string Busy = "Another Windows settings operation is in progress.";
     public const string KeptKeyNotice = "Kept registry key with other data or changed permissions: ";
     public const string FeaturesUndone = "Windows undid these feature changes when it restarted, so they're back to how they were: ";
     public const string FeaturesRemoved = "Windows no longer lists these features after the restart, so there's nothing to undo: ";
@@ -290,18 +292,20 @@ public sealed class RegistryTweakStore : ITweakStore
         var now = current ?? CurrentBoot();
         return now is null || string.Equals(recorded, now, StringComparison.Ordinal);
     }
+    private const string UnexpectedType = "The tweak recovery store has an unexpected registry type.";
     private TweakState? Saved() =>
         TweakReceipts.Settled(() => RegistryNative.ReadTweak(_stateAddress).Value, value => Decode(value));
     private TweakState? Decode(RegistryValueData? value, HashSet<string>? stored = null,
         RegistryTransaction? transaction = null)
     {
         if (value is null) return null;
-        if (value.Type != 3) throw new InvalidDataException("The tweak recovery store has an unexpected registry type.");
+        if (value.Type != 3) throw new InvalidDataException(UnexpectedType);
         var result = TweakReceipts.Read(value.Bytes, hash =>
         {
             stored?.Add(hash);
             var data = RegistryNative.ReadTweak(_stateAddress with { ValueName = hash }, transaction).Value;
-            return data is { Type: 3 } ? data.Bytes : null;
+            if (data is not null && data.Type != 3) throw new InvalidDataException(UnexpectedType);
+            return data?.Bytes;
         });
         TweakEngine.ValidateState(result, Context);
         return result;
@@ -329,15 +333,18 @@ public sealed class RegistryTweakStore : ITweakStore
             if (ReadPending() is not null) throw new InvalidDataException("Recover the incomplete Windows settings operation first.");
             if (plan.Controls is not { Changes.Length: > 0 }) return CommitRegistry(plan, reviewHash);
             Context.Owner.Verify();
-            if (plan.Context != Context || ReadState()?.Revision != plan.BeforeRevision) throw new InvalidDataException("Settings changed after review.");
+            var before = ReadState();
+            if (plan.Context != Context || before?.Revision != plan.BeforeRevision)
+                throw new InvalidDataException("Settings changed after review.");
+            var after = before?.History?.LastOrDefault()?.OperationId;
             foreach (var expected in plan.Expected)
                 if (!Read(expected.Address).Same(expected)) throw new InvalidDataException("A registry setting changed after review.");
             var boot = CurrentBoot();
             var journal = new ControlJournal(plan, reviewHash, 0);
-            WritePending(journal);
+            WritePending(journal, after);
             try
             {
-                void Save(ControlJournal next) { WritePending(next); journal = next; }
+                void Save(ControlJournal next) { WritePending(next, after); journal = next; }
                 var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => Save(journal with { Attempted = attempted }),
                     (index, devices) => Save(journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }));
                 if (pending) Save(journal with { Phase = "awaiting-restart", Boot = boot });
@@ -350,8 +357,9 @@ public sealed class RegistryTweakStore : ITweakStore
                 try
                 {
                     var unreachable = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls);
-                    if (unreachable.Length == 0) WritePending(null);
-                    else Settle(ControlPlanning.Owe(state, journal.Plan, unreachable)!);
+                    var owner = TweakReceipts.Owner(journal, after, state).Plan;
+                    if (unreachable.Length == 0) WritePending(null, null);
+                    else Settle(ControlPlanning.Owe(state, owner, unreachable)!);
                 }
                 catch (Exception recovery) { throw new InvalidOperationException(failure.Message + " Recovery remains pending: " + recovery.Message, failure); }
                 throw;

@@ -43,7 +43,7 @@ public static class TweakReceipts
 
     public static TweakState? Settled(Func<RegistryValueData?> state, Func<RegistryValueData?, TweakState?> decode)
     {
-        while (true)
+        for (var attempt = 0; attempt < 100; attempt++)
         {
             var saved = state();
             try
@@ -53,9 +53,10 @@ public static class TweakReceipts
             }
             catch (InvalidDataException) when (!TweakRead.SameValue(saved, state())) { }
         }
+        throw new IOException(RegistryTweakStore.Busy);
     }
 
-    public static byte[] Journal(ControlJournal journal, Dictionary<string, byte[]> values)
+    public static byte[] Journal(ControlJournal journal, Dictionary<string, byte[]> values, string? after)
     {
         var profiles = journal.Plan.Profiles.Select(profile => profile with { Claims = [] }).ToArray();
         var plan = journal.Plan with { Expected = [], Changes = [], Held = [], Profiles = profiles };
@@ -63,17 +64,33 @@ public static class TweakReceipts
         values.Clear();
         if (journal.Plan.Controls?.Changes.Any(change => Sound(change.Before)) != true)
             return JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
-        values[PendingAudio] = JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+        var held = new SavedJournal(after, journal);
+        values[PendingAudio] = JsonSerializer.SerializeToUtf8Bytes(held, OperationFiles.Json);
         return JsonSerializer.SerializeToUtf8Bytes(Part(journal, false), OperationFiles.Json);
     }
 
-    public static ControlJournal? Pending(byte[]? saved, byte[]? sound)
+    public static ControlJournal? Pending(byte[]? saved, byte[]? sound, TweakState? state)
     {
         var journal = saved is null ? null : OperationFiles.Deserialize<ControlJournal>(saved);
         if (sound is null) return journal;
-        var full = OperationFiles.Deserialize<ControlJournal>(sound);
-        if (journal is null) return Part(full, true);
-        return journal.Plan.OperationId == full.Plan.OperationId ? full : journal;
+        var held = OperationFiles.Deserialize<SavedJournal>(sound);
+        if (journal is not null && journal.Plan.OperationId != held.Journal.Plan.OperationId) return journal;
+        return Owner(journal is null ? Part(held.Journal, true) : held.Journal, held.After, state);
+    }
+
+    public static string Operation(string name, byte[] bytes) => (name == PendingAudio
+        ? OperationFiles.Deserialize<SavedJournal>(bytes).Journal
+        : OperationFiles.Deserialize<ControlJournal>(bytes)).Plan.OperationId;
+
+    public static ControlJournal Owner(ControlJournal journal, string? after, TweakState? state)
+    {
+        var plan = journal.Plan;
+        if (state?.Profiles?.Any(profile => profile?.Id == plan.ProfileId) != true) return journal;
+        if (Touched(state, plan.BeforeRevision, after)?.Contains(plan.ProfileId) == false) return journal;
+        var id = Free(plan.ProfileId, [.. state.Profiles], plan.Profiles);
+        var profiles = plan.Profiles
+            .Select(profile => profile.Id == plan.ProfileId ? profile with { Id = id } : profile).ToArray();
+        return journal with { Plan = plan with { ProfileId = id, Profiles = profiles } };
     }
 
     public static long UndoBytes(TweakState state)
@@ -143,6 +160,7 @@ public static class TweakReceipts
     }
     private sealed record SavedAudio([property: JsonRequired] string Revision, string? After,
         [property: JsonRequired] TweakProfile[] Profiles, [property: JsonRequired] ControlHeld[] Held);
+    private sealed record SavedJournal(string? After, [property: JsonRequired] ControlJournal Journal);
     private static bool Sound(TweakControlRead read) => read.Address.Kind == "audio-endpoint";
     private static HashSet<string> Settings(IEnumerable<TweakProfile> profiles) => profiles
         .SelectMany(profile => profile?.Controls ?? []).Where(claim => Sound(claim.Target))
@@ -168,12 +186,17 @@ public static class TweakReceipts
         var kept = main.Where((profile, index) => !Sounding(state.Profiles![index]) || !Empty(profile)).ToArray();
         return (state with { Profiles = kept, Controls = held.Where(item => !Sound(item.Original)).ToArray() }, audio);
     }
+    private static HashSet<string?>? Touched(TweakState state, string? revision, string? after)
+    {
+        if (state.Revision == revision) return [];
+        var history = state.History ?? [];
+        var at = after is null ? -1 : Array.FindIndex(history, entry => entry?.OperationId == after);
+        var later = history.Skip(at + 1).Select(entry => entry?.ProfileId);
+        return at < 0 ? null : later.ToHashSet(StringComparer.Ordinal);
+    }
     private static TweakState Join(TweakState state, SavedAudio audio)
     {
-        var history = state.History ?? [];
-        var after = audio.After is null ? -1 : Array.FindIndex(history, entry => entry?.OperationId == audio.After);
-        var later = history.Skip(after + 1).Select(entry => entry?.ProfileId);
-        var touched = state.Revision == audio.Revision ? [] : after < 0 ? null : later.ToHashSet(StringComparer.Ordinal);
+        var touched = Touched(state, audio.Revision, audio.After);
         var profiles = state.Profiles.ToList();
         foreach (var sound in audio.Profiles)
         {

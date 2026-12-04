@@ -31,7 +31,7 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
         uint? was = null;
         var unplugged = unplug is not null && store.Controls.Audio.Remove(unplug, out was);
         while (TweakReceipts.Pending(store.Values.GetValueOrDefault("Pending"),
-            store.Values.GetValueOrDefault(TweakReceipts.PendingAudio)) is { } journal)
+            store.Values.GetValueOrDefault(TweakReceipts.PendingAudio), store.ReadState()) is { } journal)
         {
             var undone = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, store.Controls);
             var owed = ControlPlanning.Owe(store.ReadState(), journal.Plan, undone);
@@ -39,7 +39,7 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
             foreach (var name in new[] { "Pending", TweakReceipts.PendingAudio })
             {
                 var same = store.Values.TryGetValue(name, out var bytes) &&
-                    OperationFiles.Deserialize<ControlJournal>(bytes).Plan.OperationId == journal.Plan.OperationId;
+                    TweakReceipts.Operation(name, bytes) == journal.Plan.OperationId;
                 if (same) store.Values.Remove(name);
             }
         }
@@ -235,10 +235,11 @@ void Interrupted(Func<string, TweakSelection[], TweakState> apply, MemoryStore s
     apply("q", [new("flag2", "off")]);
     var plan = new TweakEngine(audible, store).Preview("p", [speakers, new("flag", "off")]);
     var journal = new ControlJournal(plan, "apply", 0);
+    var after = store.ReadState()!.History.Last().OperationId;
     void Write()
     {
         var values = new Dictionary<string, byte[]>();
-        store.Values["Pending"] = TweakReceipts.Journal(journal, values);
+        store.Values["Pending"] = TweakReceipts.Journal(journal, values, after);
         if (values.TryGetValue(TweakReceipts.PendingAudio, out var sound)) store.Values[TweakReceipts.PendingAudio] = sound;
         else store.Values.Remove(TweakReceipts.PendingAudio);
     }
