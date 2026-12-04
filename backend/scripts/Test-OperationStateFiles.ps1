@@ -408,7 +408,7 @@ try {
         $folder
     }
     $call={param([string]$Folder,[int]$Deadline,[int]$Cleanup,[string]$Json='{}',[switch]$NoListing)
-        $hostExe=Join-Path $Folder 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=$Deadline;$hostCleanupMilliseconds=$Cleanup
+        $hostExe=Join-Path $Folder 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=$Deadline;$hostCleanupMilliseconds=$Cleanup;$nativeSystem=[Environment]::SystemDirectory
         foreach($definition in (& $setupFunctions 'Start-HostProcess','Wait-HostTask','Stop-HostTree')){. $definition}
         if($NoListing){function Get-CimInstance {throw 'The process list is not available.'}}
         $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -416,46 +416,48 @@ try {
         [pscustomobject]@{exitCode=$run.exitCode;stderr=$run.stderr;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}
     }
     $ended={param([string]$Folder) $id=Join-Path $Folder 'child.id';if(-not (Test-Path -LiteralPath $id)){return $false};$child=Get-Process -Id ([int][IO.File]::ReadAllText($id)) -ErrorAction SilentlyContinue;$null -eq $child -or $child.WaitForExit(2000)}
-    $deaf=& $helper 'setup-helper-deaf' '[Threading.Thread]::Sleep(9000);''{}''' -Deaf
-    $late=& $call $deaf 12000 6000 ('{"padding":"'+('x'*131072)+'"}')
-    Assert ($null -eq $late.exitCode -and $late.stderr -like '*so setup ended it' -and $late.seconds -le 12 -and (& $ended $deaf)) ('A helper that does not read its input is ended once the deadline passes, and an answer it gives later never counts: '+($late|ConvertTo-Json -Compress))
-    $orphan=& $helper 'setup-helper-orphan' '[Threading.Thread]::Sleep(-1)' -Detached
-    $held=& $call $orphan 12000 6000
-    Assert ($null -eq $held.exitCode -and $held.stderr -like '*so setup ended it' -and $held.seconds -le 12 -and (& $ended $orphan)) ('A helper whose process exits while a process it started holds the output is ended with that process within the deadline: '+($held|ConvertTo-Json -Compress))
-    $unlisted=& $helper 'setup-helper-unlisted' '[Threading.Thread]::Sleep(-1)' -Detached
     try {
+        $deaf=& $helper 'setup-helper-deaf' '[Threading.Thread]::Sleep(9000);''{}''' -Deaf
+        $late=& $call $deaf 12000 6000 ('{"padding":"'+('x'*131072)+'"}')
+        Assert ($null -eq $late.exitCode -and $late.stderr -like '*so setup ended it' -and $late.seconds -le 12 -and (& $ended $deaf)) ('A helper that does not read its input is ended once the deadline passes, and an answer it gives later never counts: '+($late|ConvertTo-Json -Compress))
+        $orphan=& $helper 'setup-helper-orphan' '[Threading.Thread]::Sleep(-1)' -Detached
+        $held=& $call $orphan 12000 6000
+        Assert ($null -eq $held.exitCode -and $held.stderr -like '*so setup ended it' -and $held.seconds -le 12 -and (& $ended $orphan)) ('A helper whose process exits while a process it started holds the output is ended with that process within the deadline: '+($held|ConvertTo-Json -Compress))
+        $unlisted=& $helper 'setup-helper-unlisted' '[Threading.Thread]::Sleep(-1)' -Detached
         $blind=& $call $unlisted 12000 6000 -NoListing
         Assert ($null -eq $blind.exitCode -and $blind.stderr -like '*could not confirm that it and the processes it started ended' -and $blind.seconds -le 12.5) ('When setup cannot end every process a helper started, the failed call says so and still returns by the deadline: '+($blind|ConvertTo-Json -Compress))
+        $quick=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-helper-quick')).FullName
+        [IO.File]::WriteAllText((Join-Path $quick 'Optimizer.Host.cmd'),'@echo {"schemaVersion":1,"status":"completed","data":{}}')
+        $counted=& {
+            $hostExe=Join-Path $quick 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=60000;$hostCleanupMilliseconds=10000
+            foreach($definition in (& $setupFunctions 'Start-HostProcess','Wait-HostTask','Stop-HostTree')){. $definition}
+            $calls={param([int]$Count) foreach($n in 1..$Count){(Start-HostProcess 'records-present' '{}' '').exitCode}}
+            $null=& $calls 5
+            $self=[Diagnostics.Process]::GetCurrentProcess()
+            $quiet=$false;try {$quiet=[GC]::TryStartNoGCRegion(128MB)} catch {}
+            try {$self.Refresh();$before=$self.HandleCount;$codes=@(& $calls 40);$self.Refresh();$after=$self.HandleCount}
+            finally {if($quiet){try {[GC]::EndNoGCRegion()} catch {}}}
+            [pscustomobject]@{answered=@($codes|Where-Object {$_ -eq 0}).Count;grew=$after-$before;quiet=$quiet}
+        }
+        Assert ($counted.answered -eq 40 -and $counted.grew -lt 40) ('Forty helper calls in a row close every handle they open: '+($counted|ConvertTo-Json -Compress))
+        $hang=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-helper-hang')).FullName
+        $hangChild=Join-Path $hang 'child.id'
+        [IO.File]::WriteAllText((Join-Path $hang 'Optimizer.Host.cmd'),('@"'+$powershell+'" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText('''+$hangChild+''',[string]$PID);[Threading.Thread]::Sleep(-1)"'))
+        $hung=& {
+            $AppRoot=$root;$hostExe=Join-Path $hang 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=15000;$hostCleanupMilliseconds=5000;$nativeSystem=[Environment]::SystemDirectory;$log=[Collections.Generic.List[string]]::new()
+            foreach($definition in (& $setupFunctions 'Get-GovernorTasks','Test-SetupRules','Invoke-Host','Start-HostProcess','Wait-HostTask','Stop-HostTree')){. $definition}
+            . $taskFixture
+            function Read-SetupJson {$null}
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            [pscustomobject]@{enabled=@(Get-GovernorTasks)[0].enabled;unreadable=($log -join ' ').Contains($unreadable);seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}
+        }
+        Assert (-not $hung.enabled -and $hung.unreadable -and $hung.seconds -lt 16 -and (& $ended $hang)) ('A helper that never answers is ended with the process it started once its deadline passes, and the disabled governor task is left as it was: '+($hung|ConvertTo-Json -Compress))
     } finally {
-        $id=Join-Path $unlisted 'child.id'
-        if(Test-Path -LiteralPath $id){Stop-Process -Id ([int][IO.File]::ReadAllText($id)) -Force -ErrorAction SilentlyContinue}
+        foreach($id in @(Get-ChildItem -LiteralPath $root -Filter 'child.id' -Recurse -File -ErrorAction SilentlyContinue)){
+            $left=Get-Process -Id ([int][IO.File]::ReadAllText($id.FullName)) -ErrorAction SilentlyContinue
+            if($left -and $left.StartTime -le $id.LastWriteTime){Stop-Process -InputObject $left -Force -ErrorAction SilentlyContinue}
+        }
     }
-    $quick=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-helper-quick')).FullName
-    [IO.File]::WriteAllText((Join-Path $quick 'Optimizer.Host.cmd'),'@echo {"schemaVersion":1,"status":"completed","data":{}}')
-    $counted=& {
-        $hostExe=Join-Path $quick 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=60000;$hostCleanupMilliseconds=10000
-        foreach($definition in (& $setupFunctions 'Start-HostProcess','Wait-HostTask','Stop-HostTree')){. $definition}
-        $calls={param([int]$Count) foreach($n in 1..$Count){(Start-HostProcess 'records-present' '{}' '').exitCode}}
-        $null=& $calls 5
-        $self=[Diagnostics.Process]::GetCurrentProcess()
-        $quiet=$false;try {$quiet=[GC]::TryStartNoGCRegion(128MB)} catch {}
-        try {$self.Refresh();$before=$self.HandleCount;$codes=@(& $calls 40);$self.Refresh();$after=$self.HandleCount}
-        finally {if($quiet){try {[GC]::EndNoGCRegion()} catch {}}}
-        [pscustomobject]@{answered=@($codes|Where-Object {$_ -eq 0}).Count;grew=$after-$before;quiet=$quiet}
-    }
-    Assert ($counted.answered -eq 40 -and $counted.grew -lt 40) ('Forty helper calls in a row close every handle they open: '+($counted|ConvertTo-Json -Compress))
-    $hang=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-helper-hang')).FullName
-    $hangChild=Join-Path $hang 'child.id'
-    [IO.File]::WriteAllText((Join-Path $hang 'Optimizer.Host.cmd'),('@"'+$powershell+'" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText('''+$hangChild+''',[string]$PID);[Threading.Thread]::Sleep(-1)"'))
-    $hung=& {
-        $AppRoot=$root;$hostExe=Join-Path $hang 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=15000;$hostCleanupMilliseconds=5000;$log=[Collections.Generic.List[string]]::new()
-        foreach($definition in (& $setupFunctions 'Get-GovernorTasks','Test-SetupRules','Invoke-Host','Start-HostProcess','Wait-HostTask','Stop-HostTree')){. $definition}
-        . $taskFixture
-        function Read-SetupJson {$null}
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        [pscustomobject]@{enabled=@(Get-GovernorTasks)[0].enabled;unreadable=($log -join ' ').Contains($unreadable);seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}
-    }
-    Assert (-not $hung.enabled -and $hung.unreadable -and $hung.seconds -lt 16 -and (& $ended $hang)) ('A helper that never answers is ended with the process it started once its deadline passes, and the disabled governor task is left as it was: '+($hung|ConvertTo-Json -Compress))
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
