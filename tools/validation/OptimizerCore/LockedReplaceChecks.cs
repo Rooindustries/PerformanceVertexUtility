@@ -6,6 +6,15 @@ using RooIndustries.Optimizer;
 static class LockedReplaceChecks
 {
     private const int SharingViolation = unchecked((int)0x80070020);
+    private const int NotSupported = 50;
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(25);
+
+    private enum Step { Saved, SavedLate, Held, HeldAgain, HeldLate, Denied, DeniedLate, Unsupported, Swapped }
+
+    private readonly record struct Result(string Outcome, int Attempts, int Sleeps);
+
+    private sealed class NapsUsedUp : Exception;
 
     public static void Holder(string path, int milliseconds)
     {
@@ -21,6 +30,7 @@ static class LockedReplaceChecks
         Orders(check);
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-locked-replace-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
+        FileStream? kept = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -48,9 +58,50 @@ static class LockedReplaceChecks
             File.SetAttributes(path, FileAttributes.Normal);
             check(denied is UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromMilliseconds(500) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
                 $"Access denied fails the save at once, never retried ({clock.ElapsedMilliseconds} ms): " + denied?.Message);
+
+#if GOVERNOR_TEST_HOOKS
+            OperationFiles.RenameRefusal = () => NotSupported;
+            var calls = 0;
+            OperationFiles.Replacing = name =>
+            {
+                if (++calls != 2) return;
+                File.Delete(name);
+                File.WriteAllBytes(name, Bytes(99));
+            };
+            (error, _) = WriteWhileHeld(path, 5, 700);
+            check(error is IOException && error.Message.StartsWith("Another program replaced the temporary file", StringComparison.Ordinal) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                "A save whose temporary file another program swaps between retries publishes nothing: " + error?.Message);
+            foreach (var left in OperationFiles.Temporaries(path)) File.Delete(left);
+
+            var started = Stopwatch.StartNew();
+            OperationFiles.RenameRefusal = () => started.Elapsed < TimeSpan.FromSeconds(1.5) ? 32 : NotSupported;
+            OperationFiles.Replacing = null;
+            (error, elapsed) = WriteWhileHeld(path, 6, 5000);
+            elapsed = started.Elapsed;
+            Console.WriteLine($"Save refused in both stages: {elapsed.TotalMilliseconds:F0} ms {error?.Message}");
+            check(error is not null && error.HResult == SharingViolation && elapsed >= TimeSpan.FromSeconds(1.9) && elapsed < TimeSpan.FromSeconds(2.6) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                $"A save refused first by the handle rename and then by the path replace still stops at one 2 s deadline ({elapsed.TotalMilliseconds:F0} ms): " + error?.Message);
+
+            var refusal = new IOException("The save itself was refused.");
+            OperationFiles.RenameRefusal = () => NotSupported;
+            OperationFiles.Replacing = name =>
+            {
+                kept = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                throw refusal;
+            };
+            error = null;
+            try { OperationFiles.WriteBytes(path, Bytes(7)); } catch (Exception failure) { error = failure; }
+            check(ReferenceEquals(error, refusal) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                "A temporary file another program keeps open never replaces the save's own error: " + error?.Message);
+#endif
         }
         finally
         {
+#if GOVERNOR_TEST_HOOKS
+            OperationFiles.RenameRefusal = null;
+            OperationFiles.Replacing = null;
+#endif
+            kept?.Dispose();
             if (Directory.Exists(root))
             {
                 foreach (var file in Directory.GetFiles(root)) File.SetAttributes(file, FileAttributes.Normal);
@@ -62,66 +113,100 @@ static class LockedReplaceChecks
 
     private static void Orders(Action<bool, string> check)
     {
-        var tick = TimeSpan.FromMilliseconds(25);
-        var outcomes = new[] { "saved", "held", "held again", "denied", "disk full" };
-        var jumps = new[] { tick, RooIndustriesFileReplace.Bound, RooIndustriesFileReplace.Bound + tick };
+        var jumps = new[] { Tick, TimeSpan.FromSeconds(1), Deadline };
+        var steps = Enum.GetValues<Step>();
         var wrong = new List<string>();
         var orders = 0;
         for (var length = 1; length <= 4; length++)
         {
-            foreach (var script in Sequences(outcomes.Length, length))
-            foreach (var steps in Sequences(jumps.Length, length))
+            foreach (var script in Sequences(steps.Length, length))
+            foreach (var naps in Sequences(jumps.Length, length - 1))
             {
+                var plan = script.Select(index => steps[index]).ToArray();
+                var sleeps = naps.Select(index => jumps[index]).ToArray();
+                if (Expect(plan, sleeps) is not Result expected) continue;
                 orders++;
-                var errors = script.Select(index => outcomes[index] switch
-                {
-                    "held" => new IOException("held", SharingViolation),
-                    "held again" => new IOException("held again", SharingViolation),
-                    "denied" => new UnauthorizedAccessException("denied"),
-                    "disk full" => new IOException("disk full", unchecked((int)0x80070070)),
-                    _ => (Exception?)null,
-                }).ToArray();
-                var expected = Model(errors, steps.Select(index => jumps[index]).ToArray(), out var expectedTries, out var expectedSleeps);
-                var now = TimeSpan.Zero;
-                var tries = 0;
-                var sleeps = 0;
-                Exception? actual = null;
-                try
-                {
-                    RooIndustriesFileReplace.Run(() =>
-                    {
-                        if (tries == errors.Length) { tries++; throw new TimeoutException("asked again"); }
-                        var outcome = errors[tries++];
-                        if (outcome is not null) throw outcome;
-                    }, () => now, milliseconds =>
-                    {
-                        if (milliseconds != 25 || sleeps >= steps.Length) throw new InvalidOperationException("slept " + milliseconds);
-                        now += jumps[steps[sleeps++]];
-                    });
-                }
-                catch (Exception failure) { actual = failure; }
-                var same = expected is null ? actual is null : expected is TimeoutException ? actual is TimeoutException : ReferenceEquals(expected, actual);
-                if (!same || tries != expectedTries || sleeps != expectedSleeps)
-                    wrong.Add(string.Join(",", script.Select(index => outcomes[index])) + " / " + string.Join(",", steps) + ": " + (actual?.Message ?? "saved") + " after " + tries);
+                var actual = Drive(plan, sleeps);
+                if (actual != expected)
+                    wrong.Add($"{string.Join(",", plan)} / {string.Join(",", sleeps.Select(nap => nap.TotalMilliseconds))}: {actual}, expected {expected}");
             }
         }
         Console.WriteLine($"Every order of a held save: {orders} orders, {wrong.Count} wrong. {string.Join("; ", wrong.Take(5))}");
-        check(wrong.Count == 0, "A save retries only another program's hold, only within about 2 s, and otherwise surfaces the latest error unchanged, in every order");
+        check(wrong.Count == 0, "A save retries only another program's hold, starts no attempt past one 2 s deadline across both stages, and reports the last error that came in time, in every order");
     }
 
-    private static Exception? Model(Exception?[] errors, TimeSpan[] jumps, out int tries, out int sleeps)
+    private static Result? Expect(Step[] plan, TimeSpan[] naps)
     {
         var now = TimeSpan.Zero;
-        tries = 0;
-        sleeps = 0;
-        while (true)
+        var fallback = false;
+        int? lastHold = null;
+        var slept = 0;
+        for (var attempt = 0; ; attempt++)
         {
-            if (tries == errors.Length) { tries++; return new TimeoutException(); }
-            var error = errors[tries++];
-            if (error is null) return null;
-            if (error.HResult != SharingViolation || now >= RooIndustriesFileReplace.Bound) return error;
-            now += jumps[sleeps++];
+            if (lastHold is int held && now >= Deadline) return new($"error {held}", attempt, slept);
+            if (attempt == plan.Length) return new("asked again", attempt + 1, slept);
+            var step = plan[attempt];
+            if (step == Step.Unsupported && fallback || step == Step.Swapped && !fallback) return null;
+            if (step == Step.Swapped) return new($"error {attempt}", attempt + 1, slept);
+            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate) now += Deadline;
+            var reported = now >= Deadline && lastHold is int inTime ? inTime : attempt;
+            switch (step)
+            {
+                case Step.Saved or Step.SavedLate:
+                    return new("saved", attempt + 1, slept);
+                case Step.Unsupported:
+                    fallback = true;
+                    continue;
+                case Step.Denied or Step.DeniedLate:
+                    return new($"error {reported}", attempt + 1, slept);
+            }
+            if (now >= Deadline) return new($"error {reported}", attempt + 1, slept);
+            lastHold = attempt;
+            if (slept == naps.Length) return new("naps used up", attempt + 1, slept);
+            now += naps[slept++];
         }
+    }
+
+    private static Result Drive(Step[] plan, TimeSpan[] naps)
+    {
+        var now = TimeSpan.Zero;
+        var used = 0;
+        var slept = 0;
+        var save = new RooIndustriesFileReplace(() => now, milliseconds =>
+        {
+            if (milliseconds != 25) throw new InvalidOperationException("slept " + milliseconds);
+            if (slept == naps.Length) throw new NapsUsedUp();
+            now += naps[slept++];
+        });
+        bool Attempt(bool fallback)
+        {
+            if (used == plan.Length) { used++; throw new TimeoutException(); }
+            var index = used++;
+            var step = plan[index];
+            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate) now += Deadline;
+            return step switch
+            {
+                Step.Saved or Step.SavedLate => true,
+                Step.Unsupported when !fallback => false,
+                Step.Held or Step.HeldAgain or Step.HeldLate => throw new IOException($"error {index}", SharingViolation),
+                Step.Denied or Step.DeniedLate => throw new UnauthorizedAccessException($"error {index}"),
+                _ => throw new InvalidOperationException($"{step} reached attempt {index}"),
+            };
+        }
+        try
+        {
+            var published = false;
+            save.Run(null, () => published = Attempt(false));
+            if (!published)
+                save.Run(() =>
+                {
+                    if (used < plan.Length && plan[used] == Step.Swapped) throw new IOException($"error {used++}");
+                }, () => Attempt(true));
+            return new("saved", used, slept);
+        }
+        catch (NapsUsedUp) { return new("naps used up", used, slept); }
+        catch (TimeoutException) { return new("asked again", used, slept); }
+        catch (Exception failure) { return new(failure.Message, used, slept); }
     }
 
     private static IEnumerable<int[]> Sequences(int choices, int length)

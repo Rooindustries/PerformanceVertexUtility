@@ -54,6 +54,7 @@ void Check(bool condition, string message)
 }
 try
 {
+    HeldSettingsChecks.Run(Check);
     var scripts = Path.Combine(fixture, "backend", "scripts");
     Directory.CreateDirectory(scripts);
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));

@@ -1,5 +1,6 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message }; Write-Host "PASS $Message" }
 function Read-Result($Lines) { return ($Lines -join [Environment]::NewLine) | ConvertFrom-Json }
 function Move-ToTemporary([string]$Path,[int]$Seconds) {
@@ -25,7 +26,7 @@ function Set-Journal([string]$Path,[byte[]]$Bytes,[int]$Seconds) {
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-cpu-sets-'+[guid]::NewGuid().ToString('N'))
 $scriptPath=Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1'
-$probe=$null; $control=$null
+$probe=$null; $control=$null; $lockHolder=$null
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     Initialize-RooIndustriesCpuSets
@@ -128,6 +129,22 @@ public static class CpuSetOracle {
     Assert ($applied.status -eq 'applied' -and -not $applied.dryRun -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) @($selected))) 'Confirmed CPU Set apply is visible through an independent Windows query'
     $again=Read-Result (& $scriptPath @a -ConfirmApply)
     Assert ($again.status -eq 'applied' -and $again.dryRun) 'Duplicate apply verifies state without writing it again'
+    $journalBefore=[IO.File]::ReadAllBytes($journalPath)
+    $code="`$s=[IO.File]::Open('$($journalPath.Replace("'","''"))','Open','Read','ReadWrite');[Console]::Out.WriteLine('held');Start-Sleep -Milliseconds 5000;`$s.Dispose()"
+    $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $start=[Diagnostics.ProcessStartInfo]::new($shell,'-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+    $start.RedirectStandardOutput=$true
+    $lockHolder=[RooIndustriesJobChild]::Start($start)
+    if($lockHolder.ReadLine(30000,'The journal holder') -ne 'held'){$lockHolder.Stop('The journal holder never held the file')}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $heldApply=Read-Result (& $scriptPath @a -ConfirmApply)
+    $clock.Stop()
+    $lockHolder.Finish(30000,'The journal holder')
+    $lockHolder.Dispose();$lockHolder=$null
+    $sharing=[Runtime.InteropServices.Marshal]::GetExceptionForHR(-2147024864).Message
+    Write-Host ('CPU Set apply under a 5 s journal hold: '+[int]$clock.Elapsed.TotalMilliseconds+' ms '+$heldApply.errors[0].message)
+    $kept=([Convert]::ToBase64String([IO.File]::ReadAllBytes($journalPath)) -eq [Convert]::ToBase64String($journalBefore)) -and @(Get-RooIndustriesOperationTemporaries $journalPath).Count -eq 0
+    Assert ($heldApply.status -eq 'failed' -and $heldApply.errors[0].message -eq $sharing -and $clock.Elapsed.TotalSeconds -ge 1.9 -and $kept) 'An apply whose journal another program holds past about 2 s fails with the sharing error and keeps its journal'
     $applyJournal=[IO.File]::ReadAllBytes($journalPath)
     Set-Journal $journalPath $applyJournal -30|Out-Null
     $stranded=Read-Result (& $scriptPath @a -ConfirmApply)
@@ -206,6 +223,7 @@ public static class CpuSetOracle {
     Assert (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original) 'The access-denied fixture retains its exact original CPU assignment'
 } finally {
     if ($null -ne $control) {$control.Dispose()}
+    if ($null -ne $lockHolder) {$lockHolder.Dispose()}
     if ($null -ne $probe) {
         if (-not $probe.HasExited) {$probe.Kill()}
         if (-not $probe.WaitForExit(10000)) {throw 'CPU Set fixture did not exit.'}
