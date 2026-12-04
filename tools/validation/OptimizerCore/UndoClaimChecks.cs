@@ -65,13 +65,11 @@ static class UndoClaimChecks
     public static void Run(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-undo-claims-" + Guid.NewGuid().ToString("N"));
-        var ping = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1")
-        {
-            UseShellExecute = false, CreateNoWindow = true,
-        };
-        using var probe = Process.Start(ping) ?? throw new InvalidOperationException("The fixture did not start.");
+        using var probeJob = DataRootHarness.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
         try
         {
+            probeJob.ReadLine(60000, "The Undo claims probe");
             var engine = new ProcessControlEngine(identity => identity.ProcessId != probe.Id);
             Handoff(check, engine, root, probe, "BelowNormal");
             Handoff(check, engine, root, probe, "Normal");
