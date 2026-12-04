@@ -364,9 +364,8 @@ public sealed class ProcessControlEngine
                     var intentGate = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE");
                     while (!string.IsNullOrEmpty(intentGate))
                     {
-                        if (GateTime.GetElapsedTime(_intentGateStart) >= TimeSpan.FromSeconds(60))
-                            _intentGateTimeout ??= $"The test gate {intentGate} did not open within 60 s.";
-                        if (_intentGateTimeout is not null) throw new TimeoutException(_intentGateTimeout);
+                        IntentDeadline(intentGate);
+                        ProcessTarget.Waiting?.Invoke("gate");
                         if (File.Exists(intentGate)) break;
                         Thread.Sleep(20);
                     }
@@ -388,6 +387,9 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
+#if GOVERNOR_TEST_HOOKS
+                    IntentDeadline(intentGate);
+#endif
                     target.Write(change.Name, change.Original);
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
@@ -411,6 +413,16 @@ public sealed class ProcessControlEngine
         }
         return journal;
     }
+
+#if GOVERNOR_TEST_HOOKS
+    private static void IntentDeadline(string? gate)
+    {
+        if (string.IsNullOrEmpty(gate)) return;
+        if (GateTime.GetElapsedTime(_intentGateStart) >= TimeSpan.FromSeconds(60))
+            _intentGateTimeout ??= $"The test gate {gate} did not open within 60 s.";
+        if (_intentGateTimeout is not null) throw new TimeoutException(_intentGateTimeout);
+    }
+#endif
 
     public const string LeftAsSet = "Left as another program set it.";
 

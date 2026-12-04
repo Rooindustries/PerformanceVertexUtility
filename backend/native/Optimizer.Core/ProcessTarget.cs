@@ -14,6 +14,9 @@ namespace RooIndustries.Optimizer;
 
 public sealed class ProcessTarget : IDisposable
 {
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? Waiting { get; set; }
+#endif
     public static readonly string[] ControlNames = ["cpuPriority", "affinity", "cpuSets", "ioPriority", "gpuPriority", "memoryPriority", "executionQoS", "priorityBoost"];
     private readonly ProcessHandle _handle;
     private readonly uint _access;
@@ -205,6 +208,9 @@ public sealed class ProcessTarget : IDisposable
 
     public ControlRead Read(string name)
     {
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("read");
+#endif
         EnsureRunning();
         return name switch
         {
@@ -242,6 +248,9 @@ public sealed class ProcessTarget : IDisposable
 
     internal void Write(string name, JsonElement value)
     {
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("write");
+#endif
         if (!_writable.Contains(name)) throw new InvalidOperationException("This handle was not opened to change " + name + ".");
         EnsureRunning();
         switch (name)
