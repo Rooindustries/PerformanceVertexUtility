@@ -28,7 +28,7 @@ function Write-Log([string]$Text){
 }
 
 function Save-SetupFile([string]$Path,[string]$Text){
-    if(-not (Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
+    if(-not $script:SetupCommonLoaded){Save-SetupFileByMove $Path $Text;return}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
     $file=New-RooIndustriesTemporaryFile $Path
     try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
