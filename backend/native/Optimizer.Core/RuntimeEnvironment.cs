@@ -85,6 +85,9 @@ public static class RuntimeEnvironment
 
     public static string PowerShellValues(ProcessStartInfo start, IReadOnlyList<string> values, string body)
     {
+        for (var index = 0; index < values.Count; index++)
+            if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
+                throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
         for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
         start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +

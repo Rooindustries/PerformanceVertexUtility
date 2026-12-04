@@ -442,6 +442,20 @@ static class ChildEnvironmentChecks
                 check(File.ReadAllText(values) == queue + "\n" + appId, "The Host's RunScript path delivers the script path and every value byte for byte from a folder named with a typographic apostrophe");
                 var seen = ChildEnv.ReadDump(Path.Combine(fixture, "backend", "scripts", "env-Get-CleanupAuthority.txt"), started, "the provider script's own report");
                 ChildEnv.Report(check, "Host RunScript child", env, seen, VerifyFromPoisonedHost(env, seen, ChildEnv.PowerShell, null, ChildEnv.PowerShellAdds));
+                foreach (var (label, unsafeId) in new[] { ("a NUL character", "fixture\0" + appId), ("40,000 characters", new string('x', 40000)) })
+                {
+                    File.Delete(values);
+                    var unsafeStart = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    ForRelease(unsafeStart);
+                    foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
+                    using var refused = RooIndustriesJobChild.Start(unsafeStart);
+                    refused.Input.Write(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId = unsafeId }));
+                    refused.Input.Close();
+                    refused.Finish(120000, "The published Host");
+                    var reply = refused.Output.Trim();
+                    check(refused.ExitCode != 0 && reply.Contains("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.", StringComparison.Ordinal) && !File.Exists(values) && !File.Exists(marker),
+                        "The Host refuses an app ID with " + label + " before its PowerShell helper starts: " + (reply.Length > 300 ? reply[..300] : reply));
+                }
             });
         }
         finally { Directory.Delete(root, true); File.Delete(marker); }
