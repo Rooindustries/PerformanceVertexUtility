@@ -365,7 +365,7 @@ static partial class DataFolderChecks
         {
             if (stop is null) return "no shared stop";
             object?[] arguments = [live.Id, created, 1L, image, null, 0];
-            var result = stop.GetMethod("Open")!.Invoke(null, arguments);
+            var result = stop.GetMethod("Open", [typeof(int), typeof(long), typeof(long), typeof(string), typeof(Microsoft.Win32.SafeHandles.SafeProcessHandle).MakeByRefType(), typeof(int).MakeByRefType()])!.Invoke(null, arguments);
             (arguments[4] as IDisposable)?.Dispose();
             return result + " " + arguments[5];
         }
