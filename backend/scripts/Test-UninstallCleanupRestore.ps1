@@ -2,6 +2,8 @@ param([string]$EvidencePath = '')
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+$appMarkers = 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -291,7 +293,36 @@ try {
                 Add-Pass ($label + $case[0] + ' root before reading it')
             } else { Add-Failure ($label + $case[0] + ' root before reading it') }
         }
-    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
+        $heldRoot = Join-Path $plainRoot 'held'
+        Protect-RooIndustriesFixtureFolder $heldRoot $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
+        $heldManifest = Join-Path $heldRoot 'rollback.json'
+        $heldCases = @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))
+        foreach ($case in $heldCases) {
+            $saved = [pscustomobject]@{
+                manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @()
+            }
+            ($saved | ConvertTo-Json) | Set-Content -LiteralPath $heldManifest -Encoding UTF8
+            $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+            $heldRestore = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $heldManifest -ConfirmApply)
+            $restoreGate = @($heldRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+            $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp'
+            $earlierReason = 'Fixture restore root must be under the OS temp path.'
+            $earlierRestore = $earlierRestore -and $restoreGate[0].reason -eq $earlierReason
+            $earlierRestore = $earlierRestore -and $restoreGate[0].satisfied -eq $case[2]
+            $label = 'In a protected folder, without the disposable fixture switch, cleanup restore '
+            if ($heldRestore.status -eq 'blocked' -and $earlierRestore) {
+                Add-Pass ($label + 'keeps its earlier root gate for ' + $case[0] + ' root')
+            } else { Add-Failure ($label + 'must keep its earlier root gate for ' + $case[0] + ' root') }
+        }
+    } finally {
+        $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers, $true)
+        if ($markers) {
+            $name = Get-RooIndustriesDataRootMarkerName (Join-Path $plainRoot 'held')
+            foreach ($suffix in '', '|protected-at', '|identity') { $markers.DeleteValue($name + $suffix, $false) }
+            $markers.Dispose()
+        }
+        if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force }
+    }
 
     $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
     $links = New-Object System.Collections.Generic.List[string]
