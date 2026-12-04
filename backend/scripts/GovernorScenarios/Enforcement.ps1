@@ -468,9 +468,10 @@ function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
             $seen.enginePid=[int]$mine[0].EnginePID
             $engine=Get-Process -Id $seen.enginePid -ErrorAction SilentlyContinue
             try {$created=[RooIndustriesGovernorScenarioOracle]::Created($engine.Handle)} catch {$created=$null}
-            $same={(Test-Exact $_.InstanceGuid $seen.instance) -and $_.EnginePID -eq $seen.enginePid}
-            if(@($registered.GetInstances(0)|Where-Object $same).Count -eq 1){$seen.engineCreated=$created}
+            $again=@($registered.GetInstances(0)|Where-Object {Test-Exact $_.InstanceGuid $seen.instance})
+            if(@($again|Where-Object {$_.EnginePID -eq $seen.enginePid}).Count -eq 1){$seen.engineCreated=$created}
             if($engine){$engine.Dispose()}
+            if($again.Count -eq 0){return $seen}
         }
         Start-Sleep -Milliseconds 20
     }
@@ -518,6 +519,7 @@ function Test-ScenarioIdleExitWatchOrders {
     $service|Add-Member ScriptMethod Connect {}
     $service|Add-Member ScriptMethod GetFolder {return $folder}.GetNewClosure()
     function New-Object {return $service}
+    function Start-Sleep([int]$Milliseconds){[Threading.Thread]::Sleep($Milliseconds+$late)}
     $orders=[ordered]@{}
     foreach($waiting in 0..2){
         foreach($starting in 0..3){
@@ -527,15 +529,20 @@ function Test-ScenarioIdleExitWatchOrders {
             }
         }
     }
-    $more=@{'A0'='still running';'AP'='still running';'e A0'='still running';'An An e'='none';'An An AP AP e'='held'}
-    $more+=@{'A0 BP BP e'='none';'AP BP e'='none';'AP BP BP e'='none';'AP AP e BP'='held';'Ax Ax Ax e'='none'}
+    $more=@{'A0'='still running, engine 0';'e A0'='still running, engine 0';'AP'='still running, engine '+$PID}
+    $more+=@{'An An e'='none';'An An AP AP e'='held';'Ax Ax Ax e'='none';'late AP e'='none'}
+    $more+=@{'A0 BP BP e'='none';'AP BP e'='none';'AP BP BP e'='none';'AP AP e BP'='held'}
+    $more+=@{'A0 BP'='none';'AP BP'='none';'AP AP BP'='held'}
     foreach($order in $more.Keys){$orders[$order]=$more[$order]}
     $runs=@{A=[Guid]::NewGuid().ToString('B');B=[Guid]::NewGuid().ToString('B')}
     $engines=@{'0'=0;P=$PID;n=$null;x=3}
     $missed=[Collections.Generic.List[string]]::new()
+    $stuck='Run '+$runs.A+' of watch-orders was still running after 3 s, '
     foreach($order in $orders.Keys){
         $reads.Clear()
+        $late=0
         foreach($token in $order -split ' '){
+            if($token -eq 'late'){$late=3100;continue}
             $run=[pscustomobject]@{InstanceGuid=$runs[[string]$token[0]];EnginePID=$engines[[string]$token[1]]}
             $reads.Enqueue($(if($token -eq 'e'){,@()}else{,@($run)}))
         }
@@ -546,7 +553,7 @@ function Test-ScenarioIdleExitWatchOrders {
         } catch {
             $got=$_.Exception.Message
             if($got -eq 'No run of watch-orders started within 3 s'){$got='no run'}
-            if($got -like ('Run '+$runs.A+' of watch-orders was still running after 3 s, engine *')){$got='still running'}
+            if($got.StartsWith($stuck)){$got='still running, '+$got.Substring($stuck.Length)}
         }
         if($got -ne $orders[$order]){$missed.Add($order+': '+$got)}
     }
