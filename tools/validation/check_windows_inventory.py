@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -268,7 +269,7 @@ def check(root, paths=None):
 
 if __name__ == '__main__':
     try:
-        failures = check(ROOT, {Path(item).resolve() for item in sys.argv[1:]} or None)
+        failures = check(ROOT, {Path(os.path.realpath(item)) for item in sys.argv[1:]} or None)
     except Exception as error:
         failures = [f'The inventory check could not run ({shown(error)})']
     print('\n'.join(failures) or 'Every Windows inventory entry is a catalog control the offer reads, in the capture\'s canonical form.')
