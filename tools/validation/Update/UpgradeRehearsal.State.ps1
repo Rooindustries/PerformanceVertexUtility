@@ -269,6 +269,7 @@ function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$U
  try{
   Stop-RehearsalWriters $Entry
   try{& $ProductUndo}catch{$Result.errors.Add('Product Undo was not used: '+$_.Exception.Message)}
+  Stop-RehearsalWriters $Entry
   Restore-RehearsalPreset $Entry $Result
   $mark=[int]$script:RehearsalValueWrites
   if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
