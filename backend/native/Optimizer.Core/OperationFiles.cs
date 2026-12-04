@@ -1,5 +1,6 @@
 #nullable enable
 using System.Runtime.InteropServices;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -96,6 +97,16 @@ public static class OperationFiles
     }
 
     public static bool NotRecorded(Exception error) => error.Data.Contains(Unrecorded);
+
+    public static void KeepFirst(Exception? first, Action cleanup)
+    {
+        try { cleanup(); }
+        catch (Exception later) when (first is not null)
+        {
+            first.Data["RooIndustries.LaterError"] = later.Message;
+            ExceptionDispatchInfo.Throw(first);
+        }
+    }
 
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
     {

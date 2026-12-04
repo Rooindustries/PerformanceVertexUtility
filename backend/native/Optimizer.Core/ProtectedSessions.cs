@@ -1,6 +1,5 @@
 #nullable enable
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -282,6 +281,7 @@ public sealed class ProtectedSessions
             ProcessJob? job = null;
             LaunchGpuHandles? gpuHandles = null;
             var recorded = true;
+            Exception? failure = null;
             try
             {
                 var retainHandles = RetainHandles(plan);
@@ -331,14 +331,18 @@ public sealed class ProtectedSessions
             catch (Exception error) when (!OperationFiles.NotRecorded(error))
             {
                 state.Errors.Add(error.Message);
-                try { Save(root, state); }
-                catch { recorded = false; ExceptionDispatchInfo.Throw(error); }
+                recorded = false;
+                failure = error;
+                OperationFiles.KeepFirst(error, () => Save(root, state));
+                recorded = true;
+                failure = null;
             }
-            catch { recorded = false; throw; }
+            catch (Exception error) { recorded = false; failure = error; throw; }
             finally
             {
                 try { if (recorded) Release(root, state, job, gpuHandles); }
-                finally { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }
+                catch (Exception error) { failure ??= error; throw; }
+                finally { OperationFiles.KeepFirst(failure, () => { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }); }
             }
             return state;
         }
@@ -408,7 +412,7 @@ public sealed class ProtectedSessions
             gpuHandles?.Receive();
             OperationFiles.Write(Path.Combine(root, "recovery-result.json"), Recover(root, operationId, gpuHandles));
         }
-        catch (Exception error) { OperationFiles.Write(Path.Combine(root, "recovery-error.json"), new { operationId, error = error.Message }); throw; }
+        catch (Exception error) { OperationFiles.KeepFirst(error, () => OperationFiles.Write(Path.Combine(root, "recovery-error.json"), new { operationId, error = error.Message })); throw; }
         finally { retained?.Dispose(); }
     }
 

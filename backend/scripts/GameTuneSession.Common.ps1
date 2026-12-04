@@ -343,6 +343,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
         $Session.status = 'failed'
         $Session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesGameTuneJsonFile $Session $SessionPath
+        $failure = $null
         try {
             if ($ownerIdentityUnreadable) { throw 'The saved controller identity could not be checked. Its backup was kept.' }
             $backupPath = [string](Get-RooIndustriesPropertyValue $Session 'backupManifestPath' '')
@@ -381,11 +382,12 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
             }
             $Session.logs = @(Get-RooIndustriesPropertyArray $Session 'logs') + @((New-RooIndustriesLog 'Restored the interrupted game session from its saved backup.'))
         } catch {
+            $failure = $_
             $Session.sessionStatus = 'failed'
             $Session.status = 'failed'
             $Session.errors = @(Get-RooIndustriesPropertyArray $Session 'errors') + @((New-RooIndustriesIssue 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' $_.Exception.Message 'error' 'performance.gameTune' $SessionPath $false 'Review the saved session before restoring.' $null))
         }
-        Write-RooIndustriesGameTuneJsonFile $Session $SessionPath
+        Invoke-RooIndustriesKeepFirst $failure { Write-RooIndustriesGameTuneJsonFile $Session $SessionPath }
         return $Session
     } finally { Exit-RooIndustriesGovernorGate $gate }
 }

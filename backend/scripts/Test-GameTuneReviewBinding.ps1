@@ -214,6 +214,35 @@ try {
         if ($hookOwned -and [IO.File]::ReadAllText($hookPath) -eq $hookToken) { Remove-Item -LiteralPath $hookPath; $hookOwned = $false }
         Stop-Probe $a
     }
+    $a = Start-Probe $gameA
+    $review = Invoke-Review 'stop-race'
+    $stateRoot = Join-Path $root 'stop-race-state'
+    $stream = [IO.File]::Open($hookPath, [IO.FileMode]::CreateNew)
+    $stream.Dispose()
+    $hookOwned = $true
+    [IO.File]::WriteAllText($hookPath, $hookToken)
+    $pauseRoot = Join-Path $stateRoot 'game-tune-sessions'
+    New-Item -ItemType Directory -Path $pauseRoot -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $pauseRoot 'test-pause-ms.txt'), '5000')
+    $command = "& '$PSScriptRoot\Start-GameTuneSession.ps1' -ProfilePath '$profilePath' -StateRoot '$stateRoot' -ReviewPath '$($review.Path)' -ReviewSha256 '$($review.Sha256)' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -OutputPath '$(Join-Path $root 'stop-race-result.json')' -ConfirmApply"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $worker = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-EncodedCommand',$encoded -WindowStyle Hidden -PassThru
+    $probes.Add($worker) | Out-Null
+    $sessionFile = $null
+    $deadline = [datetime]::UtcNow.AddSeconds(30)
+    do {
+        foreach ($candidate in @(Get-ChildItem -LiteralPath $stateRoot -Filter 'session.json' -File -Recurse -ErrorAction SilentlyContinue)) {
+            try { if ((Read-RooIndustriesJsonFile $candidate.FullName).restorable -eq $true) { $sessionFile = $candidate.FullName } } catch { Start-Sleep -Milliseconds 20 }
+        }
+        if ($sessionFile) { break }
+        Start-Sleep -Milliseconds 50
+    } while ([datetime]::UtcNow -lt $deadline -and -not $worker.HasExited)
+    if (-not $sessionFile) { throw 'The stop-race fixture did not save its backup.' }
+    $stopped = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $sessionFile -ConfirmApply | ConvertFrom-Json
+    if (-not $worker.WaitForExit(45000)) { throw 'The stop-race worker did not finish.' }
+    Add-Check ((Get-Priority $a) -eq 'Normal') 'A Game Tune stop that arrives while a poll is changing the game waits for it and puts the game back' "A Game Tune stop that arrived mid-poll left the game at $(Get-Priority $a) ($($stopped.status))"
+    if ($hookOwned -and [IO.File]::ReadAllText($hookPath) -eq $hookToken) { Remove-Item -LiteralPath $hookPath; $hookOwned = $false }
+    Stop-Probe $a
 } catch {
     $failures.Add("Game Tune review binding validation failed: $($_.Exception.Message)") | Out-Null
 } finally {

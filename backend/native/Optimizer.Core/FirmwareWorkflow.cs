@@ -72,7 +72,7 @@ public sealed class FirmwareWorkflow
             OperationFiles.Write(Path.Combine(directory, "session.json"), new FirmwareSession(id, identity, package, OperationFiles.Hash(bytes), DateTimeOffset.UtcNow));
             return directory;
         }
-        catch { Directory.Delete(directory, recursive: true); throw; }
+        catch (Exception error) { OperationFiles.KeepFirst(error, () => Directory.Delete(directory, recursive: true)); throw; }
     }
 
     public FirmwareScript Read(string directory) => ReadSession(directory).Script;
@@ -131,7 +131,12 @@ public sealed class FirmwareWorkflow
                 return Save("needsAttention", "The exported settings do not match the review. Keep the original export and inspect the import log.", result);
             return Save("restartRequired", "The BIOS reports the reviewed values. Restart when ready, then verify them here.", result);
         }
-        catch (Exception ex) { return Save("needsAttention", "Import could not be verified: " + ex.Message, result); }
+        catch (Exception ex)
+        {
+            FirmwareJournal? attention = null;
+            OperationFiles.KeepFirst(ex, () => attention = Save("needsAttention", "Import could not be verified: " + ex.Message, result));
+            return attention!;
+        }
         FirmwareJournal Save(string status, string message, FirmwareCommandResult? command)
         {
             var journal = new FirmwareJournal(reviewedHash, status, message, command, DateTimeOffset.UtcNow);
@@ -190,7 +195,7 @@ public sealed class FirmwareWorkflow
             Review(next, selections);
             return next;
         }
-        catch { Directory.Delete(next, recursive: true); throw; }
+        catch (Exception error) { OperationFiles.KeepFirst(error, () => Directory.Delete(next, recursive: true)); throw; }
     }
 
     private FileStream Lock()

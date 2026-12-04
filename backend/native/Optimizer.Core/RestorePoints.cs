@@ -111,10 +111,9 @@ public static class RestorePoints
         }
         finally
         {
-            RestoreFrequency(plan, journalPath, Store);
+            OperationFiles.KeepFirst(failure, () => RestoreFrequency(plan, journalPath, Store));
             if (failure is null || !OperationFiles.NotRecorded(failure))
-                try { Record(journal with { FrequencyRestored = true }); }
-                catch (Exception) when (failure is not null) { }
+                OperationFiles.KeepFirst(failure, () => Record(journal with { FrequencyRestored = true }));
         }
     }
     private static void RestoreFrequency(RestorePointPreview plan, string journalPath, Func<ITweakStore> store)

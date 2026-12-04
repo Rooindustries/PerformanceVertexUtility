@@ -499,6 +499,48 @@ function global:Get-FileHash {
     Assert ($denied.attemptCount -eq 0 -and $denied.error -like '*denied*' -and (Test-Path $case.markers[0]) -and -not(Test-Path $case.counter)) 'A removal whose dispatch can''t be saved launches nothing and records no attempt'
     $resumed=Read-Result (& $runScript @a)
     Assert ($resumed.data.entries[0].attemptCount -eq 1 -and -not(Test-Path $case.markers[0])) 'Applying the list again removes the app that denied save never launched'
+    $late=New-Object System.Collections.Generic.List[string]
+    function Check([bool]$Condition,[string]$Message){if($Condition){Write-Host "PASS $Message"}else{$late.Add($Message)|Out-Null;Write-Host "FAIL $Message"}}
+    function New-SaveFaults([string]$First,[string]$Claim,[string]$Journal){
+        $fault=@'
+$global:rooStage=0;$global:rooSaves=0
+Set-PSBreakpoint -Command Write-RooIndustriesOperationJson -Action {
+    switch($global:rooStage){
+        0 {
+            if($JournalEntry.state -ne 'dispatching'){return}
+            $global:rooSaves+=1
+            if('FIRST' -like 'claim*' -and $global:rooSaves -eq 2){[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName('CLAIM'))|Out-Null;[IO.File]::WriteAllText('CLAIM','');(Get-Item -LiteralPath 'CLAIM').IsReadOnly=$true;$global:rooStage=1}
+            if('FIRST' -notlike 'claim*'){(Get-Item -LiteralPath 'JOURNAL').IsReadOnly=$true;$global:rooStage=1}
+        }
+        1 {
+            if(('CLAIM').Length -and (Test-Path -LiteralPath 'CLAIM')){(Get-Item -LiteralPath 'CLAIM').IsReadOnly=$false;Remove-Item -LiteralPath 'CLAIM'}
+            (Get-Item -LiteralPath 'JOURNAL').IsReadOnly=$false
+            if('FIRST' -ne 'claim-only'){$global:rooHeld=[IO.File]::Open('JOURNAL','Open','Read','Read')}
+            $global:rooStage=2
+        }
+        2 {if($global:rooHeld){$global:rooHeld.Dispose()};$global:rooStage=3}
+    }
+}|Out-Null
+'@
+        return $fault.Replace('FIRST',$First).Replace('CLAIM',$Claim).Replace('JOURNAL',$Journal)
+    }
+    $case=New-Case 'denied-claim';$a=$case.args
+    $claimFile=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
+    $refused=Read-Result (Invoke-ChildQueue $a (New-SaveFaults 'claim-only' $claimFile $a.JournalPath) $case.directory)
+    $entry=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries[0]
+    Check ($entry.state -eq 'failed-before-start' -and $entry.attemptCount -eq 0 -and $entry.error -like '*denied*' -and $refused.status -eq 'needs-reconciliation' -and -not(Test-Path -LiteralPath $claimFile) -and -not(Test-Path $case.counter)) "A removal whose claim can't be saved launches nothing and is recorded as never started ($($entry.state), attempt $($entry.attemptCount))"
+    $retried=Read-Result (& $runScript @a)
+    Check ($retried.data.entries[0].attemptCount -eq 1 -and $retried.data.entries[0].state -eq 'removed' -and -not(Test-Path $case.markers[0]) -and @(Get-Content -LiteralPath $case.counter).Count -eq 1) 'Applying the same list again launches that removal once'
+    $case=New-Case 'denied-claim-record';$a=$case.args
+    $claimFile=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
+    $refused=Read-Result (Invoke-ChildQueue $a (New-SaveFaults 'claim' $claimFile $a.JournalPath) $case.directory)
+    $entry=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries[0]
+    Check ($refused.errors[0].message -like '*denied*' -and $refused.errors[0].message -notlike '*being used*' -and $entry.state -eq 'dispatching' -and $entry.attemptCount -eq 1 -and -not(Test-Path $case.counter)) "When the record of a refused claim can't be saved either, the removal keeps its attempt for Check again and reports the claim error ($($refused.errors[0].message))"
+    $case=New-Case 'denied-dispatch-record';$a=$case.args
+    $refused=Read-Result (Invoke-ChildQueue $a (New-SaveFaults 'journal' '' $a.JournalPath) $case.directory)
+    $entry=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries[0]
+    Check ($refused.errors[0].message -like '*denied*' -and $refused.errors[0].message -notlike '*being used*' -and $entry.attemptCount -eq 0 -and -not(Test-Path $case.counter)) "When the dispatch save and its error record both fail, the first error is the one reported ($($refused.errors[0].message))"
+    Assert ($late.Count -eq 0) ('Removal save checks failed: '+($late -join '; '))
     $case=New-Case 'overlapping-queue' 'keep';$a=$case.args
     $first=Read-Result (& $runScript @a)
     $otherPlan=Read-RooIndustriesOperationJson $case.planPath;$otherPlan.data.data.queueId=[guid]::NewGuid().ToString('N')

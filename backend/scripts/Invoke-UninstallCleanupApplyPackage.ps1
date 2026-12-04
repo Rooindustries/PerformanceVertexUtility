@@ -113,16 +113,9 @@ function Copy-ApplyPackageBackup {
 }
 
 function Write-ApplyPackageIntent {
-    param([object]$Journal, [string]$Path, [object]$Item, [string]$Field)
+    param([object]$Journal, [string]$Path, [object]$Item, [string]$Field, [scriptblock[]]$Also = @())
     $started = $Journal.executionStarted
-    $Item.$Field = $true
-    $Journal.executionStarted = $true
-    try { Write-RooIndustriesCleanupJournal $Journal $Path }
-    catch {
-        $Item.$Field = $false
-        $Journal.executionStarted = $started
-        throw
-    }
+    Save-RooIndustriesLaunchIntent { $Item.$Field = $true; $Journal.executionStarted = $true } { $Item.$Field = $false; $Journal.executionStarted = $started } (@({ Write-RooIndustriesCleanupJournal $Journal $Path }) + $Also)
 }
 
 function Remove-ApplyPackageTarget {
@@ -258,9 +251,18 @@ try {
     if ($canApply) {
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         $lock = [System.IO.FileStream]::new($resolvedRollbackManifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
+        $existing = $null
         if (Test-Path -LiteralPath $resolvedRollbackManifestPath) {
             $existing = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
             if ($existing.appId -cne $appId -or $existing.officialPreviewSha256 -ne $officialInput.sha256 -or $existing.cleanupManifestSha256 -ne $cleanupInput.sha256) { throw 'Recovery path already belongs to another operation.' }
+            if ((Get-RooIndustriesUninstallPropertyValue $existing 'executionStarted' $true) -eq $false) {
+                foreach ($copy in @(Get-RooIndustriesUninstallPropertyArray $existing 'fileBackups' | Where-Object { $_.copied -and (Test-RooIndustriesCleanupPathWithin ([string]$_.backupPath) $resolvedBackupRoot) -and (Test-Path -LiteralPath ([string]$_.backupPath)) })) {
+                    Remove-Item -LiteralPath ([string]$copy.backupPath) -Recurse -Force
+                }
+                $existing = $null
+            }
+        }
+        if ($null -ne $existing) {
             $journal = $existing
             $reused = $true
             $status = if ($journal.status -in @('success','cleanup-review-required','needs-reconciliation')) { $journal.status } else { 'partial' }
@@ -298,9 +300,8 @@ try {
                         }
                         Remove-Item -LiteralPath $claimPath -Force
                     }
-                    Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted'
+                    Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted' @({ Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath })
                     $executionStarted = $true
-                    Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath
                     $executableLease = $null
                     try {
                         $executableLease = [IO.File]::Open($commandExecutable, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)

@@ -284,9 +284,15 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
     return $boot -gt $created
 }
 
+function Save-RooIndustriesLaunchIntent([scriptblock]$Mark, [scriptblock]$Unmark, [scriptblock[]]$Saves) {
+    & $Mark
+    try { foreach ($save in $Saves) { & $save } }
+    catch { & $Unmark; throw }
+}
+
 function Invoke-RooIndustriesBulkEntry {
     param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='',[string]$ClaimRoot=$FixtureRoot)
-    $process=$null; $executableLease=$null; $claimLease=$null; $capture=$null; $tree=$null
+    $process=$null; $executableLease=$null; $claimLease=$null; $capture=$null; $tree=$null; $failure=$null
     try {
         Import-RooIndustriesBulkProcessTypes
         $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
@@ -310,9 +316,9 @@ function Invoke-RooIndustriesBulkEntry {
         if ($digest -cne $Entry.executableSha256) {throw 'Removal executable changed after review.'}
         if (Test-RooIndustriesCleanupReparsePath ([string]$Entry.executable)) {throw 'The removal executable is now reached through a link. Create a fresh plan.'}
         $previousState=$JournalEntry.state
-        $JournalEntry.state='dispatching'; $JournalEntry.attemptCount++; $JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp
-        try {Write-RooIndustriesOperationJson $Journal $JournalPath} catch {$JournalEntry.state=$previousState;$JournalEntry.attemptCount--;throw}
-        Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath
+        Save-RooIndustriesLaunchIntent {$JournalEntry.state='dispatching';$JournalEntry.attemptCount++;$JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp} {$JournalEntry.state=$previousState;$JournalEntry.attemptCount--} @(
+            {Write-RooIndustriesOperationJson $Journal $JournalPath},
+            {Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath})
         try {
             $process=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended([string]$Entry.executable,(Get-RooIndustriesBulkArguments $Entry),[string]$Entry.workingDirectory)
             $executableLease.Dispose();$executableLease=$null
@@ -343,6 +349,7 @@ function Invoke-RooIndustriesBulkEntry {
             $JournalEntry.error='The parent exited but output pipes did not finish. A descendant may still be running.'
         }
     } catch {
+        $failure=$_
         $JournalEntry.error=$_.Exception.Message
         $JournalEntry.state=if($JournalEntry.state -in @('dispatching','running')){'needs-reconciliation'}else{'failed-before-start'}
     } finally {
@@ -355,6 +362,6 @@ function Invoke-RooIndustriesBulkEntry {
         if($null -ne $process){$process.Dispose()}
         if($null -ne $claimLease){$claimLease.Dispose()}
         $JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp
-        Write-RooIndustriesOperationJson $Journal $JournalPath
+        Invoke-RooIndustriesKeepFirst $failure {Write-RooIndustriesOperationJson $Journal $JournalPath}
     }
 }

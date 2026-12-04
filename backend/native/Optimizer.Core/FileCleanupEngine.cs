@@ -210,6 +210,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         FileLease? staging = null;
         var created = false;
         var renamed = false;
+        Exception? failure = null;
         try
         {
             try { staging = FileLease.Open(entry.RestoreStagingPath, writable: true); }
@@ -224,13 +225,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             renamed = true;
             entry.RestoreStagingPath = null;
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (staging is not null)
-            {
-                try { if (created && !renamed) staging.MarkDelete(); }
-                finally { staging.Dispose(); }
-            }
+            if (staging is { } lease)
+                OperationFiles.KeepFirst(failure, () =>
+                {
+                    try { if (created && !renamed) lease.MarkDelete(); }
+                    finally { lease.Dispose(); }
+                });
         }
     }
 
@@ -238,6 +241,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     {
         var path = Path.Combine(directory, "verify-" + Guid.NewGuid().ToString("N"));
         using var restored = FileLease.Create(path, entry.Original.Directory);
+        Exception? failure = null;
         try
         {
             restored.RestoreData(entry.BackupPath, entry.Original);
@@ -245,7 +249,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             var differences = entry.Original.Differences(readback);
             if (differences.Length != 0) throw new InvalidDataException("Backup verification differs in " + string.Join(", ", differences) + ".");
         }
-        finally { restored.MarkDelete(); }
+        catch (Exception error) { failure = error; throw; }
+        finally { OperationFiles.KeepFirst(failure, restored.MarkDelete); }
     }
 
     private static FileSnapshot[] CaptureTree(string[] roots)

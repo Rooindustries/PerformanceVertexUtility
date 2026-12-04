@@ -286,7 +286,7 @@ Value =0A
         }
     }
 
-    private sealed class FixtureProvider : IFirmwareProvider
+    internal sealed class FixtureProvider : IFirmwareProvider
     {
         public FirmwareIdentity Identity = new("fixture-pc", "fixture-board", "F4", "boot-1");
         public string Fingerprint = "fixture-package";

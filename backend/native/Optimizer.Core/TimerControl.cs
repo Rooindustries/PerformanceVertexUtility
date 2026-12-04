@@ -162,7 +162,7 @@ public static class TimerControl
         OperationFiles.Write(path, launch);
         ProcessInfo created;
         try { created = LaunchWorker(executable, command, userToken, autostart); }
-        catch { File.Delete(path); throw; }
+        catch (Exception error) { OperationFiles.KeepFirst(error, () => File.Delete(path)); throw; }
         using var worker = new SafeProcessHandle(created.Process, ownsHandle: true);
         CloseHandle(created.Thread);
         try
@@ -188,18 +188,21 @@ public static class TimerControl
             }
             throw new TimeoutException("Timer worker did not confirm acquisition.");
         }
-        catch
+        catch (Exception failure)
         {
-            if (!autostart) OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), launch);
-            if (!WaitForWorker(worker, autostart ? 0u : 5000u))
+            OperationFiles.KeepFirst(failure, () =>
             {
-                if (!TerminateProcess(worker, uint.MaxValue))
+                if (!autostart) OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), launch);
+                if (!WaitForWorker(worker, autostart ? 0u : 5000u))
                 {
-                    var error = Marshal.GetLastWin32Error();
-                    if (error != 5 || !WaitForWorker(worker, 0)) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
+                    if (!TerminateProcess(worker, uint.MaxValue))
+                    {
+                        var error = Marshal.GetLastWin32Error();
+                        if (error != 5 || !WaitForWorker(worker, 0)) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
+                    }
+                    WaitForWorker(worker, uint.MaxValue);
                 }
-                WaitForWorker(worker, uint.MaxValue);
-            }
+            });
             throw;
         }
     }
@@ -310,6 +313,7 @@ public static class TimerControl
         using var process = Process.GetCurrentProcess();
         var state = new TimerWorkerState(launch, process.Id, process.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!, false, false, 0, null, 0, null);
         OperationFiles.Write(StatePath(roots), state);
+        Exception? failure = null;
         try
         {
             var power = new TimerPower { Version = 1, ControlMask = 4, StateMask = 0 };
@@ -334,7 +338,7 @@ public static class TimerControl
                 Thread.Sleep(100);
             }
         }
-        catch (Exception error) { state = state with { Error = error.Message }; }
+        catch (Exception error) { failure = error; state = state with { Error = error.Message }; }
         finally
         {
             if (state.Acquired)
@@ -342,7 +346,7 @@ public static class TimerControl
                 var result = NtSetTimerResolution(5000, false, out var interval);
                 state = state with { ReleaseStatus = result, ReturnedInterval = interval, Released = result >= 0, Error = result < 0 ? "NtSetTimerResolution(release) failed with NTSTATUS 0x" + result.ToString("X8") : state.Error };
             }
-            OperationFiles.Write(StatePath(roots), state);
+            OperationFiles.KeepFirst(failure, () => OperationFiles.Write(StatePath(roots), state));
         }
     }
     public static void RunAutostart(string root)

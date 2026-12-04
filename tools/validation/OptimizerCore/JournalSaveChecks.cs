@@ -30,6 +30,9 @@ static class JournalSaveChecks
         RunProcessControls(check);
         RunFileCleanup(check);
         RunRestorePoint(check);
+        RunRestorePointFrequency(check);
+        RunFirmware(check);
+        RunTimerWorker(check);
         RunApplicationCleanup(check);
     }
 
@@ -156,6 +159,96 @@ static class JournalSaveChecks
         }
         finally { Directory.Delete(directory, true); }
         check(!Directory.Exists(directory), "Journal save validation removes its restore point records");
+    }
+
+    static void RunRestorePointFrequency(Action<bool, string> check)
+    {
+        var directory = TestFixtures.InheritingRoot("journal-save-restore-frequency");
+        var recovery = @"Software\RooIndustriesTweakTests\" + Guid.NewGuid().ToString("N") + @"\Recovery";
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        OwnedRegistryKey? owned = null;
+        try
+        {
+            owned = OwnedRegistryKey.Create(hive, recovery);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_RECOVERY", recovery);
+            var id = Guid.NewGuid().ToString("N");
+            var frequency = (TweakEngine)typeof(RestorePoints).GetMethod("FrequencyEngine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, null)!;
+            var plan = new RestorePointPreview(OperationOwner.Current(), id, "Roo Industries settings " + id, [], frequency.Preview("restore-point-" + id, [new("restore-point-frequency", "allow")]));
+            var preview = Path.Combine(directory, "preview.json");
+            var journal = Path.Combine(directory, "journal.json");
+            OperationFiles.Write(preview, plan);
+            using (var key = hive.OpenSubKey(recovery, true)!) key.SetValue("State", "unreadable");
+            var denied = new UnauthorizedAccessException("Access to the frequency review is denied.");
+            OperationFiles.Writing = (path, _) =>
+            {
+                if (Path.GetFileName(path) == "frequency-review.json") throw denied;
+                if (Path.GetFileName(path) == "frequency-restore.json") throw new IOException("Saving the frequency restore also failed.");
+            };
+            Exception? thrown = null;
+            try { RestorePoints.Create(preview, OperationFiles.HashFile(preview), journal); }
+            catch (Exception error) { thrown = error; }
+            finally { OperationFiles.Writing = null; }
+            var saved = OperationFiles.Read<RestorePointJournal>(journal);
+            check(plan.Frequency is not null && ReferenceEquals(thrown, denied) && saved is { Phase: "prepared", Sequence: 0 },
+                "A restore point whose frequency step fails and whose frequency cleanup then fails stops with the first error, before asking Windows | got: "
+                + thrown?.GetType().Name + " " + thrown?.Message + " " + saved.Phase);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_RECOVERY", null);
+            owned?.Dispose();
+            Directory.Delete(directory, true);
+        }
+        check(!Directory.Exists(directory) && hive.OpenSubKey(recovery) is null, "Journal save validation removes its restore point frequency records and test settings key");
+    }
+
+    static void RunFirmware(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("journal-save-firmware");
+        try
+        {
+            var script = new FirmwareScript(Encoding.UTF8.GetBytes(FirmwareChecks.ExportText));
+            var edits = new Dictionary<string, string> { [script.Questions.Single(q => q.Name == "Performance mode").Id] = "01", [script.Questions.Single(q => q.Name == "Startup delay").Id] = "7" };
+            var provider = new FirmwareChecks.FixtureProvider();
+            var flow = new FirmwareWorkflow(provider, root);
+            var directory = flow.Load();
+            var hash = flow.Review(directory, edits);
+            var journal = Path.Combine(directory, "journal.json");
+            var stopped = Stops(journal, "restartRequired", () => flow.Apply(directory, hash));
+            var saved = OperationFiles.Read<FirmwareJournal>(journal);
+            check(stopped && provider.ImportCalls == 1 && saved.Status == "importing",
+                "A firmware import whose result and attention notes both can't be saved stops with the first error and keeps the import marked unfinished | got: " + saved.Status);
+        }
+        finally { Directory.Delete(root, true); }
+        check(!Directory.Exists(root), "Journal save validation removes its firmware records");
+    }
+
+    static void RunTimerWorker(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("journal-save-timer");
+        try
+        {
+            var assembly = System.Reflection.Assembly.GetEntryAssembly()!.Location;
+            var launch = Path.Combine(root, "launch.json");
+            OperationFiles.Write(launch, new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), root, assembly, OperationFiles.HashFile(assembly)));
+            var state = Path.Combine(root, "session.json");
+            var denied = new UnauthorizedAccessException("Access to the timer state is denied.");
+            var saves = 0;
+            OperationFiles.Writing = (path, _) =>
+            {
+                if (!string.Equals(path, state, StringComparison.OrdinalIgnoreCase)) return;
+                if (++saves == 2) throw denied;
+                if (saves > 2) throw new IOException("A later save of the timer state also failed.");
+            };
+            Exception? thrown = null;
+            try { TimerControl.RunWorker(launch); }
+            catch (Exception error) { thrown = error; }
+            finally { OperationFiles.Writing = null; }
+            check(ReferenceEquals(thrown, denied) && saves == 3,
+                "A timer worker whose acquired and final states both can't be saved releases the timer and stops with the first error | got: " + thrown?.GetType().Name + " " + thrown?.Message + " after " + saves + " saves");
+        }
+        finally { Directory.Delete(root, true); }
+        check(!Directory.Exists(root), "Journal save validation removes its timer records");
     }
 
     static void RunApplicationCleanup(Action<bool, string> check)

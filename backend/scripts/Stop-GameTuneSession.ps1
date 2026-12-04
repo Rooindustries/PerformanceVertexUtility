@@ -157,7 +157,12 @@ function New-GameTuneRestorePreview {
     }
 }
 
+$gate = $null
 try {
+    if ($ConfirmApply) {
+        $gate = Enter-RooIndustriesGovernorGate
+        if ($null -eq $gate) { throw 'Game Tune is busy saving another change. Nothing was restored. Try again in a moment.' }
+    }
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null
@@ -519,4 +524,4 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
-}
+} finally { Exit-RooIndustriesGovernorGate $gate }

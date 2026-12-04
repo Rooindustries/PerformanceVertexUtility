@@ -23,6 +23,15 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
+function Invoke-RooIndustriesKeepFirst($First, [scriptblock]$Cleanup) {
+    try { & $Cleanup }
+    catch {
+        if ($null -eq $First) { throw }
+        $First.Exception.Data['RooIndustries.LaterError'] = $_.Exception.Message
+        throw $First
+    }
+}
+
 function Get-RooIndustriesOperationTemporaries([string]$Full) {
     $directory = [IO.Path]::GetDirectoryName($Full)
     if (-not [IO.Directory]::Exists($directory)) { return @() }

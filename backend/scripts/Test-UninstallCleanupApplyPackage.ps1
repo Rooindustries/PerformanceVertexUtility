@@ -275,18 +275,29 @@ function Measure-PipedChildApply([hashtable]$Arguments, [string]$Root, [int]$Wai
     $watch.Stop()
     return [pscustomobject]@{ finished = $finished; seconds = $watch.Elapsed.TotalSeconds; hostExited = $child.WaitForExit(0) }
 }
-function Invoke-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Root) {
+function Start-ChildScript([string]$Script, [hashtable]$Arguments, [string]$Prelude, [string]$Root) {
     $argsPath = Join-Path $Root ('child arguments ' + [guid]::NewGuid().ToString('N') + '.json')
     $Arguments | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $argsPath -Encoding UTF8
-    $script = Join-Path $Root ('child apply ' + [guid]::NewGuid().ToString('N') + '.ps1')
-    $log = $script + '.log'
-    Set-Content -LiteralPath $script -Encoding UTF8 -Value ("param([string]`$ApplyScript,[string]`$ArgumentsPath,[string]`$OutputPath)`n`$ErrorActionPreference='Stop'`n" + $Prelude + "`n`$values=@{}; (Get-Content -LiteralPath `$ArgumentsPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { `$values[`$_.Name]=`$_.Value }`n`$values.ExactTargetAllowlist=[string[]]@(`$values.ExactTargetAllowlist)`n& `$ApplyScript @values *> `$OutputPath`n")
-    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ('-NoProfile -ExecutionPolicy Bypass -File "' + $script + '" -ApplyScript "' + $applyScript + '" -ArgumentsPath "' + $argsPath + '" -OutputPath "' + $log + '"'))
+    $runner = Join-Path $Root ('child run ' + [guid]::NewGuid().ToString('N') + '.ps1')
+    $log = $runner + '.log'
+    Set-Content -LiteralPath $runner -Encoding UTF8 -Value ("param([string]`$RunScript,[string]`$ArgumentsPath,[string]`$OutputPath)`n`$ErrorActionPreference='Stop'`n" + $Prelude + "`n`$values=@{}; (Get-Content -LiteralPath `$ArgumentsPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { `$values[`$_.Name]=`$_.Value }`nif (`$values.ContainsKey('ExactTargetAllowlist')) { `$values.ExactTargetAllowlist=[string[]]@(`$values.ExactTargetAllowlist) }`n& `$RunScript @values *> `$OutputPath`n")
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ('-NoProfile -ExecutionPolicy Bypass -File "' + $runner + '" -RunScript "' + $Script + '" -ArgumentsPath "' + $argsPath + '" -OutputPath "' + $log + '"'))
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
-    $child = [Diagnostics.Process]::Start($start)
-    if (-not $child.WaitForExit(90000)) { $child.Kill(); throw 'The child apply run did not return.' }
-    if (Test-Path -LiteralPath $log) { return @(Get-Content -LiteralPath $log) }
+    return @{ child = [Diagnostics.Process]::Start($start); log = $log }
+}
+function Invoke-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Root) {
+    $run = Start-ChildScript $applyScript $Arguments $Prelude $Root
+    if (-not $run.child.WaitForExit(90000)) { $run.child.Kill(); throw 'The child apply run did not return.' }
+    if (Test-Path -LiteralPath $run.log) { return @(Get-Content -LiteralPath $run.log) }
     return @()
+}
+$late = New-Object System.Collections.Generic.List[string]
+function Check([bool]$Condition, [string]$Message) {
+    if ($Condition) { Write-Host "PASS $Message" } else { $late.Add($Message) | Out-Null; Write-Host "FAIL $Message" }
+}
+function Wait-Signal([string]$Path, $Process) {
+    $until = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Path -LiteralPath $Path) -and -not $Process.HasExited -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
 }
 function Refresh-Hashes($Case) {
     Write-Input $Case.official $Case.args.OfficialPreviewPath; Write-Input $Case.manifest $Case.args.CleanupManifestPath
@@ -378,13 +389,39 @@ try {
         (Get-Item -LiteralPath $journalFile).IsReadOnly=$false
         $saved=Get-Content -LiteralPath $journalFile -Raw | ConvertFrom-Json
         $tried=@($saved.fileBackups | Where-Object deleteAttempted).Count
+        Assert ($tried -eq $nth - 1 -and [bool]$saved.executionStarted -eq ($nth -gt 1) -and (Test-Path $case.targets[0]) -eq ($nth -eq 1) -and (Test-Path $case.targets[1])) "A cleanup whose delete intent $nth can't be saved records no deletion it never tried"
         $replay=Read-Result (& $applyScript @a)
-        Assert ($tried -eq $nth - 1 -and [bool]$saved.executionStarted -eq ($nth -gt 1) -and $replay.summary.restoreReady -eq ($nth -gt 1) -and (Test-Path $case.targets[0]) -eq ($nth -eq 1) -and (Test-Path $case.targets[1])) "A cleanup whose delete intent $nth can't be saved records no deletion it never tried"
+        $cache=Join-Path $case.targets[0] 'nested\data.txt'
+        if ($nth -eq 1) {
+            $copies=@(Get-ChildItem -LiteralPath $a.BackupRoot | Where-Object { $_.Name -match '^[0-9a-f]{32}$' }).Count
+            Check (-not $replay.executionReused -and $replay.summary.deletedCount -eq 2 -and $replay.summary.restoreReady -and $copies -eq 2) "The same review runs again after a cleanup that stopped before its first delete, and keeps no copies from the stopped run (reused $($replay.executionReused), $copies copies)"
+            $undo=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+            Check ($undo.status -eq 'success' -and (Test-Path $case.targets[1]) -and (Test-Path $cache)) 'Undo after that run puts back both items'
+            continue
+        }
+        Assert ($replay.executionReused -and $replay.summary.restoreReady -and (Test-Path $case.targets[1])) 'A replay of a cleanup that started never deletes more'
         Remove-Item -LiteralPath $case.targets[1] -Force
         $undo=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
-        $cache=Join-Path $case.targets[0] 'nested\data.txt'
         Assert ($undo.status -eq 'success' -and -not (Test-Path $case.targets[1]) -and (Get-Content $cache -Raw).Trim() -eq 'original cache') "Undo after it puts back only what it deleted, and keeps a file removed since then removed ($nth)"
     }
+    $case=New-Case 'undo-during-apply'; $a=$case.args
+    $signal=Join-Path $case.root 'signal'
+    $pauseApply="Set-PSBreakpoint -Command Write-RooIndustriesCleanupJournal -Action { if (-not `$global:rooPaused -and @(`$journal.fileBackups | Where-Object deleted).Count -eq 1) { `$global:rooPaused=`$true; [IO.File]::WriteAllText('$signal apply paused',''); " +
+        "`$until=[DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path -LiteralPath '$signal apply go') -and [DateTime]::UtcNow -lt `$until) { Start-Sleep -Milliseconds 50 } } } | Out-Null"
+    $pauseUndo="Set-PSBreakpoint -Command New-CleanupRestoreGate -Action { if (-not `$global:rooPaused) { `$global:rooPaused=`$true; [IO.File]::WriteAllText('$signal undo paused',''); " +
+        "`$until=[DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path -LiteralPath '$signal undo go') -and [DateTime]::UtcNow -lt `$until) { Start-Sleep -Milliseconds 50 } } } | Out-Null"
+    $applyRun=Start-ChildScript $applyScript $a $pauseApply $case.root
+    Wait-Signal "$signal apply paused" $applyRun.child
+    $undoRun=Start-ChildScript $restoreScript (@{ RollbackManifestPath=$a.RollbackManifestPath } + $realRestore) $pauseUndo $case.root
+    Wait-Signal "$signal undo paused" $undoRun.child
+    [IO.File]::WriteAllText("$signal apply go", '')
+    $applied=$applyRun.child.WaitForExit(90000)
+    [IO.File]::WriteAllText("$signal undo go", '')
+    $undone=$undoRun.child.WaitForExit(90000)
+    $early=Read-Result (Get-Content -LiteralPath $undoRun.log)
+    $missing=@($case.targets | Where-Object { -not (Test-Path -LiteralPath $_) }).Count
+    $again=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Check ($applied -and $undone -and (Test-Path "$signal apply paused") -and -not ($early.status -eq 'success' -and $missing -gt 0) -and $again.status -eq 'success' -and @($case.targets | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) "An Undo started while Apply is still deleting never reports success with a deleted item left out, and the next Undo puts everything back ($($early.status), $missing missing)"
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -412,6 +449,7 @@ public class RooIndustriesHandoffFixture {
         if(args[1]=="child"){Thread.Sleep(3000);File.WriteAllText(args[0]+".done","finished");return 0;}
         if(args[1]=="child-hang"){Thread.Sleep(120000);return 0;}
         if(args[1]=="noop")return 0;
+        if(args[1]=="count"){File.AppendAllText(args[0]+".launches","launched"+Environment.NewLine);return 0;}
         if(args[1]=="pipe-holder"){
             string shell=Path.Combine(Path.GetDirectoryName(args[0]),"shell host\\explorer.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(shell));
@@ -455,6 +493,16 @@ public class RooIndustriesHandoffFixture {
     }
 }
 '@ -OutputAssembly $handoffExe -OutputType ConsoleApplication
+    $case=New-HandoffCase 'official-denied-claim' 'count'; $a=$case.args
+    $denyClaim="`$global:rooStage=0; `$global:rooSaves=0; Set-PSBreakpoint -Command Write-RooIndustriesOperationJson -Action { if (`$global:rooStage -eq 1) { (Get-Item -LiteralPath '$claimPath').IsReadOnly=`$false; Remove-Item -LiteralPath '$claimPath'; `$global:rooStage=2 } " +
+        "elseif (`$global:rooStage -eq 0 -and `$journal.officialRunnerAttempted -eq `$true -and ((`$global:rooSaves+=1) -eq 2)) { [IO.Directory]::CreateDirectory('$(Split-Path $claimPath -Parent)') | Out-Null; [IO.File]::WriteAllText('$claimPath',''); (Get-Item -LiteralPath '$claimPath').IsReadOnly=`$true; `$global:rooStage=1 } } | Out-Null"
+    $refused=Read-Result (Invoke-ChildApply $a $denyClaim $case.root)
+    $saved=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
+    $launches=Join-Path $case.root 'remover state.launches'
+    Check ($refused.status -eq 'failed' -and -not $saved.executionStarted -and -not $saved.officialRunnerAttempted -and -not (Test-Path -LiteralPath $launches) -and -not (Test-Path -LiteralPath $claimPath)) "An app remover whose claim can't be saved is recorded as never started ($($refused.status))"
+    $replay=Read-Result (& $applyScript @a)
+    Check (-not $replay.executionReused -and $replay.summary.officialRunnerCompleted -and @(Get-Content -LiteralPath $launches).Count -eq 1) "The same review runs the remover once after a claim that couldn't be saved ($($replay.status))"
+    Assert ($late.Count -eq 0) ('Cleanup save checks failed: ' + ($late -join '; '))
     $case=New-HandoffCase 'handoff' 'handoff'; $a=$case.args
     $handoff=Read-Result (& $applyScript @a)
     Assert ($handoff.status -eq 'cleanup-review-required' -and $handoff.summary.officialRunnerCompleted -and (Test-Path -LiteralPath ($case.remover+'.done'))) 'A leftover-tab remover that hands off to a temporary copy completes only after that copy finishes'
