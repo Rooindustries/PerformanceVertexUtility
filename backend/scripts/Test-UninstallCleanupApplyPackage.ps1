@@ -7,6 +7,11 @@ $markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().To
 $swapRoot = $tempRoot + '-swap'
 $swapAway = $swapRoot + '-away'
 $swapOther = $swapRoot + '-other'
+$keyParent = $tempRoot + '-key'
+$keyRoot = Join-Path $keyParent 'RooIndustriesOptimizationSuite'
+$keyOther = Join-Path $keyParent 'other'
+$keyAside = Join-Path $keyParent 'aside'
+$appMarkers = 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
@@ -17,6 +22,43 @@ function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
     Write-Host "PASS $Message"
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+public sealed class RooIndustriesLockWatch : IDisposable {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputSize, IntPtr output, uint outputSize, IntPtr returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CancelIoEx(SafeFileHandle handle, IntPtr overlapped);
+    readonly SafeFileHandle handle;
+    readonly IntPtr overlapped;
+    public readonly ManualResetEvent Reached = new ManualResetEvent(false);
+    public RooIndustriesLockWatch(string path) {
+        handle = CreateFileW(path, 0x80000000, 7, IntPtr.Zero, 4, 0x40000000, IntPtr.Zero);
+        if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        overlapped = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeOverlapped)));
+        NativeOverlapped value = new NativeOverlapped();
+        value.EventHandle = Reached.SafeWaitHandle.DangerousGetHandle();
+        Marshal.StructureToPtr(value, overlapped, false);
+        if (DeviceIoControl(handle, 0x00090008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, overlapped) || Marshal.GetLastWin32Error() != 997) {
+            handle.Dispose();
+            Marshal.FreeHGlobal(overlapped);
+            throw new InvalidOperationException("Windows did not grant the lock file watch.");
+        }
+    }
+    public void Dispose() {
+        CancelIoEx(handle, overlapped);
+        handle.Dispose();
+        Reached.WaitOne(5000);
+        Marshal.FreeHGlobal(overlapped);
+    }
+}
+'@
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
 function Read-Result($Output) { ($Output -join [Environment]::NewLine) | ConvertFrom-Json }
 Add-Type -TypeDefinition @'
@@ -299,7 +341,7 @@ function Refresh-Hashes($Case) {
 function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) { Protect-RooIndustriesFixtureFolder $Root $markerKey $ProtectedAtUtc }
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot,$swapRoot,$swapAway,$swapOther)
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot,$swapRoot,$swapAway,$swapOther,$keyParent)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
@@ -371,20 +413,43 @@ try {
     New-RooIndustriesFixtureFolder $swapRoot
     Set-FixtureProtection $swapRoot ([DateTime]::UtcNow.AddMinutes(-1))
     Copy-Item -LiteralPath $a.RollbackManifestPath -Destination $swapManifest
-    $signal = Join-Path $tempRoot 'swap-signal'
+    $heldOutput = Join-Path $tempRoot 'held-restore.json'
     $heldArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $restoreScript + '" -RollbackManifestPath "' + $swapManifest + '"'
-    $heldArgs += ' -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply -FixtureMarkerKey "' + $markerKey + '"'
-    $heldArgs += ' -FixtureHoldSignal "' + $signal + '" -OutputPath "' + $signal + '.json"'
-    $heldRestore = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $heldArgs -WindowStyle Hidden -PassThru
+    $heldArgs += ' -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply -FixtureMarkerKey "' + $markerKey + '" -OutputPath "' + $heldOutput + '"'
+    $watch = [RooIndustriesLockWatch]::new($swapManifest + '.lock')
     try {
+        $heldRestore = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $heldArgs -WindowStyle Hidden -PassThru
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
-        while (-not (Test-Path -LiteralPath ($signal + '.held')) -and -not $heldRestore.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-        $reachedCopy = Test-Path -LiteralPath ($signal + '.held')
+        while (-not $watch.Reached.WaitOne(200) -and -not $heldRestore.HasExited -and [DateTime]::UtcNow -lt $deadline) { }
+        $reachedCopy = $watch.Reached.WaitOne(0) -and -not $heldRestore.HasExited
         $during = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'")
-    } finally { [IO.File]::WriteAllText($signal + '.release', '') }
+    } finally { $watch.Dispose() }
     if (-not $heldRestore.WaitForExit(90000)) { $heldRestore.Kill(); throw 'The held restore did not finish.' }
-    $kept = Get-Content -LiteralPath ($signal + '.json') -Raw | ConvertFrom-Json
+    $kept = Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json
     Assert ($reachedCopy -and $during -like 'REFUSED*' -and $kept.status -eq 'success') ('A restore keeps its protected folder in place from its check to its copy, then restores from it (' + $during + ')')
+    New-RooIndustriesFixtureFolder $keyParent
+    foreach ($folder in @($keyRoot, $keyOther)) {
+        New-RooIndustriesFixtureFolder $folder
+        Protect-RooIndustriesFixtureFolder $folder $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
+    }
+    Remove-Item -LiteralPath $keyRoot -Recurse -Force
+    $movedIn = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $keyOther + "' -NewName '" + (Split-Path $keyRoot -Leaf) + "'")
+    $case = New-Case 'moved-in'; $a = $case.args
+    $a.BackupRoot = Join-Path $keyRoot 'backup'; $a.RollbackManifestPath = Join-Path $keyRoot 'backup\rollback.json'
+    $refusedApply = Read-Result (& $applyScript @a)
+    $gate = @($refusedApply.gates | Where-Object { $_.gateId -eq 'recovery-storage-trusted' })
+    $selected = ''
+    try { $selected = Get-RooIndustriesLocalDataRoot -LocalData $keyParent -Protected } catch { $selected = $_.Exception.Message }
+    Assert ($selected -like '*not the folder the app protected*') ('Scripts asking for the protected data folder refuse another protected folder moved into its path: ' + $selected)
+    Assert ($movedIn -eq 'DONE' -and $refusedApply.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and (Test-Path $case.targets[0]) -and -not (Test-Path $a.RollbackManifestPath)) ("A cleanup doesn't save its backup in another protected folder moved into the data folder's path (" + $movedIn + ')')
+    Rename-Item -LiteralPath $keyRoot -NewName (Split-Path $keyAside -Leaf)
+    New-RooIndustriesFixtureFolder $keyRoot
+    Protect-RooIndustriesFixtureFolder $keyRoot $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
+    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $keyParent -Protected) -eq $keyRoot) 'Scripts take the data folder again once it is protected again'
+    $applied = Read-Result (& $applyScript @a)
+    $restored = Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply)
+    if ($restored.status -ne 'success') { Write-Host ($restored | ConvertTo-Json -Depth 12) }
+    Assert ($applied.status -eq 'success' -and $restored.status -eq 'success' -and (Get-Content (Join-Path $case.targets[0] 'nested\data.txt') -Raw).Trim() -eq 'original cache') 'Once the data folder is protected again, the cleanup saves its backup there and the restore brings the files back'
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
@@ -797,6 +862,14 @@ try {
     throw
 } finally {
     try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
+    $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers, $true)
+    if ($markers) {
+        foreach ($folder in @($keyRoot, $keyOther)) {
+            $name = Get-RooIndustriesDataRootMarkerName $folder
+            foreach ($suffix in '', '|protected-at', '|identity') { $markers.DeleteValue($name + $suffix, $false) }
+        }
+        $markers.Dispose()
+    }
     $cleanupFailure=$null
     try { Stop-FixtureProcesses }
     catch {
@@ -804,7 +877,7 @@ try {
         Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
     }
     try {
-        foreach ($folder in @($tempRoot, $swapRoot, $swapAway, $swapOther)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
+        foreach ($folder in @($tempRoot, $swapRoot, $swapAway, $swapOther, $keyParent)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
     }
     catch {
         if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }

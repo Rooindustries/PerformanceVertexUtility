@@ -5,8 +5,7 @@ param(
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved,
-    [string]$FixtureMarkerKey = '',
-    [string]$FixtureHoldSignal = ''
+    [string]$FixtureMarkerKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,7 +58,6 @@ try {
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }
-    if ($FixtureHoldSignal -and -not $AllowDisposableFixtureApply) { throw 'A fixture hold signal requires AllowDisposableFixtureApply.' }
     if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
@@ -119,11 +117,6 @@ try {
             foreach ($backup in $backups) {
                 if (-not (Test-RooIndustriesCleanupPathWithin ([string]$backup.backupPath) $fixtureBackups)) { throw ("Restore backup is outside the fixture's backup folder: " + $backup.backupPath) }
             }
-        }
-        if ($FixtureHoldSignal) {
-            [IO.File]::WriteAllText($FixtureHoldSignal + '.held', '')
-            $released = [DateTime]::UtcNow.AddSeconds(60)
-            while (-not [IO.File]::Exists($FixtureHoldSignal + '.release') -and [DateTime]::UtcNow -lt $released) { Start-Sleep -Milliseconds 50 }
         }
         $lock = [System.IO.FileStream]::new($manifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         foreach ($backup in $backups) {

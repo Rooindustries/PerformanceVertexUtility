@@ -101,7 +101,7 @@ function Get-RooIndustriesFolderProblem([string]$Path) {
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'it is a link'}
     $acl=$item.GetAccessControl()
     if(-not $acl.AreAccessRulesProtected){return 'it inherits permissions'}
-    if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return 'it is not owned by Administrators'}
+    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544'){return 'it is not owned by Administrators'}
     $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow'})
     if(@($rules|Where-Object {$_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){return 'it does not limit owner rights'}
     $writers=@($rules|Where-Object {$trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
@@ -109,10 +109,14 @@ function Get-RooIndustriesFolderProblem([string]$Path) {
     return ''
 }
 
-function Assert-RooIndustriesProtectedFolder([string]$Path) {
+function Assert-RooIndustriesProtectedFolder([string]$Path,[switch]$Identity) {
     if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){return}
     $problem=Get-RooIndustriesFolderProblem $Path
     if(-not $problem -and -not (Test-RooIndustriesDataRootMarked $Path)){$problem='the app never protected it'}
+    if(-not $problem -and $Identity){
+        $handle=Open-RooIndustriesProtectedFolder $Path (Get-Item -LiteralPath (Get-RooIndustriesMarkerKey ''))
+        if($handle){$handle.Dispose()}else{$problem='it is not the folder the app protected'}
+    }
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
@@ -146,9 +150,9 @@ function Open-RooIndustriesProtectedFolder([string]$Directory,$Key) {
 }
 
 function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey='') {
-    $hold=[pscustomobject]@{written=$false;handles=[Collections.Generic.List[IDisposable]]::new()}
+    $hold=[pscustomobject]@{written=$false;trusted=$true;handles=[Collections.Generic.List[IDisposable]]::new()}
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
-    if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $hold}
+    if(-not $key){return $hold}
     $full=[IO.Path]::GetFullPath($Path)
     $latest=$null;$verified=$true
     for($directory=[IO.Path]::GetDirectoryName($full);$directory;$directory=[IO.Path]::GetDirectoryName($directory)){
@@ -160,6 +164,8 @@ function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey=''
         if($null -eq $at -or -not $handle){$verified=$false;continue}
         if($null -eq $latest -or [int64]$at -gt $latest){$latest=[int64]$at}
     }
+    $hold.trusted=$verified
+    if(-not (Test-Path -LiteralPath $full -PathType Leaf)){return $hold}
     $created=(Get-Item -LiteralPath $full -Force).CreationTimeUtc.ToFileTimeUtc()
     $hold.written=$verified -and ($null -ne $latest) -and $created -gt $latest
     return $hold
@@ -266,7 +272,7 @@ function Get-RooIndustriesLocalDataRoot {
     if(Test-RooIndustriesDataRootMigrationInFlight $LocalData $script:RooIndustriesLegacyIdentity.dataFolder){throw 'The app is preparing your saved settings. Try again in a moment.'}
     $current=Join-Path $LocalData 'RooIndustriesOptimizationSuite'
     $root=if((Test-Path -LiteralPath $legacy -PathType Container) -and -not ((Test-RooIndustriesDataRootMarked $current $FixtureMarkerKey) -and -not (Test-RooIndustriesDataRootMarked $legacy $FixtureMarkerKey))){$legacy}else{$current}
-    if($Protected){Assert-RooIndustriesProtectedFolder $root}
+    if($Protected){Assert-RooIndustriesProtectedFolder $root -Identity}
     return $root
 }
 
