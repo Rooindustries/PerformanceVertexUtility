@@ -40,7 +40,7 @@ try {
     New-Item -ItemType Directory -Path $root | Out-Null
     Set-RooIndustriesValidationNormalPriority
     $kill = 'Stop-Process -Id $PID -Force'
-    $scripts = $PSScriptRoot.Replace("'", "''")
+    $startScript = Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'
     $probeName = 'RooIndustriesRecoveryProbe.exe'
     $foreign = 'Another program changed a saved app setting. Its value was kept; review the session before restoring.'
     $kept = "Left as another program set it: $probeName CPU priority (High), $probeName memory priority (3)."
@@ -62,8 +62,8 @@ try {
         $changes = @((Read-RooIndustriesJsonFile $Path).snapshots | ForEach-Object { $_.controlChanges })
         return [string]@($changes | Where-Object control -eq $Control)[0].outcome
     }
-    function StartedWith([string]$Folder, [string]$Hook, [string]$Command) {
-        $process = Start-RooIndustriesHeldGameTune $Folder ($Hook + '; ' + $Command)
+    function StartedWith([string]$Folder, [string]$Hook, [string]$Script, [hashtable]$Parameters) {
+        $process = Start-RooIndustriesHeldGameTune $Folder $Hook $Script $Parameters
         $owned.Add($process) | Out-Null
         return $process
     }
@@ -72,7 +72,9 @@ try {
         Stop-RooIndustriesValidationProcess $Process
         return ($exited -and $Process.ExitCode -ne 0)
     }
-    function KilledBy([string]$Folder, [string]$Hook, [string]$Command) { return Stopped (StartedWith $Folder $Hook $Command) }
+    function KilledBy([string]$Folder, [string]$Hook, [string]$Script, [hashtable]$Parameters) {
+        return Stopped (StartedWith $Folder $Hook $Script $Parameters)
+    }
     function OnBreak([string]$Command, [string]$When, [string]$Then) {
         return "Set-PSBreakpoint -Command $Command -Action { if ($When) { $Then } } | Out-Null"
     }
@@ -104,10 +106,9 @@ try {
                 $start = Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'
                 $review = & $start -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
                 Write-RooIndustriesOperationJson $review.review $reviewPath
-                $reviewArgs = "-ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
-                $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
-                    "-PollIntervalSeconds 1 -MaxDurationSeconds 120 $reviewArgs -ConfirmApply"
-                $killed = KilledBy $directory $point.hook $command
+                $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 120 }
+                $parameters += @{ ReviewPath = $reviewPath; ReviewSha256 = (Get-FileHash $reviewPath).Hash; ConfirmApply = $true }
+                $killed = KilledBy $directory $point.hook $startScript $parameters
                 $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
                 $run = [pscustomobject]@{ Path = $path; Game = $game }
                 $backupPath = [string](Read-RooIndustriesJsonFile $path).backupManifestPath
@@ -160,9 +161,9 @@ try {
     $state = Join-Path $directory 'state'
     Write-RooIndustriesOperationJson $probeProfile $profile
     $hook = OnBreak 'Write-RooIndustriesOperationJson' "`$change.outcome -eq 'applied'" $kill
-    $command = "& '$scripts\Apply-ProcessProfile.ps1' -ProfilePath '$profile' -TargetGameProcessName '$probeName' " +
-        "-StateRoot '$state' -ConfirmApply"
-    $killed = KilledBy $directory $hook $command
+    $apply = Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1'
+    $parameters = @{ ProfilePath = $profile; TargetGameProcessName = $probeName; StateRoot = $state; ConfirmApply = $true }
+    $killed = KilledBy $directory $hook $apply $parameters
     $backups = Join-Path $state 'process-profile-backups'
     $backupPath = @(Get-ChildItem -LiteralPath $backups -Filter 'backup.json' -Recurse -File)[0].FullName
     $saved = Outcome $backupPath 'priorityClass'
@@ -197,9 +198,8 @@ try {
             $profile = Join-Path $directory 'profile.json'
             $state = Join-Path $directory 'state'
             Write-RooIndustriesOperationJson $probeProfile $profile
-            $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
-                "-PollIntervalSeconds 1 -MaxDurationSeconds 120 -ConfirmApply"
-            $controller = StartedWith $directory $point.hook $command
+            $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 120; ConfirmApply = $true }
+            $controller = StartedWith $directory $point.hook $startScript $parameters
             $sessions = Join-Path $state 'game-tune-sessions'
             $path = Wait-For "$name first CPU priority apply" {
                 try {
@@ -265,9 +265,8 @@ try {
         $data = $probeProfile | ConvertTo-Json -Depth 5 | ConvertFrom-Json
         $data.foregroundGame.priorityClass = $Targets[0]
         Write-RooIndustriesOperationJson $data $profile
-        $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
-            "-PollIntervalSeconds 1 -MaxDurationSeconds 120 -ConfirmApply"
-        $controller = StartedWith $directory $Hook $command
+        $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 120; ConfirmApply = $true }
+        $controller = StartedWith $directory $Hook $startScript $parameters
         $sessions = Join-Path $state 'game-tune-sessions'
         $next = @($Targets | Select-Object -Skip 1) + @($Final | Where-Object { $_ })
         $index = 0
@@ -279,13 +278,13 @@ try {
                     if ($cpu.outcome -ceq 'applied' -and $cpu.proposedValue -ceq $target) { $found }
                 } catch { $null }
             }
+            Wait-RooIndustriesGameTuneHold $controller $directory
             if ($index -lt $next.Count) {
                 $data.foregroundGame.priorityClass = $next[$index]
                 Write-RooIndustriesOperationJson $data $profile
             }
             $index++
         }
-        Wait-RooIndustriesGameTuneHold $controller $directory
         return [pscustomobject]@{ Path = $path; Game = $game; Controller = $controller; Folder = $directory }
     }
     function Closed($Run, [string]$Name, [string]$Kept) {
@@ -365,7 +364,7 @@ try {
     if (-not $text.Contains($readback)) { throw 'The process writer readback was not found.' }
     $throw = "        if (`$control -eq 'priorityClass') { throw 'Windows could not read back CPU priority.' }"
     [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback))
-    $from = (Join-Path $patched 'scripts').Replace("'", "''")
+    $from = Join-Path $patched 'scripts\Start-GameTuneSession.ps1'
     foreach ($ended in $false, $true) {
         $name = 'readback-throws-' + $(if ($ended) { 'restore' } else { 'recover' })
         $directory = Join-Path $root $name
@@ -374,9 +373,8 @@ try {
         $profile = Join-Path $directory 'profile.json'
         $state = Join-Path $directory 'state'
         Write-RooIndustriesOperationJson $probeProfile $profile
-        $command = "& '$from\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
-            "-PollIntervalSeconds 1 -MaxDurationSeconds 120 -ConfirmApply"
-        $controller = StartedWith $directory '' $command
+        $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 120; ConfirmApply = $true }
+        $controller = StartedWith $directory '' $from $parameters
         $sessions = Join-Path $state 'game-tune-sessions'
         $path = Wait-For "$name first poll" {
             try {
@@ -413,6 +411,40 @@ try {
         }
         $done = $done -and (Priority $game) + ' ' + (Memory $game) -eq 'Normal 2'
         Check $done "$name puts back the original CPU priority, says so and offers no Restore"
+        Stop-RooIndustriesValidationProcess $game
+    }
+
+    $clocked = Join-Path $root 'second-clock'
+    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $clocked 'scripts') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $clocked 'profiles') -Recurse
+    $early = Join-Path $clocked 'scripts\Start-GameTuneSession.ps1'
+    $durationCheck = '($stopwatch.Elapsed.TotalSeconds + $PollIntervalSeconds)'
+    $text = [IO.File]::ReadAllText($early)
+    if (-not $text.Contains($durationCheck)) { throw 'The session duration check was not found.' }
+    [IO.File]::WriteAllText($early, $text.Replace($durationCheck, '($stopwatch.ElapsedMilliseconds / 1000 + $PollIntervalSeconds)'))
+    foreach ($case in @(
+            @{ name = 'hold-second-clock'; script = $early; seconds = 240; said = 'The game-tune session ended on its own before the test released it.' },
+            @{ name = 'hold-expired'; script = $startScript; seconds = 0; said = 'The game-tune session hold expired before the test released it.' })) {
+        $directory = Join-Path $root $case.name
+        $game = Probe $directory
+        $profile = Join-Path $directory 'profile.json'
+        $state = Join-Path $directory 'state'
+        Write-RooIndustriesOperationJson $probeProfile $profile
+        $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 1; ConfirmApply = $true }
+        $controller = Start-RooIndustriesHeldGameTune $directory '' $case.script $parameters $case.seconds
+        $owned.Add($controller) | Out-Null
+        $message = ''
+        try {
+            if ($case.seconds) { Complete-RooIndustriesGameTuneHold $controller $directory }
+            else { Wait-RooIndustriesGameTuneHold $controller $directory }
+        } catch { $message = $_.Exception.Message }
+        Check ($message -ceq $case.said) "$($case.name) fails the hold by name: $message"
+        $ended = $controller.WaitForExit(60000)
+        Check $ended "$($case.name) session ends within 60 s"
+        $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
+        if ($path -and (Read-RooIndustriesJsonFile $path).restorable) {
+            & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $path -ConfirmApply | Out-Null
+        }
         Stop-RooIndustriesValidationProcess $game
     }
 } catch {

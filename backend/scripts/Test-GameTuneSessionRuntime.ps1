@@ -218,9 +218,9 @@ try {
         }
         ($profile | ConvertTo-Json -Depth 16) | Set-Content -LiteralPath $profilePath -Encoding UTF8
 
-        $arguments = "-ProfilePath '$profilePath' -TargetGameProcessName 'RooIndustriesTuneProbe.exe' -PollIntervalSeconds 1 " +
-            "-MaxDurationSeconds 1 -StateRoot '$stateRoot' -ConfirmApply"
-        $start = Invoke-RooIndustriesHeldGameTuneStart $liveRoot $stateRoot $arguments
+        $parameters = @{ ProfilePath = $profilePath; TargetGameProcessName = 'RooIndustriesTuneProbe.exe'; PollIntervalSeconds = 1 }
+        $parameters += @{ MaxDurationSeconds = 1; StateRoot = $stateRoot; ConfirmApply = $true }
+        $start = Invoke-RooIndustriesHeldGameTuneStart $liveRoot $parameters
         $afterApply = Get-RooIndustriesProcessControlState $probe.Id $null -ReadGpu
 
         if ($start.dryRun -eq $false -and $start.status -eq 'completed' -and @($start.changedItems).Count -ge 1) {
@@ -333,10 +333,9 @@ try {
             }
         }
         ($closedProfile | ConvertTo-Json -Depth 16) | Set-Content -LiteralPath $closedProfilePath -Encoding UTF8
-        $closedState = Join-Path $closedRoot 'state'
-        $arguments = "-ProfilePath '$closedProfilePath' -TargetGameProcessName 'RooIndustriesTuneProbe.exe' -PollIntervalSeconds 1 " +
-            "-MaxDurationSeconds 1 -StateRoot '$closedState' -ConfirmApply"
-        $closedStart = Invoke-RooIndustriesHeldGameTuneStart $closedRoot $closedState $arguments
+        $parameters = @{ ProfilePath = $closedProfilePath; TargetGameProcessName = 'RooIndustriesTuneProbe.exe'; PollIntervalSeconds = 1 }
+        $parameters += @{ MaxDurationSeconds = 1; StateRoot = (Join-Path $closedRoot 'state'); ConfirmApply = $true }
+        $closedStart = Invoke-RooIndustriesHeldGameTuneStart $closedRoot $parameters
         if (@($closedStart.changedItems).Count -lt 1) { throw 'The closed-game probe was not tuned.' }
         Stop-RooIndustriesValidationProcess $closedProbe
         $closedRestore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $closedStart.sessionPath -ConfirmApply | ConvertFrom-Json

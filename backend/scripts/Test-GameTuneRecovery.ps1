@@ -39,23 +39,21 @@ function Interrupted([string]$Name, [switch]$AppOwner) {
     $profile = Join-Path $directory 'profile.json'
     $state = Join-Path $directory 'state'
     $reviewPath = Join-Path $directory 'review.json'
-    $scripts = $PSScriptRoot.Replace("'", "''")
     $profileData = [pscustomobject]@{ schemaVersion = 1; profileId = 'recovery-probe'; name = 'Recovery probe'; profileKind = 'process-controls'; foregroundGame = @{ ruleId = 'recovery-game'; processNames = @('RooIndustriesRecoveryProbe.exe'); priorityClass = 'AboveNormal'; reason = 'Disposable recovery probe.' }; protectedCatalogPath = (Join-Path $PSScriptRoot '..\profiles\protected-processes.json'); targetGames = @(); rules = @(); safeCandidates = @(); protectedCompanions = @(); protectedPreviewProcessNames = @() }
     Write-RooIndustriesOperationJson $profileData $profile
     $review = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
-    $reviewArgs = ''
+    $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 120; ConfirmApply = $true }
     if ($null -ne $review.review) {
         Write-RooIndustriesOperationJson $review.review $reviewPath
-        $reviewArgs = " -ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+        $parameters += @{ ReviewPath = $reviewPath; ReviewSha256 = (Get-FileHash $reviewPath).Hash }
     }
-    $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' -PollIntervalSeconds 1 -MaxDurationSeconds 120$reviewArgs -ConfirmApply"
     $appController = $null
     if ($AppOwner) {
         $appController = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 600' -WindowStyle Hidden -PassThru
         $owned.Add($appController) | Out-Null
-        $command += " -ControllerProcessId $($appController.Id) -ControllerStartTimeUtc '$($appController.StartTime.ToUniversalTime().ToString('o'))'"
+        $parameters += @{ ControllerProcessId = $appController.Id; ControllerStartTimeUtc = $appController.StartTime.ToUniversalTime().ToString('o') }
     }
-    $controller = Start-RooIndustriesHeldGameTune $directory $command
+    $controller = Start-RooIndustriesHeldGameTune $directory '' (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') $parameters
     $owned.Add($controller) | Out-Null
     $sessionPath = Wait-For { $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions'); if ($path -and (Priority $game) -eq 'AboveNormal') { $path } }
     Wait-For { try { $saved = Read-RooIndustriesJsonFile $sessionPath; $backup = [string]$saved.backupManifestPath; [int]$saved.pollCount -ge 1 -and $backup -and (Test-Path -LiteralPath $backup) -and @((Read-RooIndustriesJsonFile $backup).snapshots | ForEach-Object { $_.controlChanges } | Where-Object outcome -eq 'applied').Count } catch { $false } } | Out-Null
@@ -159,13 +157,13 @@ try {
     $state = Join-Path $run.Directory 'state'
     $reviewPath = Join-Path $run.Directory 'second-review.json'
     $review = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
-    $arguments = "-ProfilePath '$profile' -StateRoot '$state' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -ControllerProcessId $($run.App.Id) " +
-        "-ControllerStartTimeUtc '$($run.App.StartTime.ToUniversalTime().ToString('o'))' -ConfirmApply"
+    $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 1; ConfirmApply = $true }
+    $parameters += @{ ControllerProcessId = $run.App.Id; ControllerStartTimeUtc = $run.App.StartTime.ToUniversalTime().ToString('o') }
     if ($null -ne $review.review) {
         Write-RooIndustriesOperationJson $review.review $reviewPath
-        $arguments += " -ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+        $parameters += @{ ReviewPath = $reviewPath; ReviewSha256 = (Get-FileHash $reviewPath).Hash }
     }
-    $second = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $run.Directory 'second') $state $arguments
+    $second = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $run.Directory 'second') $parameters
     Check ($second.status -eq 'completed' -and -not $second.restorable -and -not [string]::IsNullOrWhiteSpace($second.sessionPath) -and (Test-Path -LiteralPath $second.sessionPath -PathType Leaf) -and $second.sessionPath -ne $run.Path) 'A second Start on the tuned game creates a separate empty session'
     $before = & (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1') -StateRoot $state -RecoverInterrupted | ConvertFrom-Json
     Check ($before.restorable -and $before.sessionPath -eq $run.Path) 'A newer empty session cannot hide the older Restore'
