@@ -37,14 +37,17 @@ public static class FakeHost {
         Console.In.ReadToEnd();
         if (mode == "json") { Console.WriteLine("not json"); return 0; }
         if (mode == "crash") { Console.Write("{\"schemaVersion\":1,\"status\":"); return unchecked((int)0xE0434352); }
-        var completed = "{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"trusted\":";
+        var completed = "{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"trusted\":";
         if (mode == "fields") { Console.WriteLine(completed + "\"yes\"}}"); return 0; }
         if (mode == "after") { Console.WriteLine(completed + "true}}"); return 1; }
-        var rest = ",\"status\":\"completed\",\"data\":{\"trusted\":true}}";
+        var rest = ",\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"trusted\":true}}";
         if (mode == "version-text") { Console.WriteLine("{\"schemaVersion\":\"1\"" + rest); return 0; }
         if (mode == "version-flag") { Console.WriteLine("{\"schemaVersion\":true" + rest); return 0; }
         if (mode == "version-twice") { Console.WriteLine("{\"schemaVersion\":\"1\",\"schemaVersion\":1" + rest); return 0; }
-        var listed = completed.Replace("{\"trusted", "[{\"trusted") + "true}]}";
+        if (mode == "name-quote") { Console.WriteLine(completed + "false,'label':1,'label':2}}"); return 0; }
+        if (mode == "name-bare") { Console.WriteLine(completed + "false,label:1,label:2}}"); return 0; }
+        if (mode == "name-date") { Console.WriteLine(completed + "false,\"\\/Date(0)\\/\":1,\"/Date(0)/\":2}}"); return 0; }
+        var listed = completed.Replace("{\"note", "[{\"note") + "true}]}";
         if (mode == "data-list") { Console.WriteLine(listed); return 0; }
         if (mode == "answer-list") { Console.WriteLine("[" + completed + "true}}]"); return 0; }
         if (mode == "older") {
@@ -60,14 +63,25 @@ public static class FakeHost {
 $fakeWorker=@'
 param([string]$Action,[string]$PolicyRoot,[string]$HostDirectory,[switch]$ConfirmApply)
 if($Action -ne 'Sync'){throw 'unexpected worker action'}
-$version=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-version.txt') -Raw).Trim()
-if($version -eq '1'){Enable-ScheduledTask -TaskName 'TASK'|Out-Null}
-'{"schemaVersion":'+$version+',"status":"completed","data":{"registered":true,"enabled":true,"paused":false}}'
+$reply=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-reply.txt') -Raw).Trim()
+if($reply.Contains('"registered"')){Enable-ScheduledTask -TaskName 'TASK'|Out-Null}
+$reply
 '@
 $clm='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; '
+$counter=@'
+function ConvertFrom-Json {
+    [CmdletBinding()]param([Parameter(ValueFromPipeline=$true)][string]$InputObject)
+    process {
+        Add-Content -LiteralPath 'COUNTED' -Value $InputObject
+        Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $InputObject
+    }
+}
+'@
 function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix='',[string]$Extra=''){
     $log=Join-Path $app ($Name+'.log')
-    $command=$Prefix+"try { & '"+$Script+"' -Action "+$Action+" -AppRoot '"+$app+"' -StatePath '"+$state+"'"
+    $counted=Join-Path $app ($Name+'.converted')
+    $command=$Prefix+$counter.Replace('COUNTED',$counted)+"`n"
+    $command+="try { & '"+$Script+"' -Action "+$Action+" -AppRoot '"+$app+"' -StatePath '"+$state+"'"
     $command+=" -LogPath '"+$log+"'"+$Extra
     $command+="; exit `$LASTEXITCODE } catch { `$_ | Out-String | Write-Error; exit 99 }"
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -77,19 +91,21 @@ function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Pre
         return [pscustomobject]@{exit=-1;log=('setup did not finish within 5 minutes '+$stopped)}
     }
     $text=if(Test-Path -LiteralPath $log){(Get-Content -LiteralPath $log) -join ' / '}else{''}
-    return [pscustomobject]@{exit=$process.ExitCode;log=$text}
+    $converted=if(Test-Path -LiteralPath $counted){Get-Content -LiteralPath $counted -Raw}else{''}
+    return [pscustomobject]@{exit=$process.ExitCode;log=$text;converted=$converted}
 }
 function Get-HostProcess {
     $all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'")
     return @($all|Where-Object {$_.ExecutablePath -ieq $hostExe})
 }
-function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Prefix='',[string]$Extra=''){
+function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Prefix='',[string]$Extra='',[switch]$Unread){
     $run=Invoke-Setup $Name $Script 'Suspend' $Prefix $Extra
     $untouched=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     $left=(Get-HostProcess).Count
     $refused=$run.exit -notin 0,-1 -and $run.log -match 'could not say whether a governor rules folder is protected'
-    Check ($refused -and $untouched -and -not $recovery -and $left -eq 0) ($Label+': '+$run.log)
+    $unread=-not ($Unread -and $run.converted -match 'fake reply')
+    Check ($refused -and $unread -and $untouched -and -not $recovery -and $left -eq 0) ($Label+': '+$run.log)
 }
 function Get-Identity {
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers)
@@ -99,6 +115,16 @@ function Remove-Identity {
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers,$true)
     try {$key.DeleteValue($marker+'|identity',$false)} finally {$key.Dispose()}
 }
+$tree=[Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$null)
+$commands=$tree.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst]},$true)
+$conversions=@($commands|Where-Object {$_.GetCommandName() -eq 'ConvertFrom-Json'}|ForEach-Object {
+    $owner=$_.Parent
+    while($owner -and $owner -isnot [Management.Automation.Language.FunctionDefinitionAst]){$owner=$owner.Parent}
+    [string]$owner.Name
+}|Sort-Object -Unique)
+$readers='ConvertFrom-HelperJson,Read-SetupJson,Test-GovernorDotNet'
+$message='Setup converts JSON only in its helper gate and its own saved files: '
+Check (($conversions -join ',') -eq $readers) ($message+($conversions -join ', '))
 try {
     $hostDirectory=Join-Path $app 'backend\bin\optimizer'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
@@ -147,21 +173,29 @@ try {
     }
     $worker=Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
     [IO.File]::WriteAllText($worker,$fakeWorker.Replace('TASK',$task))
-    $versions=[ordered]@{text='"1"';'a yes or no'='true';number='1'}
-    foreach($version in $versions.Keys){
-        [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-version.txt'),$versions[$version])
-        $name='full-sync-'+$version.Replace(' ','-')
+    $data=',"status":"completed","data":{"note":"fake reply","enabled":true'
+    $replies=[ordered]@{
+        'its version as text'='{"schemaVersion":"1"'+$data+'}}'
+        'its version as a yes or no'='{"schemaVersion":true'+$data+'}}'
+        'a repeated single-quoted name'='{"schemaVersion":1'+$data+',''label'':1,''label'':2}}'
+        'a repeated unquoted name'='{"schemaVersion":1'+$data+',label:1,label:2}}'
+        'a repeated escaped date-shaped name'='{"schemaVersion":1'+$data+',"\/Date(0)\/":1,"/Date(0)/":2}}'
+        good='{"schemaVersion":1,"status":"completed","data":{"registered":true,"enabled":true,"paused":false}}'
+    }
+    foreach($reply in $replies.Keys){
+        [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-reply.txt'),$replies[$reply])
+        $name='full-sync-'+$reply.Replace(' ','-')
         Invoke-Setup ($name+'-suspend') $fullSetup 'Suspend'|Out-Null
         $synced=Invoke-Setup ($name+'-resume') $fullSetup 'Resume'
         $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
-        $message='Full setup '
-        if($version -eq 'number'){
+        if($reply -eq 'good'){
             $accepted=$synced.exit -eq 0 -and $synced.log -match 'Governor synced'
-            Check ($accepted -and $enabled) ($message+'accepts the governor worker''s reply: '+$synced.log)
+            Check ($accepted -and $enabled) ('Full setup accepts the governor worker''s reply: '+$synced.log)
         } else {
             $refused=$synced.exit -eq 2 -and $synced.log -match 'Sync failed: invalid response'
-            $message+='refuses a governor worker reply with its version as '+$version+': '
-            Check ($refused -and $enabled) ($message+$synced.log)
+            $unread=$reply -notlike 'a repeated*' -or $synced.converted -notmatch 'fake reply'
+            $message='Full setup refuses, before converting it, a governor worker reply with '+$reply+': '
+            Check ($refused -and $unread -and $enabled) ($message+$synced.log)
         }
     }
     Remove-Item -LiteralPath $worker
@@ -200,6 +234,9 @@ try {
         'version-text'='answers with its version as text'
         'version-flag'='answers with its version as a yes or no'
         'version-twice'='answers with its version twice'
+        'name-quote'='answers with a repeated single-quoted name'
+        'name-bare'='answers with a repeated unquoted name'
+        'name-date'='answers with a repeated escaped date-shaped name'
         'data-list'='answers with a list where its answer belongs'
         'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
@@ -210,18 +247,24 @@ try {
             [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         }
         $label='When the app''s helper '+$failures[$mode]+', setup changes no governor task and stops'
-        Test-Refused ('host-'+$mode) $alone $label
-        if($mode -like 'version-*'){Test-Refused ('clm-'+$mode) $fullSetup ('In Constrained Language Mode too: '+$label) $clm}
+        $unread=$mode -eq 'version-twice' -or $mode -like 'name-*'
+        Test-Refused ('host-'+$mode) $alone $label -Unread:$unread
+        if($unread -or $mode -like 'version-*'){
+            Test-Refused ('clm-'+$mode) $fullSetup ('In Constrained Language Mode too: '+$label) $clm -Unread:$unread
+        }
     }
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
-    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'version-twice')
-    $suspended=Invoke-Setup 'twice-suspend' $fullSetup 'Suspend' '' $incoming
-    $resumed=Invoke-Setup 'twice-resume' $fullSetup 'Resume' '' $incoming
-    $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
-    $refused=$suspended.log -match 'policy-status failed' -and $resumed.log -match 'Timer startup refresh failed'
-    $message='Full setup refuses the installed helper''s answer with its version twice: '
-    Check ($refused -and $resumed.exit -eq 0 -and $enabled) ($message+$suspended.log+' / '+$resumed.log)
+    foreach($mode in 'version-twice','name-quote','name-bare','name-date'){
+        [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
+        $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
+        $resumed=Invoke-Setup ('direct-'+$mode+'-resume') $fullSetup 'Resume' '' $incoming
+        $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+        $refused=$suspended.log -match 'policy-status failed' -and $resumed.log -match 'Timer startup refresh failed'
+        $unread=($suspended.converted+$resumed.converted) -notmatch 'fake reply'
+        $message='Full setup refuses, before converting it, the installed helper''s answer when it '+$failures[$mode]+': '
+        Check ($refused -and $unread -and $resumed.exit -eq 0 -and $enabled) ($message+$suspended.log+' / '+$resumed.log)
+    }
     [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'older')
     if($OlderHost){
         Remove-Item -LiteralPath $hostDirectory -Recurse -Force

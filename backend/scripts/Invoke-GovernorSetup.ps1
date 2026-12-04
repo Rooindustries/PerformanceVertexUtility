@@ -294,45 +294,46 @@ function Get-UserLocalFolder([string]$Sid){
     return (Get-Item -LiteralPath $local -Force -ErrorAction Stop).FullName.TrimEnd('\')
 }
 
-function Test-JsonNamesUnique([string]$Text){
+function ConvertFrom-HelperJson([string]$Text){
+    $quoted='"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*"'
+    $scalar='-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null'
+    $token=[regex]('\G[ \t\r\n]*(?:('+$quoted+')|('+$scalar+')|([{}\[\]:,]))')
     $names=@{}
-    $inObject=@{}
+    $closers=@{}
     $depth=0
-    $expectName=$false
-    $i=$Text.IndexOfAny([char[]]'"{}[],')
-    while($i -ge 0){
-        $c=$Text[$i]
-        if($c -eq '"'){
-            $end=$i
-            do {
-                $end=$Text.IndexOf('"',$end+1)
-                if($end -lt 0){return $false}
-                $slashes=0
-                while($Text[$end-1-$slashes] -eq '\'){$slashes++}
-            } while($slashes % 2)
-            if($expectName){
-                $name=$Text.Substring($i+1,$end-$i-1)
-                if($name.Contains('\')){$name=ConvertFrom-Json -InputObject ('"'+$name+'"') -ErrorAction Stop}
-                if($names[$depth].ContainsKey($name)){return $false}
-                $names[$depth][$name]=$true
-                $expectName=$false
-            }
-            $i=$end
-        }
-        elseif($c -eq '{'){$depth++;$inObject[$depth]=$true;$names[$depth]=@{};$expectName=$true}
-        elseif($c -eq '['){$depth++;$inObject[$depth]=$false}
-        elseif($c -eq ','){$expectName=$inObject[$depth]}
-        else{$depth--}
-        $i=$Text.IndexOfAny([char[]]'"{}[],',$i+1)
+    $expect='open'
+    $at=0
+    for($match=$token.Match($Text,0);$match.Success;$match=$token.Match($Text,$at)){
+        $at=$match.Index+$match.Length
+        $mark=$match.Groups[3].Value
+        $string=$match.Groups[1].Value
+        if($expect -eq 'end'){return $null}
+        if($expect -eq 'colon'){
+            if($mark -ne ':'){return $null}
+            $expect='value'
+        } elseif($expect -eq 'next' -and $mark -eq ','){
+            $expect=if($closers[$depth] -eq '}'){'name'}else{'value'}
+        } elseif($expect -in 'next','first' -and $mark -and $mark -eq $closers[$depth]){
+            $depth--
+            $expect=if($depth -eq 0){'end'}else{'next'}
+        } elseif($expect -in 'name','first' -and $closers[$depth] -eq '}'){
+            if(-not $string){return $null}
+            $name=[regex]::Unescape($string.Substring(1,$string.Length-2))
+            if($names[$depth].ContainsKey($name)){return $null}
+            $names[$depth][$name]=$true
+            $expect='colon'
+        } elseif($expect -in 'value','first','open'){
+            if($mark -eq '{'){$depth++;$closers[$depth]='}';$names[$depth]=@{};$expect='first'}
+            elseif($mark -eq '[' -and $expect -ne 'open'){$depth++;$closers[$depth]=']';$expect='first'}
+            elseif(-not $mark -and $expect -ne 'open'){$expect='next'}
+            else{return $null}
+        } else {return $null}
     }
-    return $true
+    if($expect -ne 'end' -or $Text.Substring($at) -notmatch '^[ \t\r\n]*$'){return $null}
+    try {return (ConvertFrom-Json -InputObject $Text -ErrorAction Stop)} catch {return $null}
 }
 
-function Get-HostAnswerData([string]$Text){
-    try {
-        if(-not (Test-JsonNamesUnique $Text)){return $null}
-        $Answer=ConvertFrom-Json -InputObject $Text -ErrorAction Stop
-    } catch {return $null}
+function Get-HostAnswerData($Answer){
     if($Answer -isnot [Management.Automation.PSCustomObject]){return $null}
     $version=$Answer.schemaVersion
     if(($version -isnot [int] -and $version -isnot [long]) -or $version -ne 1){return $null}
@@ -365,7 +366,7 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
         $answer=Get-Content -LiteralPath $out -Raw
     } catch {return $null}
     finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    $data=Get-HostAnswerData $answer
+    $data=Get-HostAnswerData (ConvertFrom-HelperJson $answer)
     if($null -eq $data -or $data.trusted -isnot [bool]){return $null}
     return $data.trusted
 }
@@ -515,9 +516,7 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim()}
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
@@ -525,17 +524,19 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
     foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
     $json=$request|ConvertTo-Json -Depth 5 -Compress
     $run=Start-HostProcess $HostAction $json ''
-    if($run.exitCode -ne 0 -and [string]$run.result.error.message -match "Could not find file '.*\\-'"){
+    $answer=ConvertFrom-HelperJson $run.text
+    if($run.exitCode -ne 0 -and [string]$answer.error.message -match "Could not find file '.*\\-'"){
         $directory=New-AdminOnlyDirectory (Join-Path $AppRoot ('setup-request-'+[Guid]::NewGuid().ToString('N')))
         try {
             $path=Join-Path $directory 'request.json'
             [IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
             $run=Start-HostProcess $HostAction '' $path
+            $answer=ConvertFrom-HelperJson $run.text
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
-    $data=Get-HostAnswerData $run.text
+    $data=Get-HostAnswerData $answer
     if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $null -eq $data){
-        $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
+        $reason=if($answer -and $answer.error.message){[string]$answer.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){ConvertTo-Json -InputObject $run.text -Compress}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
     return $data
@@ -548,12 +549,11 @@ function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=ConvertFrom-Json -InputObject $text -ErrorAction Stop} catch {}}
-    $data=Get-HostAnswerData $text
+    $answer=ConvertFrom-HelperJson $text
+    $data=Get-HostAnswerData $answer
     if($code -ne 0 -or $errors.Count -gt 0 -or -not $text.StartsWith('{') -or $null -eq $data){
-        $messages=@($result.errors|ForEach-Object {$_.message}|Where-Object {$_})
-        $reason=if($errors.Count){($errors -join ' ').Trim()}elseif($messages.Count){$messages -join '; '}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+$text}
+        $messages=@($answer.errors|ForEach-Object {$_.message}|Where-Object {$_})
+        $reason=if($errors.Count){($errors -join ' ').Trim()}elseif($messages.Count){$messages -join '; '}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+(ConvertTo-Json -InputObject $text -Compress)}
         if($code -ne 0){$reason='exit '+$code+': '+$reason}
         throw ($WorkerAction+' failed: '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
