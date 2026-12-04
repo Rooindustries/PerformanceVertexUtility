@@ -1,9 +1,24 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 
+$script:RooIndustriesSuiteLedgers = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'RooIndustriesBaselineLedgers'
+
+function Get-RooIndustriesFolderId([string]$Path) {
+    $text = (& fsutil.exe file queryFileID $Path 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $text -notmatch '0x[0-9a-fA-F]+') { throw ('Could not read the file ID of ' + $Path + ': ' + $text) }
+    return $Matches[0].ToLowerInvariant()
+}
+
 function New-RooIndustriesFixtureFolder([string]$Path) {
+    $made = -not [IO.Directory]::Exists($Path)
     [IO.Directory]::CreateDirectory($Path)|Out-Null
-    [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),[string]$env:ROO_INDUSTRIES_SUITE_TOKEN)
+    [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
+    $token = $env:ROO_INDUSTRIES_SUITE_TOKEN
+    if ($made -and $token) {
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        $line = $token + '|' + (Get-RooIndustriesFolderId $full) + '|' + $full + "`r`n"
+        [IO.File]::AppendAllText((Join-Path $script:RooIndustriesSuiteLedgers ($token + '.fixtures')), $line)
+    }
 }
 
 function Save-RooIndustriesEnvironment([string[]]$Names) {

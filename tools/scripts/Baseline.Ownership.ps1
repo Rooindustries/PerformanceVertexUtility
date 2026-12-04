@@ -1,49 +1,12 @@
 . (Join-Path $PSScriptRoot '..\..\backend\scripts\BrandCompatibility.Common.ps1')
-$script:SuiteLedgers = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'RooIndustriesBaselineLedgers'
+. (Join-Path $PSScriptRoot '..\..\backend\scripts\Validation.Common.ps1')
+$script:SuiteLedgers = $script:RooIndustriesSuiteLedgers
 $script:SuiteTraceKeys = @(
     'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',
     'SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
 )
 $script:SuiteRun = [Guid]::NewGuid().ToString('N')
 $script:LedgerOwners = @('S-1-5-18', 'S-1-5-32-544')
-if (-not ('RooIndustriesSuiteFolderLog' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.IO;
-public sealed class RooIndustriesSuiteFolderLog : IDisposable
-{
-    readonly FileSystemWatcher watcher;
-    readonly string log;
-    readonly object gate = new object();
-    volatile bool failed;
-    public RooIndustriesSuiteFolderLog(string folder, string log)
-    {
-        this.log = log;
-        watcher = new FileSystemWatcher(folder, "roo-industries-*");
-        watcher.NotifyFilter = NotifyFilters.DirectoryName;
-        watcher.InternalBufferSize = 65536;
-        watcher.Created += (sender, change) => Write(change.Name);
-        watcher.Renamed += (sender, change) => Write(change.Name);
-        watcher.Error += (sender, change) => { failed = true; Write("|missed"); };
-        watcher.EnableRaisingEvents = true;
-    }
-    public bool Failed { get { return failed; } }
-    void Write(string line)
-    {
-        lock (gate)
-        {
-            try { File.AppendAllText(log, line + Environment.NewLine); }
-            catch (Exception)
-            {
-                failed = true;
-                try { File.AppendAllText(log + ".missed", ""); } catch (Exception) { }
-            }
-        }
-    }
-    public void Dispose() { watcher.Dispose(); }
-}
-'@
-}
 
 function Enter-BaselineLock {
     $script:BaselineLock = [Threading.Mutex]::new($false, 'Global\RooIndustriesBaselineRun')
@@ -114,43 +77,80 @@ function Get-SuiteTraces {
     return $traces.ToArray()
 }
 
-function Get-TestFolderNames {
-    $temp = [IO.Path]::GetTempPath()
-    return @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'roo-industries-*' -Force | ForEach-Object { $_.Name })
+function Split-TaskArguments([string]$Text) {
+    if ($Text -match '[%\x00-\x1f]' -or $Text.Contains('\"') -or $Text.Contains('""')) { return $null }
+    if (([regex]::Matches($Text, '"')).Count % 2) { return $null }
+    return ,[string[]]@([regex]::Matches($Text, '(?:"[^"]*"|[^\s"])+') | ForEach-Object { $_.Value.Replace('"', '') })
 }
 
-function Get-TaskPrograms($Task) {
-    foreach ($action in @($Task.Actions)) {
-        $program = [string]$action.Execute
-        $arguments = [string]$action.Arguments
-        if (-not $program.Trim('"')) { continue }
-        $wrapped = '^--headless\s+(?:"([^"]+)"|(\S+))\s*(.*)$'
-        if ((Split-Path $program.Trim('"') -Leaf) -ieq 'conhost.exe' -and $arguments -match $wrapped) {
-            $program = $Matches[1] + $Matches[2]
-            $arguments = $Matches[3]
+function Get-PowerShellFile([string]$Arguments) {
+    $words = Split-TaskArguments $Arguments
+    if ($null -eq $words) { return $null }
+    $switches = @('-NoProfile', '-NonInteractive', '-NoLogo', '-Sta', '-Mta')
+    $valued = @('-ExecutionPolicy', '-WindowStyle')
+    for ($index = 0; $index -lt $words.Count; $index++) {
+        $word = $words[$index]
+        if ($switches -contains $word) { continue }
+        if ($valued -contains $word) { $index++; continue }
+        if ($word -eq '-File' -and $index + 1 -lt $words.Count -and $words[$index + 1] -match '^[A-Za-z]:\\.*\.ps1$') {
+            return $words[$index + 1]
         }
-        $leaf = (Split-Path $program.Trim('"') -Leaf) -replace '\.exe$', ''
-        $helper = '&call "[^"]+\\Start-RooIndustriesHelper\.cmd" " \?([^?"]+)'
-        if ($leaf -ieq 'cmd' -and $arguments -match $helper) { $program = $Matches[1] }
-        elseif ($leaf -in @('powershell', 'pwsh') -and $arguments -match '(?i)(?:^|\s)-File\s+(?:"([^"]+)"|(\S+))') {
-            $program = $Matches[1] + $Matches[2]
-        }
-        $program.Trim('"')
+        return $null
     }
+    return $null
 }
 
-function Test-SuiteTrace($Trace, $Folder) {
+function Get-HostKind([string]$Program) {
+    $system = [Environment]::GetFolderPath('System')
+    $known = @{
+        (Join-Path $system 'conhost.exe') = 'conhost'; 'conhost.exe' = 'conhost'
+        (Join-Path $system 'cmd.exe') = 'cmd'; 'cmd.exe' = 'cmd'
+        (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') = 'powershell'
+    }
+    foreach ($path in $known.Keys) { if ($Program -ieq $path) { return $known[$path] } }
+    return ''
+}
+
+function Get-ActionProgram($Action) {
+    $program = [string]$Action.Execute
+    $arguments = [string]$Action.Arguments
+    if ($program -match '^"([^"]+)"$') { $program = $Matches[1] }
+    if ($program -match '[%"]' -or $arguments -match '[%\x00-\x1f]') { return $null }
+    $kind = Get-HostKind $program
+    if ($kind -eq 'conhost') {
+        if ($arguments -notmatch '^--headless\s+(?:"([^"]+)"|([^\s"]+))(?:\s+(.*))?$') { return $null }
+        $program = $Matches[1] + $Matches[2]
+        $arguments = [string]$Matches[3]
+        $kind = Get-HostKind $program
+    }
+    if ($kind -eq 'cmd') {
+        $shape = '^/d /e:on /v:off /c set "SystemRoot=[^"&|<>^]+"&call "([^"&|<>^]+)" " \?([^"?&|<>^]+)(?:\?[^"?&|<>^]*){0,3}"$'
+        if ($arguments -notmatch $shape) { return $null }
+        $helper = Join-Path $script:RooIndustriesScriptsRoot 'Start-RooIndustriesHelper.cmd'
+        if ([IO.Path]::GetFullPath($Matches[1]) -ieq [IO.Path]::GetFullPath($helper)) { return $Matches[2] }
+        return $Matches[1]
+    }
+    if ($kind -eq 'powershell') { return Get-PowerShellFile $arguments }
+    return $program
+}
+
+function Test-SuiteTrace($Trace, $Owned) {
     if ($Trace.task) {
-        try {
-            $inside = @(Get-TaskPrograms $Trace.task | Where-Object {
-                $full = if ($_ -match '^[A-Za-z]:\\') { Get-RooIndustriesDataRootMarkerName $_ } else { '' }
-                $full.StartsWith($Folder.marker + '\', [StringComparison]::Ordinal)
-            })
-            return $inside.Count -gt 0
-        } catch { return $false }
+        $actions = @($Trace.task.Actions)
+        if (-not $actions.Count) { return $false }
+        foreach ($action in $actions) {
+            try { $program = Get-ActionProgram $action } catch { return $false }
+            if ($program -notmatch '^[A-Za-z]:\\') { return $false }
+            $full = Get-RooIndustriesDataRootMarkerName $program
+            if (-not @($Owned | Where-Object { $full.StartsWith($_.marker + '\', [StringComparison]::Ordinal) }).Count) { return $false }
+        }
+        return $true
     }
     $root = $Trace.name.Split('|')[0]
-    return $root -eq $Folder.marker -or $root.StartsWith($Folder.marker + '\', [StringComparison]::OrdinalIgnoreCase)
+    $inside = @($Owned | Where-Object {
+        $root -eq $_.marker -or $root.StartsWith($_.marker + '\', [StringComparison]::OrdinalIgnoreCase)
+    })
+    return $inside.Count -gt 0
 }
 
 function Remove-SuiteTrace($Trace, $Owned) {
@@ -158,8 +158,7 @@ function Remove-SuiteTrace($Trace, $Owned) {
         $fresh = Get-ScheduledTask -TaskPath $Trace.task.TaskPath -TaskName $Trace.task.TaskName -ErrorAction SilentlyContinue
         if (-not $fresh) { return '(gone before removal)' }
         $Trace.task = $fresh
-        $tied = @($Owned | Where-Object { Test-SuiteTrace $Trace $_ })
-        if (-not $tied.Count) { return '(kept: its action changed before removal)' }
+        if (-not (Test-SuiteTrace $Trace $Owned)) { return '(kept: its action changed before removal)' }
         $fresh | Stop-ScheduledTask -ErrorAction SilentlyContinue
         $fresh | Unregister-ScheduledTask -Confirm:$false
         return '(removed)'
@@ -170,49 +169,46 @@ function Remove-SuiteTrace($Trace, $Owned) {
     return '(removed)'
 }
 
-function Get-SuiteFolders($Record, [string[]]$Names) {
-    $temp = [IO.Path]::GetTempPath()
-    foreach ($name in @($Names | Where-Object { $_ -like 'roo-industries-*' -and $_ -notmatch '[\\/]' } | Sort-Object -Unique)) {
-        $folder = [IO.DirectoryInfo]::new((Join-Path $temp $name))
-        if (-not $folder.Exists) { continue }
-        $marker = [IO.FileInfo]::new((Join-Path $folder.FullName $script:RooIndustriesFixtureMarker))
-        if (-not $marker.Exists) { continue }
-        $links = ($folder.Attributes -bor $marker.Attributes) -band [IO.FileAttributes]::ReparsePoint
-        $token = if (-not $links -and $marker.Length -le 64) { [IO.File]::ReadAllText($marker.FullName) } else { '' }
-        $owned = $token -ceq $Record.token
-        $canonical = Get-RooIndustriesDataRootMarkerName $folder.FullName
-        [pscustomobject]@{ path = $folder.FullName; marker = $canonical; owned = $owned }
+function Get-SuiteFolders($Record) {
+    if (-not [IO.File]::Exists($Record.fixtures)) { return }
+    foreach ($line in [IO.File]::ReadAllLines($Record.fixtures)) {
+        if ($line -cnotmatch '^([0-9a-f]{32})\|(0x[0-9a-f]+)\|([A-Za-z]:\\[^|]+)$') {
+            [pscustomobject]@{ path = $line; marker = $null; owned = $false }
+            continue
+        }
+        $token = $Matches[1]
+        $id = $Matches[2]
+        $path = $Matches[3]
+        $folder = [IO.DirectoryInfo]::new($path)
+        $owned = $false
+        if ($token -ceq $Record.token -and $folder.Exists -and -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            try { $owned = (Get-RooIndustriesFolderId $path) -ceq $id } catch { $owned = $false }
+        }
+        $marker = if ($owned) { Get-RooIndustriesDataRootMarkerName $path } else { $null }
+        [pscustomobject]@{ path = $path; marker = $marker; owned = $owned }
     }
 }
 
-function Clear-SuiteRecord($Record, [string[]]$Names, [bool]$Incomplete) {
-    $folders = @(Get-SuiteFolders $Record $Names)
+function Clear-SuiteRecord($Record) {
+    $folders = @(Get-SuiteFolders $Record)
     $owned = @($folders | Where-Object { $_.owned })
     $messages = New-Object System.Collections.Generic.List[string]
     foreach ($folder in @($folders | Where-Object { -not $_.owned })) {
-        $messages.Add($folder.path + ' (kept: its test-fixture mark does not carry this suite''s token)')
+        $messages.Add($folder.path + ' (kept: not the folder this suite recorded making)')
     }
     foreach ($trace in @(Get-SuiteTraces | Where-Object { $_.id -notin $Record.before })) {
-        if (-not @($owned | Where-Object { Test-SuiteTrace $trace $_ }).Count) {
-            $messages.Add($trace.id + ' (kept: not tied to a test folder this suite marked)')
+        if (-not (Test-SuiteTrace $trace $owned)) {
+            $messages.Add($trace.id + ' (kept: not tied to a test folder this suite made)')
             continue
         }
         try { $messages.Add($trace.id + ' ' + (Remove-SuiteTrace $trace $owned)) }
         catch { $messages.Add($trace.id + ' (could not be removed: ' + $_.Exception.Message + ')') }
     }
-    if ($Incomplete -or $Names -contains '|missed' -or [IO.File]::Exists($Record.log + '.missed')) {
-        $messages.Add('the record of test folders this suite made is incomplete; values and tasks it could not tie were kept')
-    }
     return $messages.ToArray()
 }
 
-function Read-SuiteFolderLog($Record) {
-    if (-not [IO.File]::Exists($Record.log)) { return @() }
-    return @([IO.File]::ReadAllLines($Record.log))
-}
-
 function Remove-SuiteRecord($Record) {
-    foreach ($path in @($Record.log, ($Record.log + '.missed'), $Record.path)) { [IO.File]::Delete($path) }
+    foreach ($path in @($Record.fixtures, $Record.path)) { [IO.File]::Delete($path) }
 }
 
 function Read-SuiteRecord($File) {
@@ -231,7 +227,7 @@ function Read-SuiteRecord($File) {
     $strange = @($before | Where-Object { -not ($_ -is [string] -and $_ -match '^(value|task) ') })
     if (-not ($data.before -is [array]) -or $strange.Count) { return 'its list of earlier values and tasks is not valid' }
     return [pscustomobject]@{
-        path = $File.FullName; log = [IO.Path]::ChangeExtension($File.FullName, '.folders')
+        path = $File.FullName; fixtures = [IO.Path]::ChangeExtension($File.FullName, '.fixtures')
         run = $data.run; token = $data.token; pid = $data.pid; started = $data.started; suite = $data.suite; before = $before
     }
 }
@@ -258,7 +254,7 @@ function Clear-AbandonedSuites {
             continue
         }
         Write-Host ('CLEARING what a stopped run recorded in ' + $file.Name)
-        $cleared = @(Clear-SuiteRecord $record (Read-SuiteFolderLog $record) $false)
+        $cleared = @(Clear-SuiteRecord $record)
         foreach ($message in $cleared) { $messages.Add('stopped run: ' + $message) }
         Remove-SuiteRecord $record
     }
@@ -282,22 +278,17 @@ function Start-SuiteRecord([string]$Suite) {
     $path = Join-Path $script:SuiteLedgers ($token + '.json')
     [IO.File]::WriteAllText($path, ($record | ConvertTo-Json -Compress -Depth 3))
     $record | Add-Member -NotePropertyName path -NotePropertyValue $path
-    $record | Add-Member -NotePropertyName log -NotePropertyValue ([IO.Path]::ChangeExtension($path, '.folders'))
-    $record | Add-Member -NotePropertyName folders -NotePropertyValue @(Get-TestFolderNames)
-    $watcher = [RooIndustriesSuiteFolderLog]::new([IO.Path]::GetTempPath(), $record.log)
-    $record | Add-Member -NotePropertyName watcher -NotePropertyValue $watcher
+    $record | Add-Member -NotePropertyName fixtures -NotePropertyValue ([IO.Path]::ChangeExtension($path, '.fixtures'))
     return $record
 }
 
 function Complete-SuiteRecord($Record) {
-    $Record.watcher.Dispose()
     $problem = Get-LedgerProblem
     if ($problem) {
         $messages = @('the Baseline record folder ' + $problem + '; nothing of this suite was removed')
         $messages += @(Get-SuiteTraces | Where-Object { $_.id -notin $Record.before } | ForEach-Object { $_.id + ' (kept)' })
     } else {
-        $appeared = @(Get-TestFolderNames | Where-Object { $_ -notin $Record.folders })
-        $messages = @(Clear-SuiteRecord $Record (@(Read-SuiteFolderLog $Record) + $appeared) $Record.watcher.Failed)
+        $messages = @(Clear-SuiteRecord $Record)
         Remove-SuiteRecord $Record
     }
     foreach ($message in $messages) { Write-Host ('LEFTOVER ' + $message) }
