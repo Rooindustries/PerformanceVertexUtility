@@ -368,6 +368,25 @@ function Get-HostAnswerData($Answer){
     return $Answer.data
 }
 
+function Read-Utf8File([string]$Path){
+    $bytes=[byte[]]$(if($PSVersionTable.PSVersion.Major -ge 6){Get-Content -LiteralPath $Path -AsByteStream -Raw}else{Get-Content -LiteralPath $Path -Encoding Byte -Raw})
+    $at=if($bytes.Count -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF){3}else{0}
+    $text=while($at -lt $bytes.Count){
+        $lead=$bytes[$at]
+        $size=if($lead -lt 0x80){1}elseif($lead -ge 0xC2 -and $lead -le 0xDF){2}elseif($lead -ge 0xE0 -and $lead -le 0xEF){3}elseif($lead -ge 0xF0 -and $lead -le 0xF4){4}else{0}
+        if($size -eq 0 -or $at+$size -gt $bytes.Count){throw ('Not UTF-8: '+$Path)}
+        $point=$lead -band (0x7F,0x1F,0x0F,0x07)[$size-1]
+        for($next=$at+1;$next -lt $at+$size;$next++){
+            if(($bytes[$next] -band 0xC0) -ne 0x80){throw ('Not UTF-8: '+$Path)}
+            $point=$point*64+($bytes[$next] -band 0x3F)
+        }
+        if($point -lt (0,0x80,0x800,0x10000)[$size-1]){throw ('Not UTF-8: '+$Path)}
+        [char]::ConvertFromUtf32($point)
+        $at+=$size
+    }
+    return -join @($text)
+}
+
 function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
     $hostPath=if($VerdictHost){$VerdictHost}else{Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'}
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
@@ -389,7 +408,7 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
             return $null
         }
         if($process.ExitCode -ne 0){return $null}
-        $answer=Get-Content -LiteralPath $out -Raw -Encoding UTF8
+        $answer=Read-Utf8File $out
     } catch {return $null}
     finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     $data=Get-HostAnswerData (ConvertFrom-HelperJson $answer)
