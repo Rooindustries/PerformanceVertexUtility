@@ -179,3 +179,69 @@ foreach($folder in @($plan.folders)){
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
+
+function Start-RooIndustriesHeldGameTune([string]$Folder, [string]$Command) {
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    $hold = "`$global:rooHold = @{ Folder = '$($Folder.Replace("'", "''"))'; Until = [datetime]::UtcNow.AddSeconds(240) }`n" + @'
+Set-PSBreakpoint -Variable stopwatch -Mode Read -Action {
+    if ($global:rooHeld) { return }
+    $global:rooHeld = $true
+    $stopwatch | Add-Member -MemberType ScriptProperty -Name Elapsed -Force -Value {
+        $folder = $global:rooHold.Folder
+        if (Test-Path -LiteralPath (Join-Path $folder 'release')) { return [TimeSpan]::MaxValue }
+        if ([datetime]::UtcNow -ge $global:rooHold.Until) {
+            [IO.File]::WriteAllText((Join-Path $folder 'hold-expired'), '')
+            return [TimeSpan]::MaxValue
+        }
+        [IO.File]::WriteAllText((Join-Path $folder 'held'), '')
+        return [TimeSpan]::Zero
+    }
+} | Out-Null
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hold + "`n" + $Command))
+    $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    return Start-Process $shell -ArgumentList @('-NoProfile', '-EncodedCommand', $encoded) -WindowStyle Hidden -PassThru
+}
+
+function Wait-RooIndustriesGameTuneHold([System.Diagnostics.Process]$Process, [string]$Folder) {
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    while ($true) {
+        $exited = $Process.HasExited
+        if (Test-Path -LiteralPath (Join-Path $Folder 'held')) { return }
+        if ($exited) { throw 'The game-tune session ended without reaching its test hold.' }
+        if ([datetime]::UtcNow -ge $deadline) { throw 'The game-tune session did not reach its held end decision within 45 s.' }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+function Complete-RooIndustriesGameTuneHold([System.Diagnostics.Process]$Process, [string]$Folder) {
+    Wait-RooIndustriesGameTuneHold $Process $Folder
+    [IO.File]::WriteAllText((Join-Path $Folder 'release'), '')
+    $exited = $Process.WaitForExit(60000)
+    if (Test-Path -LiteralPath (Join-Path $Folder 'hold-expired')) { throw 'The game-tune session hold expired before the test released it.' }
+    if (-not $exited) { throw 'The game-tune session did not exit within 60 s after the test released it.' }
+}
+
+function Invoke-RooIndustriesHeldGameTuneStart([string]$Folder, [string]$StateRoot, [string]$Arguments) {
+    $output = Join-Path $Folder 'start.json'
+    $earlier = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $start = (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1').Replace("'", "''")
+    $process = Start-RooIndustriesHeldGameTune $Folder "& '$start' $Arguments -OutputPath '$($output.Replace("'", "''"))'"
+    try {
+        $deadline = [datetime]::UtcNow.AddSeconds(45)
+        $session = $null
+        while ($true) {
+            $exited = $process.HasExited
+            $session = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notin $earlier })[0]
+            $polled = $false
+            if ($session) { try { $polled = [int](Read-RooIndustriesJsonFile $session.FullName).pollCount -ge 1 } catch { $polled = $false } }
+            if ($polled -or $exited) { break }
+            if ([datetime]::UtcNow -ge $deadline) { throw 'The game-tune Start neither saved a poll nor ended within 45 s.' }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($session) { Complete-RooIndustriesGameTuneHold $process $Folder }
+        return (Read-RooIndustriesJsonFile $output)
+    } finally {
+        Stop-RooIndustriesValidationProcess $process
+    }
+}

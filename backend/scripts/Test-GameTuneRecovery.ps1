@@ -33,7 +33,7 @@ function Probe([string]$Directory) {
     $process.PriorityClass = 'Normal'
     return $process
 }
-function Interrupted([string]$Name, [switch]$AppOwner, [int]$Duration = 120) {
+function Interrupted([string]$Name, [switch]$AppOwner) {
     $directory = Join-Path $root $Name
     $game = Probe $directory
     $profile = Join-Path $directory 'profile.json'
@@ -55,12 +55,11 @@ function Interrupted([string]$Name, [switch]$AppOwner, [int]$Duration = 120) {
         $owned.Add($appController) | Out-Null
         $command += " -ControllerProcessId $($appController.Id) -ControllerStartTimeUtc '$($appController.StartTime.ToUniversalTime().ToString('o'))'"
     }
-    $command = $command.Replace('-MaxDurationSeconds 120', "-MaxDurationSeconds $Duration")
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $controller = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-EncodedCommand',$encoded -WindowStyle Hidden -PassThru
+    $controller = Start-RooIndustriesHeldGameTune $directory $command
     $owned.Add($controller) | Out-Null
     $sessionPath = Wait-For { $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions'); if ($path -and (Priority $game) -eq 'AboveNormal') { $path } }
     Wait-For { try { $saved = Read-RooIndustriesJsonFile $sessionPath; $backup = [string]$saved.backupManifestPath; [int]$saved.pollCount -ge 1 -and $backup -and (Test-Path -LiteralPath $backup) -and @((Read-RooIndustriesJsonFile $backup).snapshots | ForEach-Object { $_.controlChanges } | Where-Object outcome -eq 'applied').Count } catch { $false } } | Out-Null
+    Wait-RooIndustriesGameTuneHold $controller $directory
     return [pscustomobject]@{ Game = $game; Controller = $controller; App = $appController; Path = $sessionPath; Directory = $directory }
 }
 function Status($Run, [switch]$Recover) {
@@ -144,27 +143,29 @@ try {
     Check ($recovered.completed -and -not $run.App.HasExited -and (Priority $run.Game) -eq 'Normal') 'An app refresh recovers a crashed backend even while the app owner is still alive'
     Finish $run
 
-    $run = Interrupted 'completed-before-app-crash' -AppOwner -Duration 2
-    $exited = $run.Controller.WaitForExit(15000)
+    $run = Interrupted 'completed-before-app-crash' -AppOwner
+    Complete-RooIndustriesGameTuneHold $run.Controller $run.Directory
     $before = Status $run -Recover
-    Check ($exited -and $before.restorable -and (Priority $run.Game) -eq 'AboveNormal') 'A completed session keeps its Restore while its app is still open'
+    Check ($run.Controller.ExitCode -eq 0 -and $before.restorable -and (Priority $run.Game) -eq 'AboveNormal') 'A completed session keeps its Restore while its app is still open'
     Stop-RooIndustriesValidationProcess $run.App
     $recovered = Status $run -Recover
     Check ($recovered.completed -and $recovered.recoveryPerformed -and -not $recovered.restorable -and (Priority $run.Game) -eq 'Normal') 'Reopening the app also recovers a session that finished just before the app crashed and reports changed readings'
     Finish $run
 
-    $run = Interrupted 'hidden-restore' -AppOwner -Duration 2
-    Check ($run.Controller.WaitForExit(15000)) 'The first session completes before another Start'
+    $run = Interrupted 'hidden-restore' -AppOwner
+    Complete-RooIndustriesGameTuneHold $run.Controller $run.Directory
+    Check ($run.Controller.ExitCode -eq 0) 'The first session completes before another Start'
     $profile = Join-Path $run.Directory 'profile.json'
     $state = Join-Path $run.Directory 'state'
     $reviewPath = Join-Path $run.Directory 'second-review.json'
     $review = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
-    $arguments = @{}
+    $arguments = "-ProfilePath '$profile' -StateRoot '$state' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -ControllerProcessId $($run.App.Id) " +
+        "-ControllerStartTimeUtc '$($run.App.StartTime.ToUniversalTime().ToString('o'))' -ConfirmApply"
     if ($null -ne $review.review) {
         Write-RooIndustriesOperationJson $review.review $reviewPath
-        $arguments = @{ ReviewPath = $reviewPath; ReviewSha256 = (Get-FileHash $reviewPath).Hash }
+        $arguments += " -ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
     }
-    $second = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -StateRoot $state -PollIntervalSeconds 1 -MaxDurationSeconds 1 -ControllerProcessId $run.App.Id -ControllerStartTimeUtc $run.App.StartTime.ToUniversalTime().ToString('o') @arguments -ConfirmApply | ConvertFrom-Json
+    $second = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $run.Directory 'second') $state $arguments
     Check ($second.status -eq 'completed' -and -not $second.restorable -and -not [string]::IsNullOrWhiteSpace($second.sessionPath) -and (Test-Path -LiteralPath $second.sessionPath -PathType Leaf) -and $second.sessionPath -ne $run.Path) 'A second Start on the tuned game creates a separate empty session'
     $before = & (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1') -StateRoot $state -RecoverInterrupted | ConvertFrom-Json
     Check ($before.restorable -and $before.sessionPath -eq $run.Path) 'A newer empty session cannot hide the older Restore'
@@ -174,8 +175,9 @@ try {
     Check ($after.recoveryPerformed -and -not $original.restorable -and (Priority $run.Game) -eq 'Normal') 'Reopening recovers the older session behind the newer empty session'
     Finish $run
 
-    $run = Interrupted 'unreadable-controller' -AppOwner -Duration 2
-    Check ($run.Controller.WaitForExit(15000)) 'The controller identity fixture finishes tuning'
+    $run = Interrupted 'unreadable-controller' -AppOwner
+    Complete-RooIndustriesGameTuneHold $run.Controller $run.Directory
+    Check ($run.Controller.ExitCode -eq 0) 'The controller identity fixture finishes tuning'
     Stop-RooIndustriesValidationProcess $run.App
     $session = Read-RooIndustriesJsonFile $run.Path
     $session.ownerStartTimeUtc = 'unreadable'

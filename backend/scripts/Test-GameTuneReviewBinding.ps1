@@ -75,7 +75,8 @@ function Invoke-Review([string]$Name) {
 
 function Invoke-Start([object]$Review, [string]$Name, [string]$Sha256 = $Review.Sha256) {
     $state = Join-Path $root "$Name-state"
-    $result = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profilePath -PollIntervalSeconds 1 -MaxDurationSeconds 2 -StateRoot $state -ReviewPath $Review.Path -ReviewSha256 $Sha256 -ConfirmApply | ConvertFrom-Json
+    $arguments = "-ProfilePath '$profilePath' -PollIntervalSeconds 1 -MaxDurationSeconds 2 -StateRoot '$state' -ReviewPath '$($Review.Path)' -ReviewSha256 '$Sha256' -ConfirmApply"
+    $result = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $root "$Name-hold") $state $arguments
     return [pscustomobject]@{ Envelope = $result; StateRoot = $state }
 }
 
@@ -190,8 +191,7 @@ try {
         }
         try {
             $command = "& '$PSScriptRoot\Start-GameTuneSession.ps1' -ProfilePath '$profilePath' -StateRoot '$stateRoot' -ReviewPath '$($review.Path)' -ReviewSha256 '$($review.Sha256)' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -OutputPath '$output' -ConfirmApply"
-            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-            $worker = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-EncodedCommand',$encoded -WindowStyle Hidden -PassThru
+            $worker = Start-RooIndustriesHeldGameTune (Join-Path $root "$race-hold") $command
             $probes.Add($worker) | Out-Null
             $checkpoint = if ($race -eq 'gate-race') { 'session.json' } else { 'backup.json' }
             $deadline = [datetime]::UtcNow.AddSeconds(30)
