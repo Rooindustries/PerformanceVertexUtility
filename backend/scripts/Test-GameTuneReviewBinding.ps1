@@ -216,6 +216,7 @@ try {
     }
 } catch {
     $failures.Add("Game Tune review binding validation failed: $($_.Exception.Message)") | Out-Null
+    Write-Host "FAIL Game Tune review binding validation failed: $($_.Exception.Message)"
 } finally {
     if ($hookOwned -and (Test-Path -LiteralPath $hookPath) -and [IO.File]::ReadAllText($hookPath) -eq $hookToken) { Remove-Item -LiteralPath $hookPath }
     foreach ($probe in $probes) { try { Stop-Probe $probe } catch { $failures.Add("Probe cleanup failed: $($_.Exception.Message)") | Out-Null } }
