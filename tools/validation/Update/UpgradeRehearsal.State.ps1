@@ -429,6 +429,7 @@ function Get-RehearsalPresetKey([string]$Sid){
  $key=Read-RehearsalRegistryKey 'LocalMachine' $path
  @{sid=$Sid;path=$path;parents=@(foreach($name in $product,$tweaks,$path){@{path=$name;exists=($null -ne (Read-RehearsalRegistryKey 'LocalMachine' $name))}});subkeys=@(@($key.subkeys)|Where-Object {$_});values=@(@($key.values)|Where-Object {$_})}
 }
+function Get-RehearsalKeyRefusal($Key){'The Windows settings recovery key HKLM\'+$Key.path+' holds neither its as-found value nor what this run last journaled, so it was left as it is. Before putting it back, compare it with preset.key and preset.left in the journal, check that every preset value is at its original or at its applied value, and confirm no other PVU run used this PC since the interruption.'}
 function Get-RehearsalPresetKeyWrites($Preset){
  $found=$Preset.key;$left=$(if($Preset.left){$Preset.left}else{$found})
  $now=Get-RehearsalPresetKey $found.sid
@@ -437,7 +438,7 @@ function Get-RehearsalPresetKeyWrites($Preset){
   $was=Get-RehearsalKeyValue $found $name;$current=Get-RehearsalKeyValue $now $name
   if(Test-RehearsalSnapshot $was $current){continue}
   $expected=Get-RehearsalKeyValue $left $name
-  if(-not(Test-RehearsalSnapshot $expected $current)){throw 'The Windows settings recovery key was changed by another program and was left as it is.'}
+  if(-not(Test-RehearsalSnapshot $expected $current)){throw (Get-RehearsalKeyRefusal $found)}
   @{name=$name;expected=$expected;value=$was}
  })}
 }
@@ -445,7 +446,7 @@ function Restore-RehearsalPresetKey($Found,$Writes,$Pending){
  if(Test-RehearsalSnapshot $Found $Writes.now){return}
  $errors=@()
  try{
-  foreach($change in $Writes.values){if(-not(Set-RehearsalRegistryValueIf 'LocalMachine' $Found.path $change.name $change.expected $change.value)){$errors+='The Windows settings recovery key was changed by another program and was left as it is.';break}}
+  foreach($change in $Writes.values){if(-not(Set-RehearsalRegistryValueIf 'LocalMachine' $Found.path $change.name $change.expected $change.value)){$errors+=Get-RehearsalKeyRefusal $Found;break}}
   if(-not$errors.Count){$parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}}
  }catch{$errors+='The Windows settings recovery key could not be written back: '+$_.Exception.Message}
  try{if(-not(Test-RehearsalSnapshot $Writes.now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}catch{$Pending.key=$true;$errors+='The Windows settings recovery key could not be read back: '+$_.Exception.Message}
