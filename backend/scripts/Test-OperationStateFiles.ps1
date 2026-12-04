@@ -395,16 +395,19 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 public static class HostStandIn {
-    public static int Main() {
+    public static int Main(string[] args) {
         string folder = AppDomain.CurrentDomain.BaseDirectory;
-        Func<string, string> plan = name => File.Exists(Path.Combine(folder, name)) ? File.ReadAllText(Path.Combine(folder, name)) : null;
+        string mode = args.Length > 1 && args[1] != "-" ? "file-" : "";
+        File.AppendAllText(Path.Combine(folder, "runs.txt"), mode == "" ? "stdin " : "file ");
+        Func<string, string> pick = name => File.Exists(Path.Combine(folder, mode + name)) ? Path.Combine(folder, mode + name) : Path.Combine(folder, name);
+        Func<string, string> plan = name => File.Exists(pick(name)) ? File.ReadAllText(pick(name)) : null;
         File.WriteAllText(Path.Combine(folder, "child.id"), Process.GetCurrentProcess().Id.ToString());
         if (plan("worker.txt") != null) {
             using (Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), plan("worker.txt")) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })) { }
         }
         if (plan("sleep.txt") != null) Thread.Sleep(int.Parse(plan("sleep.txt")));
-        if (File.Exists(Path.Combine(folder, "reply.bin"))) {
-            byte[] reply = File.ReadAllBytes(Path.Combine(folder, "reply.bin"));
+        if (File.Exists(pick("reply.bin"))) {
+            byte[] reply = File.ReadAllBytes(pick("reply.bin"));
             using (Stream output = Console.OpenStandardOutput()) output.Write(reply, 0, reply.Length);
         }
         return plan("exit.txt") == null ? 0 : int.Parse(plan("exit.txt"));
@@ -429,12 +432,12 @@ public static class HostStandIn {
                 foreach($definition in (& $setupFunctions 'Get-GovernorTasks','Test-SetupRules','Invoke-Host','Start-HostProcess','Wait-HostTask','Stop-Host*')){. $definition}
                 . $taskFixture
                 function Read-SetupJson {$null}
-                try {[pscustomobject]@{enabled=@(Get-GovernorTasks)[0].enabled;unknown=($log -join ' ').Contains($unreadable)}} catch {[pscustomobject]@{enabled=$_.Exception.Message;unknown=$null}}
+                try {[pscustomobject]@{rules=@(Get-GovernorTasks)[0].rules;unknown=($log -join ' ').Contains($unreadable);reason=($log -join ' ').Contains('Setup could not read the governor rules in ')}} catch {[pscustomobject]@{rules=$_.Exception.Message;unknown=$null;reason=$null}}
             }
-            $expected=switch($label){'the helper''s present answer'{'True False'} 'the helper''s empty answer'{'False False'} default{'False True'}}
-            if(([string]$seen.enabled+' '+[string]$seen.unknown) -ne $expected){$label+' gave enabled '+$seen.enabled+' and unreadable '+$seen.unknown}
+            $expected=switch($label){'the helper''s present answer'{'present False False'} 'the helper''s empty answer'{'none False False'} default{'unknown True True'}}
+            if(([string]$seen.rules+' '+[string]$seen.unknown+' '+[string]$seen.reason) -ne $expected){$label+' gave rules '+$seen.rules+', unreadable '+$seen.unknown+' and a logged reason '+$seen.reason}
         }
-        Assert (@($wrong).Count -eq 0) ('Setup reads the helper''s raw output and turns a disabled governor task on only for the exact bytes the helper writes for a present rule; a byte order mark, trailing spaces, an extra blank line, compact JSON and every other answer leave it as it was, logged as unreadable: '+(@($wrong) -join '; '))
+        Assert (@($wrong).Count -eq 0) ('Setup reads the helper''s raw output and counts rules as present or none only for the exact bytes the helper writes; a byte order mark, trailing spaces, an extra blank line, compact JSON and every other answer read as unknown, with the task logged as unreadable and the reason logged: '+(@($wrong) -join '; '))
         $resumeRoot=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-resume')).FullName
         [IO.File]::WriteAllText((Join-Path $resumeRoot 'Optimizer.Host.exe'),'')
         [IO.File]::WriteAllText((Join-Path $resumeRoot 'Invoke-ProcessPolicyWorker.ps1'),"'Sync'")
@@ -442,6 +445,8 @@ public static class HostStandIn {
         $sync=[scriptblock]::Create($worker.Find({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq 'Sync-Governor'},$true).Extent.Text)
         $clauses=@{}
         foreach($clause in $setup.Find({param($a) $a -is [Management.Automation.Language.SwitchStatementAst] -and $a.Condition.Extent.Text -ceq '$Action'},$true).Clauses){$body=$clause.Item2.Extent.Text;$clauses[$clause.Item1.Value]=[scriptblock]::Create(($body.Substring(1,$body.Length-2) -replace '\bexit (\d)','return $1'))}
+        $body=$setup.Find({param($a) $a -is [Management.Automation.Language.IfStatementAst] -and $a.Clauses[0].Item1.Extent.Text -clike '*-not $full -or $null -eq $visible*'},$true).Clauses[0].Item2.Extent.Text
+        $clauses['Scheduler']=[scriptblock]::Create(($body.Substring(1,$body.Length-2) -replace '\bexit (\d)','return $1'))
         $answer={param([byte[]]$Reply,[int]$Code=0) $text=(($utf8.GetString($Reply) -split '\r?\n') -join "`n").Trim();$result=$null;try {$result=$text|ConvertFrom-Json} catch {};[pscustomobject]@{exitCode=$Code;bytes=$Reply;text=$text;stderr='';result=$result}}
         $timedOut=[pscustomobject]@{exitCode=$null;bytes=[byte[]]@();text='';stderr='records-present gave no answer within 105 seconds, so setup ended it';result=$null}
         $invalid=& $answer ($utf8.GetBytes((& $completed '{"records":[{"present":false}]}')))
@@ -454,60 +459,82 @@ public static class HostStandIn {
             'a failed helper call'=@{suspend=$failed;resume=$failed;summary=$unread}
             'a confirmed present rule'=@{suspend=(& $answer $yes);resume=(& $answer $yes);summary=$read}
             'an empty folder, then rules the worker cannot read'=@{suspend=(& $answer $no);resume=(& $answer $yes);summary=$unread}
+            'confirmed rules, then both readings timed out'=@{suspend=(& $answer $yes);resume=$timedOut;summary=$unread}
+            'confirmed rules, then the worker cannot read them'=@{suspend=(& $answer $yes);resume=(& $answer $yes);summary=$unread}
         }
-        $outcomes=@{
-            'other|unknown'='synced=False registered=False enabled=False started=False removed=False unreadable=True missing=False'
-            'current|unknown'='synced=False registered=False enabled=False started=False removed=False unreadable=True missing=False'
-            'other|a confirmed present rule'='synced=False registered=True enabled=False started=False removed=True unreadable=False missing=False'
-            'current|a confirmed present rule'='synced=True registered=False enabled=True started=True removed=True unreadable=False missing=False'
-            'other|an empty folder, then rules the worker cannot read'='synced=False registered=True enabled=False started=False removed=True unreadable=False missing=False'
-            'current|an empty folder, then rules the worker cannot read'='synced=True registered=False enabled=False started=False removed=False unreadable=False missing=False'
+        $unknown='synced=False registered=False enabled=False started=False removed=False unreadable=True missing=False enables=0'
+        $registered='synced=False registered=True enabled=False started=False removed=True unreadable=False missing=False enables=0'
+        $present='synced=True registered=False enabled=True started=True removed=True unreadable=False missing=False enables=0'
+        $refused='synced=True registered=False enabled=False started=False removed=False unreadable=False missing=False enables=0'
+        $switched='synced=False registered=False enabled=True started=False removed=True unreadable=False missing=False enables=0'
+        $outcomes=@{}
+        foreach($label in 'a confirmed present rule','an empty folder, then rules the worker cannot read','confirmed rules, then the worker cannot read them'){
+            $outcomes['full|other|'+$label]=$registered
+            $outcomes['full|current|'+$label]=$(if($label -eq 'a confirmed present rule'){$present}else{$refused})
+            $outcomes['scheduler|current|'+$label]=$switched
         }
-        $resumed=foreach($user in @{name='other';sid='S-1-5-21-1-2-3-1000'},@{name='current';sid='S-1-5-21-1-2-3-1001'}){
+        $cycle={param([string]$Sid,[string]$Route,$Scenario,[string]$Rules=$root,[switch]$Unsaved)
+            $AppRoot=$resumeRoot;$hostExe=Join-Path $resumeRoot 'Optimizer.Host.exe';$workerScript=Join-Path $resumeRoot 'Invoke-ProcessPolicyWorker.ps1';$StatePath=Join-Path $resumeRoot 'setup-state.json';$me=$Sid
+            $SetupProcessId=0;$full=$true;$schtasks='schtasks.exe';$watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
+            $log=[Collections.Generic.List[string]]::new();$state=@{phase='suspend';saved='[]';synced=$false;registered=$false;enabled=$false;started=$false;removed=$false;enables=0}
+            foreach($definition in (& $setupFunctions 'Get-GovernorTasks','Test-SetupRules','Invoke-Host','Test-WatchdogRegistered','Register-Watchdog','ConvertTo-XmlText')){. $definition}
+            . $sync
+            . $taskFixture
+            function Get-GovernorSources {@{taskName='OptimizationSuite.ProcessRules.Fixture';taskPath='\';description=('Governor | S-1-5-21-1-2-3-1001 | '+$Rules);disabled=-not $state.enabled}}
+            function Save-Records($Records) {$state.saved=ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5}
+            function Save-SetupFile([string]$Path,[string]$Text) {$state.saved=$Text}
+            function Read-SetupJson([string]$Path) {if($Path -eq $StatePath){ConvertFrom-Json $state.saved|ForEach-Object {$_}}}
+            function Invoke-Schtasks {
+                if($args -ccontains '/Create'){$state.enables=([regex]::Matches([IO.File]::ReadAllText($args[4]),'/ENABLE')).Count}
+                if($args -ccontains '/ENABLE'){$state.enabled=$true}
+                if($args -ccontains '/DISABLE'){$state.enabled=$false}
+                $script:SchtasksExit=0
+            }
+            function Get-CimInstance {throw 'Windows could not list processes'}
+            function Get-ScheduledTask {[pscustomobject]@{State=$(if($state.enabled){'Ready'}else{'Disabled'})}}
+            function Disable-ScheduledTask {$state.enabled=$false}
+            function Enable-ScheduledTask {$state.enabled=$true}
+            function Stop-Governor {$null}
+            function Stop-Leftovers {}
+            function Get-RooIndustriesLocalDataRoot {$resumeRoot}
+            function Register-OtherGovernor($Record) {$state.registered=$true}
+            function Remove-Watchdog {$state.removed=$true}
+            function Start-HostProcess([string]$HostAction) {if($HostAction -like 'record*'){$Scenario[$state.phase]}else{& $answer ($utf8.GetBytes((& $completed '{"message":"The timer task is current."}')))}}
+            function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot) {$state.synced=$true;Sync-Governor;[pscustomobject]@{data=[pscustomobject]@{registered=$true;enabled=$state.enabled;paused=$false;worker=[pscustomobject]@{hostRunning=$state.started}}}}
+            function Invoke-Core([string]$CoreAction) {if($CoreAction -eq 'policy-summary'){$Scenario.summary}else{[pscustomobject]@{hostRunning=$false}}}
+            function Get-GovernorTask {[pscustomobject]@{State=$(if($state.enabled){'Ready'}else{'Disabled'})}}
+            function Register-Governor([switch]$Disabled) {$state.enabled=-not $Disabled}
+            function Start-Governor {$state.started=$true}
+            function Stop-Worker {}
+            function Remove-Governor {$state.enabled=$false}
+            try {
+                if(-not $Unsaved){if($Route -eq 'full'){$null=. $clauses['Suspend']}else{$Action='Suspend';$null=. $clauses['Scheduler']}}
+                $state.phase='resume'
+                if($Route -eq 'full'){$null=. $clauses['Resume']}else{$Action='Resume';$null=. $clauses['Scheduler']}
+                'synced='+$state.synced+' registered='+$state.registered+' enabled='+$state.enabled+' started='+$state.started+' removed='+$state.removed+' unreadable='+($log -join ' ').Contains($unreadable)+' missing='+($log -join ' ').Contains('paused or missing')+' enables='+$state.enables
+            } catch {'threw '+$_.Exception.Message}
+        }
+        $resumed=foreach($run in @{route='full';user='other';sid='S-1-5-21-1-2-3-1000'},@{route='full';user='current';sid='S-1-5-21-1-2-3-1001'},@{route='scheduler';user='current';sid='S-1-5-21-1-2-3-1001'}){
             foreach($label in $scenarios.Keys){
-                $scenario=$scenarios[$label]
-                $seen=& {
-                    $AppRoot=$resumeRoot;$hostExe=Join-Path $resumeRoot 'Optimizer.Host.exe';$workerScript=Join-Path $resumeRoot 'Invoke-ProcessPolicyWorker.ps1';$StatePath=Join-Path $resumeRoot 'setup-state.json';$me=$user.sid
-                    $log=[Collections.Generic.List[string]]::new();$state=@{phase='suspend';saved='[]';synced=$false;registered=$false;enabled=$false;started=$false;removed=$false}
-                    foreach($definition in (& $setupFunctions 'Get-GovernorTasks','Test-SetupRules','Invoke-Host')){. $definition}
-                    . $sync
-                    . $taskFixture
-                    function Save-Records($Records) {$state.saved=ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5}
-                    function Read-SetupJson([string]$Path) {if($Path -eq $StatePath){ConvertFrom-Json $state.saved|ForEach-Object {$_}}}
-                    function Test-WatchdogRegistered {$true}
-                    function Get-ScheduledTask {[pscustomobject]@{State='Disabled'}}
-                    function Disable-ScheduledTask {$state.enabled=$false}
-                    function Enable-ScheduledTask {$state.enabled=$true}
-                    function Stop-Governor {$null}
-                    function Stop-Leftovers {}
-                    function Get-RooIndustriesLocalDataRoot {$resumeRoot}
-                    function Register-OtherGovernor($Record) {$state.registered=$true}
-                    function Remove-Watchdog {$state.removed=$true}
-                    function Start-HostProcess([string]$HostAction) {if($HostAction -like 'record*'){$scenario[$state.phase]}else{& $answer ($utf8.GetBytes((& $completed '{"message":"The timer task is current."}')))}}
-                    function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot) {$state.synced=$true;Sync-Governor;[pscustomobject]@{data=[pscustomobject]@{registered=$true;enabled=$state.enabled;paused=$false;worker=[pscustomobject]@{hostRunning=$state.started}}}}
-                    function Invoke-Core([string]$CoreAction) {if($CoreAction -eq 'policy-summary'){$scenario.summary}else{[pscustomobject]@{hostRunning=$false}}}
-                    function Get-GovernorTask {[pscustomobject]@{State=$(if($state.enabled){'Ready'}else{'Disabled'})}}
-                    function Register-Governor([switch]$Disabled) {$state.enabled=-not $Disabled}
-                    function Start-Governor {$state.started=$true}
-                    function Stop-Worker {}
-                    function Remove-Governor {$state.enabled=$false}
-                    try {
-                        $null=. $clauses['Suspend']
-                        $state.phase='resume'
-                        $null=. $clauses['Resume']
-                        'synced='+$state.synced+' registered='+$state.registered+' enabled='+$state.enabled+' started='+$state.started+' removed='+$state.removed+' unreadable='+($log -join ' ').Contains($unreadable)+' missing='+($log -join ' ').Contains('paused or missing')
-                    } catch {'threw '+$_.Exception.Message}
-                }
-                $key=$user.name+'|'+$(if($outcomes.ContainsKey($user.name+'|'+$label)){$label}else{'unknown'})
-                if($seen -ne $outcomes[$key]){$user.name+' user, '+$label+': '+$seen}
+                $seen=& $cycle $run.sid $run.route $scenarios[$label]
+                $key=$run.route+'|'+$run.user+'|'+$label
+                $expected=if($outcomes.ContainsKey($key)){$outcomes[$key]}else{$unknown}
+                if($seen -ne $expected){$run.route+' route, '+$run.user+' user, '+$label+': '+$seen}
             }
         }
-        Assert (@($resumed).Count -eq 0) ('Suspend and Resume leave a governor task as it was saved, start nothing and keep setup recovery when either rules reading is unknown, for this Windows user and another; confirmed rules still turn it on: '+(@($resumed) -join '; '))
+        Assert (@($resumed).Count -eq 0) ('Suspend and Resume leave a governor task as it was saved, start nothing and keep setup recovery when either rules reading is unknown, for this Windows user and another and on the Task Scheduler-only route; Suspend saves and protects a task as it found it, so a task that was off is never turned on by recovery; confirmed rules still turn it on: '+(@($resumed) -join '; '))
+        $discoveryRoot=Join-Path $resumeRoot 'process-rules'
+        [IO.Directory]::CreateDirectory((Join-Path $discoveryRoot 'rules'))|Out-Null
+        $discovered=foreach($probe in @{label='a timed-out reading, then a worker summary with an enabled rule';scenario=@{resume=$timedOut;summary=$read};expected=$unknown},@{label='a confirmed present rule';scenario=@{resume=(& $answer $yes);summary=$read};expected=$present}){
+            $seen=& $cycle 'S-1-5-21-1-2-3-1001' 'full' $probe.scenario $discoveryRoot -Unsaved
+            if($seen -ne $probe.expected){$probe.label+': '+$seen}
+        }
+        Assert (@($discovered).Count -eq 0) ('Resume with no setup record, as after an incomplete Suspend, carries the rules reading it already made for the live task: unknown leaves it as found, starts nothing and keeps setup recovery: '+(@($discovered) -join '; '))
         $call={param([string]$Exe,[int]$Deadline,[int]$Cleanup,[string]$Json='{}')
             $hostExe=$Exe;$hostDeadlineMilliseconds=$Deadline;$hostCleanupMilliseconds=$Cleanup;$nativeSystem=[Environment]::SystemDirectory
             foreach($definition in (& $setupFunctions 'Start-HostProcess','Wait-HostTask','Stop-Host*')){. $definition}
             $clock=[Diagnostics.Stopwatch]::StartNew()
-            $run=try {Start-HostProcess 'records-present' $Json ''} catch {[pscustomobject]@{exitCode='threw';stderr=$_.Exception.Message}}
+            $run=try {Start-HostProcess 'records-present' $Json '' $clock} catch {[pscustomobject]@{exitCode='threw';stderr=$_.Exception.Message}}
             [pscustomobject]@{exitCode=$run.exitCode;stderr=$run.stderr;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}
         }
         $deaf=& $helper 'setup-helper-deaf' @{'sleep.txt'='9000';'reply.bin'=$utf8.GetBytes('{}')}
@@ -527,15 +554,15 @@ public static class HostStandIn {
             . $taskFixture
             function Read-SetupJson {$null}
             function Stop-HostProcess {$false}
-            try {[pscustomobject]@{enabled=@(Get-GovernorTasks)[0].enabled;log=($log -join ' | ')}} catch {[pscustomobject]@{enabled=$null;log='threw '+$_.Exception.Message}}
+            try {[pscustomobject]@{rules=@(Get-GovernorTasks)[0].rules;log=($log -join ' | ')}} catch {[pscustomobject]@{rules=$null;log='threw '+$_.Exception.Message}}
         }
-        Assert ($false -eq $unconfirmed.enabled -and $unconfirmed.log.Contains('records-present gave no answer within 4 seconds, and setup could not confirm that it ended') -and $unconfirmed.log.Contains($unreadable)) ('When setup cannot confirm that the helper it ended has exited, setup''s log says so and the disabled governor task is left as it was: '+$unconfirmed.log)
+        Assert ($unconfirmed.rules -ceq 'unknown' -and $unconfirmed.log.Contains('records-present gave no answer within 4 seconds, and setup could not confirm that it ended') -and $unconfirmed.log.Contains($unreadable)) ('When setup cannot confirm that the helper it ended has exited, setup''s log says so and the rules read as unknown: '+$unconfirmed.log)
         $quick=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-helper-quick')).FullName
         [IO.File]::WriteAllText((Join-Path $quick 'Optimizer.Host.cmd'),'@echo {"schemaVersion":1,"status":"completed","data":{}}')
         $counted=& {
             $hostExe=Join-Path $quick 'Optimizer.Host.cmd';$hostDeadlineMilliseconds=60000;$hostCleanupMilliseconds=10000
             foreach($definition in (& $setupFunctions 'Start-HostProcess','Wait-HostTask','Stop-Host*')){. $definition}
-            $calls={param([int]$Count) foreach($n in 1..$Count){(Start-HostProcess 'records-present' '{}' '').exitCode}}
+            $calls={param([int]$Count) foreach($n in 1..$Count){(Start-HostProcess 'records-present' '{}' '' ([Diagnostics.Stopwatch]::StartNew())).exitCode}}
             $null=& $calls 5
             $self=[Diagnostics.Process]::GetCurrentProcess()
             $quiet=$false;try {$quiet=[GC]::TryStartNoGCRegion(128MB)} catch {}
@@ -552,9 +579,22 @@ public static class HostStandIn {
             function Read-SetupJson {$null}
             function Get-CimInstance {$listed.Add('processes')}
             $clock=[Diagnostics.Stopwatch]::StartNew()
-            try {[pscustomobject]@{enabled=@(Get-GovernorTasks)[0].enabled;log=($log -join ' | ');listed=$listed.Count;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}} catch {[pscustomobject]@{enabled=$null;log='threw '+$_.Exception.Message}}
+            try {[pscustomobject]@{rules=@(Get-GovernorTasks)[0].rules;log=($log -join ' | ');listed=$listed.Count;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)}} catch {[pscustomobject]@{rules=$null;log='threw '+$_.Exception.Message}}
         }
-        Assert ($false -eq $hung.enabled -and $hung.log.Contains('records-present gave no answer within 10 seconds, so setup ended it') -and $hung.log.Contains($unreadable) -and $hung.listed -eq 0 -and $hung.seconds -lt 16 -and (& $ended (Join-Path $hang 'child.id'))) ('A helper that never answers is ended once its deadline passes without a process list, setup''s log says why, and the disabled governor task is left as it was: '+($hung|ConvertTo-Json -Compress))
+        Assert ($hung.rules -ceq 'unknown' -and $hung.log.Contains('records-present gave no answer within 10 seconds, so setup ended it') -and $hung.log.Contains($unreadable) -and $hung.listed -eq 0 -and $hung.seconds -lt 16 -and (& $ended (Join-Path $hang 'child.id'))) ('A helper that never answers is ended once its deadline passes without a process list, setup''s log says why, and the rules read as unknown: '+($hung|ConvertTo-Json -Compress))
+        $retry={param([string]$Sleep)
+            $folder=& $helper ('setup-helper-retry-'+$Sleep) @{'sleep.txt'=$Sleep;'exit.txt'='1';'reply.bin'=$utf8.GetBytes('{"schemaVersion":1,"status":"failed","error":{"type":"FileNotFoundException","message":"Could not find file ''C:\\fixture\\-''."}}');'file-sleep.txt'=$Sleep;'file-exit.txt'='0';'file-reply.bin'=$yes}
+            & {
+                $AppRoot=$root;$hostExe=Join-Path $folder 'Optimizer.Host.exe';$hostDeadlineMilliseconds=4000;$hostCleanupMilliseconds=2000
+                foreach($definition in (& $setupFunctions 'Invoke-Host','Start-HostProcess','Wait-HostTask','Stop-Host*')){. $definition}
+                function New-AdminOnlyDirectory([string]$Path) {[IO.Directory]::CreateDirectory($Path).FullName}
+                $clock=[Diagnostics.Stopwatch]::StartNew()
+                $outcome=try {$(if((Invoke-Host 'records-present' '').present -eq $true){'answered'}else{'another answer'})} catch {$_.Exception.Message}
+                [pscustomobject]@{outcome=$outcome;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1);runs=([IO.File]::ReadAllText((Join-Path $folder 'runs.txt'))).Trim()}
+            }
+        }
+        $late=& $retry '1200';$quick=& $retry '200'
+        Assert ($late.runs -ceq 'stdin file' -and $late.outcome -like '*gave no answer within 2 seconds, so setup ended it*' -and $late.seconds -lt 4 -and $quick.runs -ceq 'stdin file' -and $quick.outcome -ceq 'answered') ('An older helper that refuses its request on standard input and answers from a request file gets one deadline for both tries, so an answer after it counts as none: '+(@($late,$quick)|ConvertTo-Json -Compress))
     } finally {
         foreach($id in @(Get-ChildItem -LiteralPath $root -Filter '*.id' -Recurse -File -ErrorAction SilentlyContinue)){
             $left=Get-Process -Id ([int][IO.File]::ReadAllText($id.FullName)) -ErrorAction SilentlyContinue
