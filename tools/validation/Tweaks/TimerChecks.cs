@@ -106,14 +106,14 @@ static class TimerChecks
             check(store.Read(address).Value.GetBoolean(), "Timer remains active after the start call returns");
             using (var worker = Process.GetProcessById(state.ProcessId))
             {
-                RooIndustriesProcessFixture.Allow(worker.Handle, 0x101000);
+                RooIndustriesProcessFixture.Allow(worker.Handle, 0x100000);
                 var debug = RooIndustriesProcessFixture.SetDebug(false);
                 try
                 {
                     var guarded = store.Read(address);
-                    check(guarded.Value.GetBoolean() && !guarded.LostLease, "A live timer worker whose module Windows will not read still counts as active, not as a lost request");
+                    check(guarded.Value.GetBoolean() && !guarded.LostLease, "A live timer worker that Windows will not let the app read still counts as active, not as a lost request");
                 }
-                finally { RooIndustriesProcessFixture.RestoreDebug(debug); }
+                finally { RooIndustriesProcessFixture.RestoreDebug(debug); RooIndustriesProcessFixture.Allow(worker.Handle, 0x1FFFFF); }
             }
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(address).Value.GetBoolean() && !File.Exists(Path.Combine(root, "timer", "session.json")), "Stopping releases the identified worker request and removes its session record");
