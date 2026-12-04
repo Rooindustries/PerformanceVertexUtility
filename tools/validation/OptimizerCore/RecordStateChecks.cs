@@ -153,11 +153,28 @@ static class RecordStateChecks
         var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
         var locks = new[] { (new DirectoryInfo(unreadable), FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes), (new DirectoryInfo(Path.GetDirectoryName(unreadable)!), FileSystemRights.ListDirectory) }
             .Select(item => (folder: item.Item1, rule: new FileSystemAccessRule(everyone, item.Item2, AccessControlType.Deny))).ToArray();
+        var deletes = Directory.CreateDirectory(Path.Combine(parity, "deletes")).FullName;
+        var undo = Path.Combine(deletes, "undo.json");
+        string[] copies = ["undo.json.0123abcd.tmp", "Undo.JSON.89abcdef.tmp", "undo.json.0123456789ABCDEF0123456789abcdef.tmp", OperationFiles.TemporaryPrefix(undo) + "0123abcd.tmp"];
+        File.WriteAllText(undo, "{}");
+        foreach (var name in copies.Concat(["undo.json.0123ABCD.tmp", "undo.json.tmp", "undo.json.extra.0123abcd.tmp", "other.json.0123abcd.tmp", OperationFiles.TemporaryPrefix("other.json") + "0123abcd.tmp"]))
+            File.WriteAllText(Path.Combine(deletes, name), "{}");
+        File.SetAttributes(Path.Combine(deletes, copies[0]), FileAttributes.Hidden);
+        var removed = new[] { "held-native.json", "free-native.json", "held-shell.json", "free-shell.json" }.Select(name => Path.Combine(deletes, name)).ToArray();
+        foreach (var record in removed)
+        {
+            File.WriteAllText(record, "{}");
+            File.WriteAllText(record + ".0123abcd.tmp", "{}");
+            File.SetLastWriteTimeUtc(record + ".0123abcd.tmp", DateTime.UtcNow.AddSeconds(-60));
+        }
         var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
-        var script = ". $env:ROO_INDUSTRIES_COMMON; foreach($folder in ($env:ROO_INDUSTRIES_FOLDERS -split '\\|')){"
+        var script = ". $env:ROO_INDUSTRIES_COMMON; . $env:ROO_INDUSTRIES_STATE; foreach($folder in ($env:ROO_INDUSTRIES_FOLDERS -split '\\|')){"
             + "@(Get-RooIndustriesOperationStates $folder '*.json')+@(Get-RooIndustriesOperationState (Join-Path $folder 'legacy.json'))|ForEach-Object {"
             + "$_.path+'|'+$_.state+'|'+$(if($_.source){[IO.Path]::GetFileName($_.source)})+'|'+$(if($_.time){$_.time.ToFileTimeUtc()}else{0})}}"
-            + "foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}";
+            + "foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}"
+            + "Get-RooIndustriesOperationTemporaries $env:ROO_INDUSTRIES_UNDO|ForEach-Object {'copy|'+$_.Name}"
+            + "foreach($item in ($env:ROO_INDUSTRIES_DELETES -split '\\|')){$lease=Lock-RooIndustriesOperation $item;$outcome=$(try {Remove-RooIndustriesOperationRecord $item $lease;'deleted'} catch {'failed'});$lease.Dispose();"
+            + "'delete|'+[IO.Path]::GetFileName($item).Replace('-shell','')+'|'+$outcome+'|'+$(if([IO.File]::Exists($item)){'kept'}else{'gone'})+'|'+@(Get-RooIndustriesOperationTemporaries $item).Count}";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
@@ -165,21 +182,32 @@ static class RecordStateChecks
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" + script)) })
             start.ArgumentList.Add(argument);
         start.Environment["ROO_INDUSTRIES_COMMON"] = common;
+        start.Environment["ROO_INDUSTRIES_STATE"] = Path.Combine(Path.GetDirectoryName(common)!, "OperationState.Common.ps1");
+        start.Environment["ROO_INDUSTRIES_UNDO"] = undo;
+        start.Environment["ROO_INDUSTRIES_DELETES"] = string.Join("|", removed.Where(record => record.Contains("-shell")));
         start.Environment["ROO_INDUSTRIES_FOLDERS"] = string.Join("|", folders);
         start.Environment["ROO_INDUSTRIES_DECIDE"] = string.Join("|", decided.Keys);
         string output, error;
-        HashSet<string> nativeDecided;
+        HashSet<string> nativeDecided, nativeDeleted;
+        var holds = new List<FileStream>();
         try
         {
             foreach (var (folder, rule) in locks) { var acl = folder.GetAccessControl(); acl.AddAccessRule(rule); folder.SetAccessControl(acl); }
+            foreach (var record in removed.Where(record => Path.GetFileName(record).StartsWith("held"))) holds.Add(new FileStream(record + ".0123abcd.tmp", FileMode.Open, FileAccess.Read, FileShare.Read));
             using var shell = RooIndustriesJobChild.Start(start);
             shell.Finish(120000, "The PowerShell copy of the classifier");
             (output, error) = (shell.Output, shell.Error);
             nativeDecided = decided.Keys.Select(folder => "decide|" + folder + "|" + Decide(folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            nativeDeleted = removed.Where(record => record.Contains("-native")).Select(Remove).ToHashSet(StringComparer.Ordinal);
         }
-        finally { foreach (var (folder, rule) in locks) { var acl = folder.GetAccessControl(); acl.RemoveAccessRule(rule); folder.SetAccessControl(acl); } }
+        finally
+        {
+            foreach (var hold in holds) hold.Dispose();
+            foreach (var (folder, rule) in locks) { var acl = folder.GetAccessControl(); acl.RemoveAccessRule(rule); folder.SetAccessControl(acl); }
+        }
         var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var twin = lines.Where(line => !line.StartsWith("decide|")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> Tagged(string tag) => lines.Where(line => line.StartsWith(tag)).ToHashSet(StringComparer.Ordinal);
+        var twin = lines.Where(line => !line.StartsWith("decide|") && !line.StartsWith("copy|") && !line.StartsWith("delete|")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var native = folders.SelectMany(folder => OperationFiles.States(folder, "*.json", OperationFiles.Complete).Append(OperationFiles.Classify(Path.Combine(folder, "legacy.json"), OperationFiles.Complete)))
             .Select(record => record.Path + "|" + record.State + "|" + (record.Source is null ? "" : Path.GetFileName(record.Source)) + "|" + (record.State == RecordState.Missing ? 0 : record.Time.ToFileTimeUtc()))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -187,10 +215,27 @@ static class RecordStateChecks
         check(twin.SetEquals(native) && states.SequenceEqual(["Corrupt", "Finishing", "Live", "Recoverable"]) && native.Any(line => line.Split('|')[0].Length + 13 > 259),
             "The PowerShell classifier gives every record the same state, source and time as the app's, long paths and an earlier version's leftover included"
             + " | only PowerShell: " + string.Join(", ", twin.Except(native)) + " | only native: " + string.Join(", ", native.Except(twin)) + " | " + error);
-        var twinDecided = lines.Where(line => line.StartsWith("decide|")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var twinDecided = Tagged("decide|").ToHashSet(StringComparer.OrdinalIgnoreCase);
         check(twinDecided.SetEquals(nativeDecided) && nativeDecided.SetEquals(decided.Select(item => "decide|" + item.Key + "|" + item.Value)),
             "Both classifiers find rules present in the same folders, none in an empty or missing folder, and fail on a folder they cannot list"
             + " | PowerShell: " + string.Join(", ", twinDecided) + " | native: " + string.Join(", ", nativeDecided) + " | " + error);
+        var twinCopies = Tagged("copy|");
+        var nativeCopies = OperationFiles.Temporaries(undo).Select(file => "copy|" + Path.GetFileName(file)).ToHashSet(StringComparer.Ordinal);
+        check(twinCopies.SetEquals(nativeCopies) && nativeCopies.SetEquals(copies.Select(name => "copy|" + name)),
+            "Both classifiers count the same files as copies of a record, hidden and differently cased ones included"
+            + " | PowerShell: " + string.Join(", ", twinCopies) + " | native: " + string.Join(", ", nativeCopies) + " | " + error);
+        var twinDeleted = Tagged("delete|");
+        check(twinDeleted.SetEquals(nativeDeleted) && nativeDeleted.SetEquals(["delete|held.json|failed|kept|1", "delete|free.json|deleted|gone|0"]),
+            "Both deletes remove every copy of a record before the record, and fail and keep the record when a copy is held open"
+            + " | PowerShell: " + string.Join(", ", twinDeleted) + " | native: " + string.Join(", ", nativeDeleted) + " | " + error);
+    }
+
+    private static string Remove(string record)
+    {
+        string outcome;
+        using (var lease = OperationFiles.Lock(record))
+            try { OperationFiles.Delete(record, lease); outcome = "deleted"; } catch (IOException) { outcome = "failed"; }
+        return "delete|" + Path.GetFileName(record).Replace("-native", "") + "|" + outcome + "|" + (File.Exists(record) ? "kept" : "gone") + "|" + OperationFiles.Temporaries(record).Count();
     }
 
     private static string Decide(string folder)
