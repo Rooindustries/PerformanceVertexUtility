@@ -318,8 +318,8 @@ try
             PolicyRootSecurity.RequireWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!));
             data = Batch(request).Restore(Require(request.JournalPath, "journal path"), request.RestoreAppIds);
             break;
-        case "record-states":
-            data = new { records = OperationFiles.States(Require(request.Folder, "folder"), Require(request.Pattern, "pattern"), OperationFiles.Complete) };
+        case "records-present":
+            data = new { present = OperationFiles.States(Require(request.Folder, "folder"), Require(request.Pattern, "pattern"), OperationFiles.Complete).Any(record => record.Present) };
             break;
         default: throw new InvalidDataException("Unknown optimizer action.");
     }
