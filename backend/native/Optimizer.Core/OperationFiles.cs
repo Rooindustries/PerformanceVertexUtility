@@ -94,10 +94,12 @@ public static class OperationFiles
         TestStorage.Data(path);
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        using var file = new TemporaryFile(path);
-        file.Stream.Write(bytes);
-        file.Stream.Flush(flushToDisk: true);
-        file.Publish(replace);
+        using (var file = new TemporaryFile(path))
+        {
+            file.Stream.Write(bytes);
+            file.Stream.Flush(flushToDisk: true);
+            file.Publish(replace);
+        }
         RooIndustriesFileReplace.Sweep(Temporaries(path));
     }
 
