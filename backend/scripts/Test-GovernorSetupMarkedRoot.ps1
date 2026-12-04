@@ -187,10 +187,12 @@ function Get-SetupTypes([string]$Source){
         }
         elseif($_ -is [Management.Automation.Language.CommandAst]){
             $name=@($_.GetCommandName() -split '\\')[-1]
-            $bound=[Management.Automation.Language.StaticParameterBinder]::BindCommand($_,$true).BoundParameters
             if($name -in 'Add-Type','powershell','powershell.exe','pwsh','pwsh.exe'){$name}
-            elseif($bound.ContainsKey('TypeName')){& $named $bound['TypeName'].Value}
-            elseif($name -eq 'New-Object'){$_.Extent.Text}
+            elseif($name){
+                $bound=[Management.Automation.Language.StaticParameterBinder]::BindCommand($_,$true).BoundParameters
+                if($bound.ContainsKey('TypeName')){& $named $bound['TypeName'].Value}
+                elseif($name -eq 'New-Object'){$_.Extent.Text}
+            }
         }
     }|Sort-Object -Unique)
 }
