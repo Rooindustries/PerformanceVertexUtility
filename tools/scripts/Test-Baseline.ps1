@@ -103,7 +103,8 @@ foreach ($test in $testScripts) {
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
     $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
     $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
-    $suiteRecord = Start-SuiteRecord
+    $suiteRecord = Start-SuiteRecord $test.Name
+    $start.EnvironmentVariables['ROO_INDUSTRIES_SUITE_TOKEN'] = $suiteRecord.token
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }

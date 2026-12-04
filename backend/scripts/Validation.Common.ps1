@@ -3,7 +3,7 @@
 
 function New-RooIndustriesFixtureFolder([string]$Path) {
     [IO.Directory]::CreateDirectory($Path)|Out-Null
-    [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
+    [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),[string]$env:ROO_INDUSTRIES_SUITE_TOKEN)
 }
 
 function Save-RooIndustriesEnvironment([string[]]$Names) {
