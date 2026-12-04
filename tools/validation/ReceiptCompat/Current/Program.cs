@@ -17,12 +17,12 @@ static int Fail(string message)
 }
 if (mode == "write")
 {
-    var shapes = Shapes.Write(catalog, () => new(Save, Load), TweakReceipts.Journal);
+    var shapes = Shapes.Write(catalog, () => new(Save, Load), journal => TweakReceipts.Journal(journal, []));
     Shapes.Write(folder, shapes);
     Console.WriteLine("Wrote " + string.Join(", ", shapes.Select(item => item.Key + " (" + item.Value.Expect + ")")));
     var held = shapes["held"].Open(Save, Load);
     var undo = new TweakEngine(catalog, held).Preview("profile-b", []);
-    var slim = TweakReceipts.Journal(new(undo, "undo", 0)).Length;
+    var slim = TweakReceipts.Journal(new(undo, "undo", 0), []).Length;
     var full = JsonSerializer.SerializeToUtf8Bytes(new ControlJournal(undo, "undo", 0), OperationFiles.Json).Length;
     if (slim > 65536 || full <= TweakEngine.RecoveryBytes)
         return Fail("the control journal for an Undo of a 7 MB value is " + slim + " bytes (full plan " + full + ")");

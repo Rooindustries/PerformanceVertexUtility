@@ -224,8 +224,7 @@ Audible("history-only.state", "loads audio that is only in history and never act
     apply("p", [speakers, new("flag", "off")]);
     apply("p", [new("flag", "off")]);
 });
-Audible("interrupted.state", "puts back the other setting of an apply that stopped part-way and keeps the audio journal",
-    (apply, store) =>
+Audible("interrupted.state", "puts back the other setting of an apply cut short and keeps its audio journal", (apply, store) =>
 {
     apply("q", [new("flag2", "off")]);
     var plan = new TweakEngine(audible, store).Preview("p", [speakers, new("flag", "off")]);
@@ -244,13 +243,49 @@ Audible("interrupted.state", "puts back the other setting of an apply that stopp
         Write();
     });
 });
-Audible("shared-endpoints.state", "restores p and applies a fresh profile when p and q disabled speakers over different endpoints",
-    (apply, store) =>
+Audible("shared-endpoints.state", "restores p and applies a fresh profile when p and q disabled speakers over different endpoints", (apply, store) =>
 {
     apply("p", [speakers, new("flag", "off")]);
     store.Controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-777777777777}"] = null;
     apply("q", [speakers, new("flag2", "off")]);
 });
+{
+    var controls = new Devices([]);
+    controls.Audio["{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"] = null;
+    controls.Audio["{0.0.1.00000000}.{11111111-2222-3333-4444-666666666666}"] = null;
+    var store = Newer(controls);
+    var engine = new TweakEngine(audible, store);
+    (Dictionary<string, byte[]>, string) Saved(string id, TweakSelection[] rows)
+    {
+        store.Commit(engine.Preview(id, rows), "apply");
+        return (new(store.Values) { ["State"] = store.State! }, Json(store.ReadState()!.Profiles, profile => profile.Id));
+    }
+    var (first, firstRead) = Saved("p", [speakers, new("flag", "off")]);
+    var (second, secondRead) = Saved("q", [microphones]);
+    var orders = 0;
+    string? torn = null;
+    for (var at = 1; torn is null; at++)
+    {
+        var registry = first;
+        var reads = 0;
+        byte[]? Read(string name)
+        {
+            if (++reads == at) registry = second;
+            return registry.GetValueOrDefault(name);
+        }
+        var read = TweakReceipts.Settled(() => Read("State") is { } bytes ? new("State", 3, bytes) : null,
+            value => TweakReceipts.Read(value!.Bytes, Read));
+        var profiles = Json(read!.Profiles, profile => profile.Id);
+        if (profiles != firstRead && profiles != secondRead)
+            torn = "a save before read " + at + " gave profiles " + string.Join(", ", read.Profiles.Select(profile => profile.Id));
+        if (reads < at) break;
+        orders++;
+    }
+    if (torn is not null) broken.Add("audio-order.state (this build): " + torn);
+    Console.WriteLine(torn is null
+        ? "PASS a save before any of the reader's " + orders + " reads leaves it reading one receipt with its own audio"
+        : "FAIL audio-order in this build: one receipt was read with another's audio: " + torn);
+}
 {
     journals.Clear();
     var (store, engine) = Fixture(All(true, "D1", "D2", "D3"));
