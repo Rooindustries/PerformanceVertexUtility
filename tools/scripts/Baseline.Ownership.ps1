@@ -15,7 +15,18 @@ function Enter-BaselineLock {
         if ($_.Exception.GetBaseException() -isnot [Threading.AbandonedMutexException]) { throw }
         $held = $true
     }
-    if (-not $held) { throw 'Another Baseline run is active on this machine. Wait for it to finish.' }
+    if (-not $held) {
+        $script:BaselineLock.Dispose()
+        $script:BaselineLock = $null
+        throw 'Another Baseline run is active on this machine. Wait for it to finish.'
+    }
+}
+
+function Exit-BaselineLock {
+    if (-not $script:BaselineLock) { return }
+    $script:BaselineLock.ReleaseMutex()
+    $script:BaselineLock.Dispose()
+    $script:BaselineLock = $null
 }
 
 function Get-LedgerProblem {
@@ -153,76 +164,97 @@ function Test-SuiteTrace($Trace, $Owned) {
     return $inside.Count -gt 0
 }
 
+function New-Outcome([string]$State, [string]$Text) {
+    [pscustomobject]@{ state = $State; text = $Text }
+}
+
+function Test-TaskStillTied($Trace, $Owned) {
+    try { $fresh = Get-ScheduledTask -TaskPath $Trace.task.TaskPath -TaskName $Trace.task.TaskName -ErrorAction Stop }
+    catch {
+        if ($_.CategoryInfo.Category -eq [Management.Automation.ErrorCategory]::ObjectNotFound) { return New-Outcome 'done' '(gone before removal)' }
+        return New-Outcome 'unchecked' ('(kept: could not check it before removal: ' + $_.Exception.Message + ')')
+    }
+    $Trace.task = $fresh
+    if (-not (Test-SuiteTrace $Trace $Owned)) { return New-Outcome 'kept' '(kept: its action changed before removal)' }
+    return $null
+}
+
 function Remove-SuiteTrace($Trace, $Owned) {
     if ($Trace.task) {
-        $fresh = Get-ScheduledTask -TaskPath $Trace.task.TaskPath -TaskName $Trace.task.TaskName -ErrorAction SilentlyContinue
-        if (-not $fresh) { return '(gone before removal)' }
-        $Trace.task = $fresh
-        if (-not (Test-SuiteTrace $Trace $Owned)) { return '(kept: its action changed before removal)' }
-        $fresh | Stop-ScheduledTask -ErrorAction SilentlyContinue
-        $fresh | Unregister-ScheduledTask -Confirm:$false
-        return '(removed)'
+        $changed = Test-TaskStillTied $Trace $Owned
+        if ($changed) { return $changed }
+        $Trace.task | Stop-ScheduledTask -ErrorAction SilentlyContinue
+        $changed = Test-TaskStillTied $Trace $Owned
+        if ($changed) { return $changed }
+        $Trace.task | Unregister-ScheduledTask -Confirm:$false
+        return New-Outcome 'done' '(removed)'
     }
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Trace.key, $true)
-    if (-not $key) { return '(gone before removal)' }
+    if (-not $key) { return New-Outcome 'done' '(gone before removal)' }
     try { $key.DeleteValue($Trace.name, $false) } finally { $key.Dispose() }
-    return '(removed)'
+    return New-Outcome 'done' '(removed)'
 }
 
 function Get-FolderFate([string]$Path, [string]$Id) {
     try { $attributes = [IO.File]::GetAttributes($Path) }
     catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $attributes = $null }
-    catch { return '(kept: could not check whether it was removed: ' + $_.Exception.Message + ')' }
+    catch { return New-Outcome 'unchecked' ('(kept: could not check whether it was removed: ' + $_.Exception.Message + ')') }
     if ($null -ne $attributes) {
         if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            return '(kept: not the folder this suite recorded making)'
+            return New-Outcome 'kept' '(kept: not the folder this suite recorded making)'
         }
         try { $current = Get-RooIndustriesFolderId $Path }
-        catch { return '(kept: could not check whether it was removed: ' + $_.Exception.Message + ')' }
-        if ($current -ceq $Id) { return 'present' }
-        return '(kept: not the folder this suite recorded making)'
+        catch { return New-Outcome 'unchecked' ('(kept: could not check whether it was removed: ' + $_.Exception.Message + ')') }
+        if ($current -ceq $Id) { return New-Outcome 'present' '(kept: the folder this suite made is still there)' }
+        return New-Outcome 'kept' '(kept: not the folder this suite recorded making)'
     }
     try {
         Initialize-RooIndustriesFolderIdentity
         $moved = [RooIndustriesFolderIdentity]::Find($Id)
-    } catch { return '(kept: could not check whether it was removed: ' + $_.Exception.Message + ')' }
-    if ($moved) { return '(kept: it was moved to ' + $moved + ')' }
-    return 'gone'
+    } catch { return New-Outcome 'unchecked' ('(kept: could not check whether it was removed: ' + $_.Exception.Message + ')') }
+    if ($moved) { return New-Outcome 'kept' ('(kept: it was moved to ' + $moved + ')') }
+    return New-Outcome 'done' 'gone'
 }
 
 function Get-SuiteFolders($Record) {
-    if (-not [IO.File]::Exists($Record.fixtures)) { return }
-    foreach ($line in [IO.File]::ReadAllLines($Record.fixtures)) {
+    try { $lines = [IO.File]::ReadAllLines($Record.fixtures) }
+    catch [IO.FileNotFoundException] { return }
+    catch {
+        [pscustomobject]@{ path = $Record.fixtures; marker = $null; fate = New-Outcome 'unchecked' ('(kept: its list of test folders could not be read: ' + $_.Exception.Message + ')') }
+        return
+    }
+    foreach ($line in $lines) {
         $shape = '^([0-9a-f]{32})\|([0-9a-f]{16}:[0-9a-f]{32}:\{[0-9a-f-]{36}\})\|([A-Za-z]:\\[^|]+)$'
         if ($line -cnotmatch $shape -or $Matches[1] -cne $Record.token) {
-            [pscustomobject]@{ path = $line; marker = $null; fate = '(kept: not the folder this suite recorded making)' }
+            [pscustomobject]@{ path = $line; marker = $null; fate = New-Outcome 'kept' '(kept: not the folder this suite recorded making)' }
             continue
         }
         $path = $Matches[3]
         $fate = Get-FolderFate $path $Matches[2]
-        if ($fate -eq 'gone') { continue }
-        $marker = if ($fate -eq 'present') { Get-RooIndustriesDataRootMarkerName $path } else { $null }
+        if ($fate.state -eq 'done') { continue }
+        $marker = if ($fate.state -eq 'present') { Get-RooIndustriesDataRootMarkerName $path } else { $null }
         [pscustomobject]@{ path = $path; marker = $marker; fate = $fate }
     }
 }
 
 function Clear-SuiteRecord($Record) {
     $folders = @(Get-SuiteFolders $Record)
-    $owned = @($folders | Where-Object { $_.fate -eq 'present' })
-    $messages = New-Object System.Collections.Generic.List[string]
-    foreach ($folder in $folders) {
-        $fate = if ($folder.fate -eq 'present') { '(kept: the folder this suite made is still there)' } else { $folder.fate }
-        $messages.Add($folder.path + ' ' + $fate)
-    }
+    $owned = @($folders | Where-Object { $_.fate.state -eq 'present' })
+    $outcomes = New-Object System.Collections.Generic.List[object]
+    foreach ($folder in $folders) { $outcomes.Add((New-Outcome $folder.fate.state ($folder.path + ' ' + $folder.fate.text))) }
     foreach ($trace in @(Get-SuiteTraces | Where-Object { $_.id -notin $Record.before })) {
         if (-not (Test-SuiteTrace $trace $owned)) {
-            $messages.Add($trace.id + ' (kept: not tied to a test folder this suite made)')
+            $outcomes.Add((New-Outcome 'kept' ($trace.id + ' (kept: not tied to a test folder this suite made)')))
             continue
         }
-        try { $messages.Add($trace.id + ' ' + (Remove-SuiteTrace $trace $owned)) }
-        catch { $messages.Add($trace.id + ' (could not be removed: ' + $_.Exception.Message + ')') }
+        try { $removal = Remove-SuiteTrace $trace $owned }
+        catch { $removal = New-Outcome 'failed' ('(could not be removed: ' + $_.Exception.Message + ')') }
+        $outcomes.Add((New-Outcome $removal.state ($trace.id + ' ' + $removal.text)))
     }
-    return $messages.ToArray()
+    $open = @($outcomes | Where-Object { $_.state -in 'failed', 'unchecked' })
+    $messages = @($outcomes | ForEach-Object { $_.text })
+    if ($open.Count) { $messages += 'Baseline record ' + $Record.path + ' (kept until its cleanup finishes; the next run tries again)' }
+    return [pscustomobject]@{ messages = $messages; finished = -not $open.Count }
 }
 
 function Remove-SuiteRecord($Record) {
@@ -239,7 +271,8 @@ function Read-SuiteRecord($File) {
     if (-not ($data.token -is [string] -and $data.token -cmatch '^[0-9a-f]{32}$')) { return 'its token is not valid' }
     if ($File.Name -cne ($data.token + '.json')) { return 'its file name does not match its token' }
     if (-not (($data.pid -is [int] -or $data.pid -is [long]) -and $data.pid -gt 0)) { return 'its runner process ID is not valid' }
-    if (-not ($data.started -is [string] -and $data.started -cmatch '^[0-9]{1,20}$')) { return 'its start time is not valid' }
+    $started = 0L
+    if (-not ($data.started -is [string] -and $data.started -cmatch '^[1-9][0-9]{0,18}$' -and [long]::TryParse($data.started, [ref]$started))) { return 'its start time is not valid' }
     if (-not ($data.suite -is [string] -and $data.suite -cmatch '^Test-[A-Za-z0-9.-]+\.ps1$')) { return 'its suite is not valid' }
     $before = @($data.before)
     $strange = @($before | Where-Object { -not ($_ -is [string] -and $_ -match '^(value|task) ') })
@@ -272,9 +305,9 @@ function Clear-AbandonedSuites {
             continue
         }
         Write-Host ('CLEARING what a stopped run recorded in ' + $file.Name)
-        $cleared = @(Clear-SuiteRecord $record)
-        foreach ($message in $cleared) { $messages.Add('stopped run: ' + $message) }
-        Remove-SuiteRecord $record
+        $cleared = Clear-SuiteRecord $record
+        foreach ($message in $cleared.messages) { $messages.Add('stopped run: ' + $message) }
+        if ($cleared.finished) { Remove-SuiteRecord $record }
     }
     foreach ($message in $messages) { Write-Host ('LEFTOVER ' + $message) }
     return $messages.ToArray()
@@ -306,8 +339,9 @@ function Complete-SuiteRecord($Record) {
         $messages = @('the Baseline record folder ' + $problem + '; nothing of this suite was removed')
         $messages += @(Get-SuiteTraces | Where-Object { $_.id -notin $Record.before } | ForEach-Object { $_.id + ' (kept)' })
     } else {
-        $messages = @(Clear-SuiteRecord $Record)
-        Remove-SuiteRecord $Record
+        $cleared = Clear-SuiteRecord $Record
+        $messages = $cleared.messages
+        if ($cleared.finished) { Remove-SuiteRecord $Record }
     }
     foreach ($message in $messages) { Write-Host ('LEFTOVER ' + $message) }
     return $messages
