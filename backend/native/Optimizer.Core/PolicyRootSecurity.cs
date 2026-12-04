@@ -132,6 +132,9 @@ public static class PolicyRootSecurity
         if (TestStorage.DataRoot is not null) TestStorage.UnlinkedTree(TestStorage.Data(root));
 #endif
         var parent = Path.GetDirectoryName(root) ?? throw new InvalidDataException("The " + kind.Label + " needs a parent folder.");
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(parent);
+#endif
         var name = Path.GetFileName(root);
         RequireElevated(kind);
         using var identity = WindowsIdentity.GetCurrent();
@@ -208,7 +211,13 @@ public static class PolicyRootSecurity
         try
         {
             var bytes = NativeFiles.ReadBounded(folder, file, 1 << 16, out _);
+#if GOVERNOR_TEST_HOOKS
+            var manifest = bytes is null || bytes.Length == 0 ? null : JsonSerializer.Deserialize<Manifest>(bytes, ManifestJson);
+            if (manifest?.Legacy is { } legacy) TestStorage.Data(legacy);
+            return manifest;
+#else
             return bytes is null || bytes.Length == 0 ? null : JsonSerializer.Deserialize<Manifest>(bytes, ManifestJson);
+#endif
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }

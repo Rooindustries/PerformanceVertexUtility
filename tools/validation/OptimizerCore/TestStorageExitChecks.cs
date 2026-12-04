@@ -1,6 +1,9 @@
 #if GOVERNOR_TEST_HOOKS
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
@@ -11,6 +14,9 @@ static class TestStorageExitChecks
         var fixture = Path.Combine(Path.GetTempPath(), "roo-industries-log-link-" + Guid.NewGuid().ToString("N"));
         var outside = fixture + "-outside";
         var data = Path.Combine(fixture, "data");
+        var besideName = Path.GetFileName(fixture) + ".*";
+        var beside = new EnumerationOptions { MatchType = MatchType.Simple };
+        bool Beside() => Directory.EnumerateFileSystemEntries(Path.GetTempPath(), besideName, beside).Any();
         try
         {
             Directory.CreateDirectory(data);
@@ -84,21 +90,53 @@ static class TestStorageExitChecks
             var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
             Directory.CreateDirectory(operations);
             Directory.CreateSymbolicLink(timer, outside);
-            var timerRefused = Stopped(data, operations, "--timer-link-child");
+            var timerRefused = Stopped(data, operations, "--timer-child");
             var timerKept = new DirectoryInfo(timer).Attributes.HasFlag(FileAttributes.ReparsePoint);
             var timerName = "A linked timer folder in the test data is refused, not moved aside and replaced";
             check(timerRefused && timerKept && !Directory.EnumerateFileSystemEntries(outside).Any(), timerName);
             Directory.Delete(timer);
+            var timerOutside = Writable(Path.Combine(fixture, "operations", OperationsFolder.TimerFolder));
+            var asideRefused = Stopped(data, Path.GetDirectoryName(timerOutside)!, "--timer-child");
+            var asideName = "A timer folder whose move aside would leave the test fixture is refused and stays in place";
+            check(asideRefused && File.Exists(Path.Combine(timerOutside, "kept.txt")) && !Beside(), asideName);
+            Writable(timer);
+            var replaced = !Stopped(data, operations, "--timer-child") && !File.Exists(Path.Combine(timer, "kept.txt"));
+            var asides = Directory.GetDirectories(fixture, "data.untrusted-timer-*");
+            var movedInside = asides.Any(aside => File.Exists(Path.Combine(aside, "kept.txt")));
+            var replacedName = "A timer folder moved aside inside the test fixture is still replaced";
+            check(replaced && movedInside && Directory.Exists(timer), replacedName);
             var rules = Path.Combine(data, "linked-rules");
             Directory.CreateSymbolicLink(rules, outside);
             using (OwnedRegistryKey.Create(Registry.LocalMachine, Markers))
             {
-                var rootRefused = Stopped(data, rules, "--secure-link-child");
+                var rootRefused = Stopped(data, rules, "--secure-child");
                 var rootKept = new DirectoryInfo(rules).Attributes.HasFlag(FileAttributes.ReparsePoint);
                 var rootName = "A linked protected folder in the test data is refused, not moved aside and replaced";
                 check(rootRefused && rootKept && !Directory.EnumerateFileSystemEntries(outside).Any(), rootName);
+                Directory.Delete(rules);
+                var plain = Directory.CreateDirectory(Path.Combine(data, "plain")).FullName;
+                var secured = !Stopped(data, plain, "--secure-child");
+                secured &= PolicyRootSecurity.Problem(plain, OperationsFolder.Kind) is null;
+                var securedName = "A folder in the test data is still protected, its working copies inside the fixture";
+                check(secured && !Beside(), securedName);
+                var adopt = Path.Combine(data, "adopt");
+                var candidate = adopt + ".secure-" + Guid.NewGuid().ToString("N");
+                Directory.Move(plain, candidate);
+                File.Delete(Path.Combine(candidate, ".migrated"));
+                var legacy = Writable(Path.Combine(outside, "legacy"));
+                var started = DateTime.UtcNow.ToString("o");
+                var manifest = new { id = Guid.NewGuid().ToString("N"), source = adopt, legacy, started };
+                var record = Path.Combine(candidate, ".migrating");
+                File.WriteAllText(record, JsonSerializer.Serialize(manifest));
+                var adoptRefused = Stopped(data, adopt, "--secure-child") && !Directory.Exists(adopt);
+                var legacyKept = File.Exists(Path.Combine(legacy, "kept.txt")) && File.Exists(record);
+                var adoptName = "A migration record naming a folder outside the test fixture is refused before use";
+                check(adoptRefused && legacyKept, adoptName);
+                var fixtureRefused = Stopped(data, fixture, "--secure-child");
+                var fixtureKept = PolicyRootSecurity.Problem(fixture, OperationsFolder.Kind) is not null;
+                var fixtureName = "Protecting the test fixture folder itself is refused before anything is made beside it";
+                check(fixtureRefused && fixtureKept && !Beside(), fixtureName);
             }
-            Directory.Delete(rules);
         }
         finally
         {
@@ -109,13 +147,15 @@ static class TestStorageExitChecks
                 if (linked) Directory.Delete(logs);
             }
             File.Delete(fixture + "-rule.json");
+            foreach (var folder in Directory.GetDirectories(Path.GetTempPath(), besideName, beside))
+                Directory.Delete(folder, true);
             foreach (var folder in new[] { fixture, outside })
                 if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
     }
 
     public static readonly string[] Modes =
-        ["--log-link-child", "--fixture-store-child", "--timer-link-child", "--secure-link-child"];
+        ["--log-link-child", "--fixture-store-child", "--timer-child", "--secure-child"];
     private static readonly string Markers = "Software\\RooIndustriesStorageFixture-" + Guid.NewGuid().ToString("N");
 
     public static void Child(string mode, string path)
@@ -127,12 +167,26 @@ static class TestStorageExitChecks
             Console.WriteLine("continued " + (mode switch
             {
                 "--fixture-store-child" => CustomTweaks.Merge(empty).Settings.Length.ToString(),
-                "--timer-link-child" => OperationsFolder.EnsureTimerFolder(path),
-                "--secure-link-child" => PolicyRootSecurity.Secure(path, OperationsFolder.Kind).ToString(),
+                "--timer-child" => OperationsFolder.EnsureTimerFolder(path),
+                "--secure-child" => PolicyRootSecurity.Secure(path, OperationsFolder.Kind).ToString(),
                 _ => new ProcessPolicyStore(path).ReadRules().Length.ToString(),
             }));
         }
         catch (Exception error) { Console.WriteLine("continued after " + error.GetType().Name); }
+    }
+
+    private static string Writable(string folder)
+    {
+        var open = Directory.CreateDirectory(folder);
+        var security = open.GetAccessControl();
+        var user = WindowsIdentity.GetCurrent().User!;
+        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        var rule = new FileSystemAccessRule(user, FileSystemRights.Modify, inherit,
+            PropagationFlags.None, AccessControlType.Allow);
+        security.AddAccessRule(rule);
+        open.SetAccessControl(security);
+        File.WriteAllText(Path.Combine(folder, "kept.txt"), "kept");
+        return open.FullName;
     }
 
     private static string Damaged(string policy)

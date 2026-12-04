@@ -54,6 +54,9 @@ public static class OperationsFolder
         if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || PolicyRootSecurity.WriterOf(folder) is not null || !PolicyRootSecurity.OwnedByAdministrators(folder)))
         {
             var aside = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root)))!, Path.GetFileName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root))!) + ".untrusted-timer-" + Guid.NewGuid().ToString("N"));
+#if GOVERNOR_TEST_HOOKS
+            TestStorage.Data(aside);
+#endif
             Directory.Move(folder, aside);
         }
         if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);
