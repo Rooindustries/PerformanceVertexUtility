@@ -443,11 +443,14 @@ function Restore-RehearsalPresetKey($Found){
  $now=Get-RehearsalPresetKey $Found.sid
  if(Test-RehearsalSnapshot $Found $now){return}
  if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
+ $errors=@()
  try{
   foreach($value in @($now.values)){if(-not@(@($Found.values)|Where-Object {$_ -and $_.name -ceq $value.name}).Count){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$false}}}
   foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
   $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
- }catch{throw ('The Windows settings recovery key could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}
+ }catch{$errors+='The Windows settings recovery key could not be written back: '+$_.Exception.Message}
+ try{if(-not(Test-RehearsalSnapshot $now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}catch{$errors+='The Windows settings recovery key could not be read back: '+$_.Exception.Message}
+ if($errors.Count){throw ($errors -join ' ')}
 }
 function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
 function Save-RehearsalPreset($Entry,$Preset){
@@ -463,7 +466,7 @@ function ConvertTo-RehearsalKeyEvidence($Key){
 function Confirm-RehearsalPreset($Preset){
  $read=@{values=@();key=$null;errors=@()}
  if(-not$Preset){return $read}
- $unread=$(if((Get-RehearsalCurrentSid) -cne $Preset.sid){'not read: this account is not '+$Preset.sid+'.'})
+ $unread=$(try{if((Get-RehearsalCurrentSid) -cne $Preset.sid){'not read: this account is not '+$Preset.sid+'.'}}catch{'not read: the account could not be confirmed: '+$_.Exception.Message})
  foreach($target in @($Preset.targets)){
   if($unread){$read.errors+='Preset value '+$target.address.valueName+' was '+$unread;$read.values+=,$unread;continue}
   try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read: '+$value}

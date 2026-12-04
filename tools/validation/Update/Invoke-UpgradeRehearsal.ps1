@@ -105,13 +105,16 @@ if($RestoreStateId){
  if($entry.Count -ne 1){throw 'A unique rehearsal state entry is required.'}
  $recovered=@{};$cleanup=[Collections.Generic.List[string]]::new();$writes=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
  try{Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey} $recovered}catch{$cleanup.Add($_.Exception.Message)}
- $persisted=Get-HarnessEntryById $entry[0].id;$saved=$persisted.metadata.preset;$final=$recovered.final
+ $persisted=$entry[0];try{$persisted=Get-HarnessEntryById $entry[0].id}catch{$cleanup.Add($_.Exception.Message)}
+ $saved=$persisted.metadata.preset;$final=$recovered.final
  if($saved -and -not$final){$final=Confirm-RehearsalPreset $saved;foreach($reason in $final.errors){$cleanup.Add($reason)}}
- $done=-not$cleanup.Count -and $persisted.metadata.restored -and $persisted.state -ceq 'restored'
- if($done){Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}}
- Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);restored=$done;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
- if(-not$done){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
- Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return
+ $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
+ $status=$(if(-not$cleanup.Count -and $persisted.metadata.restored -and $persisted.state -ceq 'restored'){'pass'}else{'fail'})
+ try{if((Complete-HarnessInvocation $status -Cleanup) -cne $status){$cleanup.Add('The harness recorded this invocation as failed.');$status='fail'}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}
+ if($status -eq 'pass'){try{Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}}
+ Save 'end-state.json' @{installedKey=$installed;restored=($status -eq 'pass');preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
+ if($status -ne 'pass'){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
+ return
 }
 $asFound=@{installedVersion=$(if(Test-HarnessPath $uninstallKey){Version}else{$null});installExists=(Test-HarnessPath $install);paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});tasks=@(Get-RehearsalTasks);markers=(Get-RehearsalMarkers $roots)}
 Save 'as-found.json' $asFound
@@ -144,7 +147,7 @@ $paths+=@($(if(Test-HarnessPath $installParent){$install}else{$installParent}))
 if(@(Get-HarnessEntries|Where-Object {$_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error'}).Count){throw 'Restore the earlier rehearsal journal before starting another run.'}
 $stateEntry=Save-RehearsalState $paths $roots $exe
 Save 'state-journal.json' @{stateId=$stateEntry.id;ledger=$script:Harness.LedgerPath;paths=$stateEntry.metadata.paths}
-$status='fail';$installAttempted=$false;$pending=$null
+$status='fail';$installAttempted=$false;$pending=$null;$runError=$null
 try{
  Suspend-RehearsalState $stateEntry
  Initialize-RehearsalRoots $stateEntry $data
@@ -190,13 +193,14 @@ try{
   $plan=$reviewed.plan
   $mine=@(@($plan.profiles)|Where-Object {$_ -and $_.id -ceq $presetProfile});$changes=@(@($plan.changes)|Where-Object {$_})
   $others=$owned+@(@($plan.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)}|Where-Object {$_}|ForEach-Object {$_.target})
-  $rows=@(foreach($claim in @(@($mine)|ForEach-Object {@($_.claims)}|Where-Object {$_})){$a=$claim.target.address;@{setting=$claim.settingId;option=$claim.optionId;keyExists=$claim.target.keyExists;address=@{hive=$a.hive;view=$a.view;kind=$a.kind;keyPath=$a.keyPath;valueName=$a.valueName};desired=(PresetData $claim.desired)}})
+  $rows=@(foreach($claim in @(@($mine)|ForEach-Object {@($_.claims)}|Where-Object {$_})){$a=$claim.target.address;@{setting=$claim.settingId;option=$claim.optionId;keyExists=$claim.target.keyExists;address=@{hive=$a.hive;view=$a.view;kind=$a.kind;keyPath=$a.keyPath;valueName=$a.valueName};desired=(PresetData $claim.desired);original=(PresetData (PresetAt @($changes|ForEach-Object {$_.before}) $a|Select-Object -First 1).value)}})
   $reason=if(@(@($plan.skipped)|Where-Object {$_}).Count){'Skips settings this PC cannot use.'}elseif($mine.Count -ne 1 -or @(@($mine[0].controls)|Where-Object {$_}).Count -or @(@($plan.controls.changes)|Where-Object {$_}).Count -or -not$rows.Count){'Not a registry-only preset.'}elseif(@($rows|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or -not$_.keyExists -or -not$_.desired.exists}).Count){'Touches more than existing current-user values.'}elseif(@($rows|Where-Object {@(PresetAt $others $_.address).Count}).Count){'Another Windows settings profile owns one of its values.'}elseif(@($rows|Where-Object {@(PresetAt @($changes|ForEach-Object {$_.before}) $_.address).Count -ne 1}).Count -or $changes.Count -ne $rows.Count){'This PC already has some of its values.'}elseif(@(PresetUnread $oldStatus $rows).Count){'The old version could not read one of its settings.'}elseif(@(PresetConfigured $oldStatus $rows).Count){'The old version already reports one of its options as applied.'}else{$null}
   if($reason){$rejected.Add(@{preset=$candidate;reason=$reason});continue}
   $chosen=@{id=$candidate;preview=$preview;hash=$reviewed.hash;rows=$rows;selections=(PresetChoices $plan.selections)};break
  }
  Check 'a small current-user preset would change this PC' @{chosen=$(if($chosen){$chosen.id});rejected=@($rejected)} ($null -ne $chosen)
- foreach($row in $chosen.rows){$row.original=Read-RehearsalPresetValue $row.address}
+ $live=@(foreach($row in $chosen.rows){@{setting=$row.setting;address=$row.address;reviewed=$row.original;read=(Read-RehearsalPresetValue $row.address)}})
+ Check 'the registry holds the originals the old version reviewed' @{settings=$live} (-not@($live|Where-Object {-not(Test-RehearsalSnapshot $_.reviewed $_.read)}).Count)
  $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
  Save-RehearsalPreset $stateEntry (New-RehearsalPreset (Get-RehearsalCurrentSid) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original;applied=$_.desired}}))
  Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash}}
@@ -269,22 +273,26 @@ try{
  $configured=@(PresetConfigured $presetAfter $script:preset.rows|ForEach-Object setting);$unread=@(PresetUnread $presetAfter $script:preset.rows);$stale=@(PresetStale $presetAfter $script:preset.rows)
  Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;unread=$unread;stale=$stale;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not$unread.Count -and -not$stale.Count -and -not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
  $status='pass'
-}finally{
+}catch{$runError=$_.Exception.Message;throw}finally{
  $cleanup=[Collections.Generic.List[string]]::new()
+ if($runError){$cleanup.Add($runError)}
  try{Stop-Recording}catch{$cleanup.Add($_.Exception.Message)}
  try{StopApp}catch{$cleanup.Add($_.Exception.Message)}
  foreach($process in @($script:setupReceipts)){try{Stop-HarnessProcess $process}catch{$cleanup.Add($_.Exception.Message)}}
  $teardown=@{early=0;late=0;undone=[bool]$script:preset.undone;restoredBy=$null;errors=$cleanup}
  try{Invoke-RehearsalTeardown $stateEntry {Test-HarnessPath $uninstallKey} {if($installAttempted){Setup (Join-Path $install 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 'uninstall'|Out-Null}} $teardown {if($script:preset){try{PresetCleanup}finally{$teardown.undone=[bool]$script:preset.undone}}}}catch{$cleanup.Add($_.Exception.Message)}
- $stateEntry=Get-HarnessEntryById $stateEntry.id;$final=$teardown.final
+ try{$stateEntry=Get-HarnessEntryById $stateEntry.id}catch{$cleanup.Add($_.Exception.Message)}
+ $final=$teardown.final
  if($script:preset){
   $script:preset.restoredBy=$teardown.restoredBy
   if(-not$final){$final=Confirm-RehearsalPreset $stateEntry.metadata.preset;foreach($reason in $final.errors){$cleanup.Add($reason)}}
   $rows=@($script:preset.rows);for($i=0;$i -lt $final.values.Count;$i++){$rows[$i].final=$final.values[$i]};$script:preset.keyFinal=$final.key
  }
- if($stateEntry.metadata.restored){try{Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message)}}
- Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);installExists=(Test-HarnessPath $install);restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
+ $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
+ $installExists=$(try{Test-HarnessPath $install}catch{$cleanup.Add('The installation folder could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  if($cleanup.Count -or -not$stateEntry.metadata.restored){$status='fail'}
- $status=Complete-HarnessInvocation $status -Cleanup
+ try{if((Complete-HarnessInvocation $status -Cleanup) -cne $status){$cleanup.Add('The harness recorded this invocation as failed.');$status='fail'}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}
+ if($status -eq 'pass'){try{Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}}
+ Save 'end-state.json' @{installedKey=$installed;installExists=$installExists;restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
  if($status -ne 'pass'){throw ('Upgrade rehearsal failed; see checks.json and end-state.json. '+($cleanup -join '; '))}
 }
