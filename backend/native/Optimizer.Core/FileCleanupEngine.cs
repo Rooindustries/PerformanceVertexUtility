@@ -29,8 +29,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (preview.Roots.Any(root => Within(directory, root)) || string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recovery files and the journal must stay outside deletion targets and reviewed inputs.");
         using var lease = OperationFiles.Lock(journalPath);
-        if (OperationFiles.WriteStarted<FileCleanupJournal>(journalPath))
-            return ReconcileApplied(journalPath, ReadJournal(journalPath, reviewHash));
+        if (OperationFiles.TryRead<FileCleanupJournal>(journalPath, out var saved))
+            return ReconcileApplied(journalPath, Checked(saved, reviewHash));
         var journal = new FileCleanupJournal
         {
             SchemaVersion = 1, Preview = preview, PreviewPath = Path.GetFullPath(previewPath), ReviewHash = reviewHash,
@@ -264,9 +264,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return files.OrderBy(file => Depth(file.Path)).ThenBy(file => file.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static FileCleanupJournal ReadJournal(string path, string? expectedReviewHash = null)
+    private static FileCleanupJournal ReadJournal(string path, string? expectedReviewHash = null) => Checked(OperationFiles.Read<FileCleanupJournal>(path), expectedReviewHash);
+
+    private static FileCleanupJournal Checked(FileCleanupJournal journal, string? expectedReviewHash = null)
     {
-        var journal = OperationFiles.Read<FileCleanupJournal>(path);
         ValidatePreview(journal.Preview);
         if (journal.SchemaVersion != 1 || (expectedReviewHash is not null && journal.ReviewHash != expectedReviewHash)) throw new InvalidDataException("The file journal belongs to another review.");
         var original = OperationFiles.Read<FileCleanupPreview>(journal.PreviewPath, journal.ReviewHash);

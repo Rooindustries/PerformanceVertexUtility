@@ -78,6 +78,6 @@ try {
             'Leftover deletion requires a fresh scan and separate review.')}
     if ($uninstallKey) {$result.data|Add-Member -NotePropertyName fixtureUninstallKey -NotePropertyValue $uninstallKey}
 } catch {$result.errors=@([pscustomobject]@{code='BULK_PLAN_REJECTED';message=$_.Exception.Message})}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
+if($OutputPath -and $outputSafe){Write-RooIndustriesOperationResult $result $OutputPath}
 $result|ConvertTo-Json -Depth 32
 if($result.status -eq 'failed'){exit 1}

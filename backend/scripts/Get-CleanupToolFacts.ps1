@@ -42,7 +42,9 @@ function Write-CleanupToolJsonOutput {
         if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
             New-Item -ItemType Directory -Path $parent -Force | Out-Null
         }
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
+        . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+        $outputLease = Lock-RooIndustriesOperation $resolved
+        try { $json | Set-Content -LiteralPath $resolved -Encoding UTF8 } finally { $outputLease.Dispose() }
     }
     return $json
 }

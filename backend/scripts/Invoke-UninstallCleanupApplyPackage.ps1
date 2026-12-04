@@ -191,10 +191,10 @@ try {
     } else { [System.IO.Path]::GetFullPath($BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { [System.IO.Path]::GetFullPath($RollbackManifestPath) }
     $replayingSavedRun = $false
-    if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
+    if ($hasOfficialCommand) {
         try {
-            $saved = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
-            $replayingSavedRun = $saved.appId -ceq $appId -and $saved.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.cleanupManifestSha256 -eq $cleanupInput.sha256
+            $saved = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath -Optional
+            $replayingSavedRun = $null -ne $saved -and $saved.appId -ceq $appId -and $saved.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.cleanupManifestSha256 -eq $cleanupInput.sha256
         } catch { $replayingSavedRun = $false }
     }
 
@@ -245,8 +245,8 @@ try {
     if ($canApply) {
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         $lock = [System.IO.FileStream]::new($resolvedRollbackManifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
-        if (Test-Path -LiteralPath $resolvedRollbackManifestPath) {
-            $existing = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
+        $existing = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath -Optional
+        if ($null -ne $existing) {
             if ($existing.appId -cne $appId -or $existing.officialPreviewSha256 -ne $officialInput.sha256 -or $existing.cleanupManifestSha256 -ne $cleanupInput.sha256) { throw 'Recovery path already belongs to another operation.' }
             $journal = $existing
             $reused = $true
@@ -278,12 +278,12 @@ try {
                 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot
                 try { $claimLease = Lock-RooIndustriesOperation $claimPath } catch [IO.IOException] { throw 'Another removal of this app is running right now. Let it finish, then try again.' }
                 try {
-                    if (Test-Path -LiteralPath $claimPath) {
-                        $claim = (Read-RooIndustriesOperationJson $claimPath).data
+                    if ($found = Read-RooIndustriesOperationJson $claimPath -Lease $claimLease -Optional) {
+                        $claim = $found.data
                         if ([string](Get-RooIndustriesUninstallPropertyValue $claim 'kind' '') -ne 'cleanup-apply' -or (Test-RooIndustriesBulkClaimLive $claim)) {
                             throw 'An earlier removal of this app is still running or unresolved. Let it finish, then try again.'
                         }
-                        Remove-Item -LiteralPath $claimPath -Force
+                        Remove-RooIndustriesOperationRecord $claimPath $claimLease
                     }
                     $journal.officialRunnerAttempted = $true
                     $journal.executionStarted = $true
@@ -304,12 +304,12 @@ try {
                             Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                         } $reviewedCommandLine $executableLease
                     } catch {
-                        if ($null -eq (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null)) { Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue }
+                        if ($null -eq (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null)) { Remove-RooIndustriesOperationRecord $claimPath $claimLease }
                         throw
                     } finally {
                         if ($null -ne $executableLease) { $executableLease.Dispose() }
                     }
-                    if (-not $officialResult.timedOut -and -not $officialResult.outputIncomplete -and (Test-Path -LiteralPath $claimPath)) { Remove-Item -LiteralPath $claimPath -Force }
+                    if (-not $officialResult.timedOut -and -not $officialResult.outputIncomplete) { Remove-RooIndustriesOperationRecord $claimPath $claimLease }
                 } finally { $claimLease.Dispose() }
                 $sequence.Add([pscustomobject]@{ runner = 'official-uninstaller'; result = $officialResult }) | Out-Null
                 $policy = if ([string](Get-RooIndustriesUninstallPropertyValue $command 'commandType' '') -eq 'msi-uninstall-string' -and [IO.Path]::GetFileName($commandExecutable) -ieq 'msiexec.exe') { 'windows-installer' } else { 'generic' }
@@ -357,7 +357,7 @@ try {
     if ($null -ne $lock) { $lock.Dispose() }
 }
 $records = @(if ($null -ne $journal) { Get-RooIndustriesUninstallPropertyArray $journal 'fileBackups' })
-$restoreReady = $executionStarted -and $null -ne $journal -and (Test-Path -LiteralPath $resolvedRollbackManifestPath) -and $records.Count -gt 0
+$restoreReady = $executionStarted -and $null -ne $journal -and (Test-RooIndustriesOperationWriteStarted $resolvedRollbackManifestPath) -and $records.Count -gt 0
 $result = [pscustomobject]@{
     actionId = 'apps.invokeUninstallCleanupApplyPackage'; schemaVersion = 1; productName = $script:RooIndustriesUninstallProductName
     capturedAtUtc = Get-RooIndustriesUninstallUtcStamp; dryRun = (-not $executionStarted -and -not ($canApply -and $status -eq 'success')); status = $status; executionMode = $ExecutorMode.ToLowerInvariant()

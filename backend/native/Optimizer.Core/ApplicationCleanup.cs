@@ -1,3 +1,4 @@
+using System.Text.Json;
 #nullable enable
 namespace RooIndustries.Optimizer;
 
@@ -69,7 +70,7 @@ public sealed record ApplicationCleanupRegistrations
             SchemaVersion = 1, ReviewHash = reviewHash, Registrations = registrations,
             FingerprintVersion = CurrentFingerprintVersion,
         });
-        foreach (var old in new DirectoryInfo(folder).EnumerateFiles().Where(file => MapName.IsMatch(file.Name) && DateTime.UtcNow - file.LastWriteTimeUtc > Kept)) Delete(old.FullName);
+        foreach (var old in OperationFiles.States<ApplicationCleanupRegistrations>(folder, "*.registrations.json").Where(record => MapName.IsMatch(Path.GetFileName(record.Path)) && DateTime.UtcNow - record.Time > Kept)) Delete(old.Path);
     }
 
     public static (Dictionary<string, string> Registrations, int Version)? Read(string folder, string reviewHash)
@@ -93,7 +94,7 @@ public sealed record ApplicationCleanupRegistrations
 
     private static void Delete(string path)
     {
-        try { File.Delete(path); }
+        try { OperationFiles.Delete(path); File.Delete(path + ".lock"); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
@@ -198,7 +199,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         Validate(preview);
         var mapped = preview.OperationId[12] == ApplicationCleanupRegistrations.MappedVersion;
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup preview and recovery journal must be separate.");
-        var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new ApplicationCleanupJournal
+        var journal = OperationFiles.TryRead<ApplicationCleanupJournal>(journalPath, out var existing) ? Checked(existing) : new ApplicationCleanupJournal
         {
             SchemaVersion = 1, PreviewPath = Path.GetFullPath(previewPath), ReviewHash = reviewHash, Preview = preview,
             Status = "prepared", RestoreStarted = false, Errors = [], UpdatedAtUtc = DateTime.UtcNow,
@@ -332,9 +333,10 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             throw new InvalidDataException("The application cleanup review is incomplete.");
     }
 
-    private static ApplicationCleanupJournal ReadJournal(string path)
+    private static ApplicationCleanupJournal ReadJournal(string path) => Checked(OperationFiles.Read<ApplicationCleanupJournal>(path));
+
+    private static ApplicationCleanupJournal Checked(ApplicationCleanupJournal journal)
     {
-        var journal = OperationFiles.Read<ApplicationCleanupJournal>(path);
         Validate(journal.Preview);
         if (journal.SchemaVersion != 1 || journal.Status is not ("prepared" or "applied" or "needsReconciliation" or "restoring" or "restored"))
             throw new InvalidDataException("Unknown application cleanup state.");

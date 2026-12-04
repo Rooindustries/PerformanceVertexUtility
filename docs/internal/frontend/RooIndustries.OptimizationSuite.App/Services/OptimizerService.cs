@@ -156,14 +156,14 @@ public sealed partial class OptimizerService
     public async Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
     {
         var result = await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", CleanupArguments("Restore", review), waitForRemoval: true);
-        if (result.Status == "success") File.Delete(Path.Combine(_storage, "files-active.json"));
+        if (result.Status == "success") OperationFiles.Delete(Path.Combine(_storage, "files-active.json"));
         return result;
     }
 
     public Task<RemovalCleanupReview?> ReadLastFileCleanupAsync()
     {
         var path = Path.Combine(_storage, "files-active.json");
-        return File.Exists(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
+        return Task.Run(() => OperationFiles.TryRead<JsonElement>(path, out var saved) ? saved.Deserialize<RemovalCleanupReview>(Json) : null);
     }
 
     private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
@@ -173,8 +173,9 @@ public sealed partial class OptimizerService
     public string? FindLastJournal(string kind)
     {
         var pointer = Path.Combine(_storage, kind + "-active.txt");
-        if (!File.Exists(pointer)) return null;
-        var path = RooIndustries.Optimizer.OperationFiles.ReadAllText(pointer);
+        string path;
+        try { path = OperationFiles.ReadAllText(pointer, bytes => bytes.Length > 0); }
+        catch (Exception error) when (OperationFiles.Absent(error)) { return null; }
         var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");
         return OperationFiles.WriteStarted<JsonElement>(path) ? path : null;
@@ -210,7 +211,7 @@ public sealed partial class OptimizerService
     private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
     private static void WritePointer(string path, string value) =>
         RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
-    private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));
+    private void Forget(string kind) => OperationFiles.Delete(Path.Combine(_storage, kind + "-active.txt"));
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
     private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
 
@@ -223,7 +224,7 @@ public sealed partial class OptimizerService
             (string, object)[] arguments = [("-Feature", feature), ("-Action", action), ("-RequestPath", path)];
             return await RunAsync<T>("Invoke-OptimizerRequest.ps1", confirm ? [.. arguments, ("-ConfirmApply", true)] : arguments, waitForRemoval: waitForRemoval);
         }
-        finally { File.Delete(path); }
+        finally { OperationFiles.Delete(path); }
     }
 
     private async Task<OptimizerResult<T>> RunAsync<T>(string script, (string Name, object Value)[] arguments, CancellationToken cancellationToken = default, bool waitForRemoval = false, TimeSpan? limit = null)

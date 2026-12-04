@@ -68,7 +68,12 @@ static class CleanupBatchChecks
             check(staleResume.Status == "stopped" && staleResume.CancellationId == newer.CancellationId && Directory.Exists(Path.Combine(root, "Roo Industries Batch Two")), "An old resume token cannot clear a newer cancellation request");
             var second = contexts[plans[1].AppId];
             contexts[plans[1].AppId] = second with { Authority = second.Authority with { RemoverRunning = true } };
+            var cancelMarker = journalPath + ".cancel";
+            var carriedCancel = OperationFiles.TemporaryPath(cancelMarker);
+            File.Move(cancelMarker, carriedCancel);
+            File.SetLastWriteTimeUtc(carriedCancel, DateTime.UtcNow.AddSeconds(-30));
             var blocked = engineBatch.Apply(batchPath, hash, journalPath, newer.CancellationId);
+            check(!OperationFiles.WriteStarted<System.Text.Json.JsonElement>(cancelMarker), "A resume that acknowledges a cancellation left under its temporary name retires it");
             check(blocked.Status == "needsReconciliation" && blocked.Entries[0].Status == "applied" && blocked.Entries[1].Status == "needsReconciliation" && Directory.Exists(second.Application.InstallLocation), "Resuming a batch rechecks each app's independent remover lifetime before dispatch");
             contexts[plans[1].AppId] = second;
             engineBatch = new CleanupBatch(App);

@@ -1021,11 +1021,10 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
 
     private static bool IsValidRecovery(string? path, string appId)
     {
-        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path)) return false;
+        if (string.IsNullOrWhiteSpace(path)) return false;
         try
         {
-            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(path));
-            var root = doc.RootElement;
+            if (!RooIndustries.Optimizer.OperationFiles.TryRead<JsonElement>(path, out var root)) return false;
             return string.Equals(ExtractString(root, "appId"), appId, StringComparison.Ordinal)
                 && ExtractBool(root, "executionStarted")
                 && ExtractBool(root, "restoreSupported")
