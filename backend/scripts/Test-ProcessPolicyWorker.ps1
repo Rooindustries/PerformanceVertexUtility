@@ -277,7 +277,7 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $bystander=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru
     $probes.Add($bystander)
     $reusedId=[pscustomobject]@{id=$bystander.Id;started=$bystander.StartTime.AddSeconds(-1).ToFileTimeUtc()}
-    $reused=[pscustomobject]@{identity=$reusedId;target=(Get-RooIndustriesLimitedTarget $reusedId)}
+    $reused=[pscustomobject]@{target=(Get-RooIndustriesLimitedTarget $reusedId)}
     $stopped=@(Stop-RooIndustriesLimited $reused)
     $spared=$null -eq $reused.target -and $stopped.Count -eq 0 -and -not $bystander.WaitForExit(1000)
     Assert $spared 'A process that took over the ID of an ended test process is never held or stopped'
@@ -293,7 +293,7 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $carrierArguments='-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60 #'+$exited.command
     $carrier=Start-Process -FilePath powershell.exe -ArgumentList $carrierArguments -WindowStyle Hidden -PassThru
     $probes.Add($carrier)
-    $unidentified=[pscustomobject]@{command=$exited.command;marker=$exited.marker;identity=$null;target=$null}
+    $unidentified=[pscustomobject]@{command=$exited.command;target=$null}
     $stopped=@(Stop-RooIndustriesLimited $unidentified)
     $carrierSpared=$stopped.Count -eq 0 -and -not $carrier.WaitForExit(1000)
     Assert $carrierSpared 'A process that only carries a test process command line is never stopped'
