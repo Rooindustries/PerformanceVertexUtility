@@ -304,6 +304,7 @@ function Get-RooIndustriesDevelopmentDotNet {
     if(-not $options -or (-not $options.framework -and -not $options.frameworks)){throw 'App files are missing or damaged. Install the app again.'}
     $candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
     if(Test-Path -LiteralPath $candidate){return $candidate}
+    if($env:DOTNET_ROOT -and (Test-Path -LiteralPath (Join-Path $env:DOTNET_ROOT 'dotnet.exe'))){return Join-Path $env:DOTNET_ROOT 'dotnet.exe'}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
