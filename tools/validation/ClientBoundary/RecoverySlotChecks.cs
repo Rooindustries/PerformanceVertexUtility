@@ -54,8 +54,9 @@ internal static class RecoverySlotChecks
 
     public static void Settings(string output)
     {
-        var path = Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "settings.json");
-        var original = File.ReadAllBytes(path);
+#if ROO_INDUSTRIES_TEST_HOOKS
+        var fixture = SettingsFixture("{}");
+        var path = Path.Combine(fixture, "settings.json");
         var attributes = File.GetAttributes(path);
         var evidence = new List<object>();
         try
@@ -81,6 +82,27 @@ internal static class RecoverySlotChecks
             }
             File.WriteAllText(output, JsonSerializer.Serialize(new { status = "passed", cases = evidence, lockedFileRefused = true }));
         }
-        finally { File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly); File.WriteAllBytes(path, original); File.SetAttributes(path, attributes); }
+        finally { RemoveSettingsFixture(fixture); }
+#else
+        throw new InvalidOperationException(SettingsHooks);
+#endif
+    }
+
+    internal const string SettingsHooks = "Build these checks with -p:RooIndustriesTestHooks=true so settings stay in their own test data folder.";
+
+    internal static string SettingsFixture(string settings)
+    {
+        var fixture = Directory.CreateTempSubdirectory("roo-industries-settings-").FullName;
+        File.WriteAllText(Path.Combine(fixture, "roo-industries-fixture.marker"), "");
+        File.WriteAllText(Path.Combine(fixture, "settings.json"), settings);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT", fixture);
+        return fixture;
+    }
+
+    internal static void RemoveSettingsFixture(string fixture)
+    {
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT", null);
+        foreach (var file in Directory.EnumerateFiles(fixture)) File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(fixture, true);
     }
 }

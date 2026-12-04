@@ -58,7 +58,7 @@ internal static class NativeFiles
         return status == DeletePending ? Presence.DeletePending : Presence.Present;
     }
 
-#if GOVERNOR_TEST_HOOKS
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
     public static uint? Names(string path)
     {
         var flags = BackupSemantics | OpenReparsePoint;

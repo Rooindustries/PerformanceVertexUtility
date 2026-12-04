@@ -13,7 +13,16 @@ public sealed class SettingsStore
 
     public SettingsStore()
     {
+#if ROO_INDUSTRIES_TEST_HOOKS
+        if (RooIndustries.Optimizer.TestStorage.DataRoot is not { } root)
+        {
+            _filePath = "";
+            _values = new();
+            return;
+        }
+#else
         var root = RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot;
+#endif
         Directory.CreateDirectory(root);
         _filePath = Path.Combine(root, "settings.json");
         _loaded = TryLoad(_filePath, out _values, out _, allowMissing: true);
@@ -23,6 +32,9 @@ public sealed class SettingsStore
 
     public string? Set(string key, string value)
     {
+#if ROO_INDUSTRIES_TEST_HOOKS
+        if (_filePath.Length == 0) return "Test builds save settings only in a marked test data folder (ROO_INDUSTRIES_TEST_DATA_ROOT).";
+#endif
         try
         {
             if (TryLoad(_filePath, out var latest, out var loadError, allowMissing: !_loaded))

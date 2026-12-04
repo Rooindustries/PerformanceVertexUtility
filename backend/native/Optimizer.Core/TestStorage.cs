@@ -1,5 +1,5 @@
 #nullable enable
-#if GOVERNOR_TEST_HOOKS
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
 using System.Text.Json;
 using System.Text.RegularExpressions;
 

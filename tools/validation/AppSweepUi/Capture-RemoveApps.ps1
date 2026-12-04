@@ -53,7 +53,7 @@ function Shot([string]$Name){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null|Where-Object {$_ -match '^8\.'}).Count})
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail';$script:window=$null;$simpleWasOn=$false
+$app=$null;$status='fail';$script:window=$null
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -67,12 +67,14 @@ try{
  if($LASTEXITCODE -ne 0){throw 'The app test build failed; see build.log.'}
  $exe=@(Get-ChildItem -LiteralPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin\x64\Debug') -Recurse -Filter 'RooIndustries.OptimizationSuite.App.exe'|Sort-Object LastWriteTimeUtc -Descending)
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
- $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='uninstall'
+ $data=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-remove-apps-'+$nonce);New-HarnessDirectory $data 'app-settings'|Out-Null
+ New-HarnessText (Join-Path $data 'roo-industries-fixture.marker') '' 'app-settings-marker'|Out-Null
+ $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='uninstall';$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalTab')){$w}} 180 'the Remove apps page'
  $script:hwnd=[IntPtr]::new([long]$script:window.Current.NativeWindowHandle)
  [RooIndustriesRemoveAppsCapture]::SetWindowPos($script:hwnd,[IntPtr]::Zero,40,40,1440,940,0x0040)|Out-Null
- if(-not (Shown (ById $script:window 'LeftoversTab'))){$simpleWasOn=$true;$evidence.simpleModeChanged=$true;SimpleMode $false}
+ if(-not (Shown (ById $script:window 'LeftoversTab'))){$evidence.simpleModeChanged=$true;SimpleMode $false}
  WaitFor {Shown (ById $script:window 'LeftoversTab')} 30 'the Leftover cleanup tab'|Out-Null
 
  (ById $script:window 'RemovalTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
@@ -111,7 +113,6 @@ try{
  throw
 }finally{
  try{
-  if($script:window -and $simpleWasOn){SimpleMode $true}
   if($script:window){$script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}
   if($app -and -not $app.process.WaitForExit(20000)){Stop-HarnessProcess $app}
  }catch{

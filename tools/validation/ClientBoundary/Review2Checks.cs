@@ -20,7 +20,9 @@ internal static class Review2Checks
         File.WriteAllText(Path.Combine(output, "restore-pending-service.json"), JsonSerializer.Serialize(new { result, pointerBefore, generationBefore, pointerAfter = OperationFiles.HashFile(pointer), generationAfter = OperationFiles.HashFile(generation) }));
         if (!settings) { Console.WriteLine("PASS pending restore refuses service Apply"); return; }
 
-        var path = Path.Combine(BrandCompatibility.LocalDataRoot, "settings.json");
+#if ROO_INDUSTRIES_TEST_HOOKS
+        var fixture = RecoverySlotChecks.SettingsFixture("{\"themeId\":\"black-gold\",\"simpleMode\":\"1\"}");
+        var path = Path.Combine(fixture, "settings.json");
         var original = File.ReadAllBytes(path);
         var attributes = File.GetAttributes(path);
         try
@@ -49,7 +51,10 @@ internal static class Review2Checks
             }
             if (!File.ReadAllBytes(path).SequenceEqual(before)) throw new InvalidOperationException("Unreadable settings bytes changed.");
         }
-        finally { File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly); File.WriteAllBytes(path, original); File.SetAttributes(path, attributes); }
+        finally { RecoverySlotChecks.RemoveSettingsFixture(fixture); }
         Console.WriteLine("PASS pending restore and settings reload/write failures");
+#else
+        throw new InvalidOperationException(RecoverySlotChecks.SettingsHooks);
+#endif
     }
 }

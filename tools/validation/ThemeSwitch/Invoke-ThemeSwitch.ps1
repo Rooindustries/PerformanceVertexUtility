@@ -28,8 +28,8 @@ $pages='Home','Games','Remove apps','Graphics drivers','Memory','Windows tweaks'
 $goldKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
 $themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Blackout Gold';short='gold'})
 $keysFile=Join-Path $evidence 'theme-keys.tsv';$script:keysSeen=0
-$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$settingsBytes=$null;$settingsTouched=$false;$pickId=$null
-$switches=[Collections.Generic.List[object]]::new();$operations=$null;$operationsBefore=$null;$pointerBytes=$null;$fixturePath=$null;$applied=$null;$review=$null;$video=$null;$opsReport=$null
+$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$data=$null;$markerKey=$null;$pickId=$null
+$switches=[Collections.Generic.List[object]]::new();$fixturePath=$null;$applied=$null;$review=$null;$video=$null
 
 function Say([string]$text){[Console]::Out.WriteLine($text)}
 function Scrub([string]$text){foreach($value in $private){$text=$text -ireplace [regex]::Escape($value),'<private>'};$text}
@@ -68,7 +68,7 @@ function ThemeList{
  try{(Pattern (ById 'ThemePicker') ([Windows.Automation.ExpandCollapsePattern])).Collapse()}catch{}
  [ordered]@{picked=$picked;names=$names}
 }
-function SaveTheme([string]$id){$values['themeId']=$id;$script:settingsTouched=$true;[IO.File]::WriteAllText((Get-HarnessLongPath $settingsPath),($values|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))}
+function SaveTheme([string]$id){$values['themeId']=$id;[IO.File]::WriteAllText((Get-HarnessLongPath $settingsPath),($values|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))}
 function Accents($theme){if($theme.id -eq 'black-gold'){'all seven Gold accent colors'}else{'none of the Blackout Gold accent colors'}}
 function Text([string]$id){$e=ById $id;if($e){Scrub $e.Current.Name}else{'missing'}}
 function Private{
@@ -146,35 +146,12 @@ function Change($from,$to,$start){
  if(Alive){Pass ('switched-'+$to.short+'-from-'+$start.short)}
  $switches.Add([ordered]@{start=$start.id;from=$from.id;to=$to.id;passed=-not@($checks|Select-Object -Skip $mark|Where-Object {-not$_.passed}).Count})
 }
-function CleanOperations{
- $report=[ordered]@{removed=[Collections.Generic.List[string]]::new();kept=[Collections.Generic.List[string]]::new();pointer='untouched'}
- $folder=Get-HarnessLongPath $operations;if(-not[IO.Directory]::Exists($folder)){return $report}
- $mine=[Collections.Generic.List[string]]::new()
- foreach($entry in @([IO.Directory]::GetFileSystemEntries($folder))){
-  $name=[IO.Path]::GetFileName($entry);if($name -in $operationsBefore -or $name -eq 'process-active.txt'){continue}
-  $preview=[IO.Path]::Combine($entry,'preview.json');$plan=if([IO.File]::Exists($preview)){[IO.File]::ReadAllText($preview)|ConvertFrom-Json}
-  $owned=if($name -match '^process-[0-9a-f]{32}$'){$plan -and $fixture -and $fixture.process.HasExited -and [string]$plan.identity.executablePath -and [IO.Path]::GetFullPath([string]$plan.identity.executablePath) -ieq [IO.Path]::GetFullPath($fixturePath)}
-   elseif($name -match '^removal-[0-9a-f]{32}$'){$plan -and $plan.actionId -eq 'apps.bulkUninstall.preview' -and $plan.dryRun -eq $true -and -not[IO.File]::Exists([IO.Path]::Combine($entry,'journal.json'))}
-   else{$false}
-  if(-not$owned){$report.kept.Add($name);continue}
-  [IO.Directory]::Delete($entry,$true);$report.removed.Add($name);$mine.Add((Join-Path $operations $name)+'\')
- }
- $pointer=Get-HarnessLongPath (Join-Path $operations 'process-active.txt')
- $target=if([IO.File]::Exists($pointer)){[IO.File]::ReadAllText($pointer).Trim()}
- $ours=$target -and @($mine|Where-Object {$target.StartsWith($_,[StringComparison]::OrdinalIgnoreCase)}).Count
- if($pointerBytes -and ($ours -or $null -eq $target)){[IO.File]::WriteAllBytes($pointer,$pointerBytes);$report.pointer='restored'}
- elseif($ours){[IO.File]::Delete($pointer);$report.pointer='removed'}
- elseif($null -ne $target -and -not($pointerBytes -and [Text.Encoding]::UTF8.GetString($pointerBytes).Trim() -ceq $target)){$report.kept.Add('process-active.txt')}
- $report
-}
 
 try{
- $root=Get-RooIndustriesLocalDataRoot
- if(-not[IO.Directory]::Exists((Get-HarnessLongPath $root))){throw 'This PC has no app data folder; open the installed app once before running this check.'}
- $settingsPath=Join-Path $root 'settings.json';if([IO.File]::Exists((Get-HarnessLongPath $settingsPath))){$settingsBytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))}
- $operations=Join-Path $root 'operations';$folder=Get-HarnessLongPath $operations;$pointer=Get-HarnessLongPath (Join-Path $operations 'process-active.txt')
- if([IO.File]::Exists($pointer)){$pointerBytes=[IO.File]::ReadAllBytes($pointer)}
- $operationsBefore=@(if([IO.Directory]::Exists($folder)){[IO.Directory]::GetFileSystemEntries($folder)|ForEach-Object {[IO.Path]::GetFileName($_)}})
+ $data=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-theme-'+$nonce);New-HarnessDirectory $data 'theme-data' 'invocation'|Out-Null
+ New-HarnessText (Join-Path $data 'roo-industries-fixture.marker') '' 'theme-data-marker' 'invocation'|Out-Null
+ $markerKey='Software\RooIndustriesThemeFixture-'+[Guid]::NewGuid().ToString('N')
+ $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey;$settingsPath=Join-Path $data 'settings.json'
  Initialize-HarnessBuildFolders $Source
  $helper=Join-Path $Source 'backend\bin\optimizer';New-HarnessDirectory $helper 'theme-helper-build'|Out-Null
  $env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:RooIndustriesTestHooks='';$env:GovernorTestHooks='';$env:RooIndustriesRelease='';$env:ROO_INDUSTRIES_UPDATE_FEED='';$env:ROO_INDUSTRIES_BUG_WEBHOOK=''
@@ -193,7 +170,7 @@ try{
  (Get-Process -Id $fixture.Identity.pid).PriorityClass='Normal'
  Check 'The fixture starts at Normal priority' ((Priority) -eq 'Normal') (Priority)
 
- $values=[ordered]@{};if($settingsBytes){([Text.Encoding]::UTF8.GetString($settingsBytes)|ConvertFrom-Json).PSObject.Properties|ForEach-Object {$values[$_.Name]=[string]$_.Value}}
+ $values=[ordered]@{}
  SaveTheme $themes[0].id
  $env:DOTNET_ROOT=Join-Path $env:USERPROFILE '.dotnet';$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS=[string]$PauseMs;$env:ROO_INDUSTRIES_TEST_THEME_KEYS=$keysFile
  for($i=0;$i -lt $themes.Count;$i++){
@@ -236,10 +213,10 @@ finally{
  if($recorder){try{$recorder.Dispose();$video=[ordered]@{folder='video-frames';frames=$recorder.Count;wallSeconds=$recorder.Seconds;fps=15}}catch{$cleanup.Add($_.Exception.Message)}}
  try{Close}catch{$cleanup.Add('App: '+$_.Exception.Message)}
  try{if($fixture){Stop-HarnessProcess $fixture}}catch{$cleanup.Add('Fixture: '+$_.Exception.Message)}
- try{if($null -ne $operationsBefore){$opsReport=CleanOperations;if($opsReport.kept.Count){$cleanup.Add('Operations: kept what this run could not prove it made: '+($opsReport.kept -join ', '))}}}catch{$cleanup.Add('Operations: '+$_.Exception.Message)}
- try{if($settingsTouched){$path=Get-HarnessLongPath $settingsPath;if($settingsBytes){[IO.File]::WriteAllBytes($path,$settingsBytes)}elseif([IO.File]::Exists($path)){[IO.File]::Delete($path)}}}catch{$cleanup.Add('Settings: '+$_.Exception.Message)}
+ try{if($markerKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}}catch{$cleanup.Add('Registry: '+$_.Exception.Message)}
+ $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null
  $passed=-not$failure -and -not$cleanup.Count -and $checks.Count -and -not@($checks|Where-Object {-not$_.passed}).Count
- Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$failure;cleanupErrors=$cleanup})|Out-Null
+ Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;failure=$failure;cleanupErrors=$cleanup})|Out-Null
  Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
 }
