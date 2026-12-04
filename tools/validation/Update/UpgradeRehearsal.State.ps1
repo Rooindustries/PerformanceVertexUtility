@@ -244,12 +244,16 @@ function Save-RehearsalOutputs($Entry){
   $Entry.metadata.outputsReady=$true
  }
 }
-function Assert-RehearsalRestored($Entry){
- if($Entry.metadata.preset){Assert-RehearsalPreset $Entry.metadata.preset}
+function Assert-RehearsalRestored($Entry,$Result=@{}){
  foreach($row in $Entry.metadata.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $saved=$Entry.metadata.markers
  if(-not(Test-RehearsalSnapshot @{parents=$saved.parents;values=@($saved.values|Sort-Object {$_.name})} (Get-RehearsalMarkers $Entry.metadata.roots))){throw 'Protected-folder registration restore differs; retained.'}
  if(-not(Test-RehearsalTasks $Entry.metadata.tasks (Get-RehearsalTasks))){throw 'Restored product tasks differ; retained.'}
+ if($Entry.metadata.preset){
+  Invoke-HarnessCheckpoint 'preset-final:before-read'
+  $Result.final=Confirm-RehearsalPreset $Entry.metadata.preset
+  if($Result.final.errors.Count){throw (($Result.final.errors -join ' ')+' Retained.')}
+ }
 }
 function Assert-RehearsalAccount($Entry){
  $preset=$Entry.metadata.preset
@@ -258,23 +262,20 @@ function Assert-RehearsalAccount($Entry){
 function Repair-RehearsalPreset($Entry){
  $Entry=Get-HarnessEntryById $Entry.id;Assert-RehearsalAccount $Entry
  Stop-RehearsalWriters $Entry
- if(-not$Entry.metadata.preset){return 0}
- $written=Restore-RehearsalPreset $Entry
- $state=$Entry.metadata;$state.preset.restored=$true;Set-RehearsalJournal $Entry $state
- return $written
+ Restore-RehearsalPreset $Entry
 }
 function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result,[scriptblock]$ProductUndo={}){
  $start=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites);$mark=$null
  try{
   Stop-RehearsalWriters $Entry
   try{& $ProductUndo}catch{$Result.errors.Add('Product Undo was not used: '+$_.Exception.Message)}
-  if($Entry.metadata.preset){$null=Restore-RehearsalPreset $Entry}
+  Restore-RehearsalPreset $Entry
   $mark=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)
   if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
-  $null=Repair-RehearsalPreset $Entry
+  Repair-RehearsalPreset $Entry
   if(& $Installed){throw 'Test installation remains; keep archives and restore only after it is removed.'}
   Save-RehearsalOutputs (Get-HarnessEntryById $Entry.id)
-  Restore-RehearsalState $Entry
+  Restore-RehearsalState $Entry $Result
  }finally{
   $early=$(if($null -eq $mark){@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)}else{$mark})
   $Result.early=$early[0]-$start[0]+$(if($Result.undone){0}else{$early[1]-$start[1]})
@@ -284,18 +285,18 @@ function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$U
   if($Result.late){$Result.errors.Add('The harness made '+$Result.late+' preset repair write(s) after the uninstall.')}
  }
 }
-function Restore-RehearsalRecovery($Entry,[scriptblock]$Installed){
+function Restore-RehearsalRecovery($Entry,[scriptblock]$Installed,$Result=@{}){
  $Entry=Get-HarnessEntryById $Entry.id
- if($Entry.metadata.preset -and -not($Entry.metadata.restored -and $Entry.state -eq 'restored')){$null=Repair-RehearsalPreset $Entry}
+ if($Entry.metadata.preset -and -not($Entry.metadata.restored -and $Entry.state -eq 'restored')){Repair-RehearsalPreset $Entry}
  if(& $Installed){throw 'Remove only the ledger-owned test installation before restoring; retained.'}
- Restore-RehearsalState $Entry
+ Restore-RehearsalState $Entry $Result
 }
-function Restore-RehearsalState($Entry){
+function Restore-RehearsalState($Entry,$Result=@{}){
  $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
  Assert-RehearsalAccount $Entry
- if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry;return}
+ if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry $Result;return}
  if($state.started){
-  $null=Repair-RehearsalPreset $Entry
+  Repair-RehearsalPreset $Entry
   $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
   Restore-RehearsalPaths $Entry
   if(-not$state.generatedMarkers){$state.generatedMarkers=Get-RehearsalMarkers $state.roots;Set-RehearsalJournal $Entry $state}
@@ -311,8 +312,8 @@ function Restore-RehearsalState($Entry){
    if(-not$found.Count){Invoke-RehearsalMutation $Entry ('task-restore:'+ $i) {$null=$folder.RegisterTask($task.name,$task.xml,50,$task.user,$null,$task.logonType,$task.security)}}
   }
  }
- Assert-RehearsalRestored $Entry
- $state.restored=$true;Set-RehearsalJournal $Entry $state -Restored
+ Assert-RehearsalRestored $Entry $Result
+ $state.restored=$true;if($state.preset){$state.preset.restored=$true};Set-RehearsalJournal $Entry $state -Restored
  $persisted=Get-HarnessEntryById $Entry.id
  if(-not$persisted.metadata.restored -or $persisted.state -cne 'restored'){throw 'Rehearsal completion was not persisted; retained.'}
 }
@@ -419,38 +420,34 @@ function Save-RehearsalPreset($Entry,$Preset){
  if($state -is [Collections.IDictionary]){$state['preset']=$Preset}else{$state|Add-Member -Force preset $Preset}
  Set-RehearsalJournal $Entry $state
 }
-function Assert-RehearsalPreset($Preset){
- foreach($target in @($Preset.targets)){if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){throw ('Preset value '+$target.address.valueName+' differs from as found; retained.')}}
- if(-not(Test-RehearsalSnapshot $Preset.key (Get-RehearsalPresetKey $Preset.key.sid))){throw 'Windows settings recovery differs from as found; retained.'}
+function ConvertTo-RehearsalKeyEvidence($Key){
+ if($Key -is [string] -or -not$Key){return $Key}
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{@{parents=$Key.parents;subkeys=$Key.subkeys;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$bytes=[Convert]::FromBase64String($_.data);@{name=$_.name;type=$_.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}})}}finally{$sha.Dispose()}
 }
-function Confirm-RehearsalPreset($Entry){
- $Entry=Get-HarnessEntryById $Entry.id;$preset=$Entry.metadata.preset;$read=@{values=@();key=$null;errors=@()}
- if(-not$preset){return $read}
- foreach($target in @($preset.targets)){
-  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+' differs from as found at the last read.'}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read at the end: '+$value}
+function Confirm-RehearsalPreset($Preset){
+ $read=@{values=@();key=$null;errors=@()}
+ if(-not$Preset){return $read}
+ foreach($target in @($Preset.targets)){
+  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found at the last read.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read at the end: '+$value}
   $read.values+=,$value
  }
- try{$read.key=Get-RehearsalPresetKey $preset.key.sid;if(-not(Test-RehearsalSnapshot $preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found at the last read.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read at the end: '+$read.key}
- if($read.errors.Count){
-  if($Entry.state -ceq 'restored'){Set-HarnessEntryState $Entry.id 'active'}
-  $state=$Entry.metadata;$state.restored=$false;$state.preset.restored=$false;Set-RehearsalJournal $Entry $state
- }
+ try{$read.key=Get-RehearsalPresetKey $Preset.key.sid;if(-not(Test-RehearsalSnapshot $Preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found at the last read.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read at the end: '+$read.key}
  $read
 }
 function Restore-RehearsalPreset($Entry){
  $preset=$Entry.metadata.preset
- if(-not$preset){return 0}
- $targets=@($preset.targets);$written=0
+ if(-not$preset){return}
+ $targets=@($preset.targets)
  for($i=0;$i -lt $targets.Count;$i++){
   $target=$targets[$i]
   $now=Read-RehearsalPresetValue $target.address
-  if(-not(Test-RehearsalSnapshot $target.original $now)){
-   Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
-   try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Read-RehearsalPresetValue $target.address))){$written++;$script:RehearsalValueWrites++}}
-   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
-  }
+  if(-not(Test-RehearsalSnapshot $target.applied $now)){continue}
+  Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
+  try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Read-RehearsalPresetValue $target.address))){$script:RehearsalValueWrites++}}
+  Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
+  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){throw ('Preset value '+$target.address.valueName+' differs from as found; retained.')}
  }
  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
- Assert-RehearsalPreset $preset
- return $written
+ if(-not(Test-RehearsalSnapshot $preset.key (Get-RehearsalPresetKey $preset.key.sid))){throw 'Windows settings recovery differs from as found; retained.'}
 }
