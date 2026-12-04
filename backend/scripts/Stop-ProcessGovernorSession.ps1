@@ -262,11 +262,12 @@ try {
             }
             $entryControlChanges = @(Get-RooIndustriesGovernorApplicableControlChanges @(Get-RooIndustriesPreviewControlChanges $entry))
             if ($entryControlChanges.Count -eq 0) { continue }
+            $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null)
             $appliedControls = New-Object System.Collections.Generic.List[object]
             $failedControls = New-Object System.Collections.Generic.List[string]
             foreach ($change in $entryControlChanges) {
                 try {
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change $verifiedCreated
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

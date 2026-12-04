@@ -406,7 +406,6 @@ function Test-ScenarioClaimsLockOrderStop {
 
 function Test-ScenarioClaimsLockReplacedInstance {
     $base=New-ClaimsLockRepo
-    $replaced='This process ended or was replaced while waiting for it.'
     $name='ClaimsLockEnded.exe'
     $path=Copy-Probe $name
     $marker='claims-lock-ended-marker'
@@ -424,7 +423,7 @@ function Test-ScenarioClaimsLockReplacedInstance {
     $reasons=@($result.skippedItems|ForEach-Object {[string]$_.reason})
     $changed=@($result.changedItems).Count
     Note 'endedDuringWait' ([ordered]@{restorable=$result.restorable;changed=$changed;reasons=$reasons})
-    $skipped=$reasons -contains $replaced -and $result.restorable -ne $true -and $changed -eq 0
+    $skipped=$reasons -contains 'This process has ended.' -and $result.restorable -ne $true -and $changed -eq 0
     Assert $skipped 'A process that ends during the policy session''s lock wait is skipped and no original is saved'
 
     $first=Start-Probe $path
@@ -434,9 +433,10 @@ function Test-ScenarioClaimsLockReplacedInstance {
     $second=Start-Probe $path
     $waiting=Join-Path $script:scenarioRoot 'replaced-waiting'
     $body='$scriptsRoot=$hookScripts;$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER=$waitMarker;'
-    $body+='. (Join-Path $scriptsRoot ''ProcessProfile.Common.ps1'');$outcome=''locked'';$wait=[Diagnostics.Stopwatch]::new();'
-    $body+='try {Exit-RooIndustriesProcessInstanceLock (Enter-RooIndustriesProcessInstanceLock $processId $wait $created)}'
-    $body+=' catch {$outcome=$_.Exception.Message};[IO.File]::WriteAllText($resultPath,(@{outcome=$outcome}|ConvertTo-Json))'
+    $body+='. (Join-Path $scriptsRoot ''ProcessProfile.Common.ps1'');$wait=[Diagnostics.Stopwatch]::new();'
+    $body+='$lock=Enter-RooIndustriesProcessInstanceLock $processId $wait $created;'
+    $body+='Exit-RooIndustriesProcessInstanceLock $lock;$found=@{outcome=$lock.outcome;reason=$lock.reason};'
+    $body+='[IO.File]::WriteAllText($resultPath,($found|ConvertTo-Json))'
     $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $second $created))
     $owned=$false
     try {
@@ -446,11 +446,12 @@ function Test-ScenarioClaimsLockReplacedInstance {
         Assert ($null -ne (Wait-Until {Test-Path -LiteralPath $waiting} 60 5)) 'The lock entry waits for that lock'
         $mutex.ReleaseMutex()
         $owned=$false
-        $outcome=(Wait-ClaimsChild $child).outcome
+        $found=Wait-ClaimsChild $child
     } finally {
         if($owned){$mutex.ReleaseMutex()}
         $mutex.Dispose()
     }
-    Note 'replacedDuringWait' ([ordered]@{outcome=$outcome})
-    Assert ($outcome -eq $replaced) 'A process id that belongs to another instance after the wait is released and skipped'
+    Note 'replacedDuringWait' ([ordered]@{outcome=$found.outcome;reason=$found.reason})
+    $replaced=$found.outcome -eq 'replaced' -and $found.reason -eq 'This process id now belongs to a different process.'
+    Assert $replaced 'A process id that belongs to another instance after the wait is released and skipped'
 }

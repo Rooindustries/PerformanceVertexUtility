@@ -310,61 +310,88 @@ function Wait-RooIndustriesMutex([Threading.Mutex]$Mutex,[int]$Milliseconds) {
     }
 }
 
-function Get-RooIndustriesLiveProcessCreated([int]$ProcessId) {
-    $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if($null -eq $process){return 0L}
-    $handle=Open-RooIndustriesProcessControlHandle $process 0x1000
-    [long]$created=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
-    $native=[RooIndustriesNativeProcessControl]
-    try {$read=$native::GetProcessTimes($handle,[ref]$created,[ref]$exited,[ref]$kernel,[ref]$user)}
-    finally {[void]$native::CloseHandle($handle)}
-    if(-not $read -or $created -le 0){throw 'Windows could not read when this process started.'}
-    if($exited -ne 0){return 0L}
-    return $created
-}
-
-function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created=0) {
-    $hooks=Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf
-    if($Created -le 0){
-        $Created=Get-RooIndustriesLiveProcessCreated $ProcessId
-        if($Created -eq 0){return $null}
-    }
+function ConvertTo-RooIndustriesVerifiedCreated($StartTimeUtc) {
+    if($StartTimeUtc -is [datetime]){return $StartTimeUtc.ToUniversalTime().ToFileTimeUtc()}
+    $parsed=[DateTime]::MinValue
+    $styles=[Globalization.DateTimeStyles]::RoundtripKind
     $invariant=[Globalization.CultureInfo]::InvariantCulture
-    $name='Local\RooProcessControls-'+$ProcessId.ToString($invariant)+'-'+$Created.ToString($invariant)
-    $mutex=[Threading.Mutex]::new($false,$name)
-    $held=$false
-    try {
-        $held=Wait-RooIndustriesMutex $mutex 0
-        if(-not $held){
-            $marker=$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER
-            if($hooks -and $marker){[IO.File]::WriteAllText($marker,'')}
-            $left=[Math]::Max(0,3000-[int]$LockWait.ElapsedMilliseconds)
-            $LockWait.Start()
-            try {$held=Wait-RooIndustriesMutex $mutex $left} finally {$LockWait.Stop()}
-        }
-        if(-not $held){throw 'Another operation controls this process instance.'}
-        $gate=$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD
-        if($hooks -and $gate){
-            $clock=[Diagnostics.Stopwatch]::StartNew()
-            while(-not (Test-Path -LiteralPath $gate)){
-                if($clock.ElapsedMilliseconds -gt 60000){throw ('The test gate '+$gate+' did not open within 60 s.')}
-                Start-Sleep -Milliseconds 20
-            }
-        }
-        $live=0L
-        try {$live=Get-RooIndustriesLiveProcessCreated $ProcessId} catch {$live=0L}
-        if($live -ne $Created){throw 'This process ended or was replaced while waiting for it.'}
-        return $mutex
-    } catch {
-        if($held){$mutex.ReleaseMutex()}
-        $mutex.Dispose()
-        throw
-    }
+    if(-not [DateTime]::TryParse([string]$StartTimeUtc,$invariant,$styles,[ref]$parsed)){return 0L}
+    return $parsed.ToUniversalTime().ToFileTimeUtc()
 }
 
 function Exit-RooIndustriesProcessInstanceLock($Lock) {
     if($null -eq $Lock){return}
-    try {$Lock.ReleaseMutex()} finally {$Lock.Dispose()}
+    try {if($Lock.held){$Lock.mutex.ReleaseMutex()}}
+    finally {
+        $Lock.held=$false
+        if($null -ne $Lock.mutex){$Lock.mutex.Dispose();$Lock.mutex=$null}
+        if($Lock.handle -ne [IntPtr]::Zero){
+            [void][RooIndustriesNativeProcessControl]::CloseHandle($Lock.handle)
+            $Lock.handle=[IntPtr]::Zero
+        }
+    }
+}
+
+function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created) {
+    $lock=[pscustomobject]@{outcome='unchecked';reason=$null;held=$false;mutex=$null;handle=[IntPtr]::Zero}
+    if($Created -le 0){
+        $lock.reason='The start time of this process was not verified, so it was skipped.'
+        return $lock
+    }
+    $hooks=Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    try {
+        Ensure-RooIndustriesNativeProcessControl
+        $native=[RooIndustriesNativeProcessControl]
+        $lock.handle=$native::OpenProcess(0x101000,$false,$ProcessId)
+        if($lock.handle -eq [IntPtr]::Zero){
+            $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            if($code -ne 87){throw [ComponentModel.Win32Exception]::new($code)}
+            $lock.outcome='ended'
+            $lock.reason='This process has ended.'
+            return $lock
+        }
+        $name='Local\RooProcessControls-'+$ProcessId.ToString($invariant)+'-'+$Created.ToString($invariant)
+        $lock.mutex=[Threading.Mutex]::new($false,$name)
+        $lock.held=Wait-RooIndustriesMutex $lock.mutex 0
+        if(-not $lock.held){
+            $marker=$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER
+            if($hooks -and $marker){[IO.File]::WriteAllText($marker,'')}
+            $left=[Math]::Max(0,3000-[int]$LockWait.ElapsedMilliseconds)
+            $LockWait.Start()
+            try {$lock.held=Wait-RooIndustriesMutex $lock.mutex $left} finally {$LockWait.Stop()}
+        }
+        if(-not $lock.held){
+            $lock.outcome='busy'
+            $lock.reason='Another operation controls this process instance.'
+        } else {
+            $gate=$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD
+            if($hooks -and $gate){
+                $clock=[Diagnostics.Stopwatch]::StartNew()
+                while(-not (Test-Path -LiteralPath $gate)){
+                    if($clock.ElapsedMilliseconds -gt 60000){throw ('The test gate '+$gate+' did not open within 60 s.')}
+                    Start-Sleep -Milliseconds 20
+                }
+            }
+            [long]$born=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
+            $read=$native::GetProcessTimes($lock.handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user)
+            if(-not $read -or $born -le 0){throw 'Windows could not read when this process started.'}
+            if($native::WaitForSingleObject($lock.handle,0) -eq 0){
+                $lock.outcome='ended'
+                $lock.reason='This process has ended.'
+            } elseif($born -ne $Created){
+                $lock.outcome='replaced'
+                $lock.reason='This process id now belongs to a different process.'
+            } else {
+                $lock.outcome='held'
+            }
+        }
+    } catch {
+        $lock.outcome='unchecked'
+        $lock.reason='This process could not be checked: '+$_.Exception.Message
+    }
+    if($lock.outcome -ne 'held'){Exit-RooIndustriesProcessInstanceLock $lock}
+    return $lock
 }
 
 function Get-RooIndustriesGovernorOwnedControls {

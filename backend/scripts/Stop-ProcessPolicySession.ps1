@@ -70,6 +70,7 @@ function New-PolicyRestorePreview {
         processId = $processId
         processName = $processName
         executablePath = Get-RooIndustriesPropertyValue $Snapshot 'executablePath' $null
+        startTimeUtc = Get-RooIndustriesPropertyValue $Snapshot 'startTimeUtc' $null
         currentPriorityClass = Get-RooIndustriesPropertyValue $currentState 'priorityClass' $null
         proposedPriorityClass = if ($blocked) { Get-RooIndustriesPropertyValue $currentState 'priorityClass' $null } else { Get-RooIndustriesPropertyValue $Snapshot 'originalPriorityClass' $null }
         currentAffinityMask = Get-RooIndustriesPropertyValue $currentState 'affinityMask' $null
@@ -179,7 +180,7 @@ try {
             $failedControls = New-Object System.Collections.Generic.List[string]
             foreach ($change in $entryControlChanges) {
                 try {
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change (ConvertTo-RooIndustriesVerifiedCreated $entry.startTimeUtc)
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

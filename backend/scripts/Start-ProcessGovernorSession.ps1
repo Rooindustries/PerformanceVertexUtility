@@ -215,6 +215,7 @@ function Invoke-GovernorActiveRestore {
 
     $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
     $restoreChanges = @(Get-GovernorRestoreChanges $snapshot $currentState)
+    $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null)
     $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
     $restoreFailed = $false
     foreach ($change in $restoreChanges) {
@@ -223,7 +224,7 @@ function Invoke-GovernorActiveRestore {
             continue
         }
         try {
-            Invoke-RooIndustriesProcessControlChange $candidate.process $change
+            Invoke-RooIndustriesProcessControlChange $candidate.process $change $verifiedCreated
             $appliedRestoreControls.Add($change) | Out-Null
         } catch {
             $restoreFailed = $true
@@ -492,11 +493,10 @@ try {
                         continue
                     }
                     $pollWouldRestrain.Add($entryToApply) | Out-Null
-                    $lockError = $null
-                    try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
-                    catch { $lockError = $_.Exception.Message }
-                    if ($lockError) {
-                        $skip = New-GovernorSkippedItem $entryToApply $lockError $pollIndex
+                    $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entryToApply 'processStartTimeUtc' $null)
+                    $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+                    if ($instanceLock.outcome -ne 'held') {
+                        $skip = New-GovernorSkippedItem $entryToApply $instanceLock.reason $pollIndex
                         $skipped.Add($skip) | Out-Null
                         $pollSkipped.Add($skip) | Out-Null
                         continue
@@ -558,7 +558,7 @@ try {
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     foreach ($change in $entryChanges) {
                         try {
-                            Invoke-RooIndustriesProcessControlChange $identity.process $change
+                            Invoke-RooIndustriesProcessControlChange $identity.process $change $verifiedCreated
                             $appliedControls.Add($change) | Out-Null
                         } catch {
                             $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

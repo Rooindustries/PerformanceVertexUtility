@@ -218,12 +218,12 @@ try {
     foreach ($entry in @($candidateEntries.ToArray() | Sort-Object $lockOrder)) {
         $entryChanges = @(Get-RooIndustriesPreviewControlChanges $entry | Where-Object { -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) })
 
-        $lockError = $null
         $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
-        try { $instanceLocks.Add((Enter-RooIndustriesProcessInstanceLock $processId $lockWait)) }
-        catch { $lockError = $_.Exception.Message }
-        if ($lockError) {
-            $skipped.Add((New-ApplySkippedItem $entry $lockError $entryChanges)) | Out-Null
+        $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null)
+        $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+        $instanceLocks.Add($instanceLock)
+        if ($instanceLock.outcome -ne 'held') {
+            $skipped.Add((New-ApplySkippedItem $entry $instanceLock.reason $entryChanges)) | Out-Null
             continue
         }
         $identity = Get-LiveProcessIdentity $entry
@@ -312,6 +312,7 @@ try {
         }
 
         $controlChanges = @(Get-RooIndustriesPropertyArray $snapshot 'controlChanges')
+        $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null)
         $appliedControls = New-Object System.Collections.Generic.List[object]
         $failedControls = New-Object System.Collections.Generic.List[string]
         try {
@@ -319,7 +320,7 @@ try {
                 try {
                     $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                     Write-RooIndustriesOperationJson $backupManifest $backupPath
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change $verifiedCreated
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

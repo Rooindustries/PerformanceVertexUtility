@@ -243,16 +243,10 @@ try {
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                 $processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
                 $verifiedStart = Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $entry 'currentState' $null) 'startTimeUtc' $null
-                $verifiedCreated = 0L
-                if ($verifiedStart) {
-                    $styles = [Globalization.DateTimeStyles]::RoundtripKind
-                    $verifiedCreated = [DateTime]::Parse([string]$verifiedStart, [Globalization.CultureInfo]::InvariantCulture, $styles).ToFileTimeUtc()
-                }
-                $lockError = $null
-                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated }
-                catch { $lockError = $_.Exception.Message }
-                if ($lockError) {
-                    $skip = New-RooIndustriesProcessPolicySkippedItem $entry $lockError $pollIndex
+                $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated $verifiedStart
+                $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+                if ($instanceLock.outcome -ne 'held') {
+                    $skip = New-RooIndustriesProcessPolicySkippedItem $entry $instanceLock.reason $pollIndex
                     $skipped.Add($skip) | Out-Null
                     $pollSkipped.Add($skip) | Out-Null
                     continue
@@ -292,7 +286,7 @@ try {
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryChanges) {
                     try {
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        Invoke-RooIndustriesProcessControlChange $identity.process $change $verifiedCreated
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

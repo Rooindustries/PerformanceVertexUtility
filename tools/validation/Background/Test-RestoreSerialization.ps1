@@ -108,7 +108,7 @@ function Invoke-Body([string]$backend,[string]$scriptName,[hashtable]$arguments,
     $script:RestoreE2ELateMutationGuard=[pscustomobject]@{actual=$realMutator.ScriptBlock;input=$MutationGuard}
     $lateGuardInstalled=$true
     function Invoke-RooIndustriesProcessControlChange {
-     param([Diagnostics.Process]$Process,[object]$Change)
+     param([Diagnostics.Process]$Process,[object]$Change,[long]$Created)
      $guard=$script:RestoreE2ELateMutationGuard
      $selected=$null
      $backendHandle=[IntPtr]::Zero
@@ -129,7 +129,7 @@ function Invoke-Body([string]$backend,[string]$scriptName,[hashtable]$arguments,
      $guard.input.events.Add($guardEvent) | Out-Null
      try {
       $guardEvent.enteredRealMutator=$true
-      & $guard.actual -Process $Process -Change $Change
+      & $guard.actual -Process $Process -Change $Change -Created $Created
       $guardEvent.returned=$true
      } catch {$guardEvent.error=$_.Exception.ToString();throw}
      finally {$guardEvent.outcome=[string]$Change.outcome}
@@ -1045,7 +1045,7 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    Save $context.backup $backup
   }
   $context.backupHash=(Get-FileHash -LiteralPath $context.backup -Algorithm SHA256).Hash
-  $setActual={param($value) $change=New-RooIndustriesControlChange $field (Read-Actual $context.process $field) $value 'restoreMemoryPriority' 'Owned fixture ordering';$change.action=switch($field){'priorityClass'{'restorePriority'};'affinityMask'{'restoreAffinity'};'ioPriority'{'restoreIoPriority'};'gpuPriority'{'restoreGpuPriority'};default{'restoreMemoryPriority'}};Invoke-RooIndustriesProcessControlChange $context.process $change}
+  $setActual={param($value) $change=New-RooIndustriesControlChange $field (Read-Actual $context.process $field) $value 'restoreMemoryPriority' 'Owned fixture ordering';$change.action=switch($field){'priorityClass'{'restorePriority'};'affinityMask'{'restoreAffinity'};'ioPriority'{'restoreIoPriority'};'gpuPriority'{'restoreGpuPriority'};default{'restoreMemoryPriority'}};Invoke-RooIndustriesProcessControlChange $context.process $change ([RooIndustriesValidationOwnership.Native]::Created($context.owned.handle))}
   $meter=@{setterAttempts=0;peerSetterAttempts=0;unlistedSetterAttempts=0;setterFailures=(New-Object System.Collections.Generic.List[object]);releases=0;abandoned=0;actor=$null;hits=0;releaseFault=$false}
   $common=Join-Path $Source 'backend\scripts\ProcessProfile.Common.ps1'
   $setterPattern=switch($field){'priorityClass'{'^\s*\$Process.PriorityClass = \[System.Diagnostics.ProcessPriorityClass\]::\$priority'};'affinityMask'{'^\s*\$Process.ProcessorAffinity = \[IntPtr\]'};'ioPriority'{'^\s*Set-RooIndustriesProcessIoPriority \$Process \$priority'};'memoryPriority'{'^\s*Set-RooIndustriesProcessMemoryPriority \$Process \$value'};'gpuPriority'{'^\s*Set-RooIndustriesProcessGpuPriority \$Process \$priority'}}

@@ -605,6 +605,7 @@ function New-RooIndustriesProcessGovernorPreviewEntry {
         displayName = $processName
         processId = $processId
         processName = $processName
+        processStartTimeUtc = $currentControls.startTimeUtc
         executablePath = Get-RooIndustriesPropertyValue $Process 'executablePath' $null
         currentPriorityClass = $currentPriority
         proposedPriorityClass = $proposedPriority

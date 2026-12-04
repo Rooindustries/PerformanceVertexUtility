@@ -65,6 +65,7 @@ try {
             $created=[long]$preview.identity.creationTimeFileTimeUtc
             $lockWait=[Diagnostics.Stopwatch]::new()
             $processLease=Enter-RooIndustriesProcessInstanceLock ([int]$preview.identity.processId) $lockWait $created
+            if ($processLease.outcome -ne 'held') { throw $processLease.reason }
             $target=[RooIndustries.Optimization.CpuSets.Target]::new([int]$preview.identity.processId,$true)
             $identity=$target.Identity()
             Assert-RooIndustriesCpuSetIdentity $preview.identity $identity

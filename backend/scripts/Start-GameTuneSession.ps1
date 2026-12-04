@@ -248,12 +248,11 @@ try {
                     continue
                 }
 
-                $lockError = $null
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
-                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
-                catch { $lockError = $_.Exception.Message }
-                if ($lockError) {
-                    $skip = New-RooIndustriesGameTuneSkippedItem $entry $lockError $pollIndex
+                $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null)
+                $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+                if ($instanceLock.outcome -ne 'held') {
+                    $skip = New-RooIndustriesGameTuneSkippedItem $entry $instanceLock.reason $pollIndex
                     $skipped.Add($skip) | Out-Null
                     $pollSkipped.Add($skip) | Out-Null
                     continue
@@ -363,7 +362,7 @@ try {
                         $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        Invoke-RooIndustriesProcessControlChange $identity.process $change $verifiedCreated
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
