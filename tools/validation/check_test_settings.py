@@ -18,7 +18,7 @@ DOT_SOURCE = re.compile(r'''^\s*\.\s+(.+)$''', re.M)
 HELPER = re.compile(r'''['"]([^'"]+\.ps1)['"]''', re.I)
 REVIEWED = {
     'backend/scripts/GovernorScenarios/Claims.ps1': ('its data folder is a new roo-industries-claims-* fixture beside the real one', '199fc3ccc7ea96f7'),
-    'tools/validation/Update/Check-UpgradeRehearsalRecovery.ps1': ('its settings files live under the run output folder', '507262510480217d'),
+    'tools/validation/Update/Check-UpgradeRehearsalRecovery.ps1': ('its settings files live under the run output folder', '752d254713c7b8e2'),
     'tools/validation/Release/Invoke-IntegrationVerification.ps1': ('drives a shipped installer, which no test data folder can redirect', 'e89bf910db71a1c1'),
     'tools/validation/Update/Invoke-ShippedScenario.ps1': ('drives a shipped installer, which no test data folder can redirect', '385e5495900d6068'),
     'tools/validation/Update/Invoke-UpdateScenario.ps1': ('drives the installed app, which no test data folder can redirect', '54673abecc22ecff'),
