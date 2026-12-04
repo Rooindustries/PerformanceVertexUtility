@@ -73,7 +73,7 @@ function Test-InOneEntry([string]$Text,[string]$First,[string]$Then){
 function Initialize-ScenarioFixtures {
     [Diagnostics.Process]::EnterDebugMode()
     [IO.Directory]::CreateDirectory($probeDirectory)|Out-Null
-    Add-Type -TypeDefinition 'public static class RooIndustriesGovernorScenarioProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly (Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe') -OutputType ConsoleApplication
+    Add-Type -TypeDefinition 'public static class RooIndustriesGovernorScenarioProbe { public static void Main(string[] args) { if (args.Length > 1 && args[1].StartsWith("--ready=")) { var ready = args[1].Substring(8); System.IO.File.WriteAllText(ready + ".tmp", System.Diagnostics.Process.GetCurrentProcess().Id.ToString()); System.IO.File.Move(ready + ".tmp", ready); } System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly (Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe') -OutputType ConsoleApplication
     Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading;
 public static class RooIndustriesGovernorScenarioFixture {

@@ -287,26 +287,26 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         } catch {$loadError=$_}
     }
     $outcomes=@(foreach($target in @($Targets)){
-        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
+        $outcome=[pscustomobject]@{target=$target;handle=$null;exited=$null;result='Error';code=0;exception=$loadError}
         if(-not $loadError){
             try {
                 $known=ConvertTo-RooIndustriesFileTime $target.created
-                $handle=$null;$code=0
-                $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code)
+                $handle=$null;$code=0;$exited=$null
+                $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code,[ref]$exited)
                 $outcome.handle=$handle
-                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,[ref]$code)}
-                $outcome.result=[string]$result;$outcome.code=$code
+                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,[ref]$code,[ref]$exited)}
+                $outcome.result=[string]$result;$outcome.code=$code;$outcome.exited=$exited
             } catch {$outcome.result='Error';$outcome.exception=$_}
         }
         $outcome
     })
     foreach($outcome in $outcomes){
         try {
-            if($outcome.result -eq 'Running'){
-                $code=0
-                $outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds),[ref]$code)
-                $outcome.code=$code
-            }
+            $code=$outcome.code
+            $left=[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds)
+            if($outcome.exited){$outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Settle($outcome.exited,$left,[ref]$code)}
+            elseif($outcome.result -eq 'Running'){$outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,$left,[ref]$code)}
+            $outcome.code=$code
         } catch {$outcome.result='Error';$outcome.exception=$_}
         finally {if($outcome.handle){$outcome.handle.Dispose()}}
     }

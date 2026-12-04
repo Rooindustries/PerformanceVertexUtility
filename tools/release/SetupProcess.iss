@@ -367,13 +367,15 @@ begin
     ExtractTemporaryFile('RooIndustriesProcessStop.cs');
     RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
-      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
-      'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
+      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;$l=[Diagnostics.Stopwatch]::StartNew();' +
+      '$q=@(foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
       'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
-      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
-      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
-      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
-      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
+      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;$x=$null;' +
+      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e,[ref]$x) -ne ''Running'' -or $w -ne 0){if($h){$h.Dispose()};continue};' +
+      '$r=$s::Request($p.Id,$h,[ref]$e,[ref]$x);@{i=$p.Id;h=$h;r=$r;e=$e;x=$x}});' +
+      'foreach($o in $q){$e=$o.e;$m=[int][Math]::Max(0,15000-$l.ElapsedMilliseconds);' +
+      'if($o.x){$o.r=$s::Settle($o.x,$m,[ref]$e)}elseif($o.r -eq ''Running''){$o.r=$s::Confirm($o.i,$o.h,$m,[ref]$e)};' +
+      'if($o.r -in ''Stopped'',''Gone''){$n++};$o.h.Dispose()};exit (4096+[int]($n -gt 0))"',
       ExpandConstant('{tmp}'),
       EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
       60000, Code);

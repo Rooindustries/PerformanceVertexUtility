@@ -272,17 +272,8 @@ static class ProcessEnvironmentReader
         finally { CloseHandle(handle); }
     }
 
-    public static void Running(Process process)
-    {
-        var clock = Stopwatch.StartNew();
-        while (!process.HasExited && clock.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            process.Refresh();
-            try { if (process.Modules.Cast<ProcessModule>().Any(module => string.Equals(module.ModuleName, "clr.dll", StringComparison.OrdinalIgnoreCase))) return; }
-            catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
-            Thread.Sleep(5);
-        }
-    }
+    public static ChildObservation Launched(Process process)
+        => new(process.StartInfo.FileName, process.Id, process.StartInfo.Environment.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value!, StringComparer.OrdinalIgnoreCase), "the environment it was launched with");
 
     public static ChildObservation Read(int id)
     {
