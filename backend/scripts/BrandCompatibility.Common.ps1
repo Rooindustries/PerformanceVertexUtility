@@ -112,23 +112,6 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-# The sign-in task runs the app elevated, so only a program in a folder only administrators can change may run there:
-# no link on the way, owned by SYSTEM, Administrators or TrustedInstaller, and no one else allowed to write, delete or
-# change permissions. Checked up to the drive root, which stays out because it lets users add folders of their own.
-function Get-AdminOnlyProblem([string]$Path){
-    $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    while($item -and $item.FullName.TrimEnd('\') -ine [IO.Path]::GetPathRoot($item.FullName).TrimEnd('\')){
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $item.FullName+' is a link'}
-        $acl=$item.GetAccessControl()
-        if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $item.FullName+' is not owned by an administrator'}
-        $writer=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and -not($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
-        if($writer.Count){return $item.FullName+' can be changed by '+$writer[0].IdentityReference.Value}
-        $item=if($item -is [IO.FileInfo]){$item.Directory}else{$item.Parent}
-    }
-    return $null
-}
-
 function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     if(-not $key -or -not (Test-Path -LiteralPath $Path -PathType Leaf)){return $false}

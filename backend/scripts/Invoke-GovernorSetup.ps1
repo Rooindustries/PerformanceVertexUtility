@@ -309,15 +309,7 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
 }
 
 function Test-SetupRules([string]$Folder){
-    $trusted=$false;try {$trusted=$null -eq (Get-AdminOnlyProblem $hostExe)} catch {}
     try {
-        if($trusted){
-            $reply=[Convert]::ToBase64String((Invoke-Host 'records-present' '' @{folder=$Folder;pattern='*.json'} -Raw))
-            foreach($state in @{present='true';none='false'}.GetEnumerator()){
-                if($reply -ceq [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("{`r`n  `"schemaVersion`": 1,`r`n  `"status`": `"completed`",`r`n  `"data`": {`r`n    `"present`": "+$state.Value+"`r`n  }`r`n}`r`n"))){return $state.Key}
-            }
-            throw 'the helper gave an answer setup does not accept'
-        }
         $found=@(if($script:SetupCommonLoaded){Get-RooIndustriesOperationListing $Folder '*.json'}else{try {Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction Stop} catch {if($_.CategoryInfo.Category -ne 'ObjectNotFound'){throw}}})
         return $(if($found.Count -gt 0){'present'}else{'none'})
     } catch {Write-Log ('Setup could not read the governor rules in '+$Folder+': '+$_.Exception.Message);return 'unknown'}
@@ -445,68 +437,40 @@ if(-not $full -or $null -eq $visible -or $listed.Count -gt $visible.Count){
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
-$hostDeadlineMilliseconds=120000
-$hostCleanupMilliseconds=15000
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 
 function Save-Records($Records){
     if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5)}
 }
 
-function Wait-HostTask($Task,$Clock,[long]$By){
-    try {return $Task.Wait([int][Math]::Max(0,$By-$Clock.ElapsedMilliseconds))} catch {return $true}
-}
-
-function Stop-HostProcess($Process,$Clock){
-    try {$Process.Kill()} catch {}
-    try {return $Process.WaitForExit([int][Math]::Max(0,$hostDeadlineMilliseconds-$Clock.ElapsedMilliseconds))} catch {return $false}
-}
-
-function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path,$Clock){
+function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $ErrorActionPreference='Continue'
-    $start=[Diagnostics.ProcessStartInfo]::new($hostExe,$HostAction+' '+$(if($Path){'"'+$Path+'"'}else{'-'}))
-    $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    $answerBy=$hostDeadlineMilliseconds-$hostCleanupMilliseconds
-    $process=[Diagnostics.Process]::Start($start)
-    $answer=[IO.MemoryStream]::new()
-    $streams=@($process.StandardInput,$process.StandardOutput,$process.StandardError,$answer)
-    try {
-        $output=$streams[1].BaseStream.CopyToAsync($answer);$errors=$streams[2].ReadToEndAsync()
-        $bytes=[Text.UTF8Encoding]::new($false).GetBytes($(if($Path){''}else{$Json}))
-        $written=$true
-        try {$written=(Wait-HostTask ($streams[0].BaseStream.WriteAsync($bytes,0,$bytes.Length)) $clock $answerBy) -and (Wait-HostTask ($streams[0].BaseStream.FlushAsync()) $clock $answerBy);if($written){$streams[0].Dispose()}} catch {}
-        $answered=$written -and (Wait-HostTask $output $clock $answerBy) -and (Wait-HostTask $errors $clock $answerBy) -and $process.WaitForExit([int][Math]::Max(0,$answerBy-$clock.ElapsedMilliseconds)) -and $clock.ElapsedMilliseconds -le $answerBy
-        if(-not $answered){
-            $ended=Stop-HostProcess $process $clock
-            return [pscustomobject]@{exitCode=$null;bytes=[byte[]]@();text='';stderr=($HostAction+' gave no answer within '+($answerBy/1000)+' seconds, '+$(if($ended){'so setup ended it'}else{'and setup could not confirm that it ended'}));result=$null}
-        }
-        $bytes=$answer.ToArray()
-        $text=(($streams[1].CurrentEncoding.GetString($bytes) -split '\r?\n') -join "`n").Trim()
-        $result=$null
-        if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-        return [pscustomobject]@{exitCode=$process.ExitCode;bytes=$bytes;text=$text;stderr=(@($errors.Result -split '\r?\n'|Where-Object {$_}) -join ' ').Trim();result=$result}
-    } finally {foreach($item in $streams+$process){try {$item.Dispose()} catch {}}}
+    $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
+    $code=$global:LASTEXITCODE
+    $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
+    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
+    $result=$null
+    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
+    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
 }
 
-function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{},[switch]$Raw){
+function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
     $request=@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$PolicyRoot;confirm=$true}
     foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
     $json=$request|ConvertTo-Json -Depth 5 -Compress
-    $clock=[Diagnostics.Stopwatch]::StartNew()
-    $run=Start-HostProcess $HostAction $json '' $clock
+    $run=Start-HostProcess $HostAction $json ''
     if($run.exitCode -ne 0 -and [string]$run.result.error.message -match "Could not find file '.*\\-'"){
         $directory=New-AdminOnlyDirectory (Join-Path $AppRoot ('setup-request-'+[Guid]::NewGuid().ToString('N')))
         try {
             $path=Join-Path $directory 'request.json'
             [IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
-            $run=Start-HostProcess $HostAction '' $path $clock
+            $run=Start-HostProcess $HostAction '' $path
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
     if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    if($Raw){return ,$run.bytes}
     return $run.result.data
 }
 
@@ -613,7 +577,7 @@ function Test-Alive($Identity,[string]$OwnerSid){
 function Stop-Governor($Task){
     if($Task.userSid -ne $me){
         $statePath=Join-Path $Task.policyRoot 'host.json'
-        $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {Write-Log ('Setup could not check the rules folder of Windows user '+$Task.userSid+': '+$_.Exception.Message)}
+        $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {}
         if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return [pscustomobject]@{wasRunning=$false;state=$null}}
         $state=Read-SetupJson $statePath
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
@@ -712,6 +676,9 @@ switch($Action){
             $failures++
             Write-Log ('Could not find saved rules for Windows user '+$me+': '+$_.Exception.Message)
         }
+        foreach($task in @($live|Where-Object {$_.rules -eq 'unknown'})){
+            if(-not @($records|Where-Object {$_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid}).Count){$records.Add([pscustomobject]@{taskName=$task.taskName;taskPath=$task.taskPath;description=$task.description;userSid=$task.userSid;policyRoot=$task.policyRoot;enabled=$task.enabled;wasRunning=$false;rules=$task.rules;paused=$task.paused})}
+        }
         foreach($record in $records){
             if($null -eq $record){continue}
             try {
@@ -721,7 +688,7 @@ switch($Action){
                     if($supportsSync){
                         $result=Invoke-Worker 'Sync' $record.policyRoot
                         Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$result.data.registered+' enabled='+$result.data.enabled+' running='+$result.data.worker.hostRunning+' paused='+$result.data.paused)
-                    } elseif($record.wasRunning){
+                    } elseif($record.wasRunning -and (Test-RooIndustriesGovernorEnabled ([bool]$record.enabled) ([bool]$record.paused) ([string]$record.rules))){
                         & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
                         Write-Log ('Earlier governor restarted for '+$record.policyRoot)
                     } elseif((Test-RooIndustriesGovernorEnabled ([bool]$record.enabled) ([bool]$record.paused) ([string]$record.rules)) -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)) {

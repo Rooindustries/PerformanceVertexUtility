@@ -318,9 +318,6 @@ try
             PolicyRootSecurity.RequireWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!));
             data = Batch(request).Restore(Require(request.JournalPath, "journal path"), request.RestoreAppIds);
             break;
-        case "records-present":
-            data = new { present = OperationFiles.States(Require(request.Folder, "folder"), Require(request.Pattern, "pattern"), OperationFiles.Complete).Any(record => record.Present) };
-            break;
         default: throw new InvalidDataException("Unknown optimizer action.");
     }
     if (action != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "completed", data }, OperationFiles.Json));
@@ -518,6 +515,4 @@ sealed record HostRequest
     public string? ExpectedRevision { get; init; }
     public string[]? FileTargets { get; init; }
     public string[]? RestoreAppIds { get; init; }
-    public string? Folder { get; init; }
-    public string? Pattern { get; init; }
 }
