@@ -73,7 +73,7 @@ static class LockedReplaceChecks
                 "A save whose temporary file another program swaps between retries publishes nothing: " + error?.Message);
             OperationFiles.RenameRefusal = null;
             OperationFiles.Replacing = null;
-            foreach (var left in OperationFiles.Temporaries(path)) File.Delete(left);
+            foreach (var leftover in OperationFiles.Temporaries(path)) File.Delete(leftover);
             OperationFiles.WriteBytes(path, Bytes(2));
 
             Stopwatch? started = null;
@@ -96,6 +96,55 @@ static class LockedReplaceChecks
             try { OperationFiles.WriteBytes(path, Bytes(7)); } catch (Exception failure) { error = failure; }
             check(ReferenceEquals(error, refusal) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
                 "A temporary file another program keeps open never replaces the save's own error: " + error?.Message);
+
+            OperationFiles.RenameRefusal = null;
+            OperationFiles.Replacing = null;
+            kept!.Dispose();
+            kept = null;
+            var left = OperationFiles.Temporaries(path).Single();
+            var young = OperationFiles.TemporaryPath(path);
+            File.WriteAllBytes(young, Bytes(0));
+            void Age()
+            {
+                File.SetLastWriteTimeUtc(left, DateTime.UtcNow.AddSeconds(-6));
+                File.SetLastWriteTimeUtc(young, DateTime.UtcNow.AddSeconds(-4));
+            }
+            Age();
+            (error, _) = WriteWhileHeld(path, 8, 5000);
+            check(error is not null && File.Exists(left) && File.Exists(young) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                "A save that fails leaves the temporary files of earlier saves where they are: " + error?.Message);
+            Age();
+            OperationFiles.WriteBytes(path, Bytes(9));
+            Console.WriteLine($"After the next save: left behind {(File.Exists(left) ? "kept" : "removed")}, 4 s old {(File.Exists(young) ? "kept" : "removed")}");
+            check(!File.Exists(left) && File.ReadAllBytes(path).SequenceEqual(Bytes(9)),
+                "The next successful save removes the temporary file a failed save left behind");
+            check(File.Exists(young), "A save keeps a temporary file young enough that readers still wait on it");
+
+            var stuck = OperationFiles.TemporaryPath(path);
+            File.WriteAllBytes(stuck, Bytes(0));
+            File.SetLastWriteTimeUtc(stuck, DateTime.UtcNow.AddSeconds(-6));
+            using (new FileStream(stuck, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                error = null;
+                try { OperationFiles.WriteBytes(path, Bytes(10)); } catch (Exception failure) { error = failure; }
+                check(error is null && File.Exists(stuck) && File.ReadAllBytes(path).SequenceEqual(Bytes(10)),
+                    "A left-behind temporary file another program holds stays for a later save and never fails this one: " + error?.Message);
+            }
+            OperationFiles.WriteBytes(path, Bytes(11));
+            check(!File.Exists(stuck), "Once released, the next save removes that temporary file");
+
+            OperationFiles.RenameRefusal = () => NotSupported;
+            var nested = false;
+            OperationFiles.Replacing = name =>
+            {
+                if (nested) return;
+                nested = true;
+                OperationFiles.WriteBytes(path, Bytes(12));
+            };
+            error = null;
+            try { OperationFiles.WriteBytes(path, Bytes(13)); } catch (Exception failure) { error = failure; }
+            check(error is null && File.ReadAllBytes(path).SequenceEqual(Bytes(13)),
+                "Another save finishing while this one waits to replace the file leaves this save's temporary file alone: " + error?.Message);
 #endif
         }
         finally

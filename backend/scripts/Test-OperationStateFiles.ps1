@@ -183,6 +183,30 @@ try {
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
     Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
+    $governor=Join-Path $root 'governor\RooIndustriesProcessGovernor.exe'
+    $build=& (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $governor -Force | ConvertFrom-Json
+    Assert ($build.status -eq 'built') 'The governor builds for the left-behind temporary checks'
+    $swept=Join-Path $root 'swept.json'
+    $age='[IO.File]::SetLastWriteTimeUtc($args[0],[DateTime]::UtcNow.AddSeconds(-6));[IO.File]::SetLastWriteTimeUtc($args[1],[DateTime]::UtcNow.AddSeconds(-4))'
+    $aged=[scriptblock]::Create($age)
+    $method="GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')"
+    $governed='$w=[Reflection.Assembly]::LoadFrom($args[2]).'+$method+';'+$age+';$null=$w.Invoke($null,@(@{generation=2},$args[3]))'
+    $sweeps=[ordered]@{}
+    foreach($writer in 'PowerShell','governor'){
+        Write-RooIndustriesOperationJson @{generation=1} $swept
+        $left=New-RooIndustriesTemporaryPath $swept
+        $young=New-RooIndustriesTemporaryPath $swept
+        foreach($file in $left,$young){[IO.File]::WriteAllText($file,'{"generation":0}')}
+        if($writer -eq 'PowerShell'){& $aged $left $young;Write-RooIndustriesOperationJson @{generation=2} $swept}
+        else{& $shell -NoProfile -NonInteractive -Command ([scriptblock]::Create($governed)) -args $left,$young,$governor,$swept;if($LASTEXITCODE){throw 'The governor save failed'}}
+        $sweeps[$writer]=@{saved=(Read-RooIndustriesJsonFile $swept).generation -eq 2;left=[IO.File]::Exists($left);young=[IO.File]::Exists($young)}
+        Write-Output ($writer+' save after a left-behind temporary file: left behind '+$(if($sweeps[$writer].left){'kept'}else{'removed'})+', 4 s old '+$(if($sweeps[$writer].young){'kept'}else{'removed'}))
+        Remove-Item -LiteralPath $left,$young -Force -ErrorAction SilentlyContinue
+    }
+    foreach($writer in $sweeps.Keys){
+        Assert ($sweeps[$writer].saved -and -not $sweeps[$writer].left) "The next successful $writer save removes the temporary file a failed save left behind"
+        Assert $sweeps[$writer].young "A $writer save keeps a temporary file young enough that readers still wait on it"
+    }
 } catch {
     $said=[RooIndustriesJobChild]::Report()
     if($said){Write-Output ('Child output:'+$said)}
