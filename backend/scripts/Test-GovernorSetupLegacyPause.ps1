@@ -74,6 +74,7 @@ public static class FakeHost {
         Check (-not(Test-Path -LiteralPath (Join-Path $case.written 'governor.json'))) ('Setup writes nothing into the earlier, still user-writable '+$case.label+' rules folder and a stopped state it holds does not pause the rules')
     }
     $record=Join-Path $setupFolder 'governor-suspended.json'
+    $suspended=[IO.File]::ReadAllBytes($record)
     $alone=Join-Path $app 'setup-alone'
     [IO.Directory]::CreateDirectory($alone)|Out-Null
     Copy-Item -LiteralPath $script -Destination $alone
@@ -84,6 +85,36 @@ public static class FakeHost {
         $kept=$null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)
         Check ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match 'setup file is empty' -and $kept) ('The '+$copy.label+' Resume refuses an empty setup record and keeps setup recovery: '+(($output|Select-Object -Last 2) -join ' / '))
     }
+    foreach($case in $cases){[IO.File]::Delete((Join-Path $case.written 'rules\rule.json'))}
+    [IO.File]::Delete($record)
+    $pending=New-RooIndustriesTemporaryPath $record
+    [IO.File]::WriteAllBytes($pending,$suspended);[IO.File]::SetLastWriteTimeUtc($pending,[DateTime]::UtcNow.AddSeconds(600))
+    $ErrorActionPreference='Continue'
+    try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Resume -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+    $kept=$null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)
+    $off=@($cases|Where-Object {(Get-ScheduledTask -TaskName $_.task).State -eq 'Disabled'}).Count
+    Check ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match 'still finishing' -and $kept -and $off -eq $cases.Count) ('The full Resume waits for a setup record still being written under its temporary name and keeps setup recovery: '+(($output|Select-Object -Last 2) -join ' / '))
+    [IO.File]::SetLastWriteTimeUtc($pending,[DateTime]::UtcNow.AddSeconds(-30))
+    $ErrorActionPreference='Continue'
+    try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Resume -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+    $off=@($cases|Where-Object {(Get-ScheduledTask -TaskName $_.task).State -eq 'Disabled'}).Count
+    Check ($LASTEXITCODE -eq 0 -and $off -eq 0) ('The full Resume reads a setup record left under its temporary name and turns the tasks back on: '+(($output|Select-Object -Last 2) -join ' / '))
+    $ErrorActionPreference='Continue'
+    try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Suspend -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+    Check ($LASTEXITCODE -eq 0) ('Governor setup suspends the tasks again: '+(($output|Select-Object -Last 2) -join ' / '))
+    foreach($left in @(Get-RooIndustriesOperationTemporaries ([IO.Path]::GetFullPath($record)))){[IO.File]::Delete($left.FullName)}
+    [IO.File]::Delete($record)
+    foreach($case in $cases){
+        $left=New-RooIndustriesTemporaryPath (Join-Path $case.written 'rules\rule.json')
+        [IO.File]::WriteAllText($left,'{}');[IO.File]::SetLastWriteTimeUtc($left,[DateTime]::UtcNow.AddSeconds(-30))
+    }
+    $ErrorActionPreference='Continue'
+    try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Suspend -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+    Check ($LASTEXITCODE -eq 0) ('Governor setup suspends tasks that are already off: '+(($output|Select-Object -Last 2) -join ' / '))
+    $ErrorActionPreference='Continue'
+    try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Resume -AppRoot $app -StatePath $record 2>&1)}finally{$ErrorActionPreference=$previous}
+    $off=@($cases|Where-Object {(Get-ScheduledTask -TaskName $_.task).State -eq 'Disabled'}).Count
+    Check ($LASTEXITCODE -eq 0 -and $off -eq 0) ('The full Resume counts a rule left only under its temporary name and turns its task back on: '+(($output|Select-Object -Last 2) -join ' / '))
 } finally {
     Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
     foreach($case in $cases){

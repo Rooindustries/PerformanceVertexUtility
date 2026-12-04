@@ -194,7 +194,7 @@ sealed class FixtureProcess : IDisposable
     }
     internal static FixtureProcess Ready(string ready, string executable, string[] args, bool elevated, string evidence)
     {
-        using var doc = JsonDocument.Parse(File.ReadAllText(ready)); var data = doc.RootElement;
+        var data = OperationFiles.Read<JsonElement>(ready);
         var process = Attach(data.GetProperty("pid").GetInt32(), evidence) ?? throw new InvalidDataException("Readiness process already exited.");
         try { process.Verify(executable, args, elevated); if (data.GetProperty("creationTimeFileTimeUtc").GetString() != process.Creation.ToString() || data.GetProperty("administrator").GetBoolean() != elevated) throw new InvalidDataException("Readiness identity/token contradicts native evidence."); process.Record(evidence);return process; } catch { process.RejectReceipt(evidence);process.Dispose(); throw; }
     }

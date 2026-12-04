@@ -2109,11 +2109,13 @@ public sealed class RooIndustriesProcessGovernor
 
     private static string TemporaryName(string path)
     {
+        string suffix = "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+        if (Path.GetFullPath(path).Length + suffix.Length <= 259) return Path.GetFileName(path) + suffix;
         byte[] name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant());
         using (var sha = System.Security.Cryptography.SHA256.Create())
         {
             string prefix = BitConverter.ToString(sha.ComputeHash(name)).Replace("-", "").Substring(0, 16);
-            return prefix + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+            return prefix + suffix;
         }
     }
 

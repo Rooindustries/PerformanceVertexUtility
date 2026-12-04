@@ -121,8 +121,7 @@ public sealed class ProcessPolicyStore
 
     public bool Paused()
     {
-        if (!File.Exists(SettingsPath)) return false;
-        var settings = OperationFiles.Read<GovernorSettings>(SettingsPath);
+        if (!OperationFiles.TryRead<GovernorSettings>(SettingsPath, out var settings)) return false;
         if (settings.SchemaVersion != 1) throw new InvalidDataException("Unsupported governor settings version.");
         return settings.Paused;
     }
@@ -195,8 +194,8 @@ public sealed class ProcessPolicyStore
     {
         if (!Directory.Exists(Root)) return [];
         var owned = new SortedSet<string>(OwnedControls(identity.ExecutablePath), StringComparer.Ordinal);
-        if (File.Exists(StatePath))
-            foreach (var instance in OperationFiles.Read<PolicyHostState>(StatePath).Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
+        if (OperationFiles.TryRead<PolicyHostState>(StatePath, out var saved))
+            foreach (var instance in saved.Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
                 instance.Process.ProcessId == identity.ProcessId && instance.Process.CreationTimeFileTimeUtc == identity.CreationTimeFileTimeUtc))
                 owned.UnionWith(instance.Field is { } field ? new[] { field } : OperationFiles.Read<ProcessControlPreview>(OperationPath(instance.PreviewPath, "preview.json")).Desired.Keys.ToArray());
         return owned.ToArray();
@@ -325,7 +324,6 @@ public sealed class ProcessPolicyStore
         foreach (var directory in Directory.EnumerateDirectories(operations, "game-session-*"))
         {
             var session = Path.Combine(directory, "session");
-            if (!File.Exists(Path.Combine(session, "session.json"))) continue;
             ProtectedSessionPreview preview;
             try
             {
@@ -363,12 +361,12 @@ public sealed class ProcessPolicyStore
         using var lease = LockRules();
         if (!Guid.TryParseExact(ruleId, "N", out _)) throw new InvalidDataException("Invalid process rule ID.");
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
-        File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
+        OperationFiles.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
     public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null)
     {
-        var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
+        var paths = OperationFiles.Records<SavedProcessRule>(RulesDirectory, "*.json");
         var found = new List<(SavedProcessRule Rule, string Hash)>();
         var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
@@ -418,8 +416,7 @@ public sealed class ProcessPolicyStore
 
     public PolicyWorkerStatus Status()
     {
-        if (!File.Exists(StatePath)) return new(null, false, null);
-        var state = OperationFiles.Read<PolicyHostState>(StatePath);
+        if (!OperationFiles.TryRead<PolicyHostState>(StatePath, out var state)) return new(null, false, null);
         state.Owner.Verify();
         if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.");
         if (state.Host is null) return new(state, false, null);
@@ -440,7 +437,7 @@ public sealed class ProcessPolicyStore
     private string? Stale(PolicyHostState state)
     {
         PolicyHeartbeat? beat = null;
-        try { if (File.Exists(HeartbeatPath)) beat = OperationFiles.Read<PolicyHeartbeat>(HeartbeatPath); }
+        try { if (OperationFiles.TryRead<PolicyHeartbeat>(HeartbeatPath, out var saved)) beat = saved; }
         catch (Exception) { }
         if (beat is not null && beat.Host == state.Host && beat.BootId == ProcessPolicyHost.BootId())
         {
@@ -643,7 +640,7 @@ public sealed partial class ProcessPolicyHost
 
     private PolicyHostState Load()
     {
-        var state = File.Exists(_store.StatePath) ? OperationFiles.Read<PolicyHostState>(_store.StatePath) : new()
+        var state = OperationFiles.TryRead<PolicyHostState>(_store.StatePath, out var saved) ? saved : new()
         {
             SchemaVersion = 1, Owner = OperationOwner.Current(), Host = null, Status = "stopped", Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow,
         };
@@ -716,7 +713,7 @@ public sealed partial class ProcessPolicyHost
             if (!moved && !rootLease.Moved)
             {
                 Stop();
-                File.Delete(_store.StopPath);
+                OperationFiles.Delete(_store.StopPath);
             }
         }
         return _state;
@@ -769,8 +766,7 @@ public sealed partial class ProcessPolicyHost
 
     private bool StopRequested()
     {
-        if (!File.Exists(_store.StopPath)) return false;
-        var request = OperationFiles.Read<PolicyStopRequest>(_store.StopPath);
+        if (!OperationFiles.TryRead<PolicyStopRequest>(_store.StopPath, out var request)) return false;
         request.Owner.Verify();
         return request.Host == _state.Host;
     }

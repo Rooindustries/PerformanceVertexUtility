@@ -425,7 +425,7 @@ try {
         'preview'
     }
     $completedAtUtc = Get-RooIndustriesUtcStamp
-    $backupMetadata = if ($backupPath -and (Test-Path -LiteralPath $backupPath)) { New-RooIndustriesGameTuneBackupMetadata $backupManifest $backupPath } else { $null }
+    $backupMetadata = if ($backupPath -and (Test-RooIndustriesOperationWriteStarted $backupPath)) { New-RooIndustriesGameTuneBackupMetadata $backupManifest $backupPath } else { $null }
     $artifacts = New-Object System.Collections.Generic.List[object]
     if ($sessionStatePath) { $artifacts.Add([pscustomobject]@{ type = 'gameTuneSessionState'; path = $sessionStatePath }) | Out-Null }
     if ($backupPath) { $artifacts.Add([pscustomobject]@{ type = 'gameTuneSessionBackup'; path = $backupPath }) | Out-Null }

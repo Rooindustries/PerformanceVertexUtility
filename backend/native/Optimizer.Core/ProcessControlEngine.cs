@@ -71,9 +71,8 @@ public sealed class ProcessControlEngine
 #if GOVERNOR_TEST_HOOKS
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS"), out var applyPause) && applyPause > 0) Thread.Sleep(Math.Min(applyPause, 10000));
 #endif
-        if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
+        if (OperationFiles.TryRead<ProcessControlJournal>(journalPath, out var existing))
         {
-            var existing = OperationFiles.Read<ProcessControlJournal>(journalPath);
             if (existing.Preview.OperationId != preview.OperationId || !string.Equals(existing.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("This journal belongs to a different reviewed operation.");
             ValidateJournal(existing);

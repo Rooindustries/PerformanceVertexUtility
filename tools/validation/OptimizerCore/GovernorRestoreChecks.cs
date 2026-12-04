@@ -51,20 +51,39 @@ static class GovernorRestoreChecks
         var label = "roo-industries-governor-restore-" + Guid.NewGuid().ToString("N");
         var parent = Path.Combine(Path.GetTempPath(), label);
         var store = new ProcessPolicyStore(Path.Combine(parent, "process-rules"));
+        var deep = new ProcessPolicyStore(Path.Combine(parent, new string('d', 207 - parent.Length - 15), "process-rules"));
         try
         {
             foreach (var way in Ways)
                 foreach (var point in Points)
                     foreach (var (passed, message) in Scenario(store, way, point))
                         check(passed, way + ", governor stopped " + point.Name + ": " + message);
+            check(Held(store, rule =>
+                {
+                    var temporary = OperationFiles.TemporaryPath(rule);
+                    File.Delete(rule);
+                    File.WriteAllText(temporary, Torn);
+                    File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddMinutes(10));
+                }, out var finishing),
+                "While a saved rule is still being written, the governor keeps the controls it owns" + finishing);
+            check(Held(deep, rule =>
+                {
+                    var temporary = OperationFiles.TemporaryPath(rule);
+                    File.Move(rule, temporary);
+                    File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+                }, out var deepLeft),
+                "A saved rule 251 characters long left under its temporary name still owns its controls" + deepLeft);
         }
         finally
         {
             if (Directory.Exists(parent)) Directory.Delete(parent, true);
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-            var marker = PolicyRootSecurity.MarkerName(store.Root);
-            markers?.DeleteValue(marker, false);
-            markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            foreach (var root in new[] { store.Root, deep.Root })
+            {
+                var marker = PolicyRootSecurity.MarkerName(root);
+                markers?.DeleteValue(marker, false);
+                markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
         }
         check(!Directory.Exists(parent), "Governor restore validation removes its processes, rules and records");
     }
@@ -187,6 +206,51 @@ static class GovernorRestoreChecks
             store.Delete(rule.RuleId);
         }
         return results;
+    }
+
+    private static bool Held(ProcessPolicyStore store, Action<string> leave, out string got)
+    {
+        var program = Path.GetFileName(Environment.ProcessPath);
+        var rule = new SavedProcessRule
+        {
+            SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(),
+            Name = "Disposable held rule", Enabled = true, MatchMode = "path", ExecutableHash = null,
+            ExecutablePath = Environment.ProcessPath!, CpuSelection = null,
+            Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") },
+        };
+        using var probe = H.Start(["--probe-ready"]);
+        ProcessPolicyHost Governor() => new(store, process =>
+            !string.Equals(Path.GetFileName(process.ExecutablePath), program, StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            probe.StandardOutput.ReadLine();
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var path = Path.Combine(store.RulesDirectory, rule.RuleId + ".json");
+            if (!Governor().Tick().Instances.Any(item => item.Process.ProcessId == probe.Id && item.Status == "active"))
+                throw new InvalidOperationException("the rule was not applied");
+            leave(path);
+            var state = Governor().Tick();
+            probe.Refresh();
+            var held = probe.PriorityClass == ProcessPriorityClass.BelowNormal
+                && state.Instances.Any(item => item.Process.ProcessId == probe.Id && item.Status == "active");
+            got = held ? "" : " (got " + probe.PriorityClass + ": " + string.Join(", ", state.Instances.Select(item => item.Status + " " + item.Error)) + ")";
+            return held;
+        }
+        catch (Exception error)
+        {
+            got = " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")";
+            return false;
+        }
+        finally
+        {
+            if (!probe.HasExited) probe.Kill();
+            probe.WaitForExit();
+            File.Delete(store.StatePath);
+            var operations = Path.Combine(store.Root, "operations");
+            if (Directory.Exists(operations)) Directory.Delete(operations, true);
+            store.Delete(rule.RuleId);
+        }
     }
 
     private static ProcessControlJournal Stage(ProcessControlJournal applied, string stage)

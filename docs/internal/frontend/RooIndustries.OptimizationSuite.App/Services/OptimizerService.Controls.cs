@@ -170,7 +170,8 @@ public sealed partial class OptimizerService
     {
         if (!Directory.Exists(_storage)) return Array.Empty<(string, Models.BulkRemovalJournal)>();
         var result = new List<(string, Models.BulkRemovalJournal)>();
-        foreach (var path in Directory.EnumerateDirectories(_storage, "removal-*").Select(directory => Path.Combine(directory, "journal.json")).Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc))
+        foreach (var path in Directory.EnumerateDirectories(_storage, "removal-*").Select(directory => OperationFiles.Classify<JsonElement>(Path.Combine(directory, "journal.json")))
+                     .Where(record => record.Source is not null).OrderByDescending(record => record.Time).Select(record => record.Path))
         {
             var journal = await ReadJournalAsync<Models.BulkRemovalJournal>(path) ?? throw new InvalidDataException("A saved removal journal is empty: " + path);
             result.Add((path, journal));

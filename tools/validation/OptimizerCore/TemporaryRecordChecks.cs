@@ -97,6 +97,13 @@ static class TemporaryRecordChecks
                 catch (InvalidOperationException) { foreign = true; }
                 check(foreign && !File.Exists(typed), "Only the lock for a record may publish it");
             }
+            OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
+            var pausedTemporary = OperationFiles.TemporaryPath(store.SettingsPath);
+            File.Move(store.SettingsPath, pausedTemporary);
+            File.SetLastWriteTimeUtc(pausedTemporary, DateTime.UtcNow.AddSeconds(-30));
+            var pausedSeen = store.Paused() && !File.Exists(store.SettingsPath);
+            File.Delete(pausedTemporary);
+            check(pausedSeen, "A pause saved only under its temporary name still pauses the rule worker");
             var released = Path.Combine(parent, "released", "claim.json");
             OperationFiles.Write(released, new { queue = "old" });
             Strand(released, 0);
@@ -107,6 +114,37 @@ static class TemporaryRecordChecks
             var wide = Path.Combine(parent, "wide.json");
             File.WriteAllText(wide, "{\"status\":\"applied\"}", System.Text.Encoding.Unicode);
             check(OperationFiles.Read<Dictionary<string, string>>(wide)["status"] == "applied", "A record saved as UTF-16 with its byte-order mark reads back");
+
+            var listed = new SavedProcessRule
+            {
+                SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(),
+                Name = "Disposable listed rule", Enabled = false, MatchMode = "path", ExecutableHash = null,
+                ExecutablePath = Environment.ProcessPath!, CpuSelection = null,
+                Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") },
+            };
+            store.Save(listed);
+            Strand(Path.Combine(store.RulesDirectory, listed.RuleId + ".json"), -30);
+            check(store.ReadRules().Any(saved => saved.Rule.RuleId == listed.RuleId), "The saved rule list includes a rule left only under its temporary name");
+            var renamed = listed with { RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current() with { Machine = "EARLIER-PC" } };
+            var renamedPath = Path.Combine(store.RulesDirectory, renamed.RuleId + ".json");
+            OperationFiles.Write(renamedPath, renamed);
+            Strand(renamedPath, -30);
+            var adopted = ProcessPolicyAdoption.Adopt(store.Root);
+            check(adopted.Contains(Path.GetFileName(renamedPath)) && OperationFiles.Read<SavedProcessRule>(renamedPath).Owner == OperationOwner.Current(),
+                "After the PC is renamed, a rule left only under its temporary name is kept for this Windows user");
+            store.Delete(listed.RuleId);
+            store.Delete(renamed.RuleId);
+            var gpuSession = Path.Combine(parent, "gpu-session");
+            using (var handles = new LaunchGpuHandles(gpuSession, null!, new RunningProcess(1, "1", Environment.ProcessPath!)))
+            {
+                var handoff = Path.Combine(gpuSession, "gpu-handles", "1-1.transfer.json");
+                OperationFiles.Write(handoff, new { });
+                Strand(handoff, -30);
+                string? incomplete = null;
+                try { handles.Receive(); }
+                catch (InvalidDataException error) { incomplete = error.Message; }
+                check(incomplete == "Incomplete GPU handle handoff.", "Retained GPU handoffs include one left only under its temporary name | got: " + incomplete);
+            }
 
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var inherited = Review("adopt-" + Guid.NewGuid().ToString("N"), "BelowNormal");
@@ -155,6 +193,28 @@ static class TemporaryRecordChecks
             check(undone.Status == "restored" && undone.Changes.Single().Status == "restored" && after == "Normal",
                 "Undo of an Apply once change first puts back a game session change under a temporary name | got: "
                 + undone.Status + " " + undone.Changes.Single().Status + " " + after);
+            check(!OperationFiles.Temporaries(session.Journal).Any() && !OperationFiles.Temporaries(once.Journal).Any(),
+                "Once Undo has written its records under their own locks, no older copy is left under a temporary name");
+            var repo = Path.Combine(parent, "repo");
+            var governed = Path.Combine(repo, "backend", "state", "process-governor-sessions", "carried", "session.json");
+            OperationFiles.Write(governed, new
+            {
+                restorable = true, status = "running",
+                activeRestraints = new[] { new { snapshot = new
+                {
+                    processId = probe.Id, processName = probe.ProcessName + ".exe", executablePath = Environment.ProcessPath,
+                    processStartTimeUtc = probe.StartTime.ToUniversalTime().ToString("o"), originalPriorityClass = "Normal", proposedPriorityClass = "BelowNormal",
+                    controlChanges = new[] { new { control = "priorityClass", proposedValue = "BelowNormal" } },
+                } } },
+            });
+            Strand(governed, -30);
+            probe.PriorityClass = ProcessPriorityClass.BelowNormal;
+            string? governedRefusal = null;
+            try { GovernorClaims.RequireUnclaimed(rule, Path.Combine(parent, "governed-data"), repo); }
+            catch (InvalidOperationException error) { governedRefusal = error.Message; }
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            check(governedRefusal?.Contains("Background limits", StringComparison.Ordinal) == true,
+                "A rule over a control a Background limits session saved only under a temporary name holds is refused | got: " + governedRefusal);
 
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var settings = Path.Combine(parent, "settings");

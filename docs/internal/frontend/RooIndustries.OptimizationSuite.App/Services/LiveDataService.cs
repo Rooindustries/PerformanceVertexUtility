@@ -65,7 +65,7 @@ public sealed partial class LiveDataService
     {
         string? generation;
         try { generation = RooIndustries.Optimizer.OperationFiles.Read<RecoveryOperationGeneration>(ProcessGenerationPath).Id; }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidDataException or InvalidOperationException) { generation = null; }
+        catch (Exception error) when (RooIndustries.Optimizer.OperationFiles.Absent(error) || error is JsonException or InvalidDataException or InvalidOperationException) { generation = null; }
         VolatileProcessRecovery.TryGetValue(_recoveryKey, out var current);
         var validCurrent = current is not null && current.ValidationError() is null && SameGeneration(current.Generation, generation);
         ProcessProfileRecovery? saved = null;
@@ -84,7 +84,7 @@ public sealed partial class LiveDataService
             if (invalid is not null)
             {
                 var archive = ProcessRecoveryPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-                File.Move(ProcessRecoveryPath, archive);
+                File.Move(RooIndustries.Optimizer.OperationFiles.Classify<ProcessProfileRecovery>(ProcessRecoveryPath).Source ?? ProcessRecoveryPath, archive);
                 if (!validCurrent) Interlocked.Exchange(ref _processRecoverySetAside, 1);
                 AppLog.Write("backend", invalid + " Kept the old reference at " + archive);
             }
@@ -925,7 +925,7 @@ public sealed partial class LiveDataService
     {
         if (generation is null)
         {
-            if (File.Exists(path)) File.Delete(path);
+            RooIndustries.Optimizer.OperationFiles.Delete(path);
             return;
         }
         RooIndustries.Optimizer.OperationFiles.Write(path, new RecoveryOperationGeneration(generation));
@@ -985,13 +985,15 @@ public sealed partial class LiveDataService
 
     private void ClearProcessRecovery(ProcessProfileRecovery recovery)
     {
-        if (ReadProcessRecovery(discardInvalid: false) == recovery && File.Exists(ProcessRecoveryPath)) File.Delete(ProcessRecoveryPath);
-        if (File.Exists(ProcessApplyPath))
+        using (var lease = RooIndustries.Optimizer.OperationFiles.Lock(ProcessRecoveryPath))
+            if (ReadProcessRecovery(discardInvalid: false) == recovery) RooIndustries.Optimizer.OperationFiles.Delete(ProcessRecoveryPath, lease);
+        using (var applyLease = RooIndustries.Optimizer.OperationFiles.Lock(ProcessApplyPath))
         {
-            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) File.Delete(ProcessApplyPath); }
-            catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
+            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) RooIndustries.Optimizer.OperationFiles.Delete(ProcessApplyPath, applyLease); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException or InvalidDataException or InvalidOperationException) { }
         }
-        if (File.Exists(ProcessGenerationPath)) File.Delete(ProcessGenerationPath);
+        using (var generationLease = RooIndustries.Optimizer.OperationFiles.Lock(ProcessGenerationPath))
+            RooIndustries.Optimizer.OperationFiles.Delete(ProcessGenerationPath, generationLease);
         if (VolatileProcessRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileProcessRecovery.TryRemove(_recoveryKey, out _);
     }
@@ -1029,12 +1031,13 @@ public sealed partial class LiveDataService
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
         catch (JsonException error) { return SetProcessApplyAside("The process backup contains invalid JSON: " + error.Message); }
         if (recovery.ValidationError() is { } invalid) return SetProcessApplyAside(invalid);
-        if (File.Exists(ProcessRecoveryPath))
+        ProcessProfileRecovery? saved = null;
+        var found = true;
+        try { if (found = RooIndustries.Optimizer.OperationFiles.TryRead<ProcessProfileRecovery>(ProcessRecoveryPath, out var read)) saved = read; }
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
+        if (found)
         {
-            ProcessProfileRecovery? saved = null;
-            try { saved = RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileRecovery>(ProcessRecoveryPath); }
-            catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
-            if (PathsEqual(saved?.Path, journal.Path)) File.Delete(ProcessApplyPath);
+            if (PathsEqual(saved?.Path, journal.Path)) RooIndustries.Optimizer.OperationFiles.Delete(ProcessApplyPath);
             return (null, null);
         }
         if (!TryWriteGeneration(ProcessGenerationPath, journal.Generation, "process profile", out var generationError)) return (null, generationError);
@@ -1044,14 +1047,14 @@ public sealed partial class LiveDataService
         {
             return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
         }
-        File.Delete(ProcessApplyPath);
+        RooIndustries.Optimizer.OperationFiles.Delete(ProcessApplyPath);
         return (recovery, null);
     }
 
     private (ProcessProfileRecovery? Recovery, string? Error) SetProcessApplyAside(string reason)
     {
         var archive = ProcessApplyPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-        File.Move(ProcessApplyPath, archive);
+        File.Move(RooIndustries.Optimizer.OperationFiles.Classify<ProcessProfileApplyJournal>(ProcessApplyPath).Source ?? ProcessApplyPath, archive);
         Interlocked.Exchange(ref _processRecoverySetAside, 1);
         AppLog.Write("backend", reason + " Kept the old journal at " + archive);
         return (null, null);

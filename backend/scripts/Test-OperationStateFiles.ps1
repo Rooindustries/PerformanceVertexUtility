@@ -174,6 +174,28 @@ try {
     $lease=Lock-RooIndustriesOperation $fresh
     try{$left=-not [IO.File]::Exists($fresh) -and [IO.File]::Exists($freshTemporary)}finally{$lease.Dispose()}
     Assert $left 'Taking the lock leaves a write that may still be finishing under its temporary name'
+    foreach($route in @(@('Get-ProcessGovernorSessionStatus.ps1','process-governor-sessions'),@('Get-GameTuneSessionStatus.ps1','game-tune-sessions'),@('Get-ProcessPolicySessionStatus.ps1','process-policy-sessions'))){
+        $stateRoot=Join-Path $root ('state-'+$route[1])
+        $session=Join-Path (Join-Path (Join-Path $stateRoot $route[1]) 'carried') 'session.json'
+        Write-RooIndustriesOperationJson ([ordered]@{sessionId='carried';profileId='carried';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false;startedAtUtc='2026-01-02T00:00:00Z'}) $session
+        $sessionTemporary=New-RooIndustriesTemporaryPath $session
+        [IO.File]::Move($session,$sessionTemporary);[IO.File]::SetLastWriteTimeUtc($sessionTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $result=& (Join-Path $PSScriptRoot $route[0]) -StateRoot $stateRoot|ConvertFrom-Json
+        Assert ($result.sessionId -eq 'carried' -and -not [IO.File]::Exists($session)) ($route[0]+' finds the latest session left under its temporary name')
+    }
+    $tuneRoot=Join-Path $root 'state-game-tune-sessions'
+    $olderSession=Join-Path (Join-Path (Join-Path $tuneRoot 'game-tune-sessions') 'older') 'session.json'
+    Write-RooIndustriesOperationJson ([ordered]@{sessionId='older';profileId='older';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false;startedAtUtc='2026-01-01T00:00:00Z'}) $olderSession
+    $scanned=& (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1') -StateRoot $tuneRoot -RecoverInterrupted|ConvertFrom-Json
+    Assert ($scanned.sessionId -eq 'carried') 'Game Tune recovery scans a session left under its temporary name beside an older saved one'
+    foreach($status in 'Get-ProcessGovernorSessionStatus.ps1','Get-GameTuneSessionStatus.ps1','Get-ProcessPolicySessionStatus.ps1'){
+        $session=Join-Path (Join-Path $root ([IO.Path]::GetFileNameWithoutExtension($status))) 'session.json'
+        Write-RooIndustriesOperationJson ([ordered]@{sessionId='carried';profileId='carried';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false}) $session
+        $sessionTemporary=New-RooIndustriesTemporaryPath $session
+        [IO.File]::Move($session,$sessionTemporary);[IO.File]::SetLastWriteTimeUtc($sessionTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $result=& (Join-Path $PSScriptRoot $status) -SessionPath $session|ConvertFrom-Json
+        Assert ($result.sessionId -eq 'carried' -and $result.status -eq 'completed' -and -not [IO.File]::Exists($session)) ($status+' reads a session left under its temporary name where it lies')
+    }
     $sessions=Join-Path $root 'fresh-sessions'
     $freshSession=Join-Path (Join-Path $sessions 'one') 'session.json'
     Write-RooIndustriesOperationJson @{sessionId='fresh'} $freshSession
@@ -194,6 +216,80 @@ try {
     $longTemporary=New-RooIndustriesTemporaryPath $longRecord
     [IO.File]::Move($longRecord,$longTemporary);[IO.File]::SetLastWriteTimeUtc($longTemporary,[DateTime]::UtcNow.AddSeconds(-30))
     Assert ($longRecord.Length -eq 251 -and @(Get-RooIndustriesOperationListing $longFolder '*.json') -contains $longRecord -and (Read-RooIndustriesOperationJson $longRecord).data.status -eq 'long') 'A record 251 characters long left under its temporary name is listed and read'
+    $ownedRoot=Join-Path $root 'owned-data'
+    $ruleFile=Join-Path $ownedRoot 'process-rules\rules\listed.json'
+    Write-RooIndustriesOperationJson ([ordered]@{enabled=$true;matchMode='path';executablePath='C:\fixture\game.exe';controls=@{cpuPriority='High'}}) $ruleFile
+    $ruleTemporary=New-RooIndustriesTemporaryPath $ruleFile
+    [IO.File]::Move($ruleFile,$ruleTemporary);[IO.File]::SetLastWriteTimeUtc($ruleTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    $owned=& {
+        . (Join-Path $PSScriptRoot 'GovernorOwnership.Common.ps1')
+        function Get-RooIndustriesLocalDataRoot {$ownedRoot}
+        Get-RooIndustriesGovernorOwnership
+    }
+    Assert (@($owned.rules).Count -eq 1 -and @($owned.rules)[0].executablePath -eq 'C:\fixture\game.exe' -and -not $owned.failure) 'Governor ownership counts a saved rule left only under its temporary name'
+    $longOwned=Join-Path $root ('long-owned\'+('o'*(190-$root.Length-12)))
+    $longRule=Join-Path $longOwned ('process-rules\rules\'+('r'*(251-$longOwned.Length-26))+'.json')
+    Write-RooIndustriesOperationJson ([ordered]@{enabled=$true;matchMode='path';executablePath='C:\fixture\long.exe';controls=@{cpuPriority='High'}}) $longRule
+    $longTemporary=New-RooIndustriesTemporaryPath $longRule
+    [IO.File]::Move($longRule,$longTemporary);[IO.File]::SetLastWriteTimeUtc($longTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    $owned=& {
+        . (Join-Path $PSScriptRoot 'GovernorOwnership.Common.ps1')
+        function Get-RooIndustriesLocalDataRoot {$longOwned}
+        Get-RooIndustriesGovernorOwnership
+    }
+    Assert ($longRule.Length -eq 251 -and @($owned.rules).Count -eq 1 -and @($owned.rules)[0].executablePath -eq 'C:\fixture\long.exe' -and -not $owned.failure) 'Governor ownership counts a saved rule 251 characters long left only under its temporary name'
+    $finishingRoot=Join-Path $root 'finishing-data'
+    $finishingRule=Join-Path $finishingRoot 'process-rules\rules\finishing.json'
+    [IO.Directory]::CreateDirectory((Split-Path $finishingRule -Parent))|Out-Null
+    $finishingTemporary=New-RooIndustriesTemporaryPath $finishingRule
+    [IO.File]::WriteAllText($finishingTemporary,'{"enabled":');[IO.File]::SetLastWriteTimeUtc($finishingTemporary,[DateTime]::UtcNow.AddSeconds(600))
+    $logged=New-Object System.Collections.Generic.List[string]
+    $owned=& {
+        . (Join-Path $PSScriptRoot 'GovernorOwnership.Common.ps1')
+        function Get-RooIndustriesLocalDataRoot {$finishingRoot}
+        function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {$logged.Add($Message)}
+        Get-RooIndustriesGovernorOwnership
+    }
+    Assert (@($owned.rules).Count -eq 0 -and ($logged -join ' ') -like '*unreadable*finishing.json*') 'Governor ownership waits for a saved rule still being written and reports it unreadable, never missing'
+    $installed=Join-Path $env:SystemDrive ('RooIndustriesSetupFixture-'+[Guid]::NewGuid().ToString('N'))
+    $security=[Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true,$false)
+    $security.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    foreach($trustee in 'S-1-5-32-544','S-1-5-18'){$security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($trustee),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($installed,$security)|Out-Null
+    try{
+        $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        $dotnet=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
+        $null=& $dotnet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o (Join-Path $installed 'backend\bin\optimizer') --disable-build-servers -p:UseSharedCompilation=false -nodeReuse:false --nologo
+        Assert ($LASTEXITCODE -eq 0) 'The installed helper fixture builds'
+        [IO.Directory]::CreateDirectory((Join-Path $installed 'backend\profiles'))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination (Join-Path $installed 'backend\profiles')
+        Copy-Item -LiteralPath (Join-Path $installed 'backend\bin\optimizer\Optimizer.Host.exe') -Destination ([IO.Directory]::CreateDirectory((Join-Path $root 'backend\bin\optimizer')).FullName)
+        $leftRules=Join-Path $root 'setup-rules-left'
+        Write-RooIndustriesOperationJson @{enabled=$true} (Join-Path $leftRules 'left.json')
+        $leftTemporary=New-RooIndustriesTemporaryPath (Join-Path $leftRules 'left.json')
+        [IO.File]::Move((Join-Path $leftRules 'left.json'),$leftTemporary);[IO.File]::SetLastWriteTimeUtc($leftTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $writingRules=Join-Path $root 'setup-rules-writing'
+        [IO.Directory]::CreateDirectory($writingRules)|Out-Null
+        $writingTemporary=New-RooIndustriesTemporaryPath (Join-Path $writingRules 'writing.json')
+        [IO.File]::WriteAllText($writingTemporary,'{"enabled":');[IO.File]::SetLastWriteTimeUtc($writingTemporary,[DateTime]::UtcNow.AddSeconds(600))
+        $staleRules=Join-Path $root 'setup-rules-stale'
+        [IO.Directory]::CreateDirectory($staleRules)|Out-Null
+        $staleTemporary=New-RooIndustriesTemporaryPath (Join-Path $staleRules 'stale.json')
+        [IO.File]::WriteAllText($staleTemporary,'{"enabled":');[IO.File]::SetLastWriteTimeUtc($staleTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $routes=foreach($app in $installed,$root){
+            & {
+                $AppRoot=$app;$hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe';$script:SetupCommonLoaded=$true
+                foreach($definition in $setup.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Test-SetupRules','Invoke-Host','Start-HostProcess'},$true)){. ([scriptblock]::Create($definition.Extent.Text))}
+                $twin=${function:Get-RooIndustriesOperationListing};$script:twinUsed=$false
+                function Get-RooIndustriesOperationListing {$script:twinUsed=$true;& $twin @args}
+                [pscustomobject]@{left=(Test-SetupRules $leftRules);writing=(Test-SetupRules $writingRules);stale=(Test-SetupRules $staleRules);binary=-not $script:twinUsed}
+            }
+        }
+        Assert ($routes[0].binary -and $routes[0].left -and $routes[0].writing -and -not $routes[0].stale) ('Setup asks the installed helper, which counts a rule left under its temporary name or still being written, and not a stale partial one: '+($routes[0]|ConvertTo-Json -Compress))
+        Assert (-not $routes[1].binary -and $routes[1].left -and $routes[1].writing -and -not $routes[1].stale) ('A helper in a folder other users can change is never run, and the PowerShell copy gives the same answers: '+($routes[1]|ConvertTo-Json -Compress))
+    } finally {Remove-Item -LiteralPath $installed -Recurse -Force -ErrorAction SilentlyContinue}
+    Assert (-not (Test-Path -LiteralPath $installed)) 'The installed helper fixture is removed'
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

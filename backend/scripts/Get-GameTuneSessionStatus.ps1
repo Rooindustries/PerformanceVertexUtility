@@ -12,7 +12,9 @@ $ErrorActionPreference = 'Stop'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
-    if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+    $first = $null
+    if (-not [string]::IsNullOrWhiteSpace($resolvedSessionPath)) { try { $first = Read-RooIndustriesJsonFile $resolvedSessionPath -Optional } catch { $first = $_ } }
+    if ($null -eq $first) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.gameTune.sessionStatus'
             schemaVersion = 1
@@ -49,11 +51,11 @@ try {
     $sessions = New-Object System.Collections.Generic.List[object]
     $sessionFiles = @($resolvedSessionPath)
     if ($RecoverInterrupted -and [string]::IsNullOrWhiteSpace($SessionId) -and [string]::IsNullOrWhiteSpace($SessionPath)) {
-        $sessionFiles = @(Get-ChildItem -LiteralPath $resolvedStateRoot -Filter 'session.json' -Recurse -File | ForEach-Object { $_.FullName })
+        $sessionFiles = @(Get-RooIndustriesOperationRecords $resolvedStateRoot 'session.json' | ForEach-Object { $_.FullName })
     }
     foreach ($path in $sessionFiles) {
         try {
-            $data = Read-RooIndustriesJsonFile $path
+            $data = if ($path -cne $resolvedSessionPath) { Read-RooIndustriesJsonFile $path } elseif ($first -is [Management.Automation.ErrorRecord]) { throw $first } else { $first }
             $sessions.Add([pscustomobject]@{ path = $path; data = $data; started = [datetime](Get-RooIndustriesPropertyValue $data 'startedAtUtc' ([datetime]::MinValue)) }) | Out-Null
         } catch { $scanErrors.Add((New-RooIndustriesIssue 'GAME_TUNE_STATUS_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $path $false 'Check the saved session before restoring.' $null)) | Out-Null }
     }

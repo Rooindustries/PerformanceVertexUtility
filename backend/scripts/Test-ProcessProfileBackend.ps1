@@ -181,6 +181,53 @@ try {
     Add-Failure "Rollback preview failed: $($_.Exception.Message)"
 }
 
+$journalRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-' + [guid]::NewGuid().ToString('N'))
+try {
+    . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+    $carriedJournal = Join-Path $journalRoot 'process-profile-apply.json'
+    $journalGeneration = [guid]::NewGuid().ToString('N')
+    Write-RooIndustriesOperationJson ([ordered]@{ generation = $journalGeneration; path = (Join-Path $journalRoot "process-profile-backups\$journalGeneration\backup.json") }) $carriedJournal
+    $carriedJournalTemporary = New-RooIndustriesTemporaryPath $carriedJournal
+    [IO.File]::Move($carriedJournal, $carriedJournalTemporary)
+    [IO.File]::SetLastWriteTimeUtc($carriedJournalTemporary, [DateTime]::UtcNow.AddSeconds(-30))
+    $staleApply = & (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -RecoveryJournal $carriedJournal -RecoveryGeneration ([guid]::NewGuid().ToString('N')) -ConfirmApply | ConvertFrom-Json
+    $staleError = [string]@($staleApply.errors)[0].message
+    if ($staleError -like '*no longer current*' -and [IO.File]::Exists($carriedJournal) -and -not [IO.File]::Exists($carriedJournalTemporary)) {
+        Add-Pass "Apply reads its journal left under its temporary name under its lock and checks its generation before changing anything"
+    } else {
+        Add-Failure "Apply with a journal left under its temporary name answered: $staleError"
+    }
+} catch {
+    Add-Failure "Apply with a journal left under its temporary name failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $journalRoot) { Remove-Item -LiteralPath $journalRoot -Recurse -Force }
+}
+
+$backupRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-' + [guid]::NewGuid().ToString('N'))
+try {
+    . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+    $backupJournal = Join-Path $backupRoot 'process-profile-apply.json'
+    $backupGeneration = [guid]::NewGuid().ToString('N')
+    $carriedBackup = Join-Path $backupRoot "process-profile-backups\$backupGeneration\backup.json"
+    Write-RooIndustriesOperationJson ([ordered]@{ generation = $backupGeneration; path = $carriedBackup }) $backupJournal
+    New-Item -ItemType Directory -Force -Path (Split-Path $carriedBackup -Parent) | Out-Null
+    $carriedBackupTemporary = New-RooIndustriesTemporaryPath $carriedBackup
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\samples\process-profile-backup.sample.json') -Destination $carriedBackupTemporary
+    [IO.File]::SetLastWriteTimeUtc($carriedBackupTemporary, [DateTime]::UtcNow.AddSeconds(-30))
+    $carriedBytes = [IO.File]::ReadAllBytes($carriedBackupTemporary)
+    $backupApply = & (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -RecoveryJournal $backupJournal -RecoveryGeneration $backupGeneration -ConfirmApply | ConvertFrom-Json
+    $backupError = [string]@($backupApply.errors)[0].message
+    if ($backupError -like '*does not name a new backup*' -and [IO.File]::Exists($carriedBackupTemporary) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($carriedBackupTemporary)) -ceq [Convert]::ToBase64String($carriedBytes)) {
+        Add-Pass "Apply keeps a backup left under its temporary name and changes nothing"
+    } else {
+        Add-Failure "Apply with a backup left under its temporary name answered: $backupError"
+    }
+} catch {
+    Add-Failure "Apply with a backup left under its temporary name failed: $($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $backupRoot) { Remove-Item -LiteralPath $backupRoot -Recurse -Force }
+}
+
 $strandedRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-' + [guid]::NewGuid().ToString('N'))
 try {
     . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
@@ -193,8 +240,8 @@ try {
     $rollback = Join-Path $PSScriptRoot 'Restore-ProcessProfileBackup.ps1'
     $rollbackPreview = & $rollback -BackupPath $strandedBackup | ConvertFrom-Json
     $previewed = $rollbackPreview.actionId -eq 'performance.rollbackProfile' -and $rollbackPreview.status -eq 'preview'
-    if ($previewed -and [IO.File]::Exists($strandedBackup)) {
-        Add-Pass "Rollback preview reads a backup left under its temporary name"
+    if ($previewed -and [IO.File]::Exists($stranded) -and -not [IO.File]::Exists($strandedBackup)) {
+        Add-Pass "Rollback preview reads a backup left under its temporary name where it lies"
     } else {
         Add-Failure "Rollback preview of a backup left under its temporary name returned an unexpected envelope"
     }

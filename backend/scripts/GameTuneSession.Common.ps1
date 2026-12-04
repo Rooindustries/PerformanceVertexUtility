@@ -55,7 +55,7 @@ function Get-RooIndustriesGameTuneSessionFileFromPath {
 function Get-RooIndustriesGameTuneLatestSessionFile {
     param([string]$ResolvedGameTuneStateRoot)
     if (-not (Test-Path -LiteralPath $ResolvedGameTuneStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedGameTuneStateRoot -Filter 'session.json' -Recurse -File |
+    $latest = Get-RooIndustriesOperationRecords $ResolvedGameTuneStateRoot 'session.json' |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }
@@ -375,7 +375,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                 $Session = Read-RooIndustriesJsonFile $SessionPath
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
-                if (Test-Path -LiteralPath (Join-Path (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
+                if (Test-RooIndustriesOperationWriteStarted (Join-Path (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
                 $Session.sessionStatus = 'completed'
                 $Session.status = 'completed'
             }

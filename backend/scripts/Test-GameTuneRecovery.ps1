@@ -121,6 +121,16 @@ try {
     Check ($recovered.completed -and (Priority $run.Game) -eq 'Normal') 'A reused controller process ID cannot keep an interrupted session active'
     Finish $run
 
+    $run = Interrupted 'carried-backup'
+    Stop-RooIndustriesValidationProcess $run.Controller
+    $backupPath = (Read-RooIndustriesJsonFile $run.Path).backupManifestPath
+    $carried = New-RooIndustriesTemporaryPath $backupPath
+    [IO.File]::Move($backupPath, $carried)
+    [IO.File]::SetLastWriteTimeUtc($carried, [DateTime]::UtcNow.AddSeconds(-30))
+    $recovered = Status $run -Recover
+    Check ($recovered.completed -and -not $recovered.restorable -and (Priority $run.Game) -eq 'Normal') 'Recovery restores from a backup left under its temporary name'
+    Finish $run
+
     $run = Interrupted 'missing-backup'
     Stop-RooIndustriesValidationProcess $run.Controller
     $session = Read-RooIndustriesJsonFile $run.Path

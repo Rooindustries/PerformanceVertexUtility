@@ -25,10 +25,11 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
 
 function Read-RooIndustriesGovernorJson {
     param([string]$Path,[int]$Budget,[Diagnostics.Stopwatch]$Clock,[bool]$RetryContent=$false)
+    $source=$Path
     while($true){
         $text=$null;$failure=$null;$content=$false
         try {
-            $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream=[IO.FileStream]::new($source,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             try {$text=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false),$true).ReadToEnd()} finally {$stream.Dispose()}
         } catch {
             $failure=$_.Exception
@@ -41,7 +42,10 @@ function Read-RooIndustriesGovernorJson {
                 return [pscustomobject]@{state='read';data=$data;message=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
             } catch {$failure=$_.Exception;$content=$true}
         }
-        if($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]){return [pscustomobject]@{state='missing';data=$null;message=$failure.Message}}
+        if($failure -is [IO.FileNotFoundException] -and $source -ne $Path){$source=$Path;continue}
+        $record=if($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]){Get-RooIndustriesOperationState $Path}
+        if($record.state -eq 'Recoverable'){$source=$record.source;continue}
+        if($record -and -not (Test-RooIndustriesOperationPresent $record)){return [pscustomobject]@{state='missing';data=$null;message=$failure.Message}}
         $expired=$Clock.ElapsedMilliseconds -ge $Budget
         if($content -and (-not $RetryContent -or $expired)){return [pscustomobject]@{state='damaged';data=$null;message=$failure.Message}}
         if($expired){return [pscustomobject]@{state='unreadable';data=$null;message=$failure.Message}}
@@ -203,24 +207,25 @@ function Get-RooIndustriesGovernorOwnership {
     try {
         $rulesPath=Join-Path $root 'rules'
         if(Test-Path -LiteralPath $rulesPath){
-            foreach($file in @(Get-ChildItem -LiteralPath $rulesPath -Filter '*.json' -File)){
-                $read=Read-RooIndustriesGovernorJson $file.FullName $budget $clock
+            foreach($rulePath in @(Get-RooIndustriesOperationListing $rulesPath '*.json')){
+                $ruleName=[IO.Path]::GetFileName($rulePath)
+                $read=Read-RooIndustriesGovernorJson $rulePath $budget $clock
                 if($read.state -eq 'missing'){continue}
-                if($read.state -eq 'unreadable'){$unreadable.Add($file.Name+' ('+$read.message+')');continue}
+                if($read.state -eq 'unreadable'){$unreadable.Add($ruleName+' ('+$read.message+')');continue}
                 try {
                     if($read.state -ne 'read'){throw $read.message}
                     $rule=$read.data
-                    if($rule.enabled -isnot [bool]){throw ('The saved rule '+$file.Name+' has no enabled state.')}
+                    if($rule.enabled -isnot [bool]){throw ('The saved rule '+$ruleName+' has no enabled state.')}
                     if(-not $rule.enabled){continue}
                     $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
                     if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
                     $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
-                } catch {$damaged.Add($file.Name)}
+                } catch {$damaged.Add($ruleName)}
             }
         }
         $statePath=Join-Path $root 'host.json'
-        if(Test-Path -LiteralPath $statePath){
-            $hostRead=Read-RooIndustriesGovernorJson $statePath $budget $clock $true
+        $hostRead=Read-RooIndustriesGovernorJson $statePath $budget $clock $true
+        if($hostRead.state -ne 'missing'){
             if($hostRead.state -in @('unreadable','damaged')){$hostFailure=$hostRead.message}
             elseif($hostRead.state -eq 'read'){
                 try {

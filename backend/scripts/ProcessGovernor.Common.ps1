@@ -55,7 +55,7 @@ function Get-RooIndustriesProcessGovernorSessionFileFromPath {
 function Get-RooIndustriesProcessGovernorLatestSessionFile {
     param([string]$ResolvedGovernorStateRoot)
     if (-not (Test-Path -LiteralPath $ResolvedGovernorStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Filter 'session.json' -Recurse -File |
+    $latest = Get-RooIndustriesOperationRecords $ResolvedGovernorStateRoot 'session.json' |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }

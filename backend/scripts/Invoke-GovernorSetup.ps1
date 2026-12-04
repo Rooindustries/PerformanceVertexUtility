@@ -68,12 +68,18 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
 function Read-SetupCopy([string]$Path){
     if(Test-Path -LiteralPath $Path -PathType Container){return Get-Content -LiteralPath $Path -Raw -Encoding UTF8}
     $copy=Join-Path $env:TEMP ('roo-industries-setup-'+(New-Guid)+'.json')
-    try {Copy-Item -LiteralPath $Path -Destination $copy;Get-Content -LiteralPath $copy -Raw -Encoding UTF8}
+    try {Copy-Item -LiteralPath $Path -Destination $copy -ErrorAction Stop;Get-Content -LiteralPath $copy -Raw -Encoding UTF8}
     finally {Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue}
 }
 
 function Read-SetupJson([string]$Path){
-    $text=if($script:SetupCommonLoaded){Read-RooIndustriesSharedText $Path}else{Read-SetupCopy $Path}
+    if($script:SetupCommonLoaded){
+        $read=Read-RooIndustriesOperationBytes $Path -Optional
+        if($null -eq $read){return}
+        $text=ConvertFrom-RooIndustriesOperationBytes $read.bytes
+    } else {
+        try {$text=Read-SetupCopy $Path} catch {if($_.FullyQualifiedErrorId -like 'PathNotFound,*'){return};throw}
+    }
     if(-not "$text".Trim()){throw ('The saved setup file is empty: '+$Path)}
     return ,($text|ConvertFrom-Json)
 }
@@ -302,6 +308,13 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
 }
 
+function Test-SetupRules([string]$Folder){
+    $trusted=$false;try {$trusted=$null -eq (Get-AdminOnlyProblem $hostExe)} catch {}
+    if($trusted){try {return @((Invoke-Host 'record-states' '' @{folder=$Folder;pattern='*.json'}).records|Where-Object {$_.present}).Count -gt 0} catch {return $true}}
+    if($script:SetupCommonLoaded){return @(Get-RooIndustriesOperationListing $Folder '*.json').Count -gt 0}
+    return @(Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
+}
+
 function Get-GovernorTasks {
     foreach($task in @(Get-GovernorSources)){
         try {
@@ -314,8 +327,8 @@ function Get-GovernorTasks {
             $enabled=-not $task.disabled
             if($problem){Write-Log ('Ignoring a task that is not a governor registered by an administrator: '+$task.taskName+' ('+$problem+')')}
             else {
-                $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
-                $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
+                $paused=$false;try {$pauseFile=Read-SetupJson (Join-Path $root 'governor.json');$paused=$null -ne $pauseFile -and [bool]$pauseFile.paused} catch {$paused=$true}
+                $hasRules=Test-SetupRules (Join-Path $root 'rules')
                 $enabled=$enabled -or (-not $paused -and $hasRules)
             }
             @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
@@ -395,7 +408,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         Write-Log ('Suspended '+$tasks.Count+' governor tasks')
     } elseif($Action -eq 'Resume'){
         $saved=@()
-        if($StatePath -and (Test-Path -LiteralPath $StatePath)){$saved=@((Read-SetupJson $StatePath))}
+        if($StatePath){$saved=@((Read-SetupJson $StatePath))}
         $failures=0;$resumed=0
         foreach($task in $tasks){
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
@@ -566,7 +579,7 @@ function Stop-Governor($Task){
         $statePath=Join-Path $Task.policyRoot 'host.json'
         $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {}
         if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return [pscustomobject]@{wasRunning=$false;state=$null}}
-        $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
+        $state=Read-SetupJson $statePath
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
         Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
@@ -598,7 +611,8 @@ function Register-OtherGovernor($Record){
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
-    $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
+    $pauseFile=Read-SetupJson $settingsPath
+    $paused=$null -ne $pauseFile -and [bool]$pauseFile.paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
@@ -639,7 +653,7 @@ switch($Action){
     'Resume' {
         $live=@(Get-GovernorTasks|Where-Object {$_.trusted})
         $records=New-Object System.Collections.Generic.List[object]
-        if($StatePath -and (Test-Path -LiteralPath $StatePath)){
+        if($StatePath){
             foreach($item in @((Read-SetupJson $StatePath))){
                 if($null -eq $item){continue}
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})

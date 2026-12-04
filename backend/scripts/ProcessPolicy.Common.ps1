@@ -184,7 +184,7 @@ function Get-RooIndustriesProcessPolicySessionFileFromPath {
 function Get-RooIndustriesProcessPolicyLatestSessionFile {
     param([string]$ResolvedPolicyStateRoot)
     if (-not (Test-Path -LiteralPath $ResolvedPolicyStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedPolicyStateRoot -Filter 'session.json' -Recurse -File |
+    $latest = Get-RooIndustriesOperationRecords $ResolvedPolicyStateRoot 'session.json' |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }
