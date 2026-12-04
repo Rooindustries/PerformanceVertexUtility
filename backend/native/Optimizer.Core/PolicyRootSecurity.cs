@@ -553,7 +553,7 @@ public static partial class PolicyRootSecurity
         if (info.IsLink || !info.IsDirectory || !NativeFiles.Inside(NativeFiles.FinalPath(handle), sourceFinal)) { skip(relative, "it changed into a link while it was copied"); return false; }
         if (!Trusted(NativeFiles.Owner(handle))) { skip(relative, "it was not created with administrator rights"); return false; }
         var target = Path.Combine(destination, relative);
-        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(target); CarryIdentity(handle, target, relative);
         if (NativeFiles.SecurityDescriptor(handle) is { } descriptor)
         {
             var source = new DirectorySecurity();

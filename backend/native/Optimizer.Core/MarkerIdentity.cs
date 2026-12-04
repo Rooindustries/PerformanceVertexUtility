@@ -83,6 +83,20 @@ public static partial class PolicyRootSecurity
         return lease is not null;
     }
 
+    private static void CarryIdentity(SafeFileHandle source, string target, string relative)
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true);
+            if (key is null) return;
+            var identity = IdentityText(source);
+            var suffix = Path.DirectorySeparatorChar + relative.ToUpperInvariant() + IdentitySuffix;
+            foreach (var name in key.GetValueNames().Where(name => name.EndsWith(suffix, StringComparison.Ordinal) && key.GetValue(name) as string == identity))
+                key.SetValue(name, IdentityOf(target), RegistryValueKind.String);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     private static string? RecordedIdentity(string root)
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
