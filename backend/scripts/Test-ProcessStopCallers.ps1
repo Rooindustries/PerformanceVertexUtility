@@ -117,13 +117,10 @@ try{
         Copy-Item -LiteralPath $copyExe -Destination $elsewhere
         $visibleExe=Join-Path $base 'visible-stand-in.exe'
         Copy-Item -LiteralPath $copyExe -Destination $visibleExe
-        $issPath=Join-Path $PSScriptRoot '..\..\tools\release\RooIndustries.OptimizationSuite.iss'
+        $issPath=Join-Path $PSScriptRoot '..\..\tools\release\SetupProcess.iss'
         $installer=[IO.File]::ReadAllText($issPath)
-        $command=[regex]::Match($installer,'(?s)function CloseSavedSettingsCopy.*?-Command "(.*?)"'',').Groups[1].Value
-        $command=[regex]::Replace($command,"'\s*\+\s*\r?\n\s*'",'')
-        $command=$command.Replace("' + ChangeFileExt('{#AppExe}', '') + '",'saved-settings-copy')
-        $command=$command.Replace("' + AppPath + '",$copyExe.Replace("'","''"))
-        $command=$command.Replace("' + StopSource + '",'SAVED-STOP').Replace("''","'")
+        $command=[regex]::Match($installer,'(?s)function CloseWindowlessCopy.*?-Command "(.*?)"'',').Groups[1].Value
+        $command=[regex]::Replace($command,"'\s*\+\s*\r?\n\s*'",'').Replace("''","'")
         $savedScript=Join-Path $base 'saved-copy.ps1'
         $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks,'+
             '[string]$Fixture)'
@@ -168,12 +165,13 @@ function Get-Process{
             $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
             if($order -eq 'stop refused'){Deny $copy 0x101000}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
-            $payload=$command.Replace('SAVED-STOP',$stopFile)
-            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$payload)
+            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$command)
             $otherId=if($other){$other.Id}else{0}
             $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks,$fixture)
-            & $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null
-            $code=$LASTEXITCODE
+            $env:ROO_INDUSTRIES_SETUP_APP=$copyExe
+            $env:ROO_INDUSTRIES_SETUP_STOP=$stopFile
+            try{& $shellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $savedScript @savedArgs|Out-Null;$code=$LASTEXITCODE}
+            finally{Remove-Item Env:\ROO_INDUSTRIES_SETUP_APP,Env:\ROO_INDUSTRIES_SETUP_STOP -ErrorAction SilentlyContinue}
             $wanted=$order -in $closing
             $kept=switch($order){
                 {$_ -in 'visible','outside','helper cannot load','stop refused'} {$copy}

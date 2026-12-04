@@ -28,7 +28,7 @@ static class TimerStartupChecks
     public static void Native(Action<bool, string> check, string? evidence = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
-        var control = Path.Combine(root, "timer");
+        var control = Path.Combine(root, "O\u2019Neil caf\u00e9", "timer");
         evidence ??= Path.Combine(Path.GetTempPath(), "roo-industries-timer-startup-proof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(evidence);
         Console.WriteLine("Startup evidence: " + evidence);
@@ -235,12 +235,11 @@ static class TimerStartupChecks
 
     private static void TraceStartupScript(string control)
     {
-        static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
+        static string Literal(string value) => "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)) + "')))";
         var path = Path.Combine(control, "startup.ps1");
         var script = File.ReadAllText(path).Replace("\nexit $LASTEXITCODE\n", "\n$script:timerExit=$LASTEXITCODE\n", StringComparison.Ordinal);
-        var log = Literal(Path.Combine(control, "startup-launcher.log"));
-        var traced = "$ErrorActionPreference='Stop'\n$script:timerExit=1\ntry { & {\n" + script + "} *> " + log + "\n} catch { $_ | Out-String | Add-Content -LiteralPath " + log + "\n} finally { [IO.File]::WriteAllText(" +
-            Literal(Path.Combine(control, "startup-exit.txt")) + ",[string]$script:timerExit) }\nexit $script:timerExit\n";
+        var traced = "$ErrorActionPreference='Stop'\n$script:timerExit=1\n$script:timerLog=" + Literal(Path.Combine(control, "startup-launcher.log")) + "\n$script:timerExitPath=" + Literal(Path.Combine(control, "startup-exit.txt")) +
+            "\ntry { & {\n" + script + "} *> $script:timerLog\n} catch { $_ | Out-String | Add-Content -LiteralPath $script:timerLog\n} finally { [IO.File]::WriteAllText($script:timerExitPath,[string]$script:timerExit) }\nexit $script:timerExit\n";
         File.WriteAllText(path, traced, new System.Text.UTF8Encoding(false));
         var receiptPath = Path.Combine(control, "startup.json");
         var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
@@ -297,7 +296,8 @@ static class TimerStartupChecks
     {
         var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         var start = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        var command = "$ErrorActionPreference='Stop'; $root='" + root.Replace("'", "''", StringComparison.Ordinal) + "'; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); " +
+        start.Environment["ROO_INDUSTRIES_FIXTURE_ROOT"] = root;
+        var command = "$ErrorActionPreference='Stop'; $root=$env:ROO_INDUSTRIES_FIXTURE_ROOT; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); " +
             "$owned=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 }); " +
             "do { $ids=@($owned.ProcessId); $children=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids }); $owned+= $children } while($children.Count); " +
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";

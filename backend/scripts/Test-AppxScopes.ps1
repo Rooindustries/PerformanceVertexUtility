@@ -32,6 +32,14 @@ $denied=New-RooIndustriesAppxIdentity $full $package.PackageFamilyName 'S-1-5-21
 Reject {Test-RooIndustriesBulkAppPresent $denied} 'A failed provider query cannot prove package absence'
 $command=Get-RooIndustriesAppxRemoveCommand $second
 Assert ($command -like "*-User '$other' -Package '$full' -ErrorAction Stop" -and $command -notlike '*-AllUsers*') 'Removal command freezes the exact reviewed SID and package name'
+$crafted=$second|Select-Object *
+$crafted.packageFullName='x'+[char]0x2019+'; New-Item -ItemType File -Path roo-industries-injected; '+[char]0x2019
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput((Get-RooIndustriesAppxRemoveCommand $crafted),[ref]$tokens,[ref]$errors)
+$elements=@($ast.EndBlock.Statements|ForEach-Object {$_.PipelineElements})
+$quoted=@($elements[0].CommandElements|Where-Object {$_.StringConstantType -eq 'SingleQuoted'}|ForEach-Object {$_.Value})
+$exact=($quoted -join '|') -ceq ($other+'|'+$crafted.packageFullName)
+Assert ($errors.Count -eq 0 -and $elements.Count -eq 1 -and $exact) 'A package name with a typographic apostrophe stays one quoted value'
 $before=Get-RooIndustriesBulkRegistrationState $second
 $app=[pscustomobject]@{sourceIdentity=$second;packageFacts=$before.displayValues}
 $package.Dependencies=@([pscustomobject]@{PackageFullName='RooIndustries.Dependency_2.0.0.0_x64__abc123'})

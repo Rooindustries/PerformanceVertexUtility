@@ -94,8 +94,9 @@ public sealed partial class OptimizerService
         if (Array.IndexOf(allowed, action) < 0) throw new ArgumentException("Unknown policy worker action.", nameof(action));
         try
         {
+            (string Name, object Value)[] arguments = [("-Action", action), ("-PolicyRoot", PolicyRoot)];
             var result = await RunAsync<PolicyWorkerRegistration>("Invoke-ProcessPolicyWorker.ps1",
-                "-Action " + action + " -PolicyRoot " + Quote(PolicyRoot) + (action == "Status" ? "" : " -ConfirmApply"), limit: GovernorTimeout);
+                action == "Status" ? arguments : [.. arguments, ("-ConfirmApply", true)], limit: GovernorTimeout);
             return RequireData(result);
         }
         finally { GovernorProbe.ForgetTask(); }

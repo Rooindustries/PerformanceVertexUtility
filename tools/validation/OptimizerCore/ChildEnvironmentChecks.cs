@@ -23,6 +23,7 @@ static class ChildEnvironmentChecks
             case "leftover-temp": LeftoverTemp(check, mode); break;
             case "data-root-profile": DataRootProfile(check, mode); break;
             case "registry-hook": RegistryHook(check, mode); break;
+            case "test-modules": TestModules(check); break;
             case "firmware-provider": FirmwareProvider(check, mode, Required()); break;
             case "firmware-extractor": await FirmwareExtractor(check, mode, Required()); break;
             case "host-script": HostScript(check, mode, Required()); break;
@@ -292,6 +293,35 @@ static class ChildEnvironmentChecks
         finally { File.Delete(flag); }
     }
 
+    static void TestModules(Action<bool, string> check)
+    {
+        var root = Temporary("test-modules");
+        var module = Path.Combine(root, "O\u2019Neil caf\u00e9", "RooIndustriesFixtureCim.psm1");
+        var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+        var modulePath = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";
+        Directory.CreateDirectory(Path.GetDirectoryName(module)!);
+        File.WriteAllText(module, "function Get-CimInstance { param([string]$ClassName) [pscustomobject]@{UUID='5f0c7b8e-8d0a-4c55-9a43-0d5c1c6b2f11';" +
+            "Manufacturer='Board';Product='Fixture';Version=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:PSModulePath));" +
+            "SMBIOSBIOSVersion='1';ReleaseDate=[datetime]::UtcNow;LastBootUpTime=[datetime]::UtcNow} }\n");
+        var saved = new[] { "ROO_INDUSTRIES_TEST_MODULES", "ROO_INDUSTRIES_TEST_MODULE_PATH" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES", "Microsoft.PowerShell.Management;Microsoft.PowerShell.Utility;" + module);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH", modulePath);
+            var identity = ScewinProvider.CurrentIdentity();
+            check(!File.Exists(marker), "A module path with a typographic apostrophe runs no command in the PowerShell prelude");
+            check(identity.Board == "Board Fixture " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(modulePath)),
+                "The prelude imports a module from a folder named with a typographic apostrophe and sets the module path byte for byte (build with -p:RooIndustriesTestHooks=true): " + identity.Board);
+        }
+        finally
+        {
+            foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+            Directory.Delete(root, true);
+            File.Delete(marker);
+        }
+        check(!Directory.Exists(root), "The test module scenario leaves no files behind");
+    }
+
     static void Capture(CancellationToken stop, string name, Action<ChildObservation> found)
     {
         while (!stop.IsCancellationRequested)
@@ -309,6 +339,22 @@ static class ChildEnvironmentChecks
         var root = Temporary("firmware");
         try
         {
+            var selected = Path.Combine(root, "O\u2019Neil caf\u00e9");
+            Directory.CreateDirectory(selected);
+            foreach (var file in Directory.GetFiles(fixture)) File.Copy(file, Path.Combine(selected, Path.GetFileName(file)));
+            var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+            var crafted = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019.dll";
+            File.WriteAllText(Path.Combine(selected, crafted), "fixture");
+            var components = Enumerable.Range(1, 200).Select(index => "O\u2019Neil caf\u00e9 vendor component " + index.ToString("D3") + ".dll").ToArray();
+            foreach (var component in components) File.WriteAllText(Path.Combine(selected, component), "fixture");
+            try
+            {
+                var inspected = ScewinProvider.Inspect(selected);
+                check(!File.Exists(marker), "A package file named with a typographic apostrophe runs no command during the signature check");
+                check(inspected.Files.Select(file => file.Name).Order(StringComparer.Ordinal).SequenceEqual(components.Append("SCEWIN64.exe").Append(crafted).Order(StringComparer.Ordinal)),
+                    "The signature check reads all " + (components.Length + 2) + " package files byte for byte from a folder named with a typographic apostrophe: " + string.Join(" | ", inspected.Files.Select(file => file.Name).Take(5)));
+            }
+            finally { File.Delete(marker); }
             var package = ScewinProvider.Inspect(fixture);
             var directory = ScewinProvider.SetUp(fixture, package, Path.Combine(root, "packages"));
             File.WriteAllText(Path.Combine(directory, "fixture-authority.txt"), "roo-industries-firmware-cli-fixture/v1");
@@ -355,19 +401,31 @@ static class ChildEnvironmentChecks
 
     static void HostScript(Action<bool, string> check, string mode, string hostDirectory)
     {
+        string? NameRefusal(string name)
+        {
+            try { RuntimeEnvironment.PowerShellScript(new ProcessStartInfo(), "fixture.ps1", [(name, "value")]); return null; }
+            catch (InvalidDataException error) { return error.Message; }
+        }
+        check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");
         var root = Temporary("host-script");
-        var fixture = Path.Combine(root, "repo");
+        var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
+        var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+        var appId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";
+        var queue = Path.Combine(fixture, "removal journal.json");
+        var values = Path.Combine(fixture, "backend", "scripts", "values.txt");
         Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
         Directory.CreateDirectory(Path.Combine(fixture, "backend", "scripts"));
         try
         {
             File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
             var owner = OperationOwner.Current();
-            var answer = JsonSerializer.Serialize(new CleanupAuthority { AppId = "fixture-app", ProviderIdentityHash = "fixture-hash", Owner = owner, ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true }, OperationFiles.Json);
+            var answer = JsonSerializer.Serialize(new CleanupAuthority { AppId = appId, ProviderIdentityHash = "fixture-hash", Owner = owner, ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true }, OperationFiles.Json);
             var script = Path.Combine(fixture, "backend", "scripts", "Get-CleanupAuthority.ps1");
-            File.WriteAllText(script, "param([string]$QueueJournalPath,[string]$AppId)\n" + ChildEnv.DumpScript("(Join-Path $PSScriptRoot 'env-Get-CleanupAuthority.txt')") + "@'\n" + answer + "\n'@\n");
+            File.WriteAllText(script, "param([string]$QueueJournalPath,[string]$AppId)\n" + ChildEnv.DumpScript("(Join-Path $PSScriptRoot 'env-Get-CleanupAuthority.txt')") +
+                "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'values.txt'),($QueueJournalPath+[char]10+$AppId),[Text.UTF8Encoding]::new($false))\n" +
+                "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(answer)) + "'))\n");
             var request = Path.Combine(root, "request.json");
-            File.WriteAllText(request, JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = Path.Combine(root, "queue.json"), appId = "fixture-app" }));
+            File.WriteAllText(request, JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId }));
             ChildEnv.Run(check, mode, null, env =>
             {
                 var started = DateTime.UtcNow.AddSeconds(-1);
@@ -379,12 +437,28 @@ static class ChildEnvironmentChecks
                 host.Input.Close();
                 host.Finish(120000, "The published Host");
                 var text = host.Output;
-                check(host.ExitCode == 0 && JsonDocument.Parse(text).RootElement.GetProperty("data").GetProperty("appId").GetString() == "fixture-app", "The real Host accepted the provider script's answer through its RunScript path: " + text.Trim() + host.Error.Trim());
+                check(host.ExitCode == 0 && JsonDocument.Parse(text).RootElement.GetProperty("data").GetProperty("appId").GetString() == appId, "The real Host accepted the provider script's answer through its RunScript path: " + text.Trim() + host.Error.Trim());
+                check(!File.Exists(marker), "A value with a typographic apostrophe runs no command through the Host's RunScript path");
+                check(File.ReadAllText(values) == queue + "\n" + appId, "The Host's RunScript path delivers the script path and every value byte for byte from a folder named with a typographic apostrophe");
                 var seen = ChildEnv.ReadDump(Path.Combine(fixture, "backend", "scripts", "env-Get-CleanupAuthority.txt"), started, "the provider script's own report");
                 ChildEnv.Report(check, "Host RunScript child", env, seen, VerifyFromPoisonedHost(env, seen, ChildEnv.PowerShell, null, ChildEnv.PowerShellAdds));
+                foreach (var (label, unsafeId) in new[] { ("a NUL character", "fixture\0" + appId), ("40,000 characters", new string('x', 40000)) })
+                {
+                    File.Delete(values);
+                    var unsafeStart = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    ForRelease(unsafeStart);
+                    foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
+                    using var refused = RooIndustriesJobChild.Start(unsafeStart);
+                    refused.Input.Write(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId = unsafeId }));
+                    refused.Input.Close();
+                    refused.Finish(120000, "The published Host");
+                    var reply = refused.Output.Trim();
+                    check(refused.ExitCode != 0 && reply.Contains("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.", StringComparison.Ordinal) && !File.Exists(values) && !File.Exists(marker),
+                        "The Host refuses an app ID with " + label + " before its PowerShell helper starts: " + (reply.Length > 300 ? reply[..300] : reply));
+                }
             });
         }
-        finally { Directory.Delete(root, true); }
+        finally { Directory.Delete(root, true); File.Delete(marker); }
         check(!Directory.Exists(root), "The Host script scenario leaves no files behind");
     }
 

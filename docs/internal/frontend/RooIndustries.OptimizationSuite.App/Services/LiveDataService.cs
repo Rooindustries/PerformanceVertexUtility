@@ -161,16 +161,16 @@ public sealed partial class LiveDataService
     public Task<LiveDataResult<ProcessClassification>> GetProcessClassificationResultAsync(CancellationToken ct = default, bool fresh = false, bool allowStale = false, bool background = false)
         => SharedResultAsync<ProcessClassification>("classification", fresh ? TimeSpan.Zero : allowStale ? StaleAge : LiveAge, "Get-ProcessClassification.ps1", ct, classification => classification.Processes is { Count: > 0 }, background: background, settle: ProcessSettle);
 
-    private async Task<LiveDataResult<T>> SharedResultAsync<T>(string key, TimeSpan maxAge, string scriptFile, CancellationToken ct, Func<T, bool> complete, string extraArgs = "", bool background = false, TimeSpan settle = default) where T : class
+    private async Task<LiveDataResult<T>> SharedResultAsync<T>(string key, TimeSpan maxAge, string scriptFile, CancellationToken ct, Func<T, bool> complete, (string Name, object Value)[]? parameters = null, bool background = false, TimeSpan settle = default) where T : class
     {
-        if (ct.CanBeCanceled) return await RunResultAsync<T>(scriptFile, ct, extraArgs);
+        if (ct.CanBeCanceled) return await RunResultAsync<T>(scriptFile, ct, parameters);
         if (!background && _backgroundReads.TryGetValue(key, out var running)) running.Raise();
         var priority = background ? new BackgroundPriority() : null;
         if (priority is not null) _backgroundReads[key] = priority;
         (LiveDataResult<T>? value, TimeSpan age) read;
         try
         {
-            read = await _shared.ReadAsync(key, maxAge, () => { Background.Value = priority; return RunResultAsync<T>(scriptFile, CancellationToken.None, extraArgs); },
+            read = await _shared.ReadAsync(key, maxAge, () => { Background.Value = priority; return RunResultAsync<T>(scriptFile, CancellationToken.None, parameters); },
                 result => result.Value is not null && result.Error is null && complete(result.Value), settle);
         }
         finally { if (priority is not null) _backgroundReads.TryRemove(new(key, priority)); }
@@ -184,7 +184,7 @@ public sealed partial class LiveDataService
         => RunBackendScriptResultAsync("Get-BackgroundPlacement.ps1", ct);
 
     public Task<LiveDataResult<string>> PreviewProcessProfileResultAsync(CancellationToken ct = default, string preset = "lower")
-        => RunBackendScriptResultAsync("Preview-ProcessProfile.ps1", ct, "-Preset " + preset);
+        => RunBackendScriptResultAsync("Preview-ProcessProfile.ps1", ct, [("-Preset", preset)]);
 
     private static Task<IDisposable> EnterGovernorGateAsync()
     {
@@ -250,8 +250,7 @@ public sealed partial class LiveDataService
         var result = await RunBackendScriptResultAsync(
             "Apply-ProcessProfile.ps1",
             ct,
-            "-ConfirmApply -Preset " + preset + " -RecoveryJournal " + QuotePowerShell(ProcessApplyPath)
-                + " -RecoveryGeneration " + QuotePowerShell(generation)).ConfigureAwait(false);
+            [("-ConfirmApply", true), ("-Preset", preset), ("-RecoveryJournal", ProcessApplyPath), ("-RecoveryGeneration", generation)]).ConfigureAwait(false);
         (ProcessProfileRecovery? Recovery, string? Error) settled;
         try { settled = SettleProcessApply(TimeSpan.FromSeconds(15)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -296,7 +295,7 @@ public sealed partial class LiveDataService
         var result = await RunBackendScriptResultAsync(
             "Restore-ProcessProfileBackup.ps1",
             ct,
-            "-BackupPath " + QuotePowerShell(recovery.Path) + " -ConfirmApply").ConfigureAwait(false);
+            [("-BackupPath", recovery.Path), ("-ConfirmApply", true)]).ConfigureAwait(false);
         if (result.Error is null && recovery.RestoreCompleted(result.Value))
         {
             try
@@ -338,16 +337,18 @@ public sealed partial class LiveDataService
         => RunBackendScriptResultAsync(
             "Start-GameTuneSession.ps1",
             ct,
-            GameTuneTiming(maxDurationSeconds, pollIntervalSeconds)
-                + " -ReviewPath " + QuotePowerShell(review.Path)
-                + " -ReviewSha256 " + QuotePowerShell(review.Sha256)
-                + " -ControllerProcessId " + Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " -ControllerStartTimeUtc " + QuotePowerShell(Process.GetCurrentProcess().StartTime.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture))
-                + " -ConfirmApply");
+            [
+                .. GameTuneTiming(maxDurationSeconds, pollIntervalSeconds),
+                ("-ReviewPath", review.Path),
+                ("-ReviewSha256", review.Sha256),
+                ("-ControllerProcessId", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("-ControllerStartTimeUtc", Process.GetCurrentProcess().StartTime.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)),
+                ("-ConfirmApply", true),
+            ]);
 
-    private static string GameTuneTiming(int maxDurationSeconds, int pollIntervalSeconds)
-        => "-MaxDurationSeconds " + maxDurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-           " -PollIntervalSeconds " + pollIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static (string Name, object Value)[] GameTuneTiming(int maxDurationSeconds, int pollIntervalSeconds)
+        => [("-MaxDurationSeconds", maxDurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("-PollIntervalSeconds", pollIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))];
 
     public Task<LiveDataResult<string>> RestoreGameTuneSessionResultAsync(
         string sessionId,
@@ -357,14 +358,11 @@ public sealed partial class LiveDataService
         => RunBackendScriptResultAsync(
             "Stop-GameTuneSession.ps1",
             ct,
-            "-SessionId " + QuotePowerShell(sessionId)
-                + " -SessionPath " + QuotePowerShell(sessionPath)
-                + " -BackupPath " + QuotePowerShell(backupManifestPath)
-                + " -ConfirmApply");
+            [("-SessionId", sessionId), ("-SessionPath", sessionPath), ("-BackupPath", backupManifestPath), ("-ConfirmApply", true)]);
 
     public async Task<LiveDataResult<string>> GetGameTuneSessionStatusResultAsync(CancellationToken ct = default)
     {
-        var result = await RunBackendScriptResultAsync("Get-GameTuneSessionStatus.ps1", ct, "-RecoverInterrupted").ConfigureAwait(false);
+        var result = await RunBackendScriptResultAsync("Get-GameTuneSessionStatus.ps1", ct, [("-RecoverInterrupted", true)]).ConfigureAwait(false);
         if (DeserializeResult<GameTuneSessionStatus>(result).Value?.RecoveryPerformed == true)
         {
             using var change = DataGeneration.BeginChange();
@@ -377,12 +375,15 @@ public sealed partial class LiveDataService
 
     public Task<LiveDataResult<string>> RunProcessGovernorSessionResultAsync(bool confirmApply, int maxDurationSeconds, int pollIntervalSeconds, int sampleIntervalMilliseconds, CancellationToken ct = default)
     {
-        var args = "-MaxDurationSeconds " + maxDurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                   " -PollIntervalSeconds " + pollIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                   " -SampleIntervalMilliseconds " + sampleIntervalMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        (string Name, object Value)[] args =
+        [
+            ("-MaxDurationSeconds", maxDurationSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("-PollIntervalSeconds", pollIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("-SampleIntervalMilliseconds", sampleIntervalMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        ];
         if (confirmApply)
         {
-            args += " -ConfirmApply";
+            args = [.. args, ("-ConfirmApply", true)];
         }
 
         return RunBackendScriptResultAsync("Start-ProcessGovernorSession.ps1", ct, args);
@@ -396,10 +397,7 @@ public sealed partial class LiveDataService
         => RunBackendScriptResultAsync(
             "Stop-ProcessGovernorSession.ps1",
             ct,
-            "-SessionId " + QuotePowerShell(sessionId)
-                + " -SessionPath " + QuotePowerShell(sessionPath)
-                + " -BackupPath " + QuotePowerShell(backupManifestPath)
-                + " -ConfirmApply");
+            [("-SessionId", sessionId), ("-SessionPath", sessionPath), ("-BackupPath", backupManifestPath), ("-ConfirmApply", true)]);
 
     public Task<LiveDataResult<string>> GetProcessGovernorSessionStatusResultAsync(CancellationToken ct = default)
         => RunBackendScriptResultAsync("Get-ProcessGovernorSessionStatus.ps1", ct);
@@ -413,11 +411,11 @@ public sealed partial class LiveDataService
         => SharedResultAsync<DriverHardwareSummary>("hardware", fresh ? TimeSpan.Zero : HardwareAge, "Get-DriverHardwareSummary.ps1", ct, hardware => hardware.Machine is not null && hardware.Memory is not null && hardware.Cpu is not null && hardware.Gpus is { Count: > 0 });
 
     public Task<LiveDataResult<string>> PreviewNvidiaProfileResultAsync(string profileId, CancellationToken ct = default)
-        => RunBackendScriptResultAsync("Preview-NvidiaNipProfile.ps1", ct, "-ProfileId " + QuotePowerShell(profileId));
+        => RunBackendScriptResultAsync("Preview-NvidiaNipProfile.ps1", ct, [("-ProfileId", profileId)]);
 
     public Task<LiveDataResult<string>> ProbeNvidiaProfileResultAsync(string profileId, CancellationToken ct = default)
         => RunBackendScriptResultAsync("Invoke-NvidiaNipCapabilityProbe.ps1", ct,
-            "-ProfileId " + QuotePowerShell(profileId) + " -AllowReadOnlyNvpiProbe");
+            [("-ProfileId", profileId), ("-AllowReadOnlyNvpiProbe", true)]);
 
     public async Task<LiveDataResult<string>> ApplyNvidiaProfileResultAsync(
         string profileId,
@@ -447,24 +445,20 @@ public sealed partial class LiveDataService
             exportPath = Path.Combine(recoveryRoot, "before.nip");
             rollbackManifestPath = Path.Combine(recoveryRoot, "rollback.json");
         }
-        var args = "-Operation Apply -ProfileId " + QuotePowerShell(profileId)
-            + " -ExecutorMode " + (realApplyApproved ? "Real" : "Preview")
-            + " -ConfirmApply";
+        (string Name, object Value)[] args = [("-Operation", "Apply"), ("-ProfileId", profileId), ("-ExecutorMode", realApplyApproved ? "Real" : "Preview"), ("-ConfirmApply", true)];
         if (userApproved)
         {
-            args += " -UserApproved";
+            args = [.. args, ("-UserApproved", true)];
         }
 
         if (benchmarkEvidenceAttached)
         {
-            args += " -BenchmarkEvidenceAttached";
+            args = [.. args, ("-BenchmarkEvidenceAttached", true)];
         }
 
         if (realApplyApproved)
         {
-            args += " -AllowRealNvpiExecution"
-                + " -ExportPath " + QuotePowerShell(exportPath!)
-                + " -RollbackManifestPath " + QuotePowerShell(rollbackManifestPath!);
+            args = [.. args, ("-AllowRealNvpiExecution", true), ("-ExportPath", exportPath!), ("-RollbackManifestPath", rollbackManifestPath!)];
         }
 
         var result = await RunBackendScriptResultAsync("Invoke-NvidiaNipExecutor.ps1", ct, args).ConfigureAwait(false);
@@ -542,14 +536,14 @@ public sealed partial class LiveDataService
             return new(null, "The selected NVIDIA recovery is no longer current.");
         if (!TryWriteGeneration(NvidiaGenerationPath, recovery.Generation!, "NVIDIA profile", out var generationError))
             return new(null, generationError);
-        var args = "-Operation Restore -ProfileId " + QuotePowerShell(profileId)
-            + " -ExecutorMode " + (userApproved ? "Real" : "Preview")
-            + " -ExportPath " + QuotePowerShell(recovery.ExportPath)
-            + " -RollbackManifestPath " + QuotePowerShell(recovery.RollbackManifestPath)
-            + " -ConfirmApply";
+        (string Name, object Value)[] args =
+        [
+            ("-Operation", "Restore"), ("-ProfileId", profileId), ("-ExecutorMode", userApproved ? "Real" : "Preview"),
+            ("-ExportPath", recovery.ExportPath), ("-RollbackManifestPath", recovery.RollbackManifestPath), ("-ConfirmApply", true),
+        ];
         if (userApproved)
         {
-            args += " -UserApproved -AllowRealNvpiExecution";
+            args = [.. args, ("-UserApproved", true), ("-AllowRealNvpiExecution", true)];
         }
 
         var result = await RunBackendScriptResultAsync("Invoke-NvidiaNipExecutor.ps1", ct, args).ConfigureAwait(false);
@@ -574,14 +568,14 @@ public sealed partial class LiveDataService
     }
 
     public Task<LiveDataResult<string>> PreviewStutterOptimizationResultAsync(CancellationToken ct = default)
-        => RunBackendScriptResultAsync("Preview-StutterOptimization.ps1", ct, "-OptimizationId all");
+        => RunBackendScriptResultAsync("Preview-StutterOptimization.ps1", ct, [("-OptimizationId", "all")]);
 
     public Task<LiveDataResult<string>> CheckTimerResolutionResultAsync(bool userApproved, CancellationToken ct = default)
     {
-        var args = "-OptimizationId timer-resolution -ConfirmApply -AllowRealSystemExecution";
+        (string Name, object Value)[] args = [("-OptimizationId", "timer-resolution"), ("-ConfirmApply", true), ("-AllowRealSystemExecution", true)];
         if (userApproved)
         {
-            args += " -UserApproved";
+            args = [.. args, ("-UserApproved", true)];
         }
 
         return RunBackendScriptResultAsync("Invoke-StutterOptimization.ps1", ct, args);
@@ -589,41 +583,41 @@ public sealed partial class LiveDataService
 
     public Task<LiveDataResult<string>> CheckShaderCacheCleanupResultAsync(bool userApproved, CancellationToken ct = default)
     {
-        var args = "-OptimizationId shader-cache-cleanup -ConfirmApply -AllowRealSystemExecution";
+        (string Name, object Value)[] args = [("-OptimizationId", "shader-cache-cleanup"), ("-ConfirmApply", true), ("-AllowRealSystemExecution", true)];
         if (userApproved)
         {
-            args += " -UserApproved";
+            args = [.. args, ("-UserApproved", true)];
         }
 
         return RunBackendScriptResultAsync("Invoke-StutterOptimization.ps1", ct, args);
     }
 
 #if ROO_INDUSTRIES_TEST_HOOKS
-    const string FixtureRestore = " -AllowDisposableFixtureApply";
-    static string FixtureMarkers => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key ? " -FixtureMarkerKey " + QuotePowerShell(key) : "";
+    static (string Name, object Value)[] FixtureRestore => [("-AllowDisposableFixtureApply", true)];
+    static (string Name, object Value)[] FixtureMarkers => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key ? [("-FixtureMarkerKey", key)] : [];
 #else
-    const string FixtureRestore = "";
-    const string FixtureMarkers = "";
+    static (string Name, object Value)[] FixtureRestore => [];
+    static (string Name, object Value)[] FixtureMarkers => [];
 #endif
 
     public Task<LiveDataResult<string>> RestoreShaderCacheCleanupResultAsync(string rollbackManifestPath, CancellationToken ct = default)
         => RunBackendScriptResultAsync(
             "Restore-StutterOptimization.ps1",
             ct,
-            "-RollbackManifestPath " + QuotePowerShell(rollbackManifestPath) + " -ConfirmApply" + FixtureRestore);
+            [("-RollbackManifestPath", rollbackManifestPath), ("-ConfirmApply", true), .. FixtureRestore]);
 
     public async Task<InstalledAppInventory?> GetInstalledAppsAsync(CancellationToken ct = default, bool includeAllAppxUsers = false, bool fresh = false, bool background = false)
-        => (await SharedResultAsync<InstalledAppInventory>("apps:" + includeAllAppxUsers, fresh ? TimeSpan.FromSeconds(2) : AppsAge, "Get-InstalledAppInventory.ps1", ct, apps => apps.Apps is { Count: > 0 } && apps.Complete != false, includeAllAppxUsers ? "-IncludeAllAppxUsers" : "", background)).Value;
+        => (await SharedResultAsync<InstalledAppInventory>("apps:" + includeAllAppxUsers, fresh ? TimeSpan.FromSeconds(2) : AppsAge, "Get-InstalledAppInventory.ps1", ct, apps => apps.Apps is { Count: > 0 } && apps.Complete != false, includeAllAppxUsers ? [("-IncludeAllAppxUsers", true)] : null, background)).Value;
 
     public Task<LiveDataResult<LeftoverScan>> GetLeftoverScanResultAsync(string appId, CancellationToken ct = default)
-        => RunResultAsync<LeftoverScan>("Preview-LeftoverScan.ps1", ct, "-AppId " + QuotePowerShell(appId));
+        => RunResultAsync<LeftoverScan>("Preview-LeftoverScan.ps1", ct, [("-AppId", appId)]);
     public async Task<LeftoverScan?> GetLeftoverScanAsync(string appId, CancellationToken ct = default)
         => (await GetLeftoverScanResultAsync(appId, ct)).Value;
 
     public async Task<LiveDataResult<OfficialUninstallPreview>> GetOfficialUninstallPreviewResultAsync(string appId, CancellationToken ct = default)
     {
         var generation = _cleanupReviewGeneration;
-        var text = await RunBackendScriptResultAsync("Preview-OfficialUninstall.ps1", ct, "-AppId " + QuotePowerShell(appId));
+        var text = await RunBackendScriptResultAsync("Preview-OfficialUninstall.ps1", ct, [("-AppId", appId)]);
         var result = DeserializeResult<OfficialUninstallPreview>(text);
         if (result.Value is not null && text.Value is not null && generation == _cleanupReviewGeneration) _officialReview = new(appId, text.Value, generation);
         return result;
@@ -634,7 +628,7 @@ public sealed partial class LiveDataService
     public async Task<LiveDataResult<CleanupManifest>> GetCleanupManifestResultAsync(string appId, CancellationToken ct = default)
     {
         var generation = _cleanupReviewGeneration;
-        var text = await RunBackendScriptResultAsync("New-CleanupDeletionManifest.ps1", ct, "-AppId " + QuotePowerShell(appId));
+        var text = await RunBackendScriptResultAsync("New-CleanupDeletionManifest.ps1", ct, [("-AppId", appId)]);
         var result = DeserializeResult<CleanupManifest>(text);
         if (result.Value is not null && text.Value is not null && generation == _cleanupReviewGeneration) _cleanupReview = new(appId, text.Value, generation);
         return result;
@@ -643,7 +637,7 @@ public sealed partial class LiveDataService
         => (await GetCleanupManifestResultAsync(appId, ct)).Value;
 
     public Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken ct = default)
-        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct, "-AppId " + QuotePowerShell(appId));
+        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct, [("-AppId", appId)]);
     public async Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken ct = default)
         => (await GetUninstallCleanupExecutionPlanResultAsync(appId, ct)).Value;
 
@@ -681,40 +675,41 @@ public sealed partial class LiveDataService
             }
             var officialHash = inputs.OfficialSha256;
             var cleanupHash = inputs.CleanupSha256;
-            var args = "-ApprovedAppId " + QuotePowerShell(appId) +
-                " -OfficialPreviewSha256 " + QuotePowerShell(officialHash) +
-                " -CleanupManifestSha256 " + QuotePowerShell(cleanupHash) +
-                " -OfficialPreviewPath " + QuotePowerShell(inputs.OfficialPreviewPath) +
-                " -CleanupManifestPath " + QuotePowerShell(inputs.CleanupManifestPath) +
-                " -ExecutorMode " + (realCleanupApproved ? "Real" : "Preview") +
-                " -ExactTargetAllowlist " + QuotePowerShellArray(cleanupTargets) +
-                " -BackupRoot " + QuotePowerShell(Path.Combine(runRoot, "backup")) +
-                " -RollbackManifestPath " + QuotePowerShell(Path.Combine(runRoot, "rollback-manifest.json"));
-            if (_operationsRoot is not null) args += " -DataRoot " + QuotePowerShell(Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!);
+            var args = new List<(string Name, object Value)>
+            {
+                ("-ApprovedAppId", appId),
+                ("-OfficialPreviewSha256", officialHash),
+                ("-CleanupManifestSha256", cleanupHash),
+                ("-OfficialPreviewPath", inputs.OfficialPreviewPath),
+                ("-CleanupManifestPath", inputs.CleanupManifestPath),
+                ("-ExecutorMode", realCleanupApproved ? "Real" : "Preview"),
+                ("-ExactTargetAllowlist", cleanupTargets),
+                ("-BackupRoot", Path.Combine(runRoot, "backup")),
+                ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
+            };
+            if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
             {
-                args += " -AllowedOfficialExecutablePath " + QuotePowerShell(officialExecutable);
-                args += " -OfficialRunnerWorkingDirectory " + QuotePowerShell(runRoot);
-                args += " -TimeoutSeconds 600";
+                args.AddRange([("-AllowedOfficialExecutablePath", officialExecutable), ("-OfficialRunnerWorkingDirectory", runRoot), ("-TimeoutSeconds", "600")]);
             }
 
             if (officialUninstallCommandApproved)
             {
-                args += " -OfficialUninstallCommandApproved -ManualReviewApproved";
+                args.AddRange([("-OfficialUninstallCommandApproved", true), ("-ManualReviewApproved", true)]);
             }
 
             if (cleanupDeletionManifestApproved)
             {
-                args += " -CleanupDeletionManifestApproved";
+                args.Add(("-CleanupDeletionManifestApproved", true));
             }
 
             if (realCleanupApproved)
             {
-                args += " -ConfirmApply -UserApproved -AllowRealSystemExecution";
+                args.AddRange([("-ConfirmApply", true), ("-UserApproved", true), ("-AllowRealSystemExecution", true)]);
             }
 
-            var result = await RunBackendScriptResultAsync("Invoke-UninstallCleanupApplyPackage.ps1", ct, args).ConfigureAwait(false);
+            var result = await RunBackendScriptResultAsync("Invoke-UninstallCleanupApplyPackage.ps1", ct, [.. args]).ConfigureAwait(false);
             return result with { RecoveryPath = rollbackPath };
         }
         catch (Exception error)
@@ -752,7 +747,7 @@ public sealed partial class LiveDataService
         return await RunBackendScriptResultAsync(
             "Restore-UninstallCleanupExecution.ps1",
             ct,
-            "-RollbackManifestPath " + QuotePowerShell(rollbackManifestPath) + " -ConfirmApply" + FixtureRestore + FixtureMarkers + " -AllowRealSystemExecution -UserApproved").ConfigureAwait(false);
+            [("-RollbackManifestPath", rollbackManifestPath), ("-ConfirmApply", true), .. FixtureRestore, .. FixtureMarkers, ("-AllowRealSystemExecution", true), ("-UserApproved", true)]).ConfigureAwait(false);
     }
     public async Task<string?> RestoreUninstallCleanupTextAsync(string rollbackManifestPath, CancellationToken ct = default)
         => (await RestoreUninstallCleanupResultAsync(rollbackManifestPath, ct)).Value;
@@ -771,7 +766,7 @@ public sealed partial class LiveDataService
 
     public void MarkCleanupRestored(string rollbackManifestPath) => CleanupRecoveries.MarkRestored(rollbackManifestPath);
 
-    public async Task<LiveDataResult<string>> RunBackendScriptResultAsync(string scriptFile, CancellationToken ct = default, string extraArgs = "")
+    public async Task<LiveDataResult<string>> RunBackendScriptResultAsync(string scriptFile, CancellationToken ct = default, (string Name, object Value)[]? parameters = null)
     {
         var dir = ScriptsDirectory;
         if (dir is null)
@@ -793,7 +788,7 @@ public sealed partial class LiveDataService
 
         try
         {
-            var result = await RunScriptResultAsync(scriptPath, extraArgs, ct).ConfigureAwait(false);
+            var result = await RunScriptResultAsync(scriptPath, parameters ?? [], ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(result.Value))
             {
                 if (result.Error is null) AppLog.Write("backend", "Empty output from " + scriptFile);
@@ -812,9 +807,9 @@ public sealed partial class LiveDataService
             return new(null, error);
         }
     }
-    public async Task<string?> RunBackendScriptTextAsync(string scriptFile, CancellationToken ct = default, string extraArgs = "")
+    public async Task<string?> RunBackendScriptTextAsync(string scriptFile, CancellationToken ct = default, (string Name, object Value)[]? parameters = null)
     {
-        var result = await RunBackendScriptResultAsync(scriptFile, ct, extraArgs);
+        var result = await RunBackendScriptResultAsync(scriptFile, ct, parameters);
         return result.Error is null ? result.Value : null;
     }
 
@@ -830,9 +825,9 @@ public sealed partial class LiveDataService
     public Task<StutterOptimizationPreview?> GetStutterOptimizationPreviewAsync(CancellationToken ct = default)
         => RunAsync<StutterOptimizationPreview>("Preview-StutterOptimization.ps1", ct);
 
-    private async Task<LiveDataResult<T>> RunResultAsync<T>(string scriptFile, CancellationToken ct, string extraArgs = "") where T : class
+    private async Task<LiveDataResult<T>> RunResultAsync<T>(string scriptFile, CancellationToken ct, (string Name, object Value)[]? parameters = null) where T : class
     {
-        var text = await RunBackendScriptResultAsync(scriptFile, ct, extraArgs).ConfigureAwait(false);
+        var text = await RunBackendScriptResultAsync(scriptFile, ct, parameters).ConfigureAwait(false);
         if (text.Value is null || text.Error is not null) return new(null, text.Error);
         try
         {
@@ -851,8 +846,8 @@ public sealed partial class LiveDataService
             return new(null, error);
         }
     }
-    private async Task<T?> RunAsync<T>(string scriptFile, CancellationToken ct, string extraArgs = "") where T : class
-        => (await RunResultAsync<T>(scriptFile, ct, extraArgs)).Value;
+    private async Task<T?> RunAsync<T>(string scriptFile, CancellationToken ct, (string Name, object Value)[]? parameters = null) where T : class
+        => (await RunResultAsync<T>(scriptFile, ct, parameters)).Value;
 
     private LiveDataResult<T> DeserializeResult<T>(LiveDataResult<string> text) where T : class
     {
@@ -1195,19 +1190,6 @@ public sealed partial class LiveDataService
         catch { return false; }
     }
 
-    private static string QuotePowerShell(string value)
-        => "'" + value.Replace("'", "''") + "'";
-
-    private static string QuotePowerShellArray(string[] values)
-    {
-        if (values.Length == 0)
-        {
-            return "@()";
-        }
-
-        return "@(" + string.Join(",", values.Select(QuotePowerShell)) + ")";
-    }
-
     private static string[] ReadCleanupTargets(string cleanupManifestPath)
     {
         try
@@ -1315,30 +1297,25 @@ public sealed partial class LiveDataService
         }
     }
 
-    private async Task<LiveDataResult<string>> RunScriptResultAsync(string scriptPath, string extraArgs, CancellationToken ct)
+    private async Task<LiveDataResult<string>> RunScriptResultAsync(string scriptPath, (string Name, object Value)[] parameters, CancellationToken ct)
     {
         var elapsed = Stopwatch.StartNew();
         var outcome = "failed";
         try
         {
-            var result = await RunScriptCoreAsync(scriptPath, extraArgs, ct).ConfigureAwait(false);
+            var result = await RunScriptCoreAsync(scriptPath, parameters, ct).ConfigureAwait(false);
             outcome = result.Error is null ? "completed" : result.Error == AppLog.TimedOut ? "timed out" : "failed";
             return result;
         }
         finally { AppLog.Timing(Path.GetFileName(scriptPath), elapsed, outcome); }
     }
 
-    private async Task<LiveDataResult<string>> RunScriptCoreAsync(string scriptPath, string extraArgs, CancellationToken ct)
+    private async Task<LiveDataResult<string>> RunScriptCoreAsync(string scriptPath, (string Name, object Value)[] parameters, CancellationToken ct)
     {
-        using var change = extraArgs.Contains("-ConfirmApply", StringComparison.Ordinal) ? DataGeneration.BeginChange() : null;
-        var tail = string.IsNullOrWhiteSpace(extraArgs) ? string.Empty : " " + extraArgs;
-        var arguments =
-            $"-NoProfile -ExecutionPolicy Bypass -Command \"{RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude}[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall("& '" + scriptPath + "'" + tail)}\"";
-
+        using var change = parameters.Any(parameter => parameter.Name == "-ConfirmApply") ? DataGeneration.BeginChange() : null;
         var psi = new ProcessStartInfo
         {
             FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            Arguments = arguments,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -1347,6 +1324,8 @@ public sealed partial class LiveDataService
             WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory,
         };
         RooIndustries.Optimizer.RuntimeEnvironment.Apply(psi);
+        var call = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(psi, scriptPath, parameters);
+        psi.Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude}[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(call)}\"";
 
         using var process = new Process { StartInfo = psi };
         if (!process.Start())

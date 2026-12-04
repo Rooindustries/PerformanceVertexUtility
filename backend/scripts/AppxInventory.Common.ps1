@@ -52,6 +52,8 @@ function Get-RooIndustriesExactAppxPackage {
 
 function Get-RooIndustriesAppxRemoveCommand {
     param($Identity)
-    $package=([string]$Identity.packageFullName).Replace("'","''");$sid=([string]$Identity.userSid).Replace("'","''")
+    $escape=[Management.Automation.Language.CodeGeneration]
+    $package=$escape::EscapeSingleQuotedStringContent([string]$Identity.packageFullName)
+    $sid=$escape::EscapeSingleQuotedStringContent([string]$Identity.userSid)
     return "Remove-AppxPackage -User '"+$sid+"' -Package '"+$package+"' -ErrorAction Stop"
 }

@@ -195,7 +195,7 @@ begin
   end;
 end;
 
-function SetupEnvironment(const TempFolder: String): String;
+function SetupEnvironment(const TempFolder, Values: String): String;
 var
   Profile, Drive, Domain, Account, PublicFolder, Architecture: String;
   Token: THandle;
@@ -262,6 +262,7 @@ begin
     EnvironmentEntry('ProgramW6432', ExpandConstant('{commonpf64}')) +
     EnvironmentEntry('PSModulePath', ExpandConstant('{commonpf64}\WindowsPowerShell\Modules;{sys}\WindowsPowerShell\v1.0\Modules')) +
     EnvironmentEntry('PUBLIC', PublicFolder) +
+    Values +
     EnvironmentEntry('SystemDrive', ExtractFileDrive(ExpandConstant('{win}'))) +
     EnvironmentEntry('SystemRoot', ExpandConstant('{win}')) +
     EnvironmentEntry('TEMP', TempFolder) +
@@ -272,16 +273,16 @@ begin
     EnvironmentEntry('windir', ExpandConstant('{win}')) + #0;
 end;
 
-function RunProcess(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean; forward;
+function RunProcess(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean; forward;
 
 procedure StopProcessTree(const ProcessId: DWORD; const TempFolder: String);
 var
   Ignored: DWORD;
 begin
-  RunProcess(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(ProcessId) + ' /T /F', TempFolder, 15000, False, Ignored);
+  RunProcess(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(ProcessId) + ' /T /F', TempFolder, '', 15000, False, Ignored);
 end;
 
-function RunProcess(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean;
+function RunProcess(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean;
 var
   Startup: TStartupInfo;
   Process: TProcessInformation;
@@ -320,7 +321,7 @@ begin
   Process.hThread := 0;
   Process.dwProcessId := 0;
   Process.dwThreadId := 0;
-  if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder), NativeSystem, Startup, Process) then
+  if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder, Values), NativeSystem, Startup, Process) then
     exit;
   CloseHandle(Process.hThread);
   try
@@ -347,7 +348,39 @@ end;
 
 function RunBounded(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
-  Result := RunProcess(FileName, Parameters, TempFolder, TimeoutMilliseconds, True, ExitCode);
+  Result := RunProcess(FileName, Parameters, TempFolder, '', TimeoutMilliseconds, True, ExitCode);
+end;
+
+function RunBoundedWith(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
+begin
+  Result := RunProcess(FileName, Parameters, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
+end;
+
+function CloseWindowlessCopy(const AppPath: String): Boolean;
+var
+  Code: DWORD;
+begin
+  Result := False;
+  if not FileExists(AppPath) then exit;
+  Code := 0;
+  try
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
+      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
+      'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
+      'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
+      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
+      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
+      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
+      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
+      ExpandConstant('{tmp}'),
+      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
+      60000, Code);
+  except
+    Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
+  end;
+  Result := Code = 4097;
 end;
 
 function SetEnvironmentVariable(Name: String; Value: String): Boolean; external 'SetEnvironmentVariableW@kernel32.dll stdcall';

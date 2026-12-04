@@ -14,6 +14,26 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination $work
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
+    $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
+    $copy = Join-Path $named 'app\RooIndustriesSetupCloseFixture.exe'
+    [IO.Directory]::CreateDirectory((Split-Path $copy)) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $named 'temp')) | Out-Null
+    Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main() { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $copy -OutputType ConsoleApplication
+    $start = [Diagnostics.ProcessStartInfo]::new($copy)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $held = [Diagnostics.Process]::Start($start)
+    $savedTemp = $env:TEMP, $env:TMP
+    try {
+        $env:TEMP = Join-Path $named 'temp'
+        $env:TMP = $env:TEMP
+        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
+    } finally { $env:TEMP, $env:TMP = $savedTemp }
+    try {
+        $close.WaitForExit()
+        $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
+        Assert ($closeReport -contains 'close=1' -and $held.WaitForExit(15000)) ('Setup closes a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too: ' + ($closeReport -join ' '))
+    } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
