@@ -217,21 +217,19 @@ static partial class DataFolderChecks
             check(aside.Length == 1 && File.Exists(Path.Combine(aside[0], "journal.json")) && !File.Exists(journal) && DataFolder.Secured(root) && PolicyRootSecurity.ProtectedAt(root) > before,
                 "Its repair moves that folder aside and starts a fresh one with a new identity and protection time, so its contents get no trust");
 
-            PolicyRootSecurity.Secure(system, DataFolder.Kind);
-            var access = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
-            var protectedBefore = PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) is null;
             using (PrivilegeScope.FilePolicy())
             {
-                var owner = new DirectorySecurity();
-                owner.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
-                new DirectoryInfo(system).SetAccessControl(owner);
+                var owned = new DirectorySecurity();
+                owned.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                owned.SetAccessRuleProtection(true, false);
+                foreach (FileSystemAccessRule rule in new DirectoryInfo(root).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))) owned.AddAccessRule(rule);
+                new DirectoryInfo(system).Create(owned);
             }
-            var sameAccess = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) == access;
-            check(protectedBefore && sameAccess, "The SYSTEM-owned folder differs from a protected folder only in its owner");
+            var described = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
             var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
             var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". '" + common + "'; Get-RooIndustriesFolderProblem '" + system + "'\"");
-            check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) is not null && scripted.Trim() == "it is not owned by Administrators",
-                "A protected folder owned by SYSTEM isn't trusted, by the app or by its scripts: " + scripted.Trim());
+            check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) == "the folder owner is not Administrators" && scripted.Trim() == "it is not owned by Administrators",
+                "A protected folder owned by SYSTEM isn't trusted, by the app or by its scripts, for its owner alone: " + scripted.Trim() + " " + described);
 
             foreach (var folder in new[] { upgraded, gone, damaged }) PolicyRootSecurity.Secure(folder, DataFolder.Kind);
             using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!) key.SetValue(PolicyRootSecurity.MarkerName(unplugged), WindowsIdentity.GetCurrent().User!.Value, RegistryValueKind.String);
