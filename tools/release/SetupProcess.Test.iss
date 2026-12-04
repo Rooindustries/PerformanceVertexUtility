@@ -13,6 +13,9 @@ DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=SetupProcessCheck
 
+[Files]
+Source: "..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
+
 [Code]
 #include "SetupProcess.iss"
 
@@ -43,6 +46,13 @@ var
   Index: Integer;
 begin
   Work := ExpandConstant('{param:work}');
+  if ExpandConstant('{param:close}') <> '' then
+  begin
+    Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}')))));
+    SaveStringsToFile(Work + '\close-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
   if ExpandConstant('{param:migration}') = '1' then
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
@@ -62,7 +72,7 @@ begin
     if FolderRegOverride(HKCU, UserKey) <> 0 then RaiseException('Fixture override failed');
     try
       try
-        Block := SetupEnvironment(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}'));
+        Block := SetupEnvironment(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}'), '');
         SaveStringToFile(Work + '\folder-block.txt', Block, False);
         Note('folder refused=0');
         if ExpandConstant('{param:folderchild}') = '1' then
@@ -99,7 +109,7 @@ begin
   SetEnvironmentVariable('PUBLIC', Work + '\marker');
   SetEnvironmentVariable('USERDOMAIN', 'marker');
 
-  Block := SetupEnvironment(Work + '\setup-temp');
+  Block := SetupEnvironment(Work + '\setup-temp', '');
   SaveStringToFile(Work + '\block.txt', Block, False);
   Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + Work + '\env.txt''; Set-Content -LiteralPath ''' + Work + '\bits.txt'' ([IntPtr]::Size*8); exit 7"';
   Started := GetTickCount;
