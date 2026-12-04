@@ -1,3 +1,4 @@
+using System.Text.Json;
 #nullable enable
 using System.Collections.Concurrent;
 using System.ComponentModel;
@@ -57,8 +58,7 @@ internal sealed class LaunchGpuHandles : IDisposable
     {
         if (_refused.ContainsKey(identity)) return GameRefused;
         var path = RefusedPath(identity);
-        if (!File.Exists(path)) return null;
-        var refused = OperationFiles.Read<GpuHandleRefused>(path);
+        if (!OperationFiles.TryRead<GpuHandleRefused>(path, out var refused)) return null;
         Validate(refused.Transfer);
         identity.Verify(refused.Transfer.Target);
         return RecoveryRefused;
@@ -67,8 +67,7 @@ internal sealed class LaunchGpuHandles : IDisposable
     internal string Recovery(RunningProcess identity, ControlRead original, string field)
     {
         var path = ReadyPath(identity, field);
-        if (!File.Exists(path)) return "pending";
-        var ready = OperationFiles.Read<GpuHandleReady>(path);
+        if (!OperationFiles.TryRead<GpuHandleReady>(path, out var ready)) return "pending";
         Validate(ready.Transfer);
         identity.Verify(ready.Transfer.Target);
         if (ready.Control != field || ready.Original is null) throw new InvalidDataException("The recovery handoff belongs to another control.");
@@ -82,12 +81,12 @@ internal sealed class LaunchGpuHandles : IDisposable
 
     internal void Receive()
     {
-        foreach (var path in Directory.EnumerateFiles(_root, "*.transfer.json"))
+        foreach (var path in OperationFiles.Records<GpuHandleTransfer>(_root, "*.transfer.json"))
         {
             if (_received.Contains(path)) continue;
             var transfer = OperationFiles.Read<GpuHandleTransfer>(path);
             Validate(transfer);
-            if (!string.Equals(path, TransferPath(transfer.Target), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Retained GPU handoff path disagrees with its process identity.");
+            if (!string.Equals(path, Path.GetFullPath(TransferPath(transfer.Target)), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Retained GPU handoff path disagrees with its process identity.");
             var target = ProcessTarget.ReceiveGpu(transfer.Handle);
             try
             {
@@ -114,7 +113,7 @@ internal sealed class LaunchGpuHandles : IDisposable
             foreach (var control in Retained(_state.Preview))
             {
                 var path = ReadyPath(pair.Key, control);
-                if (File.Exists(path)) continue;
+                if (OperationFiles.WriteStarted<JsonElement>(path)) continue;
                 ControlRead original;
                 try { original = pair.Value.Read(control); }
                 catch (ProcessEndedException) { break; }

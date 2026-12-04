@@ -144,7 +144,7 @@ public sealed partial class OptimizerService
         {
             try { if (ReadLaunchProfile(root).Profile.Enabled) return SavedLaunchSettings.Some; }
             // A damaged, half-written or other-PC profile can never turn on; only a read that could work next time is unknown.
-            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException or FileNotFoundException or DirectoryNotFoundException) { }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException || OperationFiles.Absent(error)) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { unknown = true; }
             catch (Exception) { }
         }
@@ -234,7 +234,7 @@ public sealed partial class OptimizerService
             throw new InvalidDataException("These saved launch settings are damaged.");
         var saved = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(root, "reviewed-preview.json"), profile.ReviewHash);
         var state = Path.Combine(root, "state.json");
-        return new(root, profile, saved, File.Exists(state) ? OperationFiles.Read<LaunchProfileState>(state) : null);
+        return new(root, profile, saved, OperationFiles.TryRead<LaunchProfileState>(state, out var started) ? started : null);
     }
 
     private string[] ProfileRoots() => Directory.Exists(_storage) ? Directory.GetDirectories(_storage, "launch-profile-*") : [];

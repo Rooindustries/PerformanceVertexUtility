@@ -80,7 +80,7 @@ public sealed partial class OptimizerService
     {
         var stale = await Task.Run(() => Directory.Exists(_storage) ? Directory.EnumerateDirectories(_storage, "game-session-*").Select(directory => Path.Combine(directory, "session")).Where(root =>
         {
-            try { return File.Exists(Path.Combine(root, "session.json")) && new ProtectedSessions(_ => false).Status(root) is { HostRunning: false, State: not null } status && !GameSessionDisplay.Restored(status) && !PolicyRootSecurity.SavedBeforeProtection(Path.Combine(root, "session.json")); }
+            try { return new ProtectedSessions(_ => false).Status(root) is { HostRunning: false, State: not null } status && !GameSessionDisplay.Restored(status) && !PolicyRootSecurity.SavedBeforeProtection(Path.Combine(root, "session.json")); }
             catch (Exception) { return false; }
         }).ToArray() : []).ConfigureAwait(false);
         foreach (var root in stale)

@@ -88,7 +88,7 @@ public sealed class ProtectedSessions
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static bool Starting(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
+        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || OperationFiles.WriteStarted<JsonElement>(FailurePath(root)) || OperationFiles.WriteStarted<JsonElement>(CancelPath(root))) return false;
         return ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
@@ -209,8 +209,8 @@ public sealed class ProtectedSessions
     }
     public ProtectedSessionStatus Status(string root)
     {
-        if (!File.Exists(StatePath(root))) return new(null, Starting(root), null);
-        var state = ReadState(root);
+        if (!OperationFiles.TryRead<ProtectedSessionState>(StatePath(root), out var saved)) return new(null, Starting(root), null);
+        var state = Checked(root, saved);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
     }
@@ -223,7 +223,7 @@ public sealed class ProtectedSessions
         if (action == "affinity" && !status.State!.Preview.Controls.ContainsKey("affinity")) throw new InvalidDataException("Affinity was not part of the reviewed session.");
         if (action == "affinity") ValidateAffinity(affinity ?? throw new InvalidDataException("Select an affinity."), status.State!.Preview.OriginalAffinity);
         using var lease = OperationFiles.Lock(CommandPath(root));
-        if (File.Exists(CommandPath(root))) throw new InvalidOperationException("A session command is still pending.");
+        if (OperationFiles.WriteStarted<JsonElement>(CommandPath(root))) throw new InvalidOperationException("A session command is still pending.");
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
     }
 
@@ -233,9 +233,9 @@ public sealed class ProtectedSessions
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
         root = Path.GetFullPath(root); previewPath = Path.GetFullPath(previewPath);
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
-        if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
-        if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
-        if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
+        if (OperationFiles.WriteStarted<JsonElement>(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
+        if (OperationFiles.WriteStarted<JsonElement>(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
+        if (OperationFiles.WriteStarted<JsonElement>(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
         using var gate = ProcessPolicyStore.Gate();
@@ -330,7 +330,7 @@ public sealed class ProtectedSessions
             finally
             {
                 try { Release(root, state, job, gpuHandles); }
-                finally { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }
+                finally { gpuHandles?.Dispose(); job?.Dispose(); OperationFiles.Delete(CommandPath(root)); }
             }
             return state;
         }
@@ -339,13 +339,13 @@ public sealed class ProtectedSessions
 
     public bool CancelStart(string root)
     {
-        if (File.Exists(StatePath(root))) return false;
+        if (OperationFiles.WriteStarted<JsonElement>(StatePath(root))) return false;
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
         using (lease)
         {
-            if (File.Exists(StatePath(root))) return false;
+            if (OperationFiles.WriteStarted<JsonElement>(StatePath(root))) return false;
             OperationFiles.Write(CancelPath(root), new { atUtc = DateTime.UtcNow });
             return true;
         }
@@ -557,8 +557,7 @@ public sealed class ProtectedSessions
     private static ControlRead? SessionOriginal(ProtectedGameState game, JsonElement desired)
     {
         var field = game.Fields.SingleOrDefault(item => item.Name == "ioPriority");
-        if (field?.JournalPath is null || !OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
-        var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
+        if (field?.JournalPath is null || !OperationFiles.TryRead<ProcessControlJournal>(field.JournalPath, out var journal)) return null;
         game.Identity.Verify(journal.Preview.Identity);
         var change = journal.Changes.SingleOrDefault(item => item.Name == "ioPriority");
         return change is { Status: "applied" } && ProcessTarget.Equivalent("ioPriority", change.Desired, desired) ? ControlRead.From(change.Original) : null;
@@ -596,7 +595,7 @@ public sealed class ProtectedSessions
             catch (Exception error) { errors.Add(error.Message); }
             foreach (var field in game.Fields.Where(field => field.JournalPath is not null))
                 try {
-                    if (!OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath!))
+                    if (!OperationFiles.TryRead<ProcessControlJournal>(field.JournalPath!, out var saved))
                     {
                         if (exited) { field.Status = "expired"; field.Error = null; }
                         else if (field.Status is ("pending" or "conflict" or "unavailable") && field.PreviewHash is { } hash)
@@ -615,7 +614,7 @@ public sealed class ProtectedSessions
                         }
                         continue;
                     }
-                    var saved = OperationFiles.Read<ProcessControlJournal>(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
+                    game.Identity.Verify(saved.Preview.Identity);
                     if (saved.Preview.Desired.Count != 1 || !saved.Preview.Desired.TryGetValue(field.Name, out var savedDesired) || !ProcessTarget.Equivalent(field.Name, savedDesired, state.Preview.Controls[field.Name])) throw new InvalidDataException("Native recovery belongs to another control.");
                     var retained = field.Name is "gpuPriority" or "ioPriority" ? gpuHandles?.Find(game.Identity) : null;
                     var result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;
@@ -653,13 +652,14 @@ public sealed class ProtectedSessions
     }
     private bool ReadCommand(string root, ProtectedSessionState state, ProcessJob job)
     {
-        if (!File.Exists(CommandPath(root))) return false;
+        if (!OperationFiles.WriteStarted<JsonElement>(CommandPath(root))) return false;
         using var lease = TryCommandLease(CommandPath(root));
         if (lease is null) return false;
         ProtectedSessionCommand command;
         try
         {
-            command = OperationFiles.Read<ProtectedSessionCommand>(CommandPath(root)); command.Owner.Verify();
+            if (!OperationFiles.TryRead(CommandPath(root), out command)) return false;
+            command.Owner.Verify();
             if (command.OperationId != state.Preview.OperationId || command.Host != state.Host) throw new InvalidDataException("Session command identity changed.");
             if (command.Action is not ("stop" or "affinity")) throw new InvalidDataException("Invalid session command.");
             if (command.Action == "affinity")
@@ -671,12 +671,12 @@ public sealed class ProtectedSessions
         catch (Exception error) when (error is InvalidDataException or JsonException or FormatException or OverflowException)
         {
             OperationFiles.Write(Path.Combine(root, "command-rejected.json"), new { state.Preview.OperationId, error = error.Message, atUtc = DateTime.UtcNow });
-            File.Delete(CommandPath(root)); return false;
+            OperationFiles.Delete(CommandPath(root)); return false;
         }
-        if (command.Action == "stop") { File.Delete(CommandPath(root)); return true; }
+        if (command.Action == "stop") { OperationFiles.Delete(CommandPath(root)); return true; }
         foreach (var field in state.Games.SelectMany(game => game.Fields).Where(field => field.Name == "affinity")) field.Status = "pending";
         state.DesiredAffinity = command.Affinity!; Save(root, state);
-        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); File.Delete(CommandPath(root)); return false;
+        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); OperationFiles.Delete(CommandPath(root)); return false;
     }
     private void VerifyLaunch(ProtectedSessionPreview plan)
     {
@@ -717,9 +717,10 @@ public sealed class ProtectedSessions
         _ = new LaunchPriorities(plan.GamePath, LaunchControls(plan.Controls));
         ValidateAffinity(plan.OriginalAffinity, plan.OriginalAffinity);
     }
-    private static ProtectedSessionState ReadState(string root)
+    private static ProtectedSessionState ReadState(string root) => Checked(root, OperationFiles.Read<ProtectedSessionState>(StatePath(root)));
+
+    private static ProtectedSessionState Checked(string root, ProtectedSessionState state)
     {
-        var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.");
         ValidatePlan(state.Preview);
         var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
@@ -769,9 +770,9 @@ public sealed class ProtectedSessions
         var clock = Stopwatch.StartNew(); var path = Path.Combine(root, "watch.json");
         while (clock.Elapsed < TimeSpan.FromSeconds(15))
         {
-            if (File.Exists(path))
+            if (OperationFiles.TryRead<ProtectedWatchReady>(path, out var ready))
             {
-                var ready = OperationFiles.Read<ProtectedWatchReady>(path); ready.Owner.Verify();
+                ready.Owner.Verify();
                 if (ready.OperationId != state.Preview.OperationId || ready.Host != state.Host) throw new InvalidDataException("Recovery watcher identity mismatch.");
                 if (ready.HoldingJob == holdingJob && Alive(ready.Watcher)) return;
             }

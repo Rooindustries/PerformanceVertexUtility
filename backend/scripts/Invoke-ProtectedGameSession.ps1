@@ -70,22 +70,6 @@ function Get-SavedSettingsStart([string]$Root){
     try{$suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($owner+'|'+$Root).ToLowerInvariant())))).Replace('-','').Substring(0,16)}finally{$sha.Dispose()}
     return @{owner=$owner;taskName='Performance Vertex Utility Saved Launch Settings '+$suffix;description='Performance Vertex Utility saved launch settings | '+$owner+' | '+$Root}
 }
-# The sign-in task runs the app elevated, so only a program in a folder only administrators can change may run there:
-# no link on the way, owned by SYSTEM, Administrators or TrustedInstaller, and no one else allowed to write, delete or
-# change permissions. Checked up to the drive root, which stays out because it lets users add folders of their own.
-function Get-AdminOnlyProblem([string]$Path){
-    $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    while($item -and $item.FullName.TrimEnd('\') -ine [IO.Path]::GetPathRoot($item.FullName).TrimEnd('\')){
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $item.FullName+' is a link'}
-        $acl=$item.GetAccessControl()
-        if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $item.FullName+' is not owned by an administrator'}
-        $writer=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and -not($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
-        if($writer.Count){return $item.FullName+' can be changed by '+$writer[0].IdentityReference.Value}
-        $item=if($item -is [IO.FileInfo]){$item.Directory}else{$item.Parent}
-    }
-    return $null
-}
 # Task Scheduler reports a task's user by account name even when it was registered by SID.
 function Get-TaskUserSid([string]$User){
     if($User -match '^S-1-'){return $User}
@@ -155,7 +139,7 @@ if($Action -eq 'RemoveAll'){
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}
     foreach($directory in $directories){
         $root=Join-Path $directory.FullName 'session'
-        if(-not(Test-Path -LiteralPath (Join-Path $root 'session.json')) -and -not(Test-Path -LiteralPath (Join-Path $root 'worker-request.json'))){continue}
+        if(-not(Test-RooIndustriesOperationWriteStarted (Join-Path $root 'session.json')) -and -not(Test-RooIndustriesOperationWriteStarted (Join-Path $root 'worker-request.json'))){continue}
         try{
             $result=(& $PSCommandPath -Action Stop -SessionRoot $root -HostDirectory $HostDirectory -DotNetPath $dotNetOverride -ConfirmApply)|ConvertFrom-Json
             if(-not(Test-Restored $result.data.worker)){throw 'The session still needs recovery; its saved state and task were kept.'}
@@ -172,7 +156,7 @@ if($Action -eq 'RemoveAll'){
         $parts=@([string]$_.Description -split ' \| ')
         $parts.Count -eq 3 -and $parts[1] -eq $owner -and (Split-Path -Leaf $parts[2]) -eq 'session' -and
             (Split-Path -Leaf (Split-Path -Parent $parts[2])) -like 'game-session-*' -and
-            (Split-Path -Parent (Split-Path -Parent $parts[2])) -ieq $OperationsRoot -and -not(Test-Path -LiteralPath (Join-Path $parts[2] 'session.json')) -and $kept -notcontains $parts[2]
+            (Split-Path -Parent (Split-Path -Parent $parts[2])) -ieq $OperationsRoot -and -not(Test-RooIndustriesOperationWriteStarted (Join-Path $parts[2] 'session.json')) -and $kept -notcontains $parts[2]
     })){
         try{Remove-SessionTask $leftover.TaskName}
         catch{$failed=$true;$results+=@{taskName=$leftover.TaskName;status='failed';error=$_.Exception.Message}}
@@ -191,7 +175,8 @@ $description='Roo Industries protected game session | '+$owner+' | '+$SessionRoo
 $task=Find-RooIndustriesCompatibleTask $taskName ($script:RooIndustriesLegacyIdentity.gameTask+$suffix) $description ($script:RooIndustriesLegacyIdentity.gameDescription+$owner+' | '+$SessionRoot)
 if($task){$taskName=$task.TaskName;$description=$task.Description}
 if($Action -eq 'Start'){
-    if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json')){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
+    . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+    if(Test-RooIndustriesOperationWriteStarted (Join-Path $SessionRoot 'session.json')){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
     $workerExe=Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe'
     if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing, so nothing was changed. Reinstall the app, then try again.'}
     $requestPath=Join-Path $SessionRoot 'worker-request.json'
@@ -230,17 +215,17 @@ if($Action -eq 'Start'){
         $status=Invoke-Core 'protected-session-status'
         if($status.hostRunning -eq $true -and $status.state.status -in @('armed','active','partial')){break}
         # Stop cancelled this start before its worker changed anything. Keep the folder: its note makes a worker that starts late refuse too.
-        if($status.hostRunning -eq $false -and -not $status.state -and (Test-Path -LiteralPath $cancelPath)){throw 'Session start was cancelled before it changed anything.'}
+        if($status.hostRunning -eq $false -and -not $status.state -and (Test-RooIndustriesOperationWriteStarted $cancelPath)){throw 'Session start was cancelled before it changed anything.'}
         # Not running with nothing saved means the start ended: its worker gave up, with or without saying why, and can't run again.
         if($status.hostRunning -eq $false){
-            $failure=if(Test-Path -LiteralPath $failurePath){Read-RooIndustriesSharedText $failurePath|ConvertFrom-Json}else{$null}
+            $failure=if($found=Read-RooIndustriesOperationJson $failurePath -Optional){$found.data}else{$null}
             if(-not $status.state){
                 $wait=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}
-                if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json'))){
+                if(-not(Test-RooIndustriesOperationWriteStarted (Join-Path $SessionRoot 'session.json'))){
                     try{
                         Remove-SessionTask $taskName
-                        if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}else{foreach($file in $requestPath,$failurePath){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file -Force -ErrorAction Stop}}}
+                        if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}else{foreach($file in $requestPath,$failurePath){$fileLease=Lock-RooIndustriesOperation $file;try{Remove-RooIndustriesOperationRecord $file $fileLease}finally{$fileLease.Dispose()}}}
                     }
                     catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
                 }

@@ -55,8 +55,8 @@ try {
             $lease=Lock-RooIndustriesOperation $JournalPath
             $gate=Enter-RooIndustriesGovernorGate
             if ($null -eq $gate) { throw 'Another rule change is still running. Try again in a moment.' }
-            if (Test-RooIndustriesOperationWriteStarted $JournalPath) {
-                $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+            if ($found=Read-RooIndustriesOperationJson $JournalPath -Lease $lease -Optional) {
+                $journal=$found.data
                 if ($journal.kind -ne 'cpu-set-journal' -or $journal.preview.operationId -cne $preview.operationId -or
                     ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)) { throw 'Journal belongs to a different reviewed operation.' }
                 $preview=$journal.preview
@@ -119,6 +119,6 @@ try {
     if ($null -ne $lease) { $lease.Dispose() }
 }
 $result.restoreAvailable=($null -ne $journal -and $journal.status -in @('applied','apply-intent','restore-intent','needs-reconciliation'))
-if ($OutputPath -and $outputSafe) { Write-RooIndustriesOperationJson $result $OutputPath }
+if ($OutputPath -and $outputSafe) { Write-RooIndustriesOperationResult $result $OutputPath }
 $result | ConvertTo-Json -Depth 32
 if ($result.status -eq 'failed') { exit 1 }

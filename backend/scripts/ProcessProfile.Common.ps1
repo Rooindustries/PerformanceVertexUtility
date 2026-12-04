@@ -41,11 +41,16 @@ function Resolve-RooIndustriesPath {
 }
 
 function Read-RooIndustriesJsonFile {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) {
+    param([string]$Path, [switch]$Optional)
+    $ErrorActionPreference = 'Stop'
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    try { $text = Read-RooIndustriesSharedText $Path }
+    catch [Management.Automation.ItemNotFoundException], [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        $read = Read-RooIndustriesOperationJson $full -Optional
+        if ($null -ne $read) { return $read.data }
+        if ($Optional) { return }
         throw "JSON file not found: $Path"
     }
-    $text = Read-RooIndustriesSharedText $Path
     if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
     return $text | ConvertFrom-Json
 }
@@ -67,7 +72,8 @@ function Write-RooIndustriesJsonOutput {
     if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
         $resolved = Resolve-RooIndustriesPath $OutputPath (Join-Path (Get-Location) $OutputPath)
         Ensure-RooIndustriesDirectory (Split-Path $resolved -Parent)
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
+        $lease = Lock-RooIndustriesOperation $resolved
+        try { $json | Set-Content -LiteralPath $resolved -Encoding UTF8 } finally { $lease.Dispose() }
     }
     return $json
 }

@@ -1072,19 +1072,15 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 
     private static bool ValidateSessionRestoreEvidence(SessionRestoreEvidence evidence)
     {
-        if (!System.IO.File.Exists(evidence.SessionPath) || !System.IO.File.Exists(evidence.BackupManifestPath)) return false;
         try
         {
-            using var sessionDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(evidence.SessionPath));
-            var session = sessionDoc.RootElement;
+            if (!RooIndustries.Optimizer.OperationFiles.TryRead<JsonElement>(evidence.SessionPath, out var session) || !RooIndustries.Optimizer.OperationFiles.TryRead<JsonElement>(evidence.BackupManifestPath, out var backup)) return false;
             if (ExtractString(session, "sessionId") != evidence.SessionId
                 || ExtractString(session, "profileId") != evidence.ProfileId
                 || !TryExtractBool(session, out var sessionDryRun, "dryRun") || sessionDryRun
                 || !TryExtractBool(session, out var restorable, "restorable") || !restorable
                 || !PathsEqual(ExtractString(session, "backupManifestPath"), evidence.BackupManifestPath)) return false;
 
-            using var backupDoc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(evidence.BackupManifestPath));
-            var backup = backupDoc.RootElement;
             var expectedAction = evidence.Kind == "gameTune"
                 ? "performance.gameTune.startSession"
                 : "performance.governor.startSession";

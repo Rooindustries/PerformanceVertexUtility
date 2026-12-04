@@ -19,9 +19,9 @@ try
         .Select(name => new Regex("^" + Regex.Escape(name.GetString()!).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).ToArray();
     var engine = new ProtectedSessions(process => excluded.Any(pattern => pattern.IsMatch(Path.GetFileName(process.ExecutablePath))));
     if (args[0] == "watch") engine.Watch(root, request.OperationId ?? throw new InvalidDataException("Missing session identity."));
-    else if (File.Exists(Path.Combine(root, "session.json")))
+    else if (engine.Status(root) is { State: not null } existing)
     {
-        if (engine.Status(root) is { HostRunning: false, State: { } stale })
+        if (existing is { HostRunning: false, State: { } stale })
         {
             var recovered = engine.Recover(root, stale.Preview.OperationId);
             OperationFiles.Write(Path.Combine(root, "recovery-result.json"), recovered);
@@ -50,7 +50,7 @@ catch (Exception error)
     if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });
     else Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
-    if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
+    if (startRoot is not null && args.FirstOrDefault() == "run" && !OperationFiles.WriteStarted<JsonElement>(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
     Environment.ExitCode = 1;
 }
 

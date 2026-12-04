@@ -37,6 +37,21 @@ internal static class ProfilePointerChecks
             });
         }
 
+        await Case("A finished Undo clears its recovery reference even when it was left under its temporary name", () =>
+        {
+            var folder = Fresh();
+            OperationFiles.Write(Path.Combine(folder.Settings, "process-profile-operation-generation.json"), new RecoveryOperationGeneration(folder.Generation));
+            Backup(folder);
+            Strand(folder.Pointer, new ProcessProfileRecovery(folder.Backup, folder.Generation, folder.Generation), -30);
+            var recovery = folder.Service.ProcessProfileRecovery!;
+            var generationPath = Path.Combine(folder.Settings, "process-profile-operation-generation.json");
+            Strand(folder.Apply, new ProcessProfileApplyJournal(folder.Backup, folder.Generation), -30);
+            Strand(generationPath, new RecoveryOperationGeneration(folder.Generation), -30);
+            typeof(LiveDataService).GetMethod("ClearProcessRecovery", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(folder.Service, [recovery]);
+            var left = new[] { folder.Pointer, folder.Apply, generationPath }.Where(path => File.Exists(path) || OperationFiles.Temporaries(path).Any()).Select(Path.GetFileName).ToArray();
+            return Task.FromResult((left.Length == 0, "still saved: " + string.Join(", ", left)));
+        });
+
         await Case("A profile restore point saved only under its temporary name keeps Restore pending and refuses a new Apply", async () =>
         {
             var folder = Fresh();
@@ -96,7 +111,7 @@ internal static class ProfilePointerChecks
                 return Task.FromResult((kept?.Path == folder.Backup && File.Exists(folder.Pointer), kept?.Path ?? "none"));
             });
 
-        await Case("A backup an earlier version left under its temporary name asks before Restore, then the real rollback reads it", async () =>
+        await Case("A backup an earlier version left under its temporary name asks before Restore, then the real rollback reads it where it lies", async () =>
         {
             var folder = Fresh();
             var rollback = Path.Combine(fixture, "backend", "scripts", "Restore-ProcessProfileBackup.ps1");
@@ -120,7 +135,7 @@ internal static class ProfilePointerChecks
                 var declined = await folder.Service.RestoreProcessProfileResultAsync(recovery);
                 var untouched = File.Exists(temporary) && !File.Exists(folder.Backup);
                 var confirmed = await folder.Service.RestoreProcessProfileResultAsync(recovery);
-                var ran = confirmed.Value?.Contains("performance.rollbackProfile", StringComparison.Ordinal) == true && !File.Exists(temporary);
+                var ran = confirmed.Value?.Contains("performance.rollbackProfile", StringComparison.Ordinal) == true && File.Exists(temporary) && !File.Exists(folder.Backup);
                 return (asked == 2 && declined.Error == EarlierVersion.Refusal && untouched && ran,
                     "asked " + asked + " | declined: " + declined.Error + " | confirmed: " + confirmed.Error + " " + confirmed.Value?.Length);
             }

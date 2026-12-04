@@ -163,17 +163,17 @@ try {
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
-        if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
+        $session = if (-not [string]::IsNullOrWhiteSpace($resolvedSessionPath)) { Read-RooIndustriesJsonFile $resolvedSessionPath -Optional }
+        if ($null -eq $session) {
             throw 'The selected Game Tune session file was not found.'
         }
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
     }
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         if ($null -eq $session) {
             $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
         }
-        if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            if ($null -eq $session) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath }
+        if ($null -eq $session -and $resolvedSessionPath) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath -Optional }
+        if ($null -ne $session) {
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         }
     }
@@ -198,9 +198,9 @@ try {
     }
     if ($null -eq $session) {
         $candidateSessionPath = Resolve-RooIndustriesGameTuneSessionFile $sessionIdValue '' $StateRoot
-        if ($candidateSessionPath -and (Test-Path -LiteralPath $candidateSessionPath)) {
+        if ($candidateSessionPath -and $null -ne ($current = Read-RooIndustriesJsonFile $candidateSessionPath -Optional)) {
             $resolvedSessionPath = $candidateSessionPath
-            $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+            $session = $current
         }
     }
     if ($null -ne $session) {
@@ -477,8 +477,8 @@ try {
         logs = $logs
     }
 
-    if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+    if ($ConfirmApply -and $resolvedSessionPath -and $null -ne ($current = Read-RooIndustriesJsonFile $resolvedSessionPath -Optional)) {
+        $session = $current
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = ($status -in @('partial', 'failed'))

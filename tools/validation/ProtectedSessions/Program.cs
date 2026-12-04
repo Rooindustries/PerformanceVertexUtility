@@ -123,6 +123,11 @@ try{
   contradictory.Games.Single().Fields.Single(field=>field.Name=="gpuPriority").Observed=new ControlRead(false,V(3),null);
   OperationFiles.Write(Path.Combine(copiedRoot,"session.json"),contradictory);
   Reject(()=>session.Status(copiedRoot),"Active metadata with missing GPU evidence cannot report an applied control");Directory.Delete(copiedRoot,true);
+  var carriedRoot=Path.Combine(root,"carried");var carried=State(target);carried.LauncherJournal=Path.Combine(carriedRoot,"launcher-journal.json");
+  foreach(var field in carried.Games.SelectMany(item=>item.Fields)){if(field.JournalPath is not null)field.JournalPath=field.JournalPath.Replace(target,carriedRoot,StringComparison.OrdinalIgnoreCase);}
+  var carriedState=Path.Combine(carriedRoot,"session.json");OperationFiles.Write(carriedState,carried);
+  var carriedTemporary=OperationFiles.TemporaryPath(carriedState);File.Move(carriedState,carriedTemporary);File.SetLastWriteTimeUtc(carriedTemporary,DateTime.UtcNow.AddSeconds(-30));
+  Check(session.Status(carriedRoot).State is not null&&!File.Exists(carriedState),"A protected game session saved only under its temporary name is read where it lies, not reported as never started");Directory.Delete(carriedRoot,true);
   Oracle.SetGpu(game,2);Reject(()=>{if(Oracle.Gpu(game)!=3)throw new InvalidOperationException("GPU readback mismatch");},"Independent oracle rejects a falsely reported applied GPU priority");
   Until(()=>Oracle.Gpu(game)==3&&State(target).Games.Single().Fields.Single(field=>field.Name=="gpuPriority").Reapplications>0,"GPU reset was not reapplied");
   Check(Oracle.Gpu(game)==3,"The actual GPU class is restored after a benign reset to its captured original");

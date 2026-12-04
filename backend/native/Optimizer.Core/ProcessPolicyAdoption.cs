@@ -15,20 +15,19 @@ public static class ProcessPolicyAdoption
         using var lease = Lock(Path.Combine(store.Root, "rules-write"));
         using var gate = ProcessPolicyStore.Gate();
         var adopted = new List<string>();
-        if (Directory.Exists(store.RulesDirectory))
-            foreach (var path in Directory.GetFiles(store.RulesDirectory, "*.json").Order(StringComparer.OrdinalIgnoreCase))
-            {
-                SavedProcessRule rule;
-                try { rule = OperationFiles.Read<SavedProcessRule>(path); }
-                catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { continue; }
-                if (!FromOtherName(rule.Owner, current)) continue;
-                OperationFiles.Write(path, rule with { Owner = current, Revision = Guid.NewGuid().ToString("N") });
-                adopted.Add(Path.GetFileName(path));
-            }
-        var discarded = false;
-        if (File.Exists(store.StatePath) && ReadState(store) is { } state && FromOtherName(state.Owner, current) && (state.Host is null || ProcessPolicyStore.Exited(state.Host)))
+        foreach (var path in OperationFiles.Records<SavedProcessRule>(store.RulesDirectory, "*.json"))
         {
-            foreach (var file in new[] { store.StatePath, store.HeartbeatPath, store.StopPath }) File.Delete(file);
+            SavedProcessRule rule;
+            try { rule = OperationFiles.Read<SavedProcessRule>(path); }
+            catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { continue; }
+            if (!FromOtherName(rule.Owner, current)) continue;
+            OperationFiles.Write(path, rule with { Owner = current, Revision = Guid.NewGuid().ToString("N") });
+            adopted.Add(Path.GetFileName(path));
+        }
+        var discarded = false;
+        if (ReadState(store) is { } state && FromOtherName(state.Owner, current) && (state.Host is null || ProcessPolicyStore.Exited(state.Host)))
+        {
+            foreach (var file in new[] { store.StatePath, store.HeartbeatPath, store.StopPath }) OperationFiles.Delete(file);
             discarded = true;
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
@@ -39,9 +38,8 @@ public static class ProcessPolicyAdoption
 
     private static bool Foreign(ProcessPolicyStore store, OperationOwner current)
     {
-        if (File.Exists(store.StatePath) && ReadState(store) is { } state && FromOtherName(state.Owner, current)) return true;
-        if (!Directory.Exists(store.RulesDirectory)) return false;
-        foreach (var path in Directory.GetFiles(store.RulesDirectory, "*.json"))
+        if (ReadState(store) is { } state && FromOtherName(state.Owner, current)) return true;
+        foreach (var path in OperationFiles.Records<SavedProcessRule>(store.RulesDirectory, "*.json"))
         {
             try { if (FromOtherName(OperationFiles.Read<SavedProcessRule>(path).Owner, current)) return true; }
             catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { }

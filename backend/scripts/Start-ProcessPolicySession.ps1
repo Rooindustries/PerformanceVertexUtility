@@ -366,7 +366,7 @@ try {
     $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $StateRoot -Rows @($auditRows.ToArray())
     $sessionStatus = if ($errors.Count -gt 0) { 'failed' } else { 'completed' }
     $resultStatus = if ($errors.Count -gt 0) { 'partial' } else { 'success' }
-    $backupMetadata = if (Test-Path -LiteralPath $backupPath) { New-RooIndustriesProcessPolicyBackupMetadata $backupManifest $backupPath } else { $null }
+    $backupMetadata = if (Test-RooIndustriesOperationWriteStarted $backupPath) { New-RooIndustriesProcessPolicyBackupMetadata $backupManifest $backupPath } else { $null }
     $artifacts = New-Object System.Collections.Generic.List[object]
     $artifacts.Add([pscustomobject]@{ type = 'processPolicySessionState'; path = $sessionStatePath }) | Out-Null
     if ($backupMetadata) { $artifacts.Add([pscustomobject]@{ type = 'processPolicySessionBackup'; path = $backupPath }) | Out-Null }

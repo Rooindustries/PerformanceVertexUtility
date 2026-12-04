@@ -245,6 +245,8 @@ static class RelevantOwnerChecks
             var meeting = Path.Combine(maps, "meeting.registrations.json");
             var outside = Path.Combine(dir, "outside");
             if (row.Folder == "aged") Fill(Fill(maps, 5, 8), 55, 0);
+            var agedLeftover = row.Folder == "aged" ? OperationFiles.TemporaryPath(Path.Combine(maps, (8000).ToString("x64") + ".registrations.json")) : null;
+            if (agedLeftover is not null) { File.WriteAllText(agedLeftover, "{}"); File.SetLastWriteTimeUtc(agedLeftover, DateTime.UtcNow.AddDays(-8)); }
             if (row.Folder == "unrelated")
             {
                 File.WriteAllText(Path.Combine(Fill(maps, 5, 8), "meeting.registrations.json"), "meeting notes");
@@ -284,6 +286,8 @@ static class RelevantOwnerChecks
                 var kept = Directory.GetFiles(maps, "*.registrations.json");
                 check(kept.Length == 56 && kept.Contains(map, StringComparer.OrdinalIgnoreCase) && kept.All(file => File.GetLastWriteTimeUtc(file) > DateTime.UtcNow.AddDays(-7)),
                     "P1: a review prunes fingerprint files older than seven days and keeps every newer one, its own among them: " + kept.Length);
+                check(!File.Exists(agedLeftover) && Directory.GetFiles(maps, "*.lock").Length == 0,
+                    "P4: pruning a fingerprint file also removes its leftover and leaves no lock behind");
             }
             if (row.Folder == "unrelated") check(File.Exists(meeting), "P3: pruning leaves an unrelated file whose name only ends like a fingerprint file");
             if (row.Map == "evicted")
@@ -291,6 +295,13 @@ static class RelevantOwnerChecks
                 File.SetLastWriteTimeUtc(map, DateTime.UtcNow.AddDays(-8));
                 ApplicationCleanupRegistrations.Save(maps, 1000.ToString("x64"), []);
                 check(!File.Exists(map), "P2: a later review prunes a fingerprint file older than seven days");
+                var aged = ApplicationCleanupRegistrations.PathFor(maps, 1001.ToString("x64"));
+                ApplicationCleanupRegistrations.Save(maps, 1001.ToString("x64"), []);
+                var agedTemporary = OperationFiles.TemporaryPath(aged);
+                File.Move(aged, agedTemporary);
+                File.SetLastWriteTimeUtc(agedTemporary, DateTime.UtcNow.AddDays(-8));
+                ApplicationCleanupRegistrations.Save(maps, 1002.ToString("x64"), []);
+                check(!File.Exists(agedTemporary), "P5: a later review prunes a fingerprint file older than seven days that lies only under its temporary name");
             }
             if (row.Map is "complete-temp" or "partial-temp")
             {
