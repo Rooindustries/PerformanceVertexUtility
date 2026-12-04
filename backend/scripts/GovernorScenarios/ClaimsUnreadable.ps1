@@ -395,13 +395,14 @@ $preview=Get-RooIndustriesProcessGovernorPreview -Profile $profile -ProtectedCat
     $state=Join-Path $repo 'backend\state'
     $body=@'
 Add-Type -TypeDefinition 'public static class RooIndustriesProcessPolicyCommandLineReader { public static string TryGetCommandLine(int processId) { return null; } }'
-function global:Get-CimInstance{foreach($row in @(CimCmdlets\Get-CimInstance @args)){if($row.ProcessId -eq [int]$probeId -and ($blankAlways -eq 'True' -or [string](Get-Process -Id ([int]$probeId)).PriorityClass -eq 'BelowNormal')){[pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$row.ExecutablePath;CommandLine=$null;CreationDate=$row.CreationDate}}else{$row}}}
+function global:Get-CimInstance{foreach($row in @(CimCmdlets\Get-CimInstance @args)){if($row.ProcessId -eq [int]$probeId -and ($blankAlways -eq 'True' -or [string](Get-Process -Id ([int]$probeId)).PriorityClass -eq 'BelowNormal')){[pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$(if($blankPath -eq 'True'){$null}else{$row.ExecutablePath});CommandLine=$null;CreationDate=$row.CreationDate}}else{$row}}}
+function global:Get-Process{foreach($live in @(Microsoft.PowerShell.Management\Get-Process @args)){if($blankPath -eq 'True' -and $live.Id -eq [int]$probeId -and [string]$live.PriorityClass -eq 'BelowNormal'){Add-Member -InputObject ([psobject]$live) -MemberType ScriptProperty -Name Path -Value {$null} -Force -PassThru}else{$live}}}
 $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 8 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
 [IO.File]::WriteAllText($resultPath,$output)
 '@
-    foreach($case in 'kept','excluded'){
+    foreach($case in 'kept','path','excluded'){
         $probe=Start-Probe $path ('3600 '+$marker)
-        $match=if($case -eq 'kept'){[ordered]@{processNames=@($name);commandLinePatterns=@('*'+$marker+'*')}}else{[ordered]@{processNames=@($name);excludeCommandLinePatterns=@('*'+$marker+'*')}}
+        $match=if($case -ne 'excluded'){[ordered]@{processNames=@($name);commandLinePatterns=@('*'+$marker+'*')}}else{[ordered]@{processNames=@($name);excludeCommandLinePatterns=@('*'+$marker+'*')}}
         $rule=[ordered]@{ruleId=('claims-unreadable-'+$case);enabled=$true;allowConfirmedApply=$true;match=$match;controls=[ordered]@{priorityClass='BelowNormal'};reason='Claims unreadable command scenario.';reasonCodes=@('CLAIMS_UNREADABLE_COMMAND');scenarioTags=@('validation');risk='low'}
         $profile=[ordered]@{schemaVersion=1;productName='Roo Industries Optimization Suite';profileId=('claims-unreadable-'+$case);name='Claims unreadable command';profileKind='persistent-process-policy';risk='low';targetScenario='Claims unreadable command scenario.'
             protectedCatalogPath=(Join-Path $repoRoot 'backend\profiles\protected-processes.json')
@@ -411,14 +412,15 @@ $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePa
             safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
         $profilePath=Join-Path $script:scenarioRoot ('policy-unreadable-'+$case+'.profile.json')
         Write-ClaimsRecord $profilePath $profile
-        $result=Invoke-ClaimsChild $body @{profilePath=$profilePath;stateRoot=$state;probeId=$probe.Id;blankAlways=($case -eq 'excluded')}
+        $result=Invoke-ClaimsChild $body @{profilePath=$profilePath;stateRoot=$state;probeId=$probe.Id;blankAlways=($case -eq 'excluded');blankPath=($case -eq 'path')}
         $priority=Read-Field $probe 'cpuPriority'
         $dropped=@($result.skippedItems|Where-Object {$_.reason -eq 'Policy-controlled process exited before restore.'}).Count
         Note ('policyUnreadableCommand-'+$case) @{priority=$priority;polls=$result.pollCount;changed=@($result.changedItems).Count;dropped=$dropped;restorable=$result.restorable;error=$result.error}
         if($result.restorable){$stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)}
-        if($case -eq 'kept'){
-            Assert ($result.pollCount -ge 2 -and $dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) 'A controlled process whose command line turns unreadable stays under the session instead of being dropped as exited'
-            Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the session put the process with an unreadable command line back'
+        if($case -ne 'excluded'){
+            $lost=if($case -eq 'path'){'command line and path'}else{'command line'}
+            Assert ($result.pollCount -ge 2 -and $dropped -eq 0 -and $priority -eq 'BelowNormal' -and $result.restorable -eq $true) ('A controlled process whose '+$lost+' turn unreadable stays under the session instead of being dropped as exited')
+            Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') ('Stopping the session put the process with an unreadable '+$lost+' back')
         } else {
             Assert (@($result.changedItems).Count -eq 0 -and $priority -eq 'Normal') 'A process whose command line is unreadable is not changed by a rule that excludes it by command line'
         }

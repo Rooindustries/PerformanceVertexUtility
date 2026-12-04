@@ -10,5 +10,6 @@
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
+    <Compile Include="../ProcessOutput/RooIndustriesProcessFixture.cs" Link="ProcessFixture.cs" />
   </ItemGroup>
 </Project>

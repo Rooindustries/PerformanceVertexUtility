@@ -261,7 +261,7 @@ function Get-Process{
         $script:stillListed=$false;$script:statusFails=$false
         $label='The governor fallback stop ('+$order+'): '+$thrown.Message
         switch($order){
-            {$_ -in 'not confirmed, still listed','not confirmed, status fails'} {Expect (Win32 $thrown 1460) $label}
+            {$_ -like 'not confirmed*'} {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $script:worker.HasExited) $label}
             'different process' {Expect ($null -eq $thrown -and -not $stranger.HasExited) $label}
             default {Expect ($null -eq $thrown -and ($script:workerGone -or $script:worker.HasExited)) $label}
@@ -321,7 +321,7 @@ function Get-Process{
         switch($order){
             'older image' {Expect ($null -eq $thrown -and $script:otherGovernor.WaitForExit(5000)) $label}
             'stale receipt' {Expect ($null -eq $thrown -and -not $script:otherGovernor.HasExited) $label}
-            'refused, then gone' {Expect ($null -eq $thrown -and $script:aliveReads -eq 2) $label}
+            'refused, then gone' {Expect ((Win32 $thrown 5) -and -not $script:otherGovernor.HasExited -and $script:aliveReads -eq 1) $label}
             'refused, still alive' {Expect ((Win32 $thrown 5) -and -not $script:otherGovernor.HasExited) $label}
         }
     }
@@ -351,9 +351,8 @@ function Get-Process{
         $label='Setup ends leftover governors while Windows stops listing processes ('+$order+'): '+$thrown.Message
         switch($order){
             'not confirmed' {Expect (Win32 $thrown 1460) $label}
-            'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
-            'no start time' {Expect ($null -ne $thrown -and -not $governor.HasExited) $label}
-            {$_ -like '*then gone'} {Expect ($null -eq $thrown) $label}
+            {$_ -like 'refused*'} {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
+            {$_ -like 'no start time*'} {Expect ($null -ne $thrown -and -not $governor.HasExited) $label}
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
@@ -365,6 +364,9 @@ function Get-Process{
     function Get-CimInstance{$script:listings++;if($script:listings -eq 1){$script:workerRow}else{[pscustomobject]@{ProcessId=$script:workerRow.ProcessId;ExecutablePath=$hostExe;CommandLine=$null;CreationDate=$script:workerRow.CreationDate}}}
     $alive=Test-Alive (Identity $governor) ''
     Expect ($alive -eq $true) ('A live governor whose command line Windows returns blank still counts as alive: '+$alive)
+    function Get-CimInstance{}
+    $alive=Test-Alive (Identity $governor) ''
+    Expect ($alive -eq $true) ('A live governor that Windows leaves out of its process list still counts as alive: '+$alive)
     Deny $governor 0
     foreach($lost in 'CommandLine','ExecutablePath'){
         $script:listings=0;$script:lost=$lost;$debug=[RooIndustriesProcessFixture]::SetDebug($false);$thrown=$null
@@ -374,15 +376,48 @@ function Get-Process{
         Expect ((Win32 $thrown 5) -and -not $governor.HasExited) ('A governor that refuses to stop and then lists without its '+$lost+' is still reported: '+$thrown.Message)
     }
     Add-Type 'public static class RooIndustriesEndLater { public static void After(System.Diagnostics.Process process, int milliseconds) { System.Threading.Tasks.Task.Delay(milliseconds).ContinueWith(_ => { try { process.Kill(); } catch (System.Exception) { } }); } }'
-    $batch=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
-    foreach($refusing in $batch[1..3]){Deny $refusing 0x101000}
-    [RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests[$batch[0].Id]=2500
-    [RooIndustriesEndLater]::After($batch[1],300);[RooIndustriesEndLater]::After($batch[2],1500)
+    $stop=[RooIndustries.Optimization.ProcessOutput.ProcessStop]
+    $known=Start-Held $hostExe @('wait');$unread=Start-Held $hostExe @('wait')
+    $script:rows=@(foreach($p in $known,$unread){$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id);[pscustomobject]@{ProcessId=$p.Id;Name='Optimizer.Host.exe';ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$cim.CreationDate}})
+    $script:rows[1].ExecutablePath=$null;$script:rows[1].CommandLine=$null
+    $script:listings=0;$global:RooIndustriesKillTimes=@()
+    function Get-CimInstance{$script:listings++;$script:rows}
+    $stop::BeforeKillForTests=[Action[int]]{param($Id) $global:RooIndustriesKillTimes+=@($global:RooIndustriesLeftoverClock.ElapsedMilliseconds)}
+    $global:RooIndustriesLeftoverClock=[Diagnostics.Stopwatch]::StartNew();$thrown=$null
+    try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
+    finally{$spent=$global:RooIndustriesLeftoverClock.ElapsedMilliseconds;Remove-Item -LiteralPath Function:\Get-CimInstance;Set-StopHooks 0 0 0}
+    $first=@($global:RooIndustriesKillTimes)[0]
+    $label='Setup stops a known leftover governor at once and leaves a row it cannot read alone: '+$script:listings+' listings, stop asked after '+$first+' ms, done in '+$spent+' ms '+$thrown.Message
+    Expect ($null -eq $thrown -and $script:listings -eq 1 -and $first -lt 1000 -and $known.HasExited -and -not $unread.HasExited) $label
+    $unread.Kill();[void]$unread.WaitForExit(5000);Release $known;Release $unread
+    $kinds='ends early','ends late','never ends','slow stop','slow open'
+    $wanted='Gone 0','Error 5','Error 5','Stopped 0','Stopped 0'
+    $never=Start-Held $hostExe @('wait');$neverStart=$never.get_StartTime().ToUniversalTime().ToFileTimeUtc();Deny $never 0x101000
+    $global:RooIndustriesEndAfter=@{};$global:RooIndustriesSlowOpen=0
+    $stop::BeforeKillForTests=[Action[int]]{param($Id) if($global:RooIndustriesEndAfter.ContainsKey($Id)){[RooIndustriesEndLater]::After($global:RooIndustriesEndAfter[$Id][0],$global:RooIndustriesEndAfter[$Id][1])}}
+    $stop::AfterOpenForTests=[Action[int]]{param($Id) if($Id -eq $global:RooIndustriesSlowOpen){[Threading.Thread]::Sleep(850)}}
+    $misordered=[Collections.Generic.List[string]]::new();$orders=0
     $debug=[RooIndustriesProcessFixture]::SetDebug($false)
-    try{$outcomes=@(Stop-RooIndustriesProcesses @($batch|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.get_StartTime().ToUniversalTime().ToFileTimeUtc();precision=1;image=$hostExe}}) 10000)}
-    finally{[RooIndustriesProcessFixture]::RestoreDebug($debug);[void][RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests.Remove($batch[0].Id)}
-    $seen=@($outcomes|ForEach-Object {[string]$_.result+' '+$_.code}) -join ', '
-    Expect ($seen -eq 'Stopped 0, Gone 0, Error 5, Error 5') ('Behind a slow stop, a refused stop counts as stopped only when it ends within the shared second (ends at 0.3 s, ends at 1.5 s, never ends): '+$seen)
+    try{
+        for($n=0;$n -lt 3125;$n++){
+            $order=@(0..4|ForEach-Object {[int][Math]::Floor($n/[Math]::Pow(5,$_))%5})
+            if(@($order|Select-Object -Unique).Count -ne 5){continue}
+            $orders++
+            $started=@{2=$never};$created=@{2=$neverStart}
+            foreach($kind in 0,1,3,4){$started[$kind]=Start-Held $hostExe @('wait');$created[$kind]=$started[$kind].get_StartTime().ToUniversalTime().ToFileTimeUtc()}
+            foreach($kind in 0,1){Deny $started[$kind] 0x101000}
+            $global:RooIndustriesEndAfter=@{($started[0].Id)=@($started[0],300);($started[1].Id)=@($started[1],1500)}
+            $global:RooIndustriesSlowOpen=$started[4].Id
+            $stop::SlowExitForTests[$started[3].Id]=1200
+            try{$outcomes=@(Stop-RooIndustriesProcesses @($order|ForEach-Object {[pscustomobject]@{processId=$started[$_].Id;created=$created[$_];precision=1;image=$hostExe}}) 10000)}
+            finally{[void]$stop::SlowExitForTests.Remove($started[3].Id)}
+            $seen=@(for($i=0;$i -lt 5;$i++){$kinds[$order[$i]]+' '+$outcomes[$i].result+' '+$outcomes[$i].code})
+            if(@(for($i=0;$i -lt 5;$i++){if(($outcomes[$i].result+' '+$outcomes[$i].code) -ne $wanted[$order[$i]]){$i}}).Count){$misordered.Add($seen -join ', ')}
+            foreach($kind in 0,1,3,4){if(-not $started[$kind].HasExited){$started[$kind].Kill()};[void]$started[$kind].WaitForExit(5000);Release $started[$kind]}
+        }
+    }
+    finally{[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null;Set-StopHooks 0 0 0}
+    Expect ($orders -eq 120 -and $misordered.Count -eq 0) ('In all '+$orders+' orders of a refused stop that ends early, late or never, a slow stop and a slow open, a refusal counts as stopped only when it ends within one second of its own refusal ('+$misordered.Count+' wrong): '+(@($misordered|Select-Object -First 5) -join ' | '))
     $pair=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
     foreach($refusing in $pair){Deny $refusing 0x101000}
     $debug=[RooIndustriesProcessFixture]::SetDebug($false)
@@ -586,6 +621,15 @@ switch($Scenario){
         $script:fixtureProcess.Refresh();$out.sessionAlive=-not $script:fixtureProcess.HasExited
         if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
         $script:fixtureProcess.Dispose()
+        $script:fixtureProcess=Start-Worker
+        $row=@(CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$script:fixtureProcess.Id))[0]
+        $tree=@([pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$row.ExecutablePath;CreationDate=$null})
+        $failed=$false;$results=@()
+        . ([scriptblock]::Create($loop))
+        $out.unverified=[string]@($results)[0].error
+        $script:fixtureProcess.Refresh();$out.unverifiedAlive=-not $script:fixtureProcess.HasExited
+        if(-not $script:fixtureProcess.HasExited){$script:fixtureProcess.Kill();[void]$script:fixtureProcess.WaitForExit(5000)}
+        $script:fixtureProcess.Dispose()
     }
 }
 $out|ConvertTo-Json -Compress
@@ -596,8 +640,8 @@ $out|ConvertTo-Json -Compress
         try{$text|ConvertFrom-Json}catch{[pscustomobject]@{leftovers=$text;crossUser=$text}}
     }
     $gone=Invoke-LoadCheck 'gone'
-    Expect ([string]$gone.leftovers -like 'completed*') ('Leftover cleanup whose stop helper cannot load still decides from the next listing: '+$gone.leftovers)
-    Expect ([string]$gone.crossUser -like 'completed*') ('The other-user force-stop whose stop helper cannot load still rechecks the worker: '+$gone.crossUser)
+    Expect ([string]$gone.leftovers -like 'completed*') ('Leftover cleanup whose stop helper cannot load treats a worker that no longer exists as gone: '+$gone.leftovers)
+    Expect ([string]$gone.crossUser -eq 'threw The compiler could not write its output') ('The other-user force-stop whose stop helper cannot load keeps that error, even when the next check finds the worker gone: '+$gone.crossUser)
     $verified=Invoke-LoadCheck 'verified'
     Expect ([string]$verified.leftovers -eq 'completed' -and $verified.leftoversEnded) ('Leftover cleanup still ends a verified governor when the stop helper cannot load: '+$verified.leftovers+' (ended '+$verified.leftoversEnded+')')
     Expect ([string]$verified.crossUser -eq 'threw The compiler could not write its output' -and -not $verified.crossUserEnded) ('The other-user stop fails at the same compile as the stop request write: '+$verified.crossUser+' (ended '+$verified.crossUserEnded+')')
@@ -609,7 +653,7 @@ $out|ConvertTo-Json -Compress
     $policy=Invoke-LoadCheck 'policy'
     Expect ([string]$policy.policy -eq 'completed' -and $policy.ended -and $policy.recovered -eq 1) ('Without the stop helper, the policy worker still ends its governor and restores settings: '+$policy.policy+' (ended '+$policy.ended+', recovery runs '+$policy.recovered+')')
     $policyTimeout=Invoke-LoadCheck 'policy-timeout'
-    Expect ([string]$policyTimeout.policy -eq 'completed' -and $policyTimeout.ended -and $policyTimeout.recovered -eq 1) ('A governor that exits just after the force-stop wait times out still gets its settings restored once: '+$policyTimeout.policy+' (ended '+$policyTimeout.ended+', recovery runs '+$policyTimeout.recovered+')')
+    Expect ([string]$policyTimeout.policy -eq ('threw '+[ComponentModel.Win32Exception]::new(1460).Message) -and $policyTimeout.recovered -eq 0) ('A governor whose force-stop wait times out keeps that error and its recovery state, even when it exits just after: '+$policyTimeout.policy+' (ended '+$policyTimeout.ended+', recovery runs '+$policyTimeout.recovered+')')
     $heldPolicy=Invoke-LoadCheck 'held-policy'
     Expect ($heldPolicy.policyCode -eq 5 -and @($heldPolicy.policyCalls)[0] -eq 'Handle') ('Without the stop helper, the policy worker holds the governor''s handle before stopping it and keeps the refusal when the wait fails: Windows error '+$heldPolicy.policyCode+' after '+(@($heldPolicy.policyCalls) -join ', '))
     Expect ($heldPolicy.validationCode -eq 5 -and @($heldPolicy.validationCalls)[0] -eq 'Handle') ('The validation stop helper holds the handle before stopping a process and keeps the refusal when the wait fails: Windows error '+$heldPolicy.validationCode+' after '+(@($heldPolicy.validationCalls) -join ', '))
@@ -617,6 +661,7 @@ $out|ConvertTo-Json -Compress
     Expect ($heldPolicy.unheldvalidationCode -eq 5 -and @($heldPolicy.unheldvalidationCalls) -notcontains 'WaitForExit' -and @($heldPolicy.unheldvalidationCalls) -notcontains 'Kill') ('The validation stop helper that cannot hold a process''s handle keeps that error and never waits by process ID: Windows error '+$heldPolicy.unheldvalidationCode+' after '+(@($heldPolicy.unheldvalidationCalls) -join ', '))
     $heldSession=Invoke-LoadCheck 'held-session'
     Expect ([string]$heldSession.session -eq [ComponentModel.Win32Exception]::new(5).Message -and $heldSession.sessionAlive) ('Uninstall cleanup stops the app''s processes through the shared stop and reports one that refuses with its own error: '+$heldSession.session)
+    Expect ([string]$heldSession.unverified -eq 'Optimizer.Host.exe did not close.' -and $heldSession.unverifiedAlive) ('Uninstall cleanup leaves a live app process it cannot verify running and reports it as not closed: '+$heldSession.unverified)
     $slow=Invoke-LoadCheck 'slow'
     Expect ([string]$slow.leftovers -like 'threw*' -and $slow.elapsed -ge 9000 -and $slow.elapsed -lt 11100) ('Leftover cleanup counts the stop helper load inside its one ten-second wait (load takes 1.6 s, worker listed 25 s): gave up after '+$slow.elapsed+' ms: '+$slow.leftovers)
 }

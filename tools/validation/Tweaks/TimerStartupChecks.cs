@@ -77,6 +77,7 @@ static class TimerStartupChecks
             ControlExecution.Apply(plan, store, _ => { });
             TraceStartupScript(control);
             check(store.Read(startup).Value.GetBoolean(), "The native startup adapter creates and verifies its owned task");
+            RefusedRollback(control, check);
             registered = scheduler.GetFolder(@"\").GetTask(TaskName);
             dynamic task = registered;
             dynamic definition = task.Definition;
@@ -230,6 +231,37 @@ static class TimerStartupChecks
             File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
             File.Delete(Path.Combine(control, "startup-worker-probe.json"));
             Directory.Delete(probeRoot, true);
+        }
+    }
+
+    private static void RefusedRollback(string control, Action<bool, string> check)
+    {
+        var hook = typeof(TimerControl).GetProperty("WorkerStartedForTest", BindingFlags.NonPublic | BindingFlags.Static)!;
+        File.WriteAllText(Path.Combine(control, "startup-worker-fixture.txt"), "timeout");
+        Process? worker = null;
+        var debug = -1;
+        hook.SetValue(null, (Func<SafeProcessHandle, int, int>)((handle, pid) =>
+        {
+            worker = Process.GetProcessById(pid);
+            RooIndustriesProcessFixture.Allow(handle.DangerousGetHandle(), 0x101000);
+            debug = RooIndustriesProcessFixture.SetDebug(false);
+            throw new InvalidOperationException("The disposable worker started.");
+        }));
+        Exception? failure = null;
+        try { TimerControl.RunAutostart(control); }
+        catch (Exception error) { failure = error; }
+        finally
+        {
+            hook.SetValue(null, null);
+            if (debug >= 0) RooIndustriesProcessFixture.RestoreDebug(debug);
+        }
+        try { check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } && worker is { HasExited: false }, "A worker that refuses the failed start's stop keeps that Windows error and is left running: " + failure?.Message); }
+        finally
+        {
+            if (worker is { HasExited: false }) { worker.Kill(); worker.WaitForExit(5000); }
+            worker?.Dispose();
+            File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
+            File.Delete(Path.Combine(control, "startup-worker-probe.json"));
         }
     }
 

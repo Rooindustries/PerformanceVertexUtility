@@ -327,7 +327,7 @@ static partial class DataFolderChecks
             var ended = false;
             try { ended = TimerControl.EndLegacyWorker(exitOperations, null); } catch (Exception error) { failure = error; }
             finally { timeout?.SetValue(null, 0); }
-            check(failure is null && ended && exiting.HasExited, "A legacy timer worker that exits after its stop wait times out still counts as ended: " + failure?.Message);
+            check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 1460 } && !ended, "A legacy timer worker whose stop wait times out keeps that Windows error, even when it exits just after: " + failure?.Message);
         }
         finally { if (!exiting.HasExited) exiting.Kill(); H.Delete(exitOperations); }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
@@ -346,7 +346,7 @@ static partial class DataFolderChecks
                 var ended = false;
                 try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
                 finally { hook?.SetValue(null, null); }
-                if (live) check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 299 } && !legacy.HasExited, "A timer worker whose command line cannot be read keeps that Windows error and keeps running: " + failure?.Message);
+                if (live) check(failure is IOException { Message: "The timer worker did not confirm release." } && !legacy.HasExited, "A live timer worker whose command line cannot be read is left running and stops the move as unconfirmed, not with the read error: " + failure?.Message);
                 else check(failure is null && !ended, "A timer worker that ends while its command line is read counts as gone: " + failure?.Message);
             }
             finally { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
