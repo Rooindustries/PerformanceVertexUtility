@@ -117,12 +117,18 @@ public sealed class RegistryTweakStore : ITweakStore
             throw new InvalidDataException("A Windows settings operation was interrupted. Recover the incomplete changes before continuing.");
         return state;
     }
+    private RegistryAddress PendingAudioAddress => _stateAddress with { ValueName = TweakReceipts.PendingAudio };
     private ControlJournal? ReadPending()
     {
-        var value = RegistryNative.ReadTweak(PendingAddress).Value;
-        if (value is null) return null;
-        if (value.Type != 3) throw new InvalidDataException("Windows control recovery has an unexpected registry type.");
-        var journal = OperationFiles.Deserialize<ControlJournal>(value.Bytes);
+        byte[]? Bytes(RegistryAddress address)
+        {
+            var value = RegistryNative.ReadTweak(address).Value;
+            if (value is not null && value.Type != 3)
+                throw new InvalidDataException("Windows control recovery has an unexpected registry type.");
+            return value?.Bytes;
+        }
+        var journal = TweakReceipts.Pending(Bytes(PendingAddress), Bytes(PendingAudioAddress));
+        if (journal is null) return null;
         if (journal.Plan.Context.Owner != Context.Owner || journal.Plan.Context.StoreId != Context.StoreId || journal.Plan.Controls is null ||
             journal.Attempted < 0 || journal.Attempted > journal.Plan.Controls.Changes.Length || journal.Phase is not ("applying" or "awaiting-restart")) throw new InvalidDataException("Windows control recovery is incomplete or belongs to another store.");
         return journal;
@@ -131,10 +137,26 @@ public sealed class RegistryTweakStore : ITweakStore
     {
         using var transaction = RegistryTransaction.Begin();
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
-        var bytes = journal is null ? null : TweakReceipts.Journal(journal);
-        if (bytes?.Length > TweakEngine.RecoveryBytes) throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
+        var values = new Dictionary<string, byte[]>();
+        var bytes = journal is null ? null : TweakReceipts.Journal(journal, values);
+        var sound = values.GetValueOrDefault(TweakReceipts.PendingAudio);
+        if (bytes?.Length > TweakEngine.RecoveryBytes || sound?.Length > TweakEngine.RecoveryBytes)
+            throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
         RegistryNative.SetTweak(PendingAddress, before.NativeKey, bytes is null ? null : new("Pending", 3, bytes), transaction);
+        var audio = sound is null ? null : new RegistryValueData(TweakReceipts.PendingAudio, 3, sound);
+        RegistryNative.SetTweak(PendingAudioAddress, before.NativeKey, audio, transaction);
         transaction.Commit();
+    }
+    private void ClearPending(RegistryTransaction transaction, string? operationId = null)
+    {
+        foreach (var address in new[] { PendingAddress, PendingAudioAddress })
+        {
+            var read = RegistryNative.ReadTweak(address, transaction);
+            if (read.Value is null) continue;
+            var journal = operationId is null ? null : OperationFiles.Deserialize<ControlJournal>(read.Value.Bytes);
+            if (journal is not null && journal.Plan.OperationId != operationId) continue;
+            RegistryNative.SetTweak(address, read.NativeKey, null, transaction);
+        }
     }
     private Mutex Guard()
     {
@@ -220,8 +242,7 @@ public sealed class RegistryTweakStore : ITweakStore
                 state.Notices = state.Notices.Where(note => note != RestartNotice && note != "Restart Windows to finish the feature changes, then check restart completion in Windows settings.").Concat(notices).ToArray();
                 Save(state, RegistryNative.ReadTweak(_stateAddress, transaction).NativeKey, stored, transaction);
             }
-            var pendingRead = RegistryNative.ReadTweak(PendingAddress, transaction);
-            RegistryNative.SetTweak(PendingAddress, pendingRead.NativeKey, null, transaction);
+            ClearPending(transaction, journal.Plan.OperationId);
             transaction.Commit(); return true;
         }
         finally { guard.ReleaseMutex(); }
@@ -233,8 +254,7 @@ public sealed class RegistryTweakStore : ITweakStore
         var stored = new HashSet<string>();
         Decode(saved.Value, stored, transaction);
         Save(state, saved.NativeKey, stored, transaction);
-        var pendingRead = RegistryNative.ReadTweak(PendingAddress, transaction);
-        RegistryNative.SetTweak(PendingAddress, pendingRead.NativeKey, null, transaction);
+        ClearPending(transaction);
         transaction.Commit();
     }
     public const string KeptKeyNotice = "Kept registry key with other data or changed permissions: ";
@@ -377,8 +397,7 @@ public sealed class RegistryTweakStore : ITweakStore
                 throw new InvalidDataException("A Windows control changed before recovery state was committed.");
         }
         plan.Controls?.CheckReleased(ReadControl);
-        var pending = RegistryNative.ReadTweak(PendingAddress, transaction);
-        if (!restartPending && pending.Value is not null) RegistryNative.SetTweak(PendingAddress, pending.NativeKey, null, transaction);
+        if (!restartPending) ClearPending(transaction);
         transaction.Commit();
         return next;
     }

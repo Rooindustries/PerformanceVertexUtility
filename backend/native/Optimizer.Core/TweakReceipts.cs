@@ -1,11 +1,14 @@
 #nullable enable
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RooIndustries.Optimizer;
 
 public static class TweakReceipts
 {
     public const int InlineBytes = 1024;
+    public const string Audio = "Audio";
+    public const string PendingAudio = "PendingAudio";
     private const string Incomplete =
         "The saved tweak state is incomplete or belongs to another Windows user, machine, or store.";
 
@@ -33,7 +36,9 @@ public static class TweakReceipts
             return value with { Bytes = data, Sha256 = null };
         }
         var keys = state.CreatedKeys is null ? null! : Distinct(state.CreatedKeys);
-        return state with { Profiles = Profiles(Join(state.Profiles), In), Held = Held(state.Held, In), CreatedKeys = keys };
+        state = state with { Profiles = Profiles(state.Profiles, In), Held = Held(state.Held, In), CreatedKeys = keys };
+        if (stored(Audio) is not { } sound || state.Profiles is null) return state;
+        return Join(state, OperationFiles.Deserialize<SavedAudio>(sound));
     }
 
     public static TweakState? Settled(Func<RegistryValueData?> state, Func<RegistryValueData?, TweakState?> decode)
@@ -46,11 +51,25 @@ public static class TweakReceipts
         }
     }
 
-    public static byte[] Journal(ControlJournal journal)
+    public static byte[] Journal(ControlJournal journal, Dictionary<string, byte[]> values)
     {
         var profiles = journal.Plan.Profiles.Select(profile => profile with { Claims = [] }).ToArray();
         var plan = journal.Plan with { Expected = [], Changes = [], Held = [], Profiles = profiles };
-        return JsonSerializer.SerializeToUtf8Bytes(journal with { Plan = plan }, OperationFiles.Json);
+        journal = journal with { Plan = plan };
+        values.Clear();
+        if (journal.Plan.Controls?.Changes.Any(change => Sound(change.Before)) != true)
+            return JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+        values[PendingAudio] = JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json);
+        return JsonSerializer.SerializeToUtf8Bytes(Part(journal, false), OperationFiles.Json);
+    }
+
+    public static ControlJournal? Pending(byte[]? saved, byte[]? sound)
+    {
+        var journal = saved is null ? null : OperationFiles.Deserialize<ControlJournal>(saved);
+        if (sound is null) return journal;
+        var full = OperationFiles.Deserialize<ControlJournal>(sound);
+        if (journal is null) return Part(full, true);
+        return journal.Plan.OperationId == full.Plan.OperationId ? full : journal;
     }
 
     public static long UndoBytes(TweakState state)
@@ -107,35 +126,99 @@ public static class TweakReceipts
     };
     private static byte[] Serialize(TweakState state, Dictionary<string, byte[]>? values)
     {
+        if (Split(state) is { } split)
+        {
+            values?.TryAdd(Audio, JsonSerializer.SerializeToUtf8Bytes(split.Audio, OperationFiles.Json));
+            state = split.Main;
+        }
         var saved = state with
         {
-            Profiles = Profiles(Split(state.Profiles), Out(values)), Held = Held(state.Held, Out(values)),
+            Profiles = Profiles(state.Profiles, Out(values)), Held = Held(state.Held, Out(values)),
         };
         return JsonSerializer.SerializeToUtf8Bytes(saved, OperationFiles.Json);
     }
-    private const string Audio = "~audio";
-    private static bool Sound(ControlClaim claim) => claim.Target.Address.Kind == "audio-endpoint";
-    private static TweakProfile[] Split(TweakProfile[] profiles) => profiles?.SelectMany(profile =>
+    private sealed record SavedAudio([property: JsonRequired] string Revision, string? After,
+        [property: JsonRequired] TweakProfile[] Profiles, [property: JsonRequired] ControlHeld[] Held);
+    private static bool Sound(TweakControlRead read) => read.Address.Kind == "audio-endpoint";
+    private static HashSet<string> Settings(IEnumerable<TweakProfile> profiles) => profiles
+        .SelectMany(profile => profile?.Controls ?? []).Where(claim => Sound(claim.Target))
+        .Select(claim => claim.SettingId).ToHashSet(StringComparer.Ordinal);
+    private static (TweakState Main, SavedAudio Audio)? Split(TweakState state)
     {
-        var sound = (profile?.Controls ?? []).Where(Sound).ToArray();
-        if (sound.Length == 0 || profile!.Claims.Length == 0 && sound.Length == profile.Controls!.Length) return new[] { profile! };
-        var settings = sound.Select(claim => claim.SettingId).ToHashSet(StringComparer.Ordinal);
-        return
-        [
-            profile with { Selections = profile.Selections.Where(item => !settings.Contains(item.SettingId)).ToArray(), Controls = profile.Controls!.Where(claim => !Sound(claim)).ToArray() },
-            new TweakProfile(profile.Id + Audio, profile.CatalogHash, profile.Selections.Where(item => settings.Contains(item.SettingId)).ToArray(), [], sound),
-        ];
-    }).ToArray()!;
-    private static TweakProfile[] Join(TweakProfile[] profiles)
-    {
-        if (profiles is null) return profiles!;
-        bool Companion(TweakProfile? item) => item is { Claims.Length: 0, Controls: { Length: > 0 } controls } && item.Id.EndsWith(Audio, StringComparison.Ordinal) &&
-            controls.All(Sound) && profiles.Any(other => other is not null && other.Id + Audio == item.Id);
-        return profiles.Where(profile => !Companion(profile)).Select(profile => profiles.FirstOrDefault(item => Companion(item) && item!.Id == profile?.Id + Audio) is { } sound ? profile with
+        var held = state.Controls ?? [];
+        var settings = state.Profiles is null ? [] : Settings(state.Profiles);
+        if (settings.Count == 0 && !held.Any(item => Sound(item.Original))) return null;
+        TweakProfile Pick(TweakProfile profile, bool sound) => profile with
         {
-            Selections = profile.Selections.Concat(sound.Selections).OrderBy(item => item.SettingId, StringComparer.Ordinal).ThenBy(item => item.OptionId, StringComparer.Ordinal).ToArray(),
-            Controls = (profile.Controls ?? []).Concat(sound.Controls!).OrderBy(claim => claim.SettingId, StringComparer.Ordinal).ToArray(),
-        } : profile).ToArray();
+            Selections = profile.Selections.Where(item => settings.Contains(item.SettingId) == sound).ToArray(),
+            Claims = sound ? [] : profile.Claims,
+            Controls = profile.Controls?.Where(claim => Sound(claim.Target) == sound).ToArray(),
+        };
+        bool Sounding(TweakProfile profile) => profile.Controls?.Any(claim => Sound(claim.Target)) == true;
+        bool Empty(TweakProfile profile) =>
+            profile.Selections.Length + profile.Claims.Length + profile.Controls!.Length == 0;
+        var main = state.Profiles!.Select(profile => Sounding(profile) ? Pick(profile, false) : profile);
+        var sounds = state.Profiles!.Where(Sounding).Select(profile => Pick(profile, true)).ToArray();
+        var last = state.History?.LastOrDefault()?.OperationId;
+        var audio = new SavedAudio(state.Revision, last, sounds, held.Where(item => Sound(item.Original)).ToArray());
+        var kept = main.Where((profile, index) => !Sounding(state.Profiles![index]) || !Empty(profile)).ToArray();
+        return (state with { Profiles = kept, Controls = held.Where(item => !Sound(item.Original)).ToArray() }, audio);
+    }
+    private static TweakState Join(TweakState state, SavedAudio audio)
+    {
+        var history = state.History ?? [];
+        var after = audio.After is null ? -1 : Array.FindIndex(history, entry => entry?.OperationId == audio.After);
+        var later = history.Skip(after + 1).Select(entry => entry?.ProfileId);
+        var touched = state.Revision == audio.Revision ? [] : after < 0 ? null : later.ToHashSet(StringComparer.Ordinal);
+        var profiles = state.Profiles.ToList();
+        foreach (var sound in audio.Profiles)
+        {
+            var at = profiles.FindIndex(profile => profile?.Id == sound.Id);
+            if (at < 0) profiles.Add(sound);
+            else if (touched?.Contains(sound.Id) == false) profiles[at] = profiles[at] with
+            {
+                Selections = profiles[at].Selections.Concat(sound.Selections)
+                    .OrderBy(item => item.SettingId, StringComparer.Ordinal)
+                    .ThenBy(item => item.OptionId, StringComparer.Ordinal).ToArray(),
+                Controls = (profiles[at].Controls ?? []).Concat(sound.Controls ?? [])
+                    .OrderBy(claim => claim.SettingId, StringComparer.Ordinal).ToArray(),
+            };
+            else profiles.Add(sound with { Id = Free(sound.Id, profiles, audio.Profiles) });
+        }
+        return state with { Profiles = [.. profiles], Controls = [.. state.Controls ?? [], .. audio.Held] };
+    }
+    private static string Free(string id, List<TweakProfile> profiles, TweakProfile[] sounds)
+    {
+        for (var count = 1; ; count++)
+        {
+            var suffix = count == 1 ? " (audio)" : " (audio " + count + ")";
+            var name = id[..Math.Min(id.Length, 100 - suffix.Length)] + suffix;
+            if (profiles.All(profile => profile?.Id != name) && sounds.All(sound => sound.Id != name)) return name;
+        }
+    }
+    private static ControlJournal Part(ControlJournal journal, bool sound)
+    {
+        var plan = journal.Plan;
+        var controls = plan.Controls!;
+        var settings = Settings(plan.Profiles);
+        bool Keep(TweakControlRead read) => Sound(read) == sound;
+        bool Chosen(TweakSelection selection) => settings.Contains(selection.SettingId) == sound;
+        var profiles = plan.Profiles.Select(profile => profile with
+        {
+            Selections = profile.Selections.Where(Chosen).ToArray(),
+            Controls = profile.Controls?.Where(claim => Keep(claim.Target)).ToArray(),
+        }).ToArray();
+        var kept = controls with
+        {
+            Expected = controls.Expected.Where(Keep).ToArray(),
+            Changes = controls.Changes.Where(change => Keep(change.Before)).ToArray(),
+            Held = controls.Held.Where(item => Keep(item.Original)).ToArray(),
+            Released = controls.Released?.Where(item => Keep(item.Held.Original)).ToArray(),
+        };
+        var attempted = controls.Changes.Take(journal.Attempted).Count(change => Keep(change.Before));
+        var selections = plan.Selections.Where(Chosen).ToArray();
+        var part = plan with { Selections = selections, Profiles = profiles, Controls = kept };
+        return journal with { Attempted = attempted, Plan = part };
     }
     private static TweakRead Value(TweakRead read, Func<RegistryValueData?, RegistryValueData?> map) =>
         read with { Value = map(read.Value) };
