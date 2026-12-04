@@ -2,8 +2,13 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
+$wow=Join-Path $env:windir 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+if([Environment]::Is64BitProcess -and (Test-Path -LiteralPath $wow)){
+    & $wow -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath
+    Check ($LASTEXITCODE -eq 0) 'The marker path checks pass in a 32-bit PowerShell too'
+} elseif([Environment]::Is64BitProcess){Write-Output 'SKIP This PC has no 32-bit PowerShell for the marker path checks'}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-$hklm=[Microsoft.Win32.Registry]::LocalMachine
+$hklm=Get-RooIndustriesMachineHive
 $created=@()
 $scratch='SOFTWARE\RooIndustriesMarkerPaths-'+[Guid]::NewGuid().ToString('N')
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))

@@ -180,17 +180,21 @@ foreach($folder in @($plan.folders)){
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
 
+function Get-RooIndustriesMachineHive {
+    return [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Default')
+}
+
 function New-RooIndustriesMachineKeys([string]$Path,[scriptblock]$BeforeCreate={}){
     if(-not ('RooIndustriesMachineKey' -as [type])){
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class RooIndustriesMachineKey {
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
     [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
-    public static bool CreateNew(string path) {
+    public static bool CreateNew(Microsoft.Win32.RegistryKey hive, string path) {
         IntPtr key; int disposition;
-        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
+        int status = RegCreateKeyEx(hive.Handle, path, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out key, out disposition);
         if (status != 0) throw new System.ComponentModel.Win32Exception(status);
         RegCloseKey(key);
         return disposition == 1;
@@ -203,20 +207,20 @@ public static class RooIndustriesMachineKey {
     foreach($part in $Path.Split('\')){
         $prefix=if($prefix){$prefix+'\'+$part}else{$part}
         & $BeforeCreate $prefix
-        if([RooIndustriesMachineKey]::CreateNew($prefix)){$created.Add($prefix)}
+        if([RooIndustriesMachineKey]::CreateNew((Get-RooIndustriesMachineHive),$prefix)){$created.Add($prefix)}
     }
     return ,$created
 }
 
 function Remove-RooIndustriesCreatedMachineKeys($Created){
     for($index=$Created.Count-1;$index -ge 0;$index--){
-        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Created[$index])
+        $key=(Get-RooIndustriesMachineHive).OpenSubKey($Created[$index])
         if($key){
             $empty=($key.ValueCount+$key.SubKeyCount) -eq 0
             $key.Dispose()
             if(-not $empty){return}
         }
-        [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($Created[$index],$false)
+        (Get-RooIndustriesMachineHive).DeleteSubKey($Created[$index],$false)
     }
 }
 
@@ -239,7 +243,7 @@ function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[Da
         try {$identity=[RooIndustries.FolderHold]::Identity($handle)} finally {$handle.Dispose()}
     }
     $name=Get-RooIndustriesDataRootMarkerName $Root
-    $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($MarkerKey,$true)
+    $key=(Get-RooIndustriesMachineHive).CreateSubKey($MarkerKey,$true)
     try {
         $key.SetValue($name+'|protected-at',$ProtectedAtUtc.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
         if($identity){$key.SetValue($name+'|identity',$identity,[Microsoft.Win32.RegistryValueKind]::String)}
