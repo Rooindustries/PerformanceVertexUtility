@@ -121,7 +121,7 @@ if($RestoreStateId){
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $restored=[bool]($persisted.metadata.restored -and $persisted.state -ceq 'restored')
  $status=$(if(-not$cleanup.Count -and $restored){'pass'}else{'fail'})
- $status=Finish $status $cleanup @{installedKey=$installed;restored=$restored;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}})} @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}
+ $status=Finish $status $cleanup @{installedKey=$installed;restored=$restored;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);stateFinal=(ConvertTo-RehearsalKeyEvidence $final.key);final=(PresetFinal $final)}})} @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}
  if($status -ne 'pass'){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
  return
 }
@@ -195,7 +195,7 @@ try{
   Check 'owned probe applies and restores its priority' @{original=$originalPriority;applied=$appliedPriority;restored=$restoredPriority} ($appliedPriority -ceq 'BelowNormal' -and $restoredPriority -ceq $originalPriority)
  }finally{Stop-HarnessProcess $process}
  $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$chosen=$null
- $oldStatus=Core 'tweak-status' @{};Assert-RehearsalStateClear $oldStatus.state 'The old version''s tweak-status state'
+ $oldStatus=Core 'tweak-status' @{};Assert-RehearsalStateClear $oldStatus.state 'The old version''s tweak-status state';Assert-RehearsalRecordClear (Get-RehearsalCurrentSid)
  $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})
  foreach($candidate in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){
   $preview=Join-Path $presetRoot ($candidate+'.json')

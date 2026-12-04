@@ -428,9 +428,14 @@ function Assert-RehearsalStateClear($State,[string]$Where){
 }
 function Assert-RehearsalRecordClear([string]$Sid){
  $record=Get-RehearsalRecord $Sid;$where='The Windows settings record HKLM\'+$record.path
- if((Get-RehearsalKeyValue $record 'Pending').exists){throw ($where+' holds Pending, an interrupted Windows settings operation from an earlier run; recover it in the app first. Refused before any change.')}
+ if((Get-RehearsalKeyValue $record 'Pending').exists){throw ($where+' holds Pending, an interrupted Windows settings operation from an earlier run; recover it in the app first. Refused.')}
  $state=Get-RehearsalKeyValue $record 'State';if(-not$state.exists){return}
- try{$saved=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($state.data))|ConvertFrom-Json;if($null -eq $saved.profiles -or $null -eq $saved.held){throw 'it has no profiles or held list.'}}catch{throw ($where+' State could not be parsed: '+$_.Exception.Message+' Refused before any change.')}
+ try{
+  if($state.type -ne 3){throw ('it has registry type '+$state.type+'; the app reads only REG_BINARY (3).')}
+  $saved=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($state.data))|ConvertFrom-Json
+  $missing=@('schemaVersion','context','revision','profiles','held','createdKeys','history','notices'|Where-Object {$_ -cnotin @($saved.PSObject.Properties.Name) -or $null -eq $saved.$_})
+  if($missing.Count){throw ('it lacks '+($missing -join ', ')+'.')}
+ }catch{throw ($where+' State could not be parsed: '+$_.Exception.Message+' Refused.')}
  Assert-RehearsalStateClear $saved ($where+' State')
 }
 function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=$(try{Get-RehearsalRecord $Sid}catch{'not read: '+$_.Exception.Message});restored=$false}}
