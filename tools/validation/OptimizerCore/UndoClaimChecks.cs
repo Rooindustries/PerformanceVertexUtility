@@ -1,6 +1,7 @@
 #if GOVERNOR_TEST_HOOKS
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
@@ -16,6 +17,7 @@ static class UndoClaimChecks
         ["clock"] = "clock read", ["gate"] = "gate-file check", ["read"] = "process read",
         ["liveness"] = "liveness check", ["power state"] = "power-state query",
         ["group and mask"] = "group and mask query", ["topology"] = "topology query", ["set"] = "Windows setter start",
+        ["privilege"] = "High I/O privilege wait",
     };
 
     private sealed class Steps(string gate, int opensAt, int deadline, long sample) : TimeProvider
@@ -153,23 +155,35 @@ static class UndoClaimChecks
 
     private static void Deadlines(Action<bool, string> check, ProcessControlEngine engine, string root, Process probe)
     {
-        ProcessControlSnapshot snapshot;
-        using (var target = new ProcessTarget(probe.Id)) snapshot = target.Snapshot();
-        var affinity = snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!;
-        var io = snapshot.Controls["ioPriority"].Require().GetInt32();
-        var gpu = snapshot.Controls["gpuPriority"].Require().GetInt32();
-        var boost = snapshot.Controls["priorityBoost"].Require().GetBoolean();
-        var desired = new Dictionary<string, JsonElement>
+        int io;
+        Dictionary<string, JsonElement> Desired()
         {
-            ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal"),
-            ["affinity"] = JsonSerializer.SerializeToElement(affinity with { Mask = "0x1" }, OperationFiles.Json),
-            ["cpuSets"] = JsonSerializer.SerializeToElement(new[] { snapshot.Topology.First(cpu => cpu.Available).Id }),
-            ["ioPriority"] = JsonSerializer.SerializeToElement(io == 1 ? 0 : 1),
-            ["gpuPriority"] = JsonSerializer.SerializeToElement(gpu == 1 ? 2 : 1),
-            ["memoryPriority"] = JsonSerializer.SerializeToElement(3),
-            ["executionQoS"] = JsonSerializer.SerializeToElement(new PowerThrottling(5, 5), OperationFiles.Json),
-            ["priorityBoost"] = JsonSerializer.SerializeToElement(!boost),
-        };
+            ProcessControlSnapshot snapshot;
+            using (var target = new ProcessTarget(probe.Id)) snapshot = target.Snapshot();
+            var affinity = snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!;
+            io = snapshot.Controls["ioPriority"].Require().GetInt32();
+            var gpu = snapshot.Controls["gpuPriority"].Require().GetInt32();
+            var boost = snapshot.Controls["priorityBoost"].Require().GetBoolean();
+            var cpuSet = snapshot.Topology.First(cpu => cpu.Available).Id;
+            var desired = new Dictionary<string, JsonElement>
+            {
+                ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal"),
+                ["cpuSets"] = JsonSerializer.SerializeToElement(new[] { cpuSet }),
+                ["ioPriority"] = JsonSerializer.SerializeToElement(io == 1 ? 0 : 1),
+                ["gpuPriority"] = JsonSerializer.SerializeToElement(gpu == 1 ? 2 : 1),
+                ["memoryPriority"] = JsonSerializer.SerializeToElement(3),
+                ["executionQoS"] = JsonSerializer.SerializeToElement(new PowerThrottling(5, 5), OperationFiles.Json),
+                ["priorityBoost"] = JsonSerializer.SerializeToElement(!boost),
+            };
+            var live = ulong.Parse(affinity.Mask[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var bit = (live & (~live + 1)).ToString("x", CultureInfo.InvariantCulture);
+            var lowest = affinity with { Mask = "0x" + bit };
+            if (BitOperations.PopCount(live) > 1)
+                desired["affinity"] = JsonSerializer.SerializeToElement(lowest, OperationFiles.Json);
+            return desired;
+        }
+
+        var desired = Desired();
         (List<string> Kinds, List<string> Restoring) Run(int opensAt, int deadline, long sample, string? name) =>
             Deadline(check, engine, root, probe, desired, opensAt, deadline, sample, name);
 
@@ -197,6 +211,24 @@ static class UndoClaimChecks
             + " Execution QoS makes inside its write, before the Windows setter");
         Run(1, Inside("memoryPriority", "liveness"), 60000, "The deadline passes during the liveness check"
             + " inside memory priority's write, before the Windows setter");
+
+        var spread = probe.ProcessorAffinity;
+        probe.ProcessorAffinity = 1;
+        Deadline(check, engine, root, probe, Desired(), 1, int.MaxValue, 0,
+            "An Undo on a process already pinned to one CPU leaves affinity alone and writes every other setting");
+        probe.ProcessorAffinity = spread;
+
+        using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
+            target.Write("ioPriority", JsonSerializer.SerializeToElement(3));
+        var high = new Dictionary<string, JsonElement> { ["ioPriority"] = JsonSerializer.SerializeToElement(1) };
+        var highOrder = Deadline(check, engine, root, probe, high, 1, int.MaxValue, 0, null).Item1;
+        foreach (var sample in Samples)
+            for (var deadline = 2; deadline <= highOrder.Count; deadline++)
+                Deadline(check, engine, root, probe, high, 1, deadline, sample, null);
+        Deadline(check, engine, root, probe, high, 1, highOrder.IndexOf("privilege") + 1, 60000,
+            "The deadline passes during the High I/O privilege wait before the Windows setter");
+        using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
+            target.Write("ioPriority", JsonSerializer.SerializeToElement(io));
     }
 
     private static (List<string>, List<string>) Deadline(Action<bool, string> check, ProcessControlEngine engine,
@@ -244,9 +276,10 @@ static class UndoClaimChecks
         var when = deadline == int.MaxValue ? "a clock that stays at 0 ms"
             : "the clock reaching " + clock + " during step " + deadline + " of " + steps.Kinds.Count
             + " (" + step + ")";
-        var expected = open ? ", writes all " + all + " settings"
+        var what = all == 1 ? "one setting (" + desired.Keys.Single() + ")" : all + " settings";
+        var expected = open ? ", writes " + what
             : ", starts no Windows setter after the deadline and names the gate on every setting it left";
-        var label = name ?? "An Undo of " + all + " settings whose gate " + gateText + ", with " + when;
+        var label = name ?? "An Undo of " + what + " whose gate " + gateText + ", with " + when;
         check(passed, label + expected + " | got: " + written + " written, late setter starts at steps ["
             + string.Join(", ", steps.LateSets) + "], " + undone.Status + ", "
             + string.Join("; ", undone.Changes.Select(item => item.Name + " " + item.Status + " " + item.Error)));
