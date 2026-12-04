@@ -476,7 +476,7 @@ public static class PolicyRootSecurity
             }
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
-        foreach (var file in OperationFiles.Temporaries(building).Append(building).ToArray()) File.Delete(file);
+        OperationFiles.Delete(building);
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidOperationException;

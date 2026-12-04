@@ -132,8 +132,8 @@ public static class OperationFiles
     public static void Delete(string path, FileStream lease)
     {
         var full = Owned(path, lease);
+        foreach (var left in Temporaries(full).ToArray()) File.Delete(left);
         File.Delete(full);
-        ClearLeftovers(full);
     }
 
     private static void ClearLeftovers(string full)
