@@ -1,0 +1,39 @@
+name: Review proof r4a
+on:
+  push:
+    branches: [servi/review-proof-r4a]
+permissions:
+  contents: read
+jobs:
+  direct-battery-root:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bios = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS'
+          if ($bios.SystemManufacturer -ne 'Microsoft Corporation' -or $bios.SystemProductName -ne 'Virtual Machine' -or [Environment]::GetEnvironmentVariable('ImageOS','Machine') -notlike 'win*') { throw 'Not a hosted Windows runner' }
+          $scratch = Join-Path $env:RUNNER_TEMP ('review-r4a-' + [guid]::NewGuid().ToString('N'))
+          $outside = Join-Path $scratch 'outside'
+          $link = Join-Path $scratch 'linked-root'
+          $fixture = 'ReviewProofR4A' + [guid]::NewGuid().ToString('N')
+          [void][IO.Directory]::CreateDirectory((Join-Path $outside 'canary'))
+          Set-Content -LiteralPath (Join-Path $outside 'canary-mark.json') -Value '{}'
+          Set-Content -LiteralPath (Join-Path $outside 'canary\keep.txt') -Value 'keep'
+          & cmd.exe /c mklink /J $link $outside | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create scratch junction' }
+          try {
+            $env:ROO_INDUSTRIES_VALIDATION_PRETEND_HOST = '1'
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\validation\SandboxVm\Invoke-AttackBattery.ps1 -Root $link -FixtureKey $fixture -HostVolume '\\?\Volume{00000000-0000-0000-0000-000000000000}\' -Report (Join-Path $scratch 'outside-report.txt') -PlantOnly
+            $code = $LASTEXITCODE
+            $kept = Test-Path -LiteralPath (Join-Path $outside 'canary\keep.txt')
+            $written = Test-Path -LiteralPath (Join-Path $outside 'canary\canary.txt')
+            "PROOF exit=$code kept=$kept written=$written"
+            if ($code -ne 0 -or $kept -or -not $written) { throw 'Did not reproduce the linked-root reset' }
+          } finally {
+            Remove-Item Env:\ROO_INDUSTRIES_VALIDATION_PRETEND_HOST -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath ('HKCU:\Software\' + $fixture) -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link, $false) }
+            Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+          }
