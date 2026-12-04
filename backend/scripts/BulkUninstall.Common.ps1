@@ -284,10 +284,22 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
     return $boot -gt $created
 }
 
-function Save-RooIndustriesLaunchIntent([scriptblock]$Mark, [scriptblock]$Unmark, [scriptblock[]]$Saves) {
+function Undo-RooIndustriesUnstartedLaunch($Failure, $Invocation, [scriptblock]$Unmark, [string]$ClaimPath, [hashtable]$Claim) {
+    if ([bool](Get-RooIndustriesUninstallPropertyValue $Invocation 'resumed' $false)) { return }
+    & $Unmark
+    if (-not $ClaimPath) { return }
+    try {
+        if (-not (Test-Path -LiteralPath $ClaimPath)) { return }
+        $saved = (Read-RooIndustriesOperationJson $ClaimPath).data
+        foreach ($name in $Claim.Keys) { if ([string](Get-RooIndustriesUninstallPropertyValue $saved $name '') -cne [string]$Claim[$name]) { return } }
+        Remove-Item -LiteralPath $ClaimPath -Force
+    } catch { $Failure.Exception.Data['RooIndustries.LaterError'] = $_.Exception.Message }
+}
+
+function Save-RooIndustriesLaunchIntent([scriptblock]$Mark, [scriptblock]$Unmark, [scriptblock[]]$Saves, [string]$ClaimPath = '', [hashtable]$Claim = @{}) {
     & $Mark
     try { foreach ($save in $Saves) { & $save } }
-    catch { & $Unmark; throw }
+    catch { Undo-RooIndustriesUnstartedLaunch $_ $null $Unmark $ClaimPath $Claim; throw }
 }
 
 function Invoke-RooIndustriesBulkEntry {
@@ -317,9 +329,10 @@ function Invoke-RooIndustriesBulkEntry {
         if (Test-RooIndustriesCleanupReparsePath ([string]$Entry.executable)) {throw 'The removal executable is now reached through a link. Create a fresh plan.'}
         $previousState=$JournalEntry.state
         $unmark={$JournalEntry.state=$previousState;$JournalEntry.attemptCount--}
+        $ownClaim=@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId}
         Save-RooIndustriesLaunchIntent {$JournalEntry.state='dispatching';$JournalEntry.attemptCount++;$JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp} $unmark @(
             {Write-RooIndustriesOperationJson $Journal $JournalPath},
-            {Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath})
+            {Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath}) $claimPath $ownClaim
         try {
             $process=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended([string]$Entry.executable,(Get-RooIndustriesBulkArguments $Entry),[string]$Entry.workingDirectory)
             $executableLease.Dispose();$executableLease=$null
@@ -328,7 +341,7 @@ function Invoke-RooIndustriesBulkEntry {
             $JournalEntry.invocation=[pscustomobject]@{processId=$process.Id; creationTimeFileTimeUtc=$process.CreationTimeFileTimeUtc; startedAtUtc=Get-RooIndustriesUtcStamp; bootId=(Get-RooIndustriesBootId); treeContained=$tree.Contained; resumed=$false; descendants=@()}
             Write-RooIndustriesOperationJson $Journal $JournalPath
             $process.Resume()
-        } catch {& $unmark;throw}
+        } catch {Undo-RooIndustriesUnstartedLaunch $_ $JournalEntry.invocation $unmark $claimPath $ownClaim;throw}
         $JournalEntry.invocation.resumed=$true
         $JournalEntry.state='running'; Write-RooIndustriesOperationJson $Journal $JournalPath
         $wait=Wait-RooIndustriesRemoverTree $process $tree $TimeoutSeconds {

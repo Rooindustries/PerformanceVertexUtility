@@ -113,10 +113,10 @@ function Copy-ApplyPackageBackup {
 }
 
 function Write-ApplyPackageIntent {
-    param([object]$Journal, [string]$Path, [object]$Item, [string]$Field, [scriptblock[]]$Also = @())
+    param([object]$Journal, [string]$Path, [object]$Item, [string]$Field, [scriptblock[]]$Also = @(), [string]$ClaimPath = '', [hashtable]$Claim = @{})
     $started = $Journal.executionStarted
     $unmark = { $Item.$Field = $false; $Journal.executionStarted = $started }.GetNewClosure()
-    Save-RooIndustriesLaunchIntent { $Item.$Field = $true; $Journal.executionStarted = $true } $unmark (@({ Write-RooIndustriesCleanupJournal $Journal $Path }) + $Also)
+    Save-RooIndustriesLaunchIntent { $Item.$Field = $true; $Journal.executionStarted = $true } $unmark (@({ Write-RooIndustriesCleanupJournal $Journal $Path }) + $Also) $ClaimPath $Claim
     $unmark
 }
 
@@ -302,7 +302,8 @@ try {
                         }
                         Remove-Item -LiteralPath $claimPath -Force
                     }
-                    $unmark = Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted' @({ Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath })
+                    $ownClaim = @{ kind = 'cleanup-apply'; rollbackManifestPath = $resolvedRollbackManifestPath }
+                    $unmark = Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted' @({ Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath }) $claimPath $ownClaim
                     $executionStarted = $true
                     $executableLease = $null
                     try {
@@ -319,11 +320,8 @@ try {
                         } $reviewedCommandLine $executableLease
                         if (-not $officialResult.processStarted) { throw ('The remover could not be started: ' + [string]$(if ($officialResult.startError) { $officialResult.startError } else { $officialResult.error })) }
                     } catch {
-                        if (-not (Get-RooIndustriesUninstallPropertyValue (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null) 'resumed' $false)) {
-                            & $unmark
-                            $executionStarted = [bool]$journal.executionStarted
-                            Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue
-                        }
+                        Undo-RooIndustriesUnstartedLaunch $_ (Get-RooIndustriesUninstallPropertyValue $journal 'officialInvocation' $null) $unmark $claimPath $ownClaim
+                        $executionStarted = [bool]$journal.executionStarted
                         throw
                     } finally {
                         if ($null -ne $executableLease) { $executableLease.Dispose() }
