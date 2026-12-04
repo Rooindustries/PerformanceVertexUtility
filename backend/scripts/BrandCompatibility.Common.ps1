@@ -150,7 +150,7 @@ function Open-RooIndustriesProtectedFolder([string]$Directory,$Key) {
 }
 
 function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey='') {
-    $hold=[pscustomobject]@{written=$false;trusted=$true;handles=[Collections.Generic.List[IDisposable]]::new()}
+    $hold=[pscustomobject]@{written=$false;trusted=$false;handles=[Collections.Generic.List[IDisposable]]::new()}
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
     if(-not $key){return $hold}
     $full=[IO.Path]::GetFullPath($Path)
@@ -164,7 +164,7 @@ function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey=''
         if($null -eq $at -or -not $handle){$verified=$false;continue}
         if($null -eq $latest -or [int64]$at -gt $latest){$latest=[int64]$at}
     }
-    $hold.trusted=$verified
+    $hold.trusted=$verified -and $hold.handles.Count -gt 0
     if(-not (Test-Path -LiteralPath $full -PathType Leaf)){return $hold}
     $created=(Get-Item -LiteralPath $full -Force).CreationTimeUtc.ToFileTimeUtc()
     $hold.written=$verified -and ($null -ne $latest) -and $created -gt $latest

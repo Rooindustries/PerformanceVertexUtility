@@ -78,6 +78,7 @@ try {
                 BackupRoot=$data.backupRoot;RollbackManifestPath=$data.rollbackPath;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;
                 ManualReviewApproved=[bool]$ManualReviewApproved;ConfirmApply=[bool]$ConfirmApply;UserApproved=[bool]$ConfirmApply;AllowRealSystemExecution=[bool]$ConfirmApply;
                 ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}
+            $args+=@{FixtureMarkerKey=$FixtureMarkerKey;AllowDisposableFixtureApply=$AllowFixtureExecution}
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
             if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}

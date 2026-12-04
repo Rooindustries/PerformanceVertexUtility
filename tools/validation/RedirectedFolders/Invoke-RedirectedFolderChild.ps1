@@ -16,9 +16,9 @@ try {
     if($Scenario -like 'other-*'){
         $scriptFile=Join-Path (Split-Path $Common -Parent) 'Invoke-GovernorSetup.ps1'
         $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($scriptFile,[ref]$tokens,[ref]$errors)
-        $names=@('Get-GovernorProblem','Test-GovernorAction','Test-GovernorPayload','Test-GovernorDotNet','Get-GovernorArguments','Resolve-PathText','Test-StartsWith','Get-Sid','Test-GovernorRootMarker','Get-RawRegistryValue','Get-UserLocalFolder')
+        $names=@('Get-GovernorProblem','Test-GovernorAction','Test-GovernorPayload','Test-GovernorDotNet','Get-GovernorArguments','Resolve-PathText','Test-StartsWith','Get-Sid','Test-GovernorRootMarker','Get-GovernorRootVerdict','Get-RawRegistryValue','Get-UserLocalFolder')
         foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){if($node.Name -in $names){Invoke-Expression $node.Extent.Text}}
-        $full=$true;$me=[FolderFixture]::Sid;$nativeSystem=[Environment]::SystemDirectory;$appRootPath=$Scratch;$systemDirectories=@([Environment]::SystemDirectory)
+        $full=$true;$script:SetupCommonLoaded=$true;$me=[FolderFixture]::Sid;$nativeSystem=[Environment]::SystemDirectory;$appRootPath=$Scratch;$systemDirectories=@([Environment]::SystemDirectory)
         $root=Join-Path ([FolderFixture]::Folders) ('other-root\'+$Scenario+'\process-rules')
         if($Scenario -in @('other-default','other-loaded','other-percent')){
             $profilePath=Join-Path ([FolderFixture]::Folders) $(if($Scenario -eq 'other-percent'){'other%profile'}else{'other-profile'});$data=Join-Path $profilePath 'AppData\Local';[IO.Directory]::CreateDirectory($data)|Out-Null

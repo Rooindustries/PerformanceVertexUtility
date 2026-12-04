@@ -297,22 +297,37 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
     $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
     $ErrorActionPreference='Continue'
-    $text=(@($request|& $hostPath 'governor-root-verdict' '-' 2>$null) -join "`n").Trim()
-    try {$result=$text|ConvertFrom-Json} catch {return $null}
-    if($result.status -cne 'completed'){return $null}
-    return $result.data.trusted -eq $true
+    $ask={param($Path,$Request) $PID;$Request|& $Path 'governor-root-verdict' '-' 2>$null}
+    $job=Start-Job -ScriptBlock $ask -ArgumentList $hostPath,$request
+    $done=Wait-Job -Job $job -Timeout 30
+    $lines=@(Receive-Job -Job $job -ErrorAction SilentlyContinue)
+    $taskkill=Join-Path $nativeSystem 'taskkill.exe'
+    if(-not $done -and $lines.Count){& $taskkill /F /T /PID ([string]$lines[0]) 2>$null|Out-Null}
+    Remove-Job -Job $job -Force
+    if(-not $done){return $false}
+    $text=(@($lines|Select-Object -Skip 1) -join "`n").Trim()
+    try {$result=$text|ConvertFrom-Json} catch {return $false}
+    if($result.status -ceq 'completed'){return $result.data.trusted -eq $true}
+    if($result.status -ceq 'failed' -and $result.error.message -ceq 'Unknown optimizer action.'){return $null}
+    return $false
 }
 
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     $verdict=Get-GovernorRootVerdict $Root $Sid
     if($null -ne $verdict){return $verdict}
-    if($full -and $script:SetupCommonLoaded){
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
+    if(-not ($full -and $script:SetupCommonLoaded)){return $false}
+    $markers='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $key=Get-Item -LiteralPath $markers -ErrorAction SilentlyContinue
+    $name=Get-RooIndustriesDataRootMarkerName $Root
+    if(-not $key -or $key.GetValue($name,$null,'DoNotExpandEnvironmentNames') -cne $Sid){return $false}
+    if($null -eq $key.GetValue($name+'|identity')){
+        return $null -eq $key.GetValue($name+'|repair') -and -not (Get-RooIndustriesFolderProblem $Root)
     }
-    $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
-    return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
+    $handle=Open-RooIndustriesProtectedFolder $Root $key
+    if(-not $handle){return $false}
+    $handle.Dispose()
+    return $true
 }
 
 function Get-GovernorTasks {

@@ -21,7 +21,9 @@ param(
     [switch]$UserApproved,
     [switch]$AllowRealSystemExecution,
     [string]$FixtureRoot = '',
-    [switch]$AllowFixtureClaims
+    [switch]$AllowFixtureClaims,
+    [switch]$AllowDisposableFixtureApply,
+    [string]$FixtureMarkerKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +155,10 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
+        throw 'A fixture marker key requires AllowDisposableFixtureApply.'
+    }
+    if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data
@@ -191,12 +197,12 @@ try {
     } else { [System.IO.Path]::GetFullPath($BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { [System.IO.Path]::GetFullPath($RollbackManifestPath) }
     $storageHolds = @(
-        (Open-RooIndustriesMarkedHold $resolvedRollbackManifestPath),
-        (Open-RooIndustriesMarkedHold (Join-Path $resolvedBackupRoot 'backup'))
+        (Open-RooIndustriesMarkedHold $resolvedRollbackManifestPath $FixtureMarkerKey),
+        (Open-RooIndustriesMarkedHold (Join-Path $resolvedBackupRoot 'backup') $FixtureMarkerKey)
     )
     $storageTrusted = @($storageHolds | Where-Object { -not $_.trusted }).Count -eq 0
     $replayingSavedRun = $false
-    if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
+    if ($storageTrusted -and $hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {
             $saved = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
             $replayingSavedRun = $saved.appId -ceq $appId -and $saved.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.cleanupManifestSha256 -eq $cleanupInput.sha256
