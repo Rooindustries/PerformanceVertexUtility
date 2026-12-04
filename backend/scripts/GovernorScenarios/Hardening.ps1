@@ -62,7 +62,7 @@ function Test-ScenarioHeartbeatLeftovers {
     $old=@(1..3|ForEach-Object {Join-Path $script:policyRoot ('heartbeat.json.'+[Guid]::NewGuid().ToString('N')+'.tmp')})
     $fresh=Join-Path $script:policyRoot ('heartbeat.json.'+[Guid]::NewGuid().ToString('N')+'.tmp')
     $notGuid=Join-Path $script:policyRoot 'heartbeat.json.not-a-guid.tmp'
-    $other=Join-Path $script:policyRoot ('unrelated.json.'+[Guid]::NewGuid().ToString('N')+'.tmp')
+    $other=Join-Path $script:policyRoot ('host.json.'+[Guid]::NewGuid().ToString('N')+'.tmp')
     foreach($file in $old+@($notGuid,$other)){
         [IO.File]::WriteAllText($file,'{"torn":',[Text.UTF8Encoding]::new($false))
         [IO.File]::SetLastWriteTimeUtc($file,[DateTime]::UtcNow.AddMinutes(-10))
