@@ -14,6 +14,26 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination $work
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
+    $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
+    $copy = Join-Path $named 'app\RooIndustriesSetupCloseFixture.exe'
+    [IO.Directory]::CreateDirectory((Split-Path $copy)) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $named 'temp')) | Out-Null
+    Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main() { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $copy -OutputType ConsoleApplication
+    $start = [Diagnostics.ProcessStartInfo]::new($copy)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $held = [Diagnostics.Process]::Start($start)
+    $savedTemp = $env:TEMP, $env:TMP
+    try {
+        $env:TEMP = Join-Path $named 'temp'
+        $env:TMP = $env:TEMP
+        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
+    } finally { $env:TEMP, $env:TMP = $savedTemp }
+    try {
+        $close.WaitForExit()
+        $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
+        Assert ($closeReport -contains 'close=1' -and $held.WaitForExit(15000)) ('Setup closes a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too: ' + ($closeReport -join ' '))
+    } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
@@ -55,26 +75,6 @@ try {
     Assert (-not (Test-Path -LiteralPath (Join-Path $work 'scratch'))) 'No file or folder appeared at a path named by a cleared variable'
     $plain = @($report | Where-Object { $_ -match '^D ran=1 exit=0 ms=(\d+)$' })
     Assert ($plain.Count -eq 1 -and [int]([regex]::Match($plain[0], '\d+$').Value) -ge 11000) 'Setup''s plain wait on the same kind of script has no limit'
-    $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
-    $copy = Join-Path $named 'app\RooIndustriesSetupCloseFixture.exe'
-    [IO.Directory]::CreateDirectory((Split-Path $copy)) | Out-Null
-    [IO.Directory]::CreateDirectory((Join-Path $named 'temp')) | Out-Null
-    Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main() { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $copy -OutputType ConsoleApplication
-    $start = [Diagnostics.ProcessStartInfo]::new($copy)
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $held = [Diagnostics.Process]::Start($start)
-    $savedTemp = $env:TEMP, $env:TMP
-    try {
-        $env:TEMP = Join-Path $named 'temp'
-        $env:TMP = $env:TEMP
-        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
-    } finally { $env:TEMP, $env:TMP = $savedTemp }
-    try {
-        $close.WaitForExit()
-        $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
-        Assert ($closeReport -contains 'close=1' -and $held.WaitForExit(15000)) ('Setup closes a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too: ' + ($closeReport -join ' '))
-    } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
