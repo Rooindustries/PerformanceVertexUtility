@@ -125,6 +125,7 @@ try
     {
         RegistryTweakChecks.WayBack(root, Check, Reject);
         RegistryTweakChecks.UndoSizes(root, Check);
+        RegistryTweakChecks.Unreadable(root, Check);
         Console.WriteLine($"Completed {count} way-back checks.");
         return;
     }

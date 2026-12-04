@@ -481,6 +481,66 @@ static class RegistryTweakChecks
             Remove(hive, parentExisted, check);
         }
     }
+    public static void Unreadable(string files, Action<bool, string> check)
+    {
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using (var existing = hive.OpenSubKey(Root))
+            if (existing is not null) throw new InvalidDataException("The native fixture already exists.");
+        var parentExisted = false;
+        using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        var (catalog, value, recovery) = UndoFixture();
+        var store = new RegistryTweakStore(recovery, new HeldControl(ControlValues.From(2)));
+        var engine = new TweakEngine(catalog, store);
+        void Apply(string id, params TweakSelection[] picks)
+        {
+            var plan = engine.Preview(id, picks);
+            var path = Path.Combine(files, plan.OperationId + ".json");
+            OperationFiles.Write(path, plan);
+            engine.Apply(path, OperationFiles.HashFile(path));
+        }
+        (RegistryValueKind Kind, byte[] Bytes)? Raw(string name)
+        {
+            using var key = hive.OpenSubKey(recovery.KeyPath)!;
+            return key.GetValue(name) is byte[] bytes ? (key.GetValueKind(name), bytes) : null;
+        }
+        void Put(string name, byte[]? bytes, RegistryValueKind kind)
+        {
+            using var key = hive.OpenSubKey(recovery.KeyPath, true)!;
+            if (bytes is null) key.DeleteValue(name, false);
+            else key.SetValue(name, bytes, kind);
+        }
+        try
+        {
+            using (var key = hive.CreateSubKey(value.KeyPath))
+                key.SetValue("Global", "SwapEffectUpgradeEnable=0;VRROptimizeEnable=0;", RegistryValueKind.String);
+            Apply("a", new TweakSelection("swap", "on"));
+            var record = "{\"revision\":\"r\",\"after\":null,\"profiles\":[],\"held\":[]}"u8.ToArray();
+            var damage = new[]
+            {
+                ("of the wrong registry type", RegistryValueKind.None, record),
+                ("that can't be decoded", RegistryValueKind.Binary, "{"u8.ToArray()),
+            };
+            foreach (var name in new[] { TweakReceipts.Audio, TweakReceipts.PendingAudio })
+                foreach (var (what, kind, bytes) in damage)
+                {
+                    Put(name, bytes, kind);
+                    var receipt = Raw("State")!.Value.Bytes;
+                    var refusal = "";
+                    try { Apply("b", new TweakSelection("vrr", "on")); }
+                    catch (InvalidDataException error) { refusal = error.Message; }
+                    catch (JsonException error) { refusal = error.Message; }
+                    var kept = Raw(name) is { } left && left.Kind == kind && left.Bytes.SequenceEqual(bytes);
+                    check(refusal.Length > 0 && kept && Raw("State")!.Value.Bytes.SequenceEqual(receipt),
+                        "A saved " + name + " value " + what + " stops the next save of another setting"
+                        + " and stays as it was for repair: " + refusal);
+                    Put(name, null, kind);
+                }
+            check(store.ReadState()!.Profiles.Single().Id == "a",
+                "Once the damaged value is removed the saved profile reads again");
+            Apply("a");
+        }
+        finally { Remove(hive, parentExisted, check); }
+    }
     internal static void Remove(RegistryKey hive, bool parentExisted, Action<bool, string> check)
     {
         using (var key = hive.OpenSubKey(Root))

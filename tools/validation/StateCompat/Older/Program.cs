@@ -65,8 +65,9 @@ Parallel.ForEach(Streamed().Concat(Named()), item =>
                     throw new InvalidDataException("Undo left a profile or a setting changed.");
                 var again = item.TryGetProperty("again", out var remade) ? remade.GetString() : null;
                 if (again is not null) Commit(new TweakEngine(catalog, store).Preview(again, [new("flag2", "off")]));
+                var unplug = item.TryGetProperty("unplug", out var away) ? away.GetString() : null;
                 var back = new { file = name, state = store.State, values = store.Values, flags = store.Controls.Flags,
-                    sound = store.Controls.Audio, profiles = item.GetProperty("profiles"), again };
+                    sound = store.Controls.Audio, profiles = item.GetProperty("profiles"), again, unplug };
                 Console.WriteLine("BACK " + JsonSerializer.Serialize(back));
             }
             else if (left.Profiles.Length != 0 || flagged && store.Controls.Flags[flag.Key] != true) throw new InvalidDataException("Undo kept a profile or a row.");
