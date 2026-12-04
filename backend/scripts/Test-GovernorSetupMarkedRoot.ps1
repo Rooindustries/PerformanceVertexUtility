@@ -25,6 +25,28 @@ $appMarkers='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $marker=Get-RooIndustriesDataRootMarkerName $policy
 $alone=Join-Path $app 'setup-alone\Invoke-GovernorSetup.ps1'
 $state=Join-Path $app 'setup\governor-suspended.json'
+$hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe'
+$fullSetup=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
+$fakeHost=@'
+using System;
+using System.IO;
+using System.Threading;
+public static class FakeHost {
+    public static int Main(string[] args) {
+        var mode = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fake-mode.txt")).Trim();
+        Console.In.ReadToEnd();
+        if (mode == "json") { Console.WriteLine("not json"); return 0; }
+        if (mode == "crash") { Console.Write("{\"schemaVersion\":1,\"status\":"); return unchecked((int)0xE0434352); }
+        if (mode == "older") {
+            Console.Write("{\"schemaVersion\":1,\"status\":\"failed\",");
+            Console.WriteLine("\"error\":{\"message\":\"Unknown optimizer action.\"}}");
+            return 1;
+        }
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
+    }
+}
+'@
 $clm='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; '
 function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix=''){
     $log=Join-Path $app ($Name+'.log')
@@ -37,6 +59,27 @@ function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Pre
     }
     $text=if(Test-Path -LiteralPath $log){(Get-Content -LiteralPath $log) -join ' / '}else{''}
     return [pscustomobject]@{exit=$process.ExitCode;log=$text}
+}
+function Get-HostProcess {
+    $all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'")
+    return @($all|Where-Object {$_.ExecutablePath -ieq $hostExe})
+}
+function Test-Untouched([string]$Name,[string]$Script,[string]$Label){
+    $run=Invoke-Setup $Name $Script 'Suspend'
+    $untouched=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+    $left=(Get-HostProcess).Count
+    $message='When the app''s helper '+$Label+', setup does not treat a replaced rules folder as protected: '
+    Check ($run.exit -eq 0 -and $untouched -and $run.log -match 'Ignoring a task' -and $left -eq 0) ($message+$run.log)
+}
+function Test-Recognized([string]$Label){
+    $suspended=Invoke-Setup ('absent-suspend-'+$Label) $fullSetup 'Suspend'
+    $disabled=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
+    $message='Without the app''s helper, setup still recognizes the governor of a protected rules folder '+$Label+': '
+    Check ($suspended.exit -eq 0 -and $disabled) ($message+$suspended.log)
+    $resumed=Invoke-Setup ('absent-resume-'+$Label) $fullSetup 'Resume'
+    $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+    $message='Without the app''s helper, setup turns that governor back on: '
+    Check ($resumed.exit -eq 0 -and $enabled) ($message+$resumed.log)
 }
 function Get-Identity {
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers)
@@ -75,7 +118,7 @@ try {
     Register-ScheduledTask -TaskName $task @definition|Out-Null
     $runs=@(
         @{name='scheduler';script=$alone;prefix='';label='Task Scheduler only'},
-        @{name='constrained';script=(Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1');prefix=$clm;label='Constrained Language Mode'}
+        @{name='constrained';script=$fullSetup;prefix=$clm;label='Constrained Language Mode'}
     )
     foreach($run in $runs){
         Remove-Identity
@@ -98,7 +141,32 @@ try {
     $untouched=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
     $message='Setup does not treat a replaced rules folder as protected, even with the same permissions: '
     Check ($replaced.exit -eq 0 -and $untouched -and $replaced.log -match 'Ignoring a task') ($message+$replaced.log)
+    $fake=Join-Path $app 'fake-host.exe'
+    Add-Type -TypeDefinition $fakeHost -OutputAssembly $fake -OutputType ConsoleApplication
+    Rename-Item -LiteralPath $hostExe -NewName 'Optimizer.Host.real'
+    $failures=[ordered]@{
+        absent='is missing'
+        json='answers with something that is not JSON'
+        crash='crashes partway through its answer'
+        hang='never answers'
+        older='is an older version that cannot check the folder'
+    }
+    foreach($mode in $failures.Keys){
+        if($mode -ne 'absent'){
+            Copy-Item -LiteralPath $fake -Destination $hostExe -Force
+            [IO.File]::WriteAllText((Join-Path (Split-Path $hostExe -Parent) 'fake-mode.txt'),$mode)
+        }
+        Test-Untouched ('host-'+$mode) $alone $failures[$mode]
+    }
+    Test-Untouched 'host-older-full' $fullSetup 'is an older version and the app''s own check runs instead'
+    Remove-Item -LiteralPath $hostExe
+    Remove-Item -LiteralPath $policy -Recurse -Force
+    Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
+    Test-Recognized 'by its recorded identity'
+    Remove-Identity
+    Test-Recognized 'from a marker older than its identity'
 } finally {
+    Get-HostProcess|Invoke-CimMethod -MethodName Terminate|Out-Null
     Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers,$true)

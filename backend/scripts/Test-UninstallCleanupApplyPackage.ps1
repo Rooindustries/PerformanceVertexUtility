@@ -290,6 +290,7 @@ function New-Case([string]$Name) {
     $args = @{OfficialPreviewPath=$officialPath; CleanupManifestPath=$manifestPath; ApprovedAppId='fixture:app'; ExecutorMode='Real';
         ExactTargetAllowlist=$targets; BackupRoot=(Join-Path $root 'backup'); RollbackManifestPath=(Join-Path $root 'backup\rollback.json');
         ConfirmApply=$true; OfficialUninstallCommandApproved=$true; CleanupDeletionManifestApproved=$true; UserApproved=$true; AllowRealSystemExecution=$true; FixtureRoot=$tempRoot; AllowFixtureClaims=$true; DataRoot=$dataRoot;
+        FixtureMarkerKey=$markerKey; AllowDisposableFixtureApply=$true;
         OfficialPreviewSha256=(Get-FileHash $officialPath -Algorithm SHA256).Hash; CleanupManifestSha256=(Get-FileHash $manifestPath -Algorithm SHA256).Hash }
     return @{root=$root; targets=$targets; official=$official; manifest=$manifest; args=$args}
 }
@@ -435,6 +436,7 @@ try {
     Remove-Item -LiteralPath $keyRoot -Recurse -Force
     $movedIn = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $keyOther + "' -NewName '" + (Split-Path $keyRoot -Leaf) + "'")
     $case = New-Case 'moved-in'; $a = $case.args
+    $a.Remove('FixtureMarkerKey')
     $a.BackupRoot = Join-Path $keyRoot 'backup'; $a.RollbackManifestPath = Join-Path $keyRoot 'backup\rollback.json'
     $refusedApply = Read-Result (& $applyScript @a)
     $gate = @($refusedApply.gates | Where-Object { $_.gateId -eq 'recovery-storage-trusted' })
@@ -450,6 +452,44 @@ try {
     $restored = Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply)
     if ($restored.status -ne 'success') { Write-Host ($restored | ConvertTo-Json -Depth 12) }
     Assert ($applied.status -eq 'success' -and $restored.status -eq 'success' -and (Get-Content (Join-Path $case.targets[0] 'nested\data.txt') -Raw).Trim() -eq 'original cache') 'Once the data folder is protected again, the cleanup saves its backup there and the restore brings the files back'
+    $side = New-Case 'unmarked-storage'
+    $sideArgs = $side.args
+    $sideArgs.Remove('FixtureMarkerKey')
+    $sideArgs.Remove('AllowDisposableFixtureApply')
+    $unmarked = Read-Result (& $applyScript @sideArgs)
+    $gate = @($unmarked.gates | Where-Object { $_.gateId -eq 'recovery-storage-trusted' })
+    $kept = (Test-Path $side.targets[0]) -and (Test-Path $side.targets[1])
+    $kept = $kept -and -not (Test-Path $sideArgs.RollbackManifestPath)
+    $message = "A cleanup won't save its only backup outside a protected folder, and removes nothing"
+    Assert ($unmarked.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and $kept) $message
+    $side = New-Case 'forged-replay'
+    $sideArgs = $side.args
+    $sideArgs.Remove('FixtureMarkerKey')
+    $sideArgs.Remove('AllowDisposableFixtureApply')
+    $remover = Join-Path $side.root 'remover.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\whoami.exe') -Destination $remover
+    Set-Remover $side $remover @()
+    $side.official.commands[0].executableSha256 = '0' * 64
+    Refresh-Hashes $side
+    New-Item -ItemType Directory -Path $sideArgs.BackupRoot -Force | Out-Null
+    $forged = @{
+        appId = 'fixture:app'
+        officialPreviewSha256 = $sideArgs.OfficialPreviewSha256
+        cleanupManifestSha256 = $sideArgs.CleanupManifestSha256
+    }
+    Write-Input $forged $sideArgs.RollbackManifestPath
+    $replayed = Read-Result (& $applyScript @sideArgs)
+    $gate = @($replayed.gates | Where-Object { $_.gateId -eq 'reviewed-executable-unchanged' })
+    $kept = Test-Path $side.targets[0]
+    $message = 'A cleanup reads a saved run only from a protected folder'
+    Assert ($replayed.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and $kept) $message
+    $forgedManifest = Join-Path $side.root 'forged\rollback.json'
+    New-Item -ItemType Directory -Path (Split-Path $forgedManifest) -Force | Out-Null
+    [IO.File]::WriteAllText($forgedManifest, 'not a saved manifest')
+    $unread = Read-Result (& $restoreScript -RollbackManifestPath $forgedManifest @realRestore)
+    $gate = @($unread.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
+    $message = 'A restore checks its folder before it reads the saved manifest'
+    Assert ($unread.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking) $message
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
