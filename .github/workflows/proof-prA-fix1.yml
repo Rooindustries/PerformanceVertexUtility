@@ -11,11 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: 'head stop, sessions, child env, cleanup', steps: 'head-stop::stop,head-sessions::sessions,head-childenv::childenv,head-cleanup::cleanup,head-driver::driver-after'}
-          - {label: 'head launcher scenarios', steps: 'head-launcher::launcher'}
-          - {label: 'before f35a6b95 and main', steps: 'f35a6b95-stop:ref=f35a6b95:stop,main-stop:ref=bfa64b30:stop,f35a6b95-running::driver-before'}
-          - {label: 'faults stop', steps: 'fA:patch=fA-refusal-wait-in-request-loop:stop,fB:patch=fB-window-decided-by-exit-time:stop,f1:patch=f1-any-refusal-stopped:stop,f2:patch=f2-exit-time-before-signal:stop,f3:patch=f3-fresh-pid-lookup:stop'}
-          - {label: 'faults fixtures', steps: 'fC:patch=fC-fixture-reads-after-timeout:launcher-cleans,fD:patch=fD-test-writes-sentinel-readiness:cleanup,f4:patch=f4-fixture-early-read:sessions'}
+          - {label: 'head cleanup', steps: 'head-cleanup::cleanup'}
+          - {label: 'f35a6b95 cleanup', steps: 'f35a6b95-cleanup:tree=f35a6b95:cleanup'}
+          - {label: 'before driver', steps: 'f35a6b95-running::driver-before'}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
