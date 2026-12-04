@@ -41,7 +41,14 @@ try {
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
-            {$_ -in 'registry-hook','test-modules'} {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}
+            {$_ -in 'registry-hook','test-modules'} {
+                $saved=$env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
+                [IO.File]::WriteAllText((Join-Path $work 'roo-industries-fixture.marker'),'')
+                $env:ROO_INDUSTRIES_TEST_DATA_ROOT=[IO.Directory]::CreateDirectory((Join-Path $work 'data')).FullName
+                $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT='Software\RooIndustriesChildEnvFixture-'+[Guid]::NewGuid().ToString('N')
+                try {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}
+                finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$saved}
+            }
             default {& $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode}
         }
         if($LASTEXITCODE -ne 0){$failed+=$name;Write-Output ('FAILED '+$name+' (exit '+$LASTEXITCODE+')')}
