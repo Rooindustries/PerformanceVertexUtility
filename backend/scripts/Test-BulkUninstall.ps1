@@ -490,6 +490,15 @@ function global:Get-FileHash {
     [IO.File]::WriteAllText($case.markers[0],'reinstalled after preview')
     $changedRegistration=Read-Result (& $runScript @a)
     Assert ($changedRegistration.status -eq 'needs-reconciliation' -and $changedRegistration.data.entries[0].attemptCount -eq 0 -and -not(Test-Path $case.counter)) 'A changed installed record invalidates the reviewed removal command before dispatch'
+    $case=New-Case 'denied-dispatch';$a=$case.args;$journalFile=$a.JournalPath
+    $deny="Set-PSBreakpoint -Command Write-RooIndustriesOperationJson -Action { if(`$global:rooDenied){(Get-Item -LiteralPath '$journalFile').IsReadOnly=`$false} "+
+        "elseif(`$JournalEntry.state -eq 'dispatching'){`$global:rooDenied=`$true;(Get-Item -LiteralPath '$journalFile').IsReadOnly=`$true} }|Out-Null"
+    [void](Invoke-ChildQueue $a $deny $case.directory)
+    (Get-Item -LiteralPath $journalFile).IsReadOnly=$false
+    $denied=(Read-RooIndustriesOperationJson $journalFile).data.entries[0]
+    Assert ($denied.attemptCount -eq 0 -and $denied.error -like '*denied*' -and (Test-Path $case.markers[0]) -and -not(Test-Path $case.counter)) 'A removal whose dispatch can''t be saved launches nothing and records no attempt'
+    $resumed=Read-Result (& $runScript @a)
+    Assert ($resumed.data.entries[0].attemptCount -eq 1 -and -not(Test-Path $case.markers[0])) 'Applying the list again removes the app that denied save never launched'
     $case=New-Case 'overlapping-queue' 'keep';$a=$case.args
     $first=Read-Result (& $runScript @a)
     $otherPlan=Read-RooIndustriesOperationJson $case.planPath;$otherPlan.data.data.queueId=[guid]::NewGuid().ToString('N')

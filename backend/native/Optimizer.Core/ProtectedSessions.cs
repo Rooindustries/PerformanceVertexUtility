@@ -1,5 +1,6 @@
 #nullable enable
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -327,7 +328,12 @@ public sealed class ProtectedSessions
                     cancellation.WaitHandle.WaitOne(2000);
                 }
             }
-            catch (Exception error) when (!OperationFiles.NotRecorded(error)) { state.Errors.Add(error.Message); Save(root, state); }
+            catch (Exception error) when (!OperationFiles.NotRecorded(error))
+            {
+                state.Errors.Add(error.Message);
+                try { Save(root, state); }
+                catch { recorded = false; ExceptionDispatchInfo.Throw(error); }
+            }
             catch { recorded = false; throw; }
             finally
             {

@@ -77,7 +77,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
             transaction.Commit();
             return ReconcileReceipt(journal, journalPath);
         }
-        catch (Exception error)
+        catch (Exception error) when (!OperationFiles.NotRecorded(error))
         {
             journal.Error = error.Message;
             journal.Status = "needsReconciliation";
@@ -118,7 +118,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
             transaction.Commit();
             return ReconcileReceipt(journal, journalPath);
         }
-        catch (Exception error)
+        catch (Exception error) when (!OperationFiles.NotRecorded(error))
         {
             journal.Error = error.Message;
             journal.Status = "needsReconciliation";
@@ -238,5 +238,5 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
     }
 
     private static bool Within(string path, string root) => string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
-    private static void Save(string path, RegistryCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private static void Save(string path, RegistryCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Record(path, journal); }
 }

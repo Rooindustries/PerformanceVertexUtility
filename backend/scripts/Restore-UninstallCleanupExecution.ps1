@@ -71,7 +71,7 @@ try {
         $fixtureRootInTemp = Test-CleanupRestorePathInsideTemp $fixtureRoot
         $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
     }
-    $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })
+    $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true -and (Get-RooIndustriesUninstallPropertyValue $_ 'deleteAttempted' $true) -eq $true })
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
     $conflicts = @($backups | Where-Object { Test-Path -LiteralPath ([string]$_.backupPath) } | ForEach-Object {

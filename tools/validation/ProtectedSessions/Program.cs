@@ -173,6 +173,19 @@ try{
  Restored(deniedRoot);
  Check(State(deniedRoot).Errors.All(error=>!error.Contains("is denied")),"The failed launch intent save is never saved again into the session record");
  worker.Dispose();worker=null;
+ var errorPreview=Review("denied-error-save");var errorRoot=Path.Combine(root,"session-denied-error-save");var stamp=File.GetLastWriteTimeUtc(gamePath);
+ Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DENY_SAVE","session.json|The game binary changed");
+ try{worker=Run(errorPreview,errorRoot,hookedWorkerExe);}finally{Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DENY_SAVE",null);}
+ Until(()=>File.Exists(Path.Combine(errorRoot,"session.json"))&&State(errorRoot).Status=="armed","Error-save session did not arm");
+ try{
+  File.SetLastWriteTimeUtc(gamePath,stamp.AddSeconds(5));
+  var stopped=worker.WaitForExit(60000)&&worker.ExitCode!=0&&!File.Exists(Path.Combine(errorRoot,"worker-result.json"));
+  var failure=stopped?OperationFiles.Read<JsonElement>(Path.Combine(errorRoot,"worker-error.json")):default;
+  Check(stopped&&failure.GetProperty("type").GetString()=="InvalidOperationException"&&failure.GetProperty("error").GetString()!.StartsWith("The game binary changed"),
+   "A Game Session whose error can't be saved stops with its first error instead of releasing in place");
+ }finally{File.SetLastWriteTimeUtc(gamePath,stamp);}
+ Restored(errorRoot);
+ worker.Dispose();worker=null;
  var conflictPreview=Review("conflict");var conflictRoot=Path.Combine(root,"session3");worker=Run(conflictPreview,conflictRoot);Until(()=>File.Exists(Path.Combine(conflictRoot,"session.json"))&&State(conflictRoot).Status=="armed","Conflict session did not arm");
  using(var game=Launch(4)){
   Until(()=>State(conflictRoot).Status=="active","Conflict-test controls not applied");Oracle.SetGpu(game,1);

@@ -309,8 +309,9 @@ function Invoke-RooIndustriesBulkEntry {
         try {$digest=([BitConverter]::ToString($sha.ComputeHash($executableLease))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
         if ($digest -cne $Entry.executableSha256) {throw 'Removal executable changed after review.'}
         if (Test-RooIndustriesCleanupReparsePath ([string]$Entry.executable)) {throw 'The removal executable is now reached through a link. Create a fresh plan.'}
+        $previousState=$JournalEntry.state
         $JournalEntry.state='dispatching'; $JournalEntry.attemptCount++; $JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp
-        Write-RooIndustriesOperationJson $Journal $JournalPath
+        try {Write-RooIndustriesOperationJson $Journal $JournalPath} catch {$JournalEntry.state=$previousState;$JournalEntry.attemptCount--;throw}
         Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath
         try {
             $process=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended([string]$Entry.executable,(Get-RooIndustriesBulkArguments $Entry),[string]$Entry.workingDirectory)

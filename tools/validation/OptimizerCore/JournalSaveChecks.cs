@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32;
 using RooIndustries.Optimizer;
 using H = DataRootHarness;
 
@@ -13,7 +14,8 @@ static class JournalSaveChecks
         var armed = true;
         OperationFiles.Writing = (path, bytes) =>
         {
-            if (!armed || !string.Equals(path, Path.GetFullPath(journal), StringComparison.OrdinalIgnoreCase)) return;
+            if (!string.Equals(path, Path.GetFullPath(journal), StringComparison.OrdinalIgnoreCase)) return;
+            if (!armed) throw new IOException("A later save of the journal also failed.");
             if (!Encoding.UTF8.GetString(bytes).Contains("\"" + status + "\"", StringComparison.Ordinal)) return;
             armed = false;
             throw denied;
@@ -28,6 +30,7 @@ static class JournalSaveChecks
         RunProcessControls(check);
         RunFileCleanup(check);
         RunRestorePoint(check);
+        RunApplicationCleanup(check);
     }
 
     static void RunProcessControls(Action<bool, string> check)
@@ -147,12 +150,82 @@ static class JournalSaveChecks
             OperationFiles.Write(preview, new RestorePointPreview(OperationOwner.Current(), id, "Roo Industries settings " + id, [], null));
             var stopped = Stops(journal, "creating", () => RestorePoints.Create(preview, OperationFiles.HashFile(preview), journal));
             var saved = OperationFiles.Read<RestorePointJournal>(journal);
-            check(stopped && saved is { Phase: "prepared", Sequence: 0, FrequencyRestored: true },
-                "A restore point whose creating step can't be saved stops before asking Windows, and its record never claims a creation that would block the next request | got: "
+            check(stopped && saved is { Phase: "prepared", Sequence: 0 },
+                "A restore point whose creating step can't be saved stops with that error before asking Windows, and its record never claims a creation that would block the next request | got: "
                 + saved.Phase + " " + saved.Sequence);
         }
         finally { Directory.Delete(directory, true); }
         check(!Directory.Exists(directory), "Journal save validation removes its restore point records");
+    }
+
+    static void RunApplicationCleanup(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("journal-save-application");
+        var registryRoot = "Software\\RooIndustriesJournalSaveTests\\" + Guid.NewGuid().ToString("N");
+        var registryPath = registryRoot + "\\Roo Industries Journal Example";
+        var source = Path.Combine(root, "Roo Industries Journal Example");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "settings.txt"), "original settings");
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        OwnedRegistryKey? owned = null;
+        var previews = new List<ApplicationCleanupPreview>();
+        try
+        {
+            owned = OwnedRegistryKey.Create(hive, registryRoot);
+            using (var key = hive.CreateSubKey(registryPath)) { key.SetValue("Setting", "original registry"); }
+            var authority = new CleanupAuthority
+            {
+                AppId = "fixture:journal-save-app", ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
+                ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+            };
+            var application = new CleanupApplication { AppId = authority.AppId, DisplayName = "Roo Industries Journal Example", Publisher = "Roo Industries", InstallLocation = source, PackageFamilyName = null };
+            var context = new CleanupContext(Path.Combine(root, "queue.json"), authority, application, [], true);
+            var engine = new ApplicationCleanup(() => context, [root], [new("CurrentUser", "Registry64", registryRoot, "key", null)]);
+            var selected = engine.Scan(CancellationToken.None).Candidates.Select(item => item.ItemId).ToArray();
+            (string Review, string Hash, string Journal, string Registry) Review(string name)
+            {
+                var review = Path.Combine(root, name, "review.json");
+                var preview = engine.Preview(review, selected, true, true);
+                previews.Add(preview);
+                return (review, OperationFiles.HashFile(review), Path.Combine(root, name, "journal.json"), preview.Registry!.JournalPath);
+            }
+            string Present()
+            {
+                using var key = hive.OpenSubKey(registryPath);
+                return (key?.GetValue("Setting") as string ?? "gone") + " " + (File.Exists(Path.Combine(source, "settings.txt")) ? File.ReadAllText(Path.Combine(source, "settings.txt")) : "gone");
+            }
+
+            var apply = Review("apply");
+            var stopped = Stops(apply.Journal, "applying", () => engine.Apply(apply.Review, apply.Hash, apply.Journal));
+            var saved = OperationFiles.Read<ApplicationCleanupJournal>(apply.Journal);
+            var state = saved.RegistryStatus + "|" + saved.FileStatus + " " + Present();
+            check(stopped && state == "| original registry original settings",
+                "An application cleanup whose step can't be saved stops with that error and never records a step it didn't start | got: " + state);
+            stopped = Stops(apply.Registry, "commitIntent", () => engine.Apply(apply.Review, apply.Hash, apply.Journal));
+            state = OperationFiles.Read<RegistryCleanupJournal>(apply.Registry).Status + " " + Present();
+            check(stopped && state == "preparing original registry original settings",
+                "A registry cleanup whose commit intent can't be saved stops with that error and commits nothing | got: " + state);
+
+            var restore = Review("restore");
+            var applied = engine.Apply(restore.Review, restore.Hash, restore.Journal);
+            var registry = new RegistryCleanupEngine(() => authority);
+            stopped = Stops(restore.Registry, "restoreIntent", () => registry.Restore(restore.Registry));
+            state = OperationFiles.Read<RegistryCleanupJournal>(restore.Registry).Status + " " + Present();
+            check(applied.Status == "applied" && stopped && state == "applied gone gone",
+                "A registry cleanup Undo whose intent can't be saved stops with that error and its record still says the cleanup is applied | got: " + state);
+            var restored = engine.Restore(restore.Journal);
+            state = Present();
+            check(restored.Status == "restored" && state == "original registry original settings", "The next application cleanup Undo puts the registry and files back | got: " + state);
+        }
+        finally
+        {
+            foreach (var preview in previews)
+                if (preview.Registry is { } part && File.Exists(part.PreviewPath))
+                    hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
+            owned?.Dispose();
+            Directory.Delete(root, true);
+        }
+        check(!Directory.Exists(root), "Journal save validation removes its application cleanup files, registry data and receipts");
     }
 }
 #endif

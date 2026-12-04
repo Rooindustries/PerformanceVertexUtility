@@ -66,7 +66,7 @@ public static class RestorePoints
         using var guard = OperationFiles.Lock(journalPath);
         var journal = File.Exists(journalPath) ? OperationFiles.Read<RestorePointJournal>(journalPath) : new(hash, "prepared", 0, false);
         if (journal.ReviewHash != hash) throw new InvalidDataException("The restore-point journal belongs to another review.");
-        void Record(RestorePointJournal next) { OperationFiles.Write(journalPath, next); journal = next; }
+        void Record(RestorePointJournal next) { OperationFiles.Record(journalPath, next); journal = next; }
         if (journal.Result is { } result && (result.Created || !journal.EndConfirmed || journal.Sequence <= 0))
         {
             if (!journal.FrequencyRestored)
@@ -77,8 +77,9 @@ public static class RestorePoints
             var available = result.Point is not null && List().Any(point => point.Sequence == result.Point.Sequence && point.Description == result.Point.Description);
             return result with { AvailableNow = available };
         }
-        OperationFiles.Write(journalPath, journal);
+        Record(journal);
         var frequencyFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "frequency-review.json");
+        Exception? failure = null;
         try
         {
             if (plan.Frequency is not null)
@@ -103,10 +104,17 @@ public static class RestorePoints
             Record(journal with { Phase = verified.Pending ? "awaiting-verification" : "finished", Result = verified.Pending ? null : verified });
             return verified;
         }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
+        }
         finally
         {
             RestoreFrequency(plan, journalPath, Store);
-            Record(journal with { FrequencyRestored = true });
+            if (failure is null || !OperationFiles.NotRecorded(failure))
+                try { Record(journal with { FrequencyRestored = true }); }
+                catch (Exception) when (failure is not null) { }
         }
     }
     private static void RestoreFrequency(RestorePointPreview plan, string journalPath, Func<ITweakStore> store)

@@ -235,7 +235,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             }
             journal.Status = "applied";
         }
-        catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
+        catch (Exception error) when (!OperationFiles.NotRecorded(error)) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
         Save(journalPath, journal);
         if (journal.Status == "applied" && saved is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
         return journal;
@@ -347,5 +347,5 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         return journal;
     }
 
-    private static void Save(string path, ApplicationCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private static void Save(string path, ApplicationCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Record(path, journal); }
 }

@@ -112,6 +112,19 @@ function Copy-ApplyPackageBackup {
     }
 }
 
+function Write-ApplyPackageIntent {
+    param([object]$Journal, [string]$Path, [object]$Item, [string]$Field)
+    $started = $Journal.executionStarted
+    $Item.$Field = $true
+    $Journal.executionStarted = $true
+    try { Write-RooIndustriesCleanupJournal $Journal $Path }
+    catch {
+        $Item.$Field = $false
+        $Journal.executionStarted = $started
+        throw
+    }
+}
+
 function Remove-ApplyPackageTarget {
     param([object]$Item)
     $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
@@ -285,9 +298,7 @@ try {
                         }
                         Remove-Item -LiteralPath $claimPath -Force
                     }
-                    $journal.officialRunnerAttempted = $true
-                    $journal.executionStarted = $true
-                    Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
+                    Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $journal 'officialRunnerAttempted'
                     $executionStarted = $true
                     Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = $false; invocation = $null }) $claimPath
                     $executableLease = $null
@@ -333,9 +344,7 @@ try {
             }
             foreach ($backup in $backupRecords) {
                 if ((Test-RooIndustriesCleanupReparsePath $backup.source -Recurse) -or (Test-RooIndustriesCleanupReparsePath $backup.backupPath -Recurse)) { throw 'A cleanup or backup path changed to a reparse path.' }
-                $backup.deleteAttempted = $true
-                $journal.executionStarted = $true
-                Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
+                Write-ApplyPackageIntent $journal $resolvedRollbackManifestPath $backup 'deleteAttempted'
                 $executionStarted = $true
                 $backup.deleted = Remove-ApplyPackageTarget ([pscustomobject]@{ target = $backup.source })
                 $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })

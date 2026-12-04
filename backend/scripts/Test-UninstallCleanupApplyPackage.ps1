@@ -369,6 +369,22 @@ try {
     Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
     $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
+    foreach ($nth in 1, 2) {
+        $case=New-Case "denied-intent-$nth"; $a=$case.args
+        $journalFile=$a.RollbackManifestPath
+        $deny="Set-PSBreakpoint -Command Write-RooIndustriesCleanupJournal -Action { if (`$global:rooDenied) { (Get-Item -LiteralPath '$journalFile').IsReadOnly=`$false } " +
+            "elseif (@(`$journal.fileBackups | Where-Object deleteAttempted).Count -eq $nth) { `$global:rooDenied=`$true; (Get-Item -LiteralPath '$journalFile').IsReadOnly=`$true } } | Out-Null"
+        [void](Invoke-ChildApply $a $deny $case.root)
+        (Get-Item -LiteralPath $journalFile).IsReadOnly=$false
+        $saved=Get-Content -LiteralPath $journalFile -Raw | ConvertFrom-Json
+        $tried=@($saved.fileBackups | Where-Object deleteAttempted).Count
+        $replay=Read-Result (& $applyScript @a)
+        Assert ($tried -eq $nth - 1 -and [bool]$saved.executionStarted -eq ($nth -gt 1) -and $replay.summary.restoreReady -eq ($nth -gt 1) -and (Test-Path $case.targets[0]) -eq ($nth -eq 1) -and (Test-Path $case.targets[1])) "A cleanup whose delete intent $nth can't be saved records no deletion it never tried"
+        Remove-Item -LiteralPath $case.targets[1] -Force
+        $undo=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+        $cache=Join-Path $case.targets[0] 'nested\data.txt'
+        Assert ($undo.status -eq 'success' -and -not (Test-Path $case.targets[1]) -and (Get-Content $cache -Raw).Trim() -eq 'original cache') "Undo after it puts back only what it deleted, and keeps a file removed since then removed ($nth)"
+    }
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
