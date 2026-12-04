@@ -21,7 +21,7 @@ static class JournalSaveChecks
             throw denied;
         };
         try { run(); return false; }
-        catch (Exception error) when (ReferenceEquals(error, denied)) { return true; }
+        catch (Exception error) { return ReferenceEquals(error, denied); }
         finally { OperationFiles.Writing = null; }
     }
 
