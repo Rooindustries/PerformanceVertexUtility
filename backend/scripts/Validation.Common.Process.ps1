@@ -191,16 +191,17 @@ function Test-RooIndustriesLimitedEnded($Launch) {
     return $null -eq $Launch.target -or $Launch.target.HasExited
 }
 
-function Stop-RooIndustriesLimited($Launch) {
-    $process = $Launch.target
-    if ($null -eq $process) { return }
+function Stop-RooIndustriesProcess($Process) {
+    if ($null -eq $Process) { return }
     try {
-        if (-not $process.HasExited) { $process.Kill() }
-        if (-not $process.WaitForExit(15000)) { "process $($process.Id) was still running 15 s after it was ended" }
+        if (-not $Process.HasExited) { $Process.Kill() }
+        if (-not $Process.WaitForExit(15000)) { "process $($Process.Id) was still running 15 s after it was ended" }
     } catch {
-        if (-not $process.HasExited) { "process $($process.Id) could not be stopped: $($_.Exception.Message)" }
+        if (-not $Process.HasExited) { "process $($Process.Id) could not be stopped: $($_.Exception.Message)" }
     }
 }
+
+function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesProcess $Launch.target }
 
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -212,7 +213,7 @@ function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
             Start-Sleep -Milliseconds 500
         }
         if ($null -eq $launch.identity) {
-            "the non-elevated test process for $($launch.marker) could not be identified, so none was stopped"
+            "the non-elevated test process for $($launch.marker) could not be identified, so it was left to runas's job"
         } elseif (-not $ended) {
             "a non-elevated test process was still running after $Seconds s"
             try { Stop-RooIndustriesLimited $launch }

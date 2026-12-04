@@ -64,6 +64,7 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
         gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
         processorSeconds=[double]$finish.processorSeconds}
 }
+function Stop-Fixture($Process){foreach($problem in @(Stop-RooIndustriesProcess $Process)){throw $problem}}
 function Start-Limited([string]$Script){return (Start-RooIndustriesLimited $root $Script $limitedLaunches)}
 function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory $Name),'3600')
@@ -154,7 +155,7 @@ try {
     $snapshot=Core 'process-status' @{processId=$first.Id}
     $closed=Start-Probe
     $closedId=$closed.Id
-    $closed.Kill();$closed.WaitForExit();$closed.Dispose()
+    Stop-Fixture $closed;$closed.Dispose();$null=$probes.Remove($closed)
     $closedMessage=$null
     try {Core 'process-status' @{processId=$closedId}|Out-Null} catch {$closedMessage=$_.Exception.Message}
     Assert ($closedMessage -eq 'The target process has exited.') 'Reading an app that has closed reports that it exited instead of a raw Windows error'
@@ -306,7 +307,7 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $workerProcess=Get-Process -Id $workerIdentity.processId
     Assert ($workerProcess.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq $workerIdentity.creationTimeFileTimeUtc) 'The crash test targets the exact governor instance'
     Stop-Process -Id $workerIdentity.processId -Force
-    $workerProcess.WaitForExit()
+    Stop-Fixture $workerProcess
     $dead=Core 'policy-status'
     Assert ($dead.hostRunning -eq $false -and $dead.state.status -eq 'running') 'A killed governor is reported as not running even though its last record says running'
     Add-Type -AssemblyName System.Web.Extensions
@@ -376,7 +377,7 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
         $short=Start-Probe
         $null=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($short.Handle) -eq $memory} $governor
         if($index -eq 0){$heldSeconds=$held.Elapsed.TotalSeconds}
-        $short.Kill();$short.WaitForExit()
+        Stop-Fixture $short
     }
     Note 'heldGovernorSeconds' $heldSeconds
     Assert ($heldSeconds -ge 5) 'A short-lived process started while the governor is held for 8 s still gets its rule once the governor goes on'
@@ -390,7 +391,7 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $missedClock=[Diagnostics.Stopwatch]::StartNew();$missed=$null
     try {$null=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($other.Handle) -eq $memory} $governor} catch {$missed=$_.Exception.Message}
     $missedSeconds=$missedClock.Elapsed.TotalSeconds
-    $other.Kill();$other.WaitForExit()
+    Stop-Fixture $other
     Note 'neverAppliedWait' ([ordered]@{seconds=[Math]::Round($missedSeconds,1);message=$missed})
     Assert ($missed -like 'A short-lived process did not get its rule after * s of wall clock and * s of governor processor time, past its 30 s wall-clock cap.' -and $missedSeconds -ge 30 -and $missedSeconds -lt 35) 'A process the governor never gives its rule fails the wait at its 30 s wall-clock cap, naming the governor processor time it used'
 
@@ -452,7 +453,7 @@ public static class RooIndustriesGovernorDenied {
     $reported=@($deniedPaused.worker.state.instances|Where-Object {$_.process.processId -eq $deniedLater.Id})
     Note 'deniedAfterApplyPause' ([ordered]@{status=$reported[0].status;error=$reported[0].error;stateStatus=$deniedPaused.worker.state.status;controls=(Read-Controls $deniedLater)})
     Assert ($reported.Count -eq 8 -and @($reported|Where-Object {$_.status -eq 'conflict' -and $_.errorKind -eq 'denied' -and $_.error -like '*Win32 5*'}).Count -eq 8 -and $deniedPaused.worker.state.status -eq 'stoppedWithConflicts' -and (Same (Read-Controls $deniedLater) $wanted)) 'Pause cannot restore a process that denies access and reports it instead of claiming success'
-    foreach($fixture in @($deniedNow,$deniedLater)){$fixture.Kill();$fixture.WaitForExit()}
+    foreach($fixture in @($deniedNow,$deniedLater)){Stop-Fixture $fixture}
     Worker 'Resume'|Out-Null
     Core 'rule-delete' @{ruleId=$deniedRule.ruleId}|Out-Null
     $afterDenied=Worker 'Sync'
@@ -475,7 +476,7 @@ public static class RooIndustriesGovernorDenied {
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null
     $midway=Wait-Until {@((Read-RooIndustriesOperationJson $crashInstance.journalPath).data.changes|Where-Object {$_.status -eq 'restored'}).Count -eq 1} 120 100
-    $manual.Kill();$manual.WaitForExit()
+    Stop-Fixture $manual
     $crashJournal=(Read-RooIndustriesOperationJson $crashInstance.journalPath).data
     $controlsAtCrash=Read-Controls $first
     Note 'crashDuringRestore' ([ordered]@{journalStatus=$crashJournal.status;changes=@($crashJournal.changes|ForEach-Object {$_.name+':'+$_.status});controls=$controlsAtCrash})
@@ -649,7 +650,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     }
     if($taskName -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)){try {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     if($sessionActive){try {& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $sessionRoot -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
-    foreach($probe in $probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit();$probe.Dispose()} catch {}}
+    foreach($probe in $probes){
+        try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
+        $probe.Dispose()
+    }
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
