@@ -427,35 +427,43 @@ try {
     $secondClock = Variant 'Start-SecondClock' '($stopwatch.Elapsed.TotalSeconds + $PollIntervalSeconds)' '($stopwatch.ElapsedMilliseconds / 1000 + $PollIntervalSeconds)'
     $afterLoop = '    $sessionStatus = if ($errors.Count -gt 0) {'
     $crash = Variant 'Start-CrashAfterLoop' $afterLoop ("    exit 23`r`n" + $afterLoop)
+    $noResult = Variant 'Start-NoResult' $afterLoop ("    exit 0`r`n" + $afterLoop)
     $ownEnd = 'The game-tune session ended on its own before the test released it.'
     $expired = 'The game-tune session hold expired before the test released it.'
     foreach ($case in @(
-            @{ name = 'hold-second-clock'; script = $secondClock; seconds = 240; poll = 1; late = $false; said = $ownEnd },
-            @{ name = 'hold-expired'; script = $startScript; seconds = 0; poll = 1; late = $false; said = $expired },
-            @{ name = 'hold-late-release'; script = $startScript; seconds = 30; poll = 60; late = $true; said = $expired },
-            @{ name = 'hold-crash-after-release'; script = $crash; seconds = 240; poll = 1; late = $false; said = 'The game-tune session exited with code * after its release.' })) {
+            @{ name = 'hold-second-clock'; script = $secondClock; seconds = 240; poll = 1; said = $ownEnd },
+            @{ name = 'hold-expired'; script = $startScript; seconds = 0; poll = 1; said = $expired },
+            @{ name = 'hold-late-wait'; script = $startScript; seconds = 5; poll = 60; pause = 'held'; said = $expired },
+            @{ name = 'hold-late-release'; script = $startScript; seconds = 5; poll = 60; pause = 'hold'; said = $expired },
+            @{ name = 'hold-release-across-poll'; script = $startScript; seconds = 4; poll = 8; said = '' },
+            @{ name = 'hold-stale-result'; script = $noResult; seconds = 240; poll = 1; stale = (Join-Path $root 'hold-release-across-poll\result.json'); said = 'The game-tune session left no complete result for this run after its release.' },
+            @{ name = 'hold-crash-after-release'; script = $crash; seconds = 240; poll = 1; said = 'The game-tune session exited with code * after its release.' })) {
         $directory = Join-Path $root $case.name
         $game = Probe $directory
         $profile = Join-Path $directory 'profile.json'
         $state = Join-Path $directory 'state'
         Write-RooIndustriesOperationJson $probeProfile $profile
+        if ($case.stale) { Copy-Item -LiteralPath $case.stale -Destination (Join-Path $directory 'result.json') }
         $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = $case.poll; MaxDurationSeconds = $case.poll; ConfirmApply = $true }
         $controller = Start-RooIndustriesHeldGameTune $directory '' $case.script $parameters $case.seconds
         $owned.Add($controller) | Out-Null
-        if ($case.late) {
+        $pause = $null
+        if ($case.pause) {
             $message = ''
             try { Wait-RooIndustriesGameTuneHold $controller $directory } catch { $message = $_.Exception.Message }
             Check ($message -eq '') "$($case.name) is held before its deadline: $message"
-            $until = [long][IO.File]::ReadAllText((Join-Path $directory 'hold-until'))
-            Start-Sleep -Milliseconds ([Math]::Max(0, [int](($until - [datetime]::UtcNow.Ticks) / 10000)) + 500)
+            $pause = Set-PSBreakpoint -Variable $case.pause -Mode Write -Action { Start-Sleep -Milliseconds 5500 }
         }
         $message = ''
         try {
-            if ($case.seconds -eq 0) { Wait-RooIndustriesGameTuneHold $controller $directory }
+            if ($case.seconds -eq 0 -or $case.pause -eq 'held') { Wait-RooIndustriesGameTuneHold $controller $directory }
             else { Complete-RooIndustriesGameTuneHold $controller $directory }
-        } catch { $message = $_.Exception.Message }
-        Check ($message -clike $case.said) "$($case.name) fails the hold by name: $message"
-        if ($case.late) { Stop-RooIndustriesValidationProcess $controller }
+        } catch { $message = $_.Exception.Message } finally { if ($pause) { Remove-PSBreakpoint -Breakpoint $pause } }
+        Check ($message -clike $case.said) "$($case.name) gives its verdict by name: $message"
+        if ($case.pause) {
+            Check (-not (Test-Path -LiteralPath (Join-Path $directory 'release'))) "$($case.name) writes no release after its deadline"
+            Stop-RooIndustriesValidationProcess $controller
+        }
         else { Check ($controller.WaitForExit(60000)) "$($case.name) session ends within 60 s" }
         $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
         if ($path -and (Read-RooIndustriesJsonFile $path).restorable) {

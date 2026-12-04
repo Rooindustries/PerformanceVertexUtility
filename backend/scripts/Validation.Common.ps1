@@ -186,32 +186,36 @@ function Get-RooIndustriesQuotedLiteral([string]$Value) {
 
 function Start-RooIndustriesHeldGameTune([string]$Folder, [string]$Hook, [string]$Script, [hashtable]$Parameters, [int]$HoldSeconds = 240) {
     New-Item -ItemType Directory -Path $Folder -Force | Out-Null
-    $until = [datetime]::UtcNow.AddSeconds($HoldSeconds).Ticks
-    [IO.File]::WriteAllText((Join-Path $Folder 'hold-until'), [string]$until)
     if (-not $Parameters.ContainsKey('OutputPath')) { $Parameters = $Parameters + @{ OutputPath = (Join-Path $Folder 'result.json') } }
+    $run = [guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText((Join-Path $Folder 'hold.json'), (ConvertTo-Json @{ Seconds = $HoldSeconds; Output = [string]$Parameters.OutputPath; Run = $run }))
     $call = '& ' + (Get-RooIndustriesQuotedLiteral $Script)
     foreach ($name in $Parameters.Keys) {
         $value = $Parameters[$name]
         if ($value -is [bool]) { if ($value) { $call += " -$name" } }
         else { $call += " -$name " + (Get-RooIndustriesQuotedLiteral ([string]$value)) }
     }
-    $hold = "`$global:rooHold = @{ Folder = $(Get-RooIndustriesQuotedLiteral $Folder); Until = [datetime]::new($until, 'Utc') }`n" + @'
+    $hold = "`$global:rooHold = @{ Folder = $(Get-RooIndustriesQuotedLiteral $Folder); Run = '$run'; Bound = $(2 * $HoldSeconds + 10); Clock = `$null }`n" + @'
 Set-PSBreakpoint -Variable stopwatch -Mode Read -Action {
     if ($global:rooHeld) { return }
     $global:rooHeld = $true
     $stopwatch | Add-Member -MemberType ScriptProperty -Name Elapsed -Force -Value {
-        $folder = $global:rooHold.Folder
-        if ([datetime]::UtcNow -ge $global:rooHold.Until) {
-            [IO.File]::WriteAllText((Join-Path $folder 'hold-expired'), '')
+        $hold = $global:rooHold
+        if (Test-Path -LiteralPath (Join-Path $hold.Folder 'release')) {
+            [IO.File]::WriteAllText((Join-Path $hold.Folder 'ended-on-release'), '')
             return [TimeSpan]::MaxValue
         }
-        if (Test-Path -LiteralPath (Join-Path $folder 'release')) {
-            [IO.File]::WriteAllText((Join-Path $folder 'ended-on-release'), '')
+        if ($null -eq $hold.Clock) { $hold.Clock = [Diagnostics.Stopwatch]::StartNew() }
+        if ($hold.Clock.Elapsed.TotalSeconds -ge $hold.Bound) {
+            [IO.File]::WriteAllText((Join-Path $hold.Folder 'hold-expired'), '')
             return [TimeSpan]::MaxValue
         }
-        [IO.File]::WriteAllText((Join-Path $folder 'held'), '')
+        [IO.File]::WriteAllText((Join-Path $hold.Folder 'held'), '')
         return [TimeSpan]::Zero
     }
+} | Out-Null
+Set-PSBreakpoint -Command Write-RooIndustriesJsonOutput -Action {
+    Get-Variable -Name envelope -ValueOnly -ErrorAction SilentlyContinue | Add-Member -NotePropertyName holdRun -NotePropertyValue $global:rooHold.Run -Force
 } | Out-Null
 '@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hold + "`n" + $Hook + "`n" + $call))
@@ -219,33 +223,43 @@ Set-PSBreakpoint -Variable stopwatch -Mode Read -Action {
     return Start-Process $shell -ArgumentList @('-NoProfile', '-EncodedCommand', $encoded) -WindowStyle Hidden -PassThru
 }
 
-function Test-RooIndustriesGameTuneHoldExpired([string]$Folder) {
-    if (Test-Path -LiteralPath (Join-Path $Folder 'hold-expired')) { return $true }
-    return [datetime]::UtcNow.Ticks -ge [long][IO.File]::ReadAllText((Join-Path $Folder 'hold-until'))
+function Get-RooIndustriesGameTuneHoldAge([string]$Folder) {
+    $seen = [long][IO.File]::ReadAllText((Join-Path $Folder 'held-seen'))
+    return ([Diagnostics.Stopwatch]::GetTimestamp() - $seen) / [Diagnostics.Stopwatch]::Frequency
 }
 
 function Wait-RooIndustriesGameTuneHold([System.Diagnostics.Process]$Process, [string]$Folder) {
-    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    $seconds = (Read-RooIndustriesJsonFile (Join-Path $Folder 'hold.json')).Seconds
+    $seen = Join-Path $Folder 'held-seen'
+    $ready = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $exited = $Process.HasExited
-        if (Test-RooIndustriesGameTuneHoldExpired $Folder) { throw 'The game-tune session hold expired before the test released it.' }
+        $held = Test-Path -LiteralPath (Join-Path $Folder 'held')
+        if (Test-Path -LiteralPath (Join-Path $Folder 'hold-expired')) { throw 'The game-tune session hold expired before the test released it.' }
         if ($exited) { throw 'The game-tune session ended on its own before the test released it.' }
-        if (Test-Path -LiteralPath (Join-Path $Folder 'held')) { return }
-        if ([datetime]::UtcNow -ge $deadline) { throw 'The game-tune session did not reach its held end decision within 45 s.' }
+        if ($held) {
+            if (-not (Test-Path -LiteralPath $seen)) { [IO.File]::WriteAllText($seen, [string][Diagnostics.Stopwatch]::GetTimestamp()) }
+            if ((Get-RooIndustriesGameTuneHoldAge $Folder) -lt $seconds) { return }
+            throw 'The game-tune session hold expired before the test released it.'
+        }
+        if ($ready.Elapsed.TotalSeconds -ge 45) { throw 'The game-tune session did not reach its held end decision within 45 s.' }
         Start-Sleep -Milliseconds 100
     }
 }
 
 function Complete-RooIndustriesGameTuneHold([System.Diagnostics.Process]$Process, [string]$Folder) {
     Wait-RooIndustriesGameTuneHold $Process $Folder
+    $hold = Read-RooIndustriesJsonFile (Join-Path $Folder 'hold.json')
+    if ((Get-RooIndustriesGameTuneHoldAge $Folder) -ge $hold.Seconds) { throw 'The game-tune session hold expired before the test released it.' }
     [IO.File]::WriteAllText((Join-Path $Folder 'release'), '')
-    if (Test-RooIndustriesGameTuneHoldExpired $Folder) { throw 'The game-tune session hold expired before the test released it.' }
-    $exited = $Process.WaitForExit(60000)
-    if (Test-Path -LiteralPath (Join-Path $Folder 'hold-expired')) { throw 'The game-tune session hold expired before the test released it.' }
-    if (-not $exited) { throw 'The game-tune session did not exit within 60 s after the test released it.' }
-    if (-not (Test-Path -LiteralPath (Join-Path $Folder 'ended-on-release'))) { throw 'The game-tune session ended on its own before the test released it.' }
+    if (-not $Process.WaitForExit(60000)) { throw 'The game-tune session did not exit within 60 s after the test released it.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Folder 'ended-on-release'))) {
+        if (Test-Path -LiteralPath (Join-Path $Folder 'hold-expired')) { throw 'The game-tune session hold expired before the test released it.' }
+        throw 'The game-tune session ended on its own before the test released it.'
+    }
     if ($Process.ExitCode -ne 0) { throw "The game-tune session exited with code $($Process.ExitCode) after its release." }
-    if (-not (Test-Path -LiteralPath (Join-Path $Folder 'result.json'))) { throw 'The game-tune session left no result after its release.' }
+    $result = try { [IO.File]::ReadAllText($hold.Output) | ConvertFrom-Json } catch { $null }
+    if ([string]$result.holdRun -cne $hold.Run) { throw 'The game-tune session left no complete result for this run after its release.' }
 }
 
 function Invoke-RooIndustriesHeldGameTuneStart([string]$Folder, [hashtable]$Parameters) {
