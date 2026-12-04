@@ -11,7 +11,6 @@ static class OfferSnapshotChecks
     public const string PinnedPath = "tools/validation/WindowsTweaksUi/offer-snapshot.txt";
     public const string ServerInventory = "tools/validation/WindowsTweaksUi/windows-inventory-server.jsonl";
     public const string ClientInventory = "tools/validation/WindowsTweaksUi/windows-inventory-client.jsonl";
-    const int ClientBand = 26200;
     static readonly DateTimeOffset BaseClock = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     sealed class PinnedClock(DateTimeOffset now) : TimeProvider { public override DateTimeOffset GetUtcNow() => now; }
     sealed record Inputs(int Build, string Edition, bool Remote, int? Edge, int? Profile, int? Office, bool OfficeUser, bool Word16,
@@ -43,8 +42,8 @@ static class OfferSnapshotChecks
         Directory.CreateDirectory(root);
         var seedPath = Path.Combine(root, "offer-seed.json");
         FileTweakStore.Create(seedPath);
-        var (serverHeader, server) = Inventory(ServerInventory, "server");
-        var (clientHeader, client) = Inventory(ClientInventory, "client above " + ClientBand);
+        var (serverHeader, serverBuild, server) = Inventory(ServerInventory, "server");
+        var (clientHeader, _, client) = Inventory(ClientInventory, "client above " + InventoryCapture.ClientBand);
         var fixtures = new Dictionary<(int, string), Fixture>();
         var seen = new Dictionary<Inputs, Dictionary<string, Seen>>();
         var effects = new Dictionary<(string, string), string>();
@@ -72,20 +71,21 @@ static class OfferSnapshotChecks
         {
             "== offer · " + catalog.Settings.Length + " rows · " + combos.Values.Sum(list => list.Count) + " combinations · "
                 + inputs.Length + " input sets",
-            "inventory server · " + serverHeader + " · read by Server editions other than ServerRdsh, which is a client edition",
-            "inventory client above " + ClientBand + " · " + clientHeader + " · read by client editions above build " + ClientBand
+            "inventory server · " + serverHeader + " · read by Server editions other than ServerRdsh, which is a client edition, and borrowed by Server editions"
+                + " at any other build, which say so on each row's inputs line",
+            "inventory client above " + InventoryCapture.ClientBand + " · " + clientHeader + " · read by client editions above build " + InventoryCapture.ClientBand
                 + " and borrowed by client editions at or below it, which say so on each row's inputs line",
             "editions · each row gets one known edition per group its edition lists and inventories split apart, and an edition ending in *"
                 + " stands for any other edition ID that starts that way",
             "base · build " + top.Build + " · edition " + top.Edition + " · local session · Edge " + top.Edge + " · Edge profile " + top.Profile
                 + " · Office " + top.Office + " with user settings · Word Office16 path · hibernation with S4 · clock " + Stamp(top.Clock)
-                + " · " + Source(top),
+                + " · " + Source(top, serverBuild),
         };
         foreach (var row in catalog.Settings.OrderBy(row => row.Id, StringComparer.Ordinal))
         {
             var list = combos[row.Id];
             output.Add("== " + row.Id + " · " + row.Name + " · " + list.Count + " combinations");
-            output.Add("inputs · " + Dimensions(list));
+            output.Add("inputs · " + Dimensions(list, serverBuild));
             var baseline = Find(top, row.Id).Line;
             output.Add("base | " + baseline);
             output.AddRange(list.Skip(1).Where(input => Find(input, row.Id).Line != baseline)
@@ -95,12 +95,13 @@ static class OfferSnapshotChecks
         }
         return (string.Join("\n", output) + "\n").ReplaceLineEndings("\n");
 
-        (string, byte[]) Inventory(string relative, string band)
+        (string, int, byte[]) Inventory(string relative, string band)
         {
             var path = Path.Combine(repo, relative);
             var header = JsonDocument.Parse(File.ReadLines(path).First()).RootElement;
             if (header.GetProperty("band").GetString() != band) throw new InvalidDataException(relative + " is not the " + band + " inventory.");
-            return (header.GetProperty("edition").GetString() + " · build " + header.GetProperty("build").GetString(),
+            var build = header.GetProperty("build").GetString()!;
+            return (header.GetProperty("edition").GetString() + " · build " + build, int.Parse(build.Split('.')[0], CultureInfo.InvariantCulture),
                 JsonSerializer.SerializeToUtf8Bytes(CatalogSeed.Seed(OperationFiles.Read<TweakFixture>(seedPath), catalog, values: false, path),
                     OperationFiles.Json));
         }
@@ -116,7 +117,7 @@ static class OfferSnapshotChecks
         }
         TweakFixture Held(Fixture fixture, Inputs input)
         {
-            var data = JsonSerializer.Deserialize<TweakFixture>(Server(input.Edition) ? server : client, OperationFiles.Json)!;
+            var data = JsonSerializer.Deserialize<TweakFixture>(InventoryCapture.Server(input.Edition) ? server : client, OperationFiles.Json)!;
             return data with
             {
                 Context = fixture.Windows.Context, RemoteSession = input.Remote, EdgeMajor = input.Edge, EdgeProfileMajor = input.Profile,
@@ -152,7 +153,7 @@ static class OfferSnapshotChecks
         var editions = known.Concat(lists.SelectMany(list => list)).Concat(["*", "Server*"])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .GroupBy(edition => string.Concat(lists.Select(list => TweakEngine.WindowsRange(0, null, list, new(owner, "", 0, edition)) ? '1' : '0'))
-                + (Server(edition) ? 's' : 'c'))
+                + (InventoryCapture.Server(edition) ? 's' : 'c'))
             .Select(group => group.First()).ToArray();
         var requirements = (row.Requirements ?? []).Concat(gates.SelectMany(gate => gate.Requirements ?? [])).ToArray();
         int?[] Versions(int? current, string kind) => requirements.Select(text => text.Split(':'))
@@ -234,7 +235,7 @@ static class OfferSnapshotChecks
         _ => "type " + value.Type + " " + Convert.ToHexString(value.Bytes),
     };
 
-    static string Dimensions(List<Inputs> list)
+    static string Dimensions(List<Inputs> list, int serverBuild)
     {
         string Values<T>(Func<Inputs, T> pick, Func<T, string> text) => string.Join(" ", list.Select(pick).Distinct().Select(text));
         return string.Join(" · ",
@@ -248,7 +249,7 @@ static class OfferSnapshotChecks
             "Word Office16 path " + Values(input => input.Word16, word => word ? "yes" : "no"),
             "S4 " + Values(input => input.S4, capable => capable ? "yes" : "no"),
             "clocks " + Values(input => input.Clock, Stamp),
-            "inventories " + string.Join(", ", list.Select(Source).Distinct()));
+            "inventories " + string.Join(", ", list.Select(input => Source(input, serverBuild)).Distinct()));
     }
 
     static string Label(Inputs input, Inputs top)
@@ -267,11 +268,10 @@ static class OfferSnapshotChecks
         return string.Join(" · ", parts);
     }
 
-    static bool Server(string edition) => edition.StartsWith("Server", StringComparison.OrdinalIgnoreCase)
-        && !edition.Equals("ServerRdsh", StringComparison.OrdinalIgnoreCase);
-
-    static string Source(Inputs input) => Server(input.Edition) ? "server" : input.Build > ClientBand ? "client above " + ClientBand
-        : "client above " + ClientBand + " borrowed for build " + input.Build;
+    static string Source(Inputs input, int serverBuild) => InventoryCapture.Server(input.Edition)
+        ? input.Build == serverBuild ? "server" : "server borrowed for build " + input.Build
+        : input.Build > InventoryCapture.ClientBand ? "client above " + InventoryCapture.ClientBand
+        : "client above " + InventoryCapture.ClientBand + " borrowed for build " + input.Build;
 
     static string Stamp(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
 
