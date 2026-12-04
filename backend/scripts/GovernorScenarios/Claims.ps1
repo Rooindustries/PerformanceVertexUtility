@@ -329,7 +329,7 @@ function Test-ScenarioClaimsUndoUnsureKeepsPending {
     [IO.Directory]::CreateDirectory($directory)|Out-Null
     $snapshot=[ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;originalPriorityClass='BelowNormal';processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id}
     ([ordered]@{sessionId=$id;snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'backup.json') -Encoding UTF8
-    ([ordered]@{sessionId=$id;status='completed';restorable=$true;activeRestraints=@();restoredItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
+    ([ordered]@{sessionId=$id;status='completed';restorable=$true;activeRestraints=@();restoredItems=@();changedItems=@();skippedItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     Show-ClaimsJournal 'legacyUndo' $undo
     $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
@@ -478,10 +478,10 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
         controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal';outcome='applied'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id}
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     ([ordered]@{actionId='performance.governor.startSession';dryRun=$false;sessionId=$id;profileId='claims-limits';snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $backupPath -Encoding UTF8
-    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
+    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@();changedItems=@();skippedItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'A damaged saved change for another app doesn''t stop Background limits from restoring its own change (fabricated session record)'
+    Assert ($stopped.status -ne 'failed' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A damaged saved change for another app doesn''t stop Background limits from restoring its own change (fabricated session record)'
 }
 
 function Test-ScenarioClaimsUndoUnsureMemory {
@@ -542,14 +542,14 @@ function Test-ScenarioClaimsUndoSetBackBackgroundLimits {
         controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal';outcome='applied'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id}
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     ([ordered]@{actionId='performance.governor.startSession';dryRun=$false;sessionId=$id;profileId='claims-limits';snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $backupPath -Encoding UTF8
-    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
+    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@();changedItems=@();skippedItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'A Background limits restraint set the CPU priority back to the value Apply once started from (fabricated session record)'
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     Show-ClaimsJournal 'undo' $undo
     Assert ($undo.status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Undo finishes with the original CPU priority in place'
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;restored=@($stopped.restoredItems).Count;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Background limits Stop leaves the original instead of writing the Apply once value back'
+    Assert ($stopped.status -ne 'failed' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Background limits Stop leaves the original instead of writing the Apply once value back'
 }
 
 function Test-ScenarioClaimsUndoReleaseKeepsOtherValue {

@@ -222,8 +222,9 @@ function Test-ScenarioClaimsLockOrderBackground {
         $restore=@{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}
         $restored=Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' $restore
         $final=Read-Field $target.probe 'cpuPriority'
-        $put=@($restored.result.changedItems).Count
-        $left=@($restored.result.leftAsSetItems).Count
+        $controls=@($restored.result.changedItems|ForEach-Object {$_.restoredControls})
+        $put=@($controls|Where-Object {$_.control -eq 'priorityClass'}).Count
+        $left=@($restored.result.leftAsSetItems|Where-Object {$_.control -eq 'priorityClass'}).Count
         Show-ClaimsUndo ($name+' undo') $undo
         $shown=[ordered]@{status=$profile.status;original=$original;afterUndo=$afterUndo;cpu=$cpu}
         Note ($name+' background') $shown
@@ -264,6 +265,7 @@ function New-ClaimsLimitsSession($Base,$Probe,[string]$Name,[string]$Original,[s
     $state=[ordered]@{
         sessionId=$id;profileId='claims-limits';backupManifestPath=$backup;status='completed'
         sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()
+        changedItems=@();skippedItems=@();completedAtUtc=[DateTime]::UtcNow.ToString('o')
     }
     $session=Join-Path $directory 'session.json'
     ($state|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $session -Encoding UTF8
@@ -305,7 +307,9 @@ function Test-ScenarioClaimsLockOrderLimitsStop {
         $restored=(Test-ClaimsUndoRestored $undo) -and $cpu -eq 'Normal'
         Assert $restored 'Both finish one after the other and the original is in place'
         $expected=if($undoFirst){0}else{1}
-        Assert ($put -eq $expected) 'Background limits Stop writes only when it held the lock first'
+        $crashed=@($stopped.errors|Where-Object {$_.code -eq 'PROCESS_GOVERNOR_RESTORE_FAILED'})
+        $clean=$put -eq $expected -and $crashed.Count -eq 0
+        Assert $clean 'Background limits Stop writes only when it held the lock first'
     }
 }
 
