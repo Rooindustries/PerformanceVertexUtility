@@ -141,6 +141,59 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $carried=Join-Path $root 'carried.json'
+    Write-RooIndustriesOperationJson @{status='saved'} $carried
+    $temporary=New-RooIndustriesTemporaryPath $carried
+    [IO.File]::Move($carried,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddSeconds(-30))
+    $read=(Read-RooIndustriesOperationJson $carried).data.status
+    Assert ($read -eq 'saved' -and -not [IO.File]::Exists($carried) -and [IO.File]::Exists($temporary)) 'A reader reads a record left under its temporary name where it lies and never publishes it'
+    $plain=(Read-RooIndustriesJsonFile $carried).status
+    Assert ($plain -eq 'saved' -and -not [IO.File]::Exists($carried)) 'The plain JSON reader reads that record where it lies too'
+    Write-RooIndustriesOperationJson @{status='superseded'} $carried
+    $older=New-RooIndustriesTemporaryPath $carried
+    [IO.File]::Move($carried,$older)
+    [IO.File]::SetLastWriteTimeUtc($older,[DateTime]::UtcNow.AddSeconds(-60))
+    $lease=Lock-RooIndustriesOperation $carried
+    try{
+        $untouched=-not [IO.File]::Exists($carried)
+        $held=(Read-RooIndustriesOperationJson $carried -Lease $lease).data.status
+    }finally{$lease.Dispose()}
+    Assert ($untouched -and $held -eq 'saved' -and [IO.File]::Exists($carried) -and -not [IO.File]::Exists($temporary) -and -not [IO.File]::Exists($older)) 'Taking the lock publishes nothing; a read under it publishes the newest record and clears the older one'
+    $foreign=Lock-RooIndustriesOperation (Join-Path $root 'foreign.json')
+    $refusal=$null
+    try{$null=Read-RooIndustriesOperationJson $carried -Lease $foreign}catch{$refusal=$_.Exception.Message}finally{$foreign.Dispose()}
+    Assert ($refusal -like '*Only the lock for*') 'Another file''s lock may not publish a record'
+    $wide=Join-Path $root 'wide.json'
+    @{status='wide'}|ConvertTo-Json|Out-File -LiteralPath $wide -Encoding Unicode
+    Assert ((Read-RooIndustriesJsonFile $wide).status -eq 'wide' -and (Read-RooIndustriesUninstallJsonFile $wide).status -eq 'wide' -and (Read-RooIndustriesOperationJson $wide).data.status -eq 'wide') 'A record saved by Out-File as UTF-16 reads back'
+    $fresh=Join-Path $root 'fresh.json'
+    Write-RooIndustriesOperationJson @{status='writing'} $fresh
+    $freshTemporary=New-RooIndustriesTemporaryPath $fresh
+    [IO.File]::Move($fresh,$freshTemporary)
+    $lease=Lock-RooIndustriesOperation $fresh
+    try{$left=-not [IO.File]::Exists($fresh) -and [IO.File]::Exists($freshTemporary)}finally{$lease.Dispose()}
+    Assert $left 'Taking the lock leaves a write that may still be finishing under its temporary name'
+    $sessions=Join-Path $root 'fresh-sessions'
+    $freshSession=Join-Path (Join-Path $sessions 'one') 'session.json'
+    Write-RooIndustriesOperationJson @{sessionId='fresh'} $freshSession
+    $freshTemporary=New-RooIndustriesTemporaryPath $freshSession
+    [IO.File]::Move($freshSession,$freshTemporary);[IO.File]::SetLastWriteTimeUtc($freshTemporary,[DateTime]::UtcNow.AddSeconds(600))
+    Assert (@(Get-RooIndustriesOperationRecords $sessions 'session.json'|ForEach-Object {$_.FullName}) -contains $freshSession) 'Saved sessions include one still being written under its temporary name'
+    $partialSession=Join-Path (Join-Path $sessions 'two') 'session.json'
+    [IO.Directory]::CreateDirectory((Split-Path $partialSession -Parent))|Out-Null
+    $partialTemporary=New-RooIndustriesTemporaryPath $partialSession
+    [IO.File]::WriteAllText($partialTemporary,'{"sessionId":');[IO.File]::SetLastWriteTimeUtc($partialTemporary,[DateTime]::UtcNow.AddSeconds(600))
+    $partialRead=try{if($null -eq (Read-RooIndustriesOperationJson $partialSession -Optional)){'absent'}else{'read'}}catch{$_.Exception.Message}
+    Assert (@(Get-RooIndustriesOperationRecords $sessions 'session.json'|ForEach-Object {$_.FullName}) -contains $partialSession -and @(Get-RooIndustriesOperationListing (Split-Path $partialSession -Parent) '*.json') -contains $partialSession -and $partialRead -like '*still finishing*') 'A record whose first write has only partial bytes is listed while that write is fresh, and reading it says it is still finishing'
+    [IO.File]::SetLastWriteTimeUtc($partialTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    Assert (@(Get-RooIndustriesOperationListing (Split-Path $partialSession -Parent) '*.json').Count -eq 0 -and $null -eq (Read-RooIndustriesOperationJson $partialSession -Optional)) 'Once that write is stale, its partial bytes are not a record'
+    $longFolder=Join-Path $root ('long'+('l'*(200-$root.Length-6)))
+    $longRecord=Join-Path $longFolder (('r'*(245-$longFolder.Length))+'.json')
+    Write-RooIndustriesOperationJson @{status='long'} $longRecord
+    $longTemporary=New-RooIndustriesTemporaryPath $longRecord
+    [IO.File]::Move($longRecord,$longTemporary);[IO.File]::SetLastWriteTimeUtc($longTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    Assert ($longRecord.Length -eq 251 -and @(Get-RooIndustriesOperationListing $longFolder '*.json') -contains $longRecord -and (Read-RooIndustriesOperationJson $longRecord).data.status -eq 'long') 'A record 251 characters long left under its temporary name is listed and read'
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named

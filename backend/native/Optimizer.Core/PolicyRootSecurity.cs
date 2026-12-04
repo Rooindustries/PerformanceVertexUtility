@@ -537,14 +537,7 @@ public static class PolicyRootSecurity
         run.Tick(true);
     }
 
-    private static bool OnlyCopy(FileSystemInfo entry)
-    {
-        var folder = Path.GetDirectoryName(entry.FullName)!;
-        var match = System.Text.RegularExpressions.Regex.Match(entry.Name, @"^(?<target>.+)\.[0-9a-fA-F]{32}\.tmp$");
-        if (match.Success) return !Path.Exists(Path.Combine(folder, match.Groups["target"].Value));
-        if (!System.Text.RegularExpressions.Regex.IsMatch(entry.Name, @"^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$")) return false;
-        return !Directory.EnumerateFileSystemEntries(folder).Any(sibling => entry.Name.StartsWith(OperationFiles.TemporaryPrefix(sibling), StringComparison.Ordinal));
-    }
+    private static bool OnlyCopy(FileSystemInfo entry) => OperationFiles.Stranded(entry.FullName);
 
     private static bool CarryFolder(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, Action<string, string> skip)
     {

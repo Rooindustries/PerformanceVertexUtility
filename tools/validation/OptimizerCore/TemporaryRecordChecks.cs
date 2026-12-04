@@ -64,6 +64,50 @@ static class TemporaryRecordChecks
                 "A record another reader publishes while the shared reader tries to recover it is still read");
 #endif
 
+            var unpublished = Path.Combine(parent, "unpublished", "journal.json");
+            OperationFiles.Write(unpublished, new { status = "applied" });
+            var stranded = Strand(unpublished, -30);
+            check(OperationFiles.Read<JsonElement>(unpublished).GetProperty("status").GetString() == "applied" && !File.Exists(unpublished) && File.Exists(stranded),
+                "A reader reads a record left under a temporary name where it lies and never publishes it");
+            var typed = Path.Combine(parent, "typed", "journal.json");
+            OperationFiles.Write(typed, new { status = "applied" });
+            var typedOlder = Strand(typed, -30);
+            OperationFiles.Write(typed, new { other = true });
+            Strand(typed, -20);
+            string? kept;
+            using (OperationFiles.Lock(typed)) kept = OperationFiles.Read<Dictionary<string, string>>(typed)["status"];
+            check(kept == "applied" && !File.Exists(typed) && File.Exists(typedOlder),
+                "Taking the lock publishes nothing, and a typed read under it reads the newest record of its own type");
+            var fresh = Path.Combine(parent, "fresh", "journal.json");
+            OperationFiles.Write(fresh, new { status = "applied" });
+            Strand(fresh, -30);
+            OperationFiles.Write(fresh, new { status = "running" });
+            Strand(fresh, 600);
+            var finishing = false;
+            using (OperationFiles.Lock(fresh))
+            {
+                try { OperationFiles.Read<JsonElement>(fresh); }
+                catch (FileNotFoundException error) { finishing = error.Message == OperationFiles.Finishing; }
+            }
+            check(finishing && !File.Exists(fresh), "While a newer write may still be finishing, the lock publishes no older one and a read says it is still finishing");
+            using (var other = OperationFiles.Lock(Path.Combine(parent, "other.json")))
+            {
+                var foreign = false;
+                try { OperationFiles.Recover(typed, TimeSpan.Zero, _ => true, other); }
+                catch (InvalidOperationException) { foreign = true; }
+                check(foreign && !File.Exists(typed), "Only the lock for a record may publish it");
+            }
+            var released = Path.Combine(parent, "released", "claim.json");
+            OperationFiles.Write(released, new { queue = "old" });
+            Strand(released, 0);
+            OperationFiles.Write(released, new { queue = "current" });
+            using (var releaseLease = OperationFiles.Lock(released)) OperationFiles.Delete(released, releaseLease);
+            foreach (var left in OperationFiles.Temporaries(released).ToArray()) File.SetLastWriteTimeUtc(left, DateTime.UtcNow.AddSeconds(-30));
+            check(!OperationFiles.WriteStarted<JsonElement>(released), "A release under the record's own lock leaves nothing a later reader accepts, a fresh leftover included");
+            var wide = Path.Combine(parent, "wide.json");
+            File.WriteAllText(wide, "{\"status\":\"applied\"}", System.Text.Encoding.Unicode);
+            check(OperationFiles.Read<Dictionary<string, string>>(wide)["status"] == "applied", "A record saved as UTF-16 with its byte-order mark reads back");
+
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var inherited = Review("adopt-" + Guid.NewGuid().ToString("N"), "BelowNormal");
             engine.Adopt(inherited.Preview, inherited.Hash, inherited.Journal);

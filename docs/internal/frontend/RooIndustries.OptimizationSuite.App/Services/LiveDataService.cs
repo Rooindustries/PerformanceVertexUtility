@@ -1010,17 +1010,20 @@ public sealed partial class LiveDataService
         }
         if (!Guid.TryParseExact(journal.Generation, "N", out _) || !PathsEqual(journal.Path, ProcessBackupPath(journal.Generation)))
             return SetProcessApplyAside("The process apply journal names a backup outside its folder.");
-        if (!File.Exists(journal.Path))
+        bool Complete(byte[] bytes) => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes);
+        var backup = RooIndustries.Optimizer.OperationFiles.Classify(journal.Path, Complete, TimeSpan.Zero);
+        if (backup.State == RooIndustries.Optimizer.RecordState.Missing)
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
-            if (!RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).Any())
-            {
-                if (Directory.Exists(folder)) Directory.Delete(folder);
-                File.Delete(ProcessApplyPath);
-                return (null, null);
-            }
-            if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
-                return (null, "The process backup does not match its recovery reference.");
+            if (Directory.Exists(folder)) Directory.Delete(folder);
+            RooIndustries.Optimizer.OperationFiles.Delete(ProcessApplyPath);
+            return (null, null);
+        }
+        if (backup.State != RooIndustries.Optimizer.RecordState.Live)
+        {
+            using (var backupLease = RooIndustries.Optimizer.OperationFiles.Lock(journal.Path))
+                if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, Complete, backupLease))
+                    return (null, "The process backup does not match its recovery reference.");
         }
         ProcessProfileRecovery recovery;
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
