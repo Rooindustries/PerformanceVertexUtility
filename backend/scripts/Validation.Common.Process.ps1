@@ -121,7 +121,8 @@ function Start-RooIndustriesLimited([string]$Folder, [string]$Script, $Launches)
     $values = @{ MARKER = $name + '.marker'; ERRORS = $name + '.errors'; HELPER = $helper }
     $announce = @'
 $ErrorActionPreference = 'Stop'
-trap { [IO.File]::AppendAllText('ERRORS', ($_ | Out-String)); break }
+$limitedErrors = 'ERRORS'
+trap { [IO.File]::AppendAllText($limitedErrors, ($_ | Out-String)); break }
 Add-Type -Path 'HELPER'
 [RooIndustriesJobChild]::ContainSelf()
 $started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
@@ -134,8 +135,8 @@ $started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
     $line += ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'), $line)
     $runas = [RooIndustriesJobChild]::Start($start)
-    $launch = [pscustomobject]@{ runas = $runas; command = $encoded; marker = $values.MARKER; errors = $values.ERRORS }
-    $launch | Add-Member target $null
+    $launch = [pscustomobject]@{ runas = $runas; command = $encoded; marker = $values.MARKER; errors = $values.ERRORS
+        identity = $null; target = $null }
     $Launches.Add($launch)
     if (-not $runas.WaitForExit(60000)) { $runas.Stop('runas /trustlevel did not finish: ' + (Get-RooIndustriesLimitedSaid $launch)) }
     $said = 'runas /trustlevel failed with exit code ' + $runas.ExitCode + ': '
@@ -146,23 +147,33 @@ $started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
         Start-Sleep -Milliseconds 100
     }
     $launch.target = Get-RooIndustriesLimitedTarget $identity
+    $launch.identity = $identity
     return $launch
 }
 
 function Read-RooIndustriesLimitedMarker([string]$Path) {
     try { $text = [IO.File]::ReadAllText($Path) } catch { return $null }
-    if ($text -notmatch '^([1-9][0-9]{0,8}) ([0-9]{18})\z') { return $null }
+    if ($text -notmatch '^([1-9][0-9]{0,8}) ([1-9][0-9]{17})\z') { return $null }
     return [pscustomobject]@{ id = [int]$Matches[1]; started = [long]$Matches[2] }
 }
 
-function Get-RooIndustriesLimitedTarget($Identity, [long]$Precision = 1) {
+function Get-RooIndustriesLimitedTarget($Identity) {
+    if ([long]$Identity.started -le 0) { throw "Process $($Identity.id) has no known start time to match" }
+    try { $process = [Diagnostics.Process]::GetProcessById($Identity.id) } catch [ArgumentException] { return $null }
     try {
-        $process = [Diagnostics.Process]::GetProcessById($Identity.id)
         $null = $process.Handle
         $started = $process.StartTime.ToFileTimeUtc()
-    } catch { return $null }
-    if ($started - $started % $Precision -eq $Identity.started - $Identity.started % $Precision) { return $process }
+    } catch {
+        $problem = $_.Exception.Message
+        $ended = $false
+        try { $ended = $process.HasExited } catch { $problem += ' ' + $_.Exception.Message }
+        $process.Dispose()
+        if ($ended) { return $null }
+        throw "Process $($Identity.id) could not be identified: $problem"
+    }
+    if ($started -gt 0 -and $started -eq $Identity.started) { return $process }
     $process.Dispose()
+    if ($started -le 0) { throw "Process $($Identity.id) has no readable start time" }
     return $null
 }
 
@@ -175,34 +186,19 @@ function Get-RooIndustriesLimitedSaid($Launch) {
     return $said
 }
 
-function Get-RooIndustriesLimitedRows($Launch) {
-    $rows = @(Get-CimInstance Win32_Process -OperationTimeoutSec 10)
-    $named = @($rows | Where-Object { $_.Name -in @('conhost.exe', 'powershell.exe') -and $_.CommandLine })
-    return @($named | Where-Object { $_.CommandLine.Contains($Launch.command) })
-}
-
 function Test-RooIndustriesLimitedEnded($Launch) {
-    if (-not $Launch.runas.HasExited) { return $false }
-    if ($Launch.target) { return $Launch.target.HasExited }
-    return @(Get-RooIndustriesLimitedRows $Launch).Count -eq 0
+    if ($null -eq $Launch.identity) { return $false }
+    return $null -eq $Launch.target -or $Launch.target.HasExited
 }
 
 function Stop-RooIndustriesLimited($Launch) {
-    $held = @($Launch.target | Where-Object { $_ })
-    if (-not $Launch.target) {
-        foreach ($row in @(Get-RooIndustriesLimitedRows $Launch)) {
-            $identity = [pscustomobject]@{ id = $row.ProcessId; started = $row.CreationDate.ToFileTimeUtc() }
-            $held += @(Get-RooIndustriesLimitedTarget $identity 10 | Where-Object { $_ })
-        }
-    }
-    foreach ($process in $held) {
-        try {
-            if (-not $process.HasExited) { $process.Kill() }
-            if (-not $process.WaitForExit(15000)) { "process $($process.Id) was still running 15 s after it was ended" }
-        } catch {
-            if (-not $process.HasExited) { "process $($process.Id) could not be stopped: $($_.Exception.Message)" }
-        }
-        if ($process -ne $Launch.target) { $process.Dispose() }
+    $process = $Launch.target
+    if ($null -eq $process) { return }
+    try {
+        if (-not $process.HasExited) { $process.Kill() }
+        if (-not $process.WaitForExit(15000)) { "process $($process.Id) was still running 15 s after it was ended" }
+    } catch {
+        if (-not $process.HasExited) { "process $($process.Id) could not be stopped: $($_.Exception.Message)" }
     }
 }
 
@@ -210,12 +206,14 @@ function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($launch in $Launches) {
         $ended = $false
-        while ($true) {
+        while ($null -ne $launch.identity) {
             try { $ended = Test-RooIndustriesLimitedEnded $launch } catch { $ended = $false }
             if ($ended -or $clock.Elapsed.TotalSeconds -ge $Seconds) { break }
             Start-Sleep -Milliseconds 500
         }
-        if (-not $ended) {
+        if ($null -eq $launch.identity) {
+            "the non-elevated test process for $($launch.marker) could not be identified, so none was stopped"
+        } elseif (-not $ended) {
             "a non-elevated test process was still running after $Seconds s"
             try { Stop-RooIndustriesLimited $launch }
             catch { "a non-elevated test process could not be stopped: $($_.Exception.Message)" }

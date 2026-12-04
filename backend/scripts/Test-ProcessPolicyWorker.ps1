@@ -271,16 +271,32 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $exited=$limitedLaunches[$limitedLaunches.Count-1]
     $exitedAt=Wait-Until {Test-RooIndustriesLimitedEnded $exited} 30
     $child=Get-RooIndustriesLimitedTarget ([pscustomobject]@{id=[int]$orphan.id;started=[int64]$orphan.started})
+    if($child){$probes.Add($child)}
     $childEnded=$null -eq $child -or $child.WaitForExit(5000)
-    if($child){if(-not $child.HasExited){$child.Kill()};$child.Dispose()}
     Assert ($null -ne $exitedAt -and $childEnded) 'A child of a non-elevated test process ends as soon as that process exits'
     $bystander=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru
+    $probes.Add($bystander)
     $reusedId=[pscustomobject]@{id=$bystander.Id;started=$bystander.StartTime.AddSeconds(-1).ToFileTimeUtc()}
-    $reused=[pscustomobject]@{command=$exited.command;target=(Get-RooIndustriesLimitedTarget $reusedId)}
+    $reused=[pscustomobject]@{identity=$reusedId;target=(Get-RooIndustriesLimitedTarget $reusedId)}
     $stopped=@(Stop-RooIndustriesLimited $reused)
     $spared=$null -eq $reused.target -and $stopped.Count -eq 0 -and -not $bystander.WaitForExit(1000)
-    if(-not $bystander.HasExited){$bystander.Kill()};$bystander.Dispose()
     Assert $spared 'A process that took over the ID of an ended test process is never held or stopped'
+    $zeroMarker=Join-Path $root 'zero.marker'
+    [IO.File]::WriteAllText($zeroMarker,[string]$bystander.Id+' 000000000000000000')
+    $refused=0
+    foreach($time in 0,$null){
+        $unknown=[pscustomobject]@{id=$bystander.Id;started=$time}
+        try {$null=Get-RooIndustriesLimitedTarget $unknown} catch {$refused++}
+    }
+    $unknownSpared=$refused -eq 2 -and $null -eq (Read-RooIndustriesLimitedMarker $zeroMarker)
+    Assert ($unknownSpared -and -not $bystander.HasExited) 'A zero or missing start time identifies no process'
+    $carrierArguments='-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60 #'+$exited.command
+    $carrier=Start-Process -FilePath powershell.exe -ArgumentList $carrierArguments -WindowStyle Hidden -PassThru
+    $probes.Add($carrier)
+    $unidentified=[pscustomobject]@{command=$exited.command;marker=$exited.marker;identity=$null;target=$null}
+    $stopped=@(Stop-RooIndustriesLimited $unidentified)
+    $carrierSpared=$stopped.Count -eq 0 -and -not $carrier.WaitForExit(1000)
+    Assert $carrierSpared 'A process that only carries a test process command line is never stopped'
 
     # (b) killing the governor: it restarts on its own, reconciles journals and keeps undo working
     $firstRecords=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})
@@ -554,7 +570,11 @@ while($clock.Elapsed.TotalSeconds -lt 90){
             try{[IO.File]::WriteAllText($path,$text.Replace('"paused":false','"paused":true').Replace('"paused": false','"paused": true'));$rewritten.Add($path);$known[$path]=[IO.File]::GetLastWriteTimeUtc($path).Ticks}catch{}
         }
         $passes++
-    }catch{$errors.Add($_.Exception.Message)}
+    }catch{
+        $problem=$_.Exception.Message
+        if($errors -notcontains $problem){[IO.File]::AppendAllText($limitedErrors,$problem+"`n")}
+        $errors.Add($problem)
+    }
     if($passes -eq 1){[IO.File]::WriteAllText('READY','')}
     Start-Sleep -Milliseconds 100
 }
