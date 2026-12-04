@@ -60,18 +60,6 @@ void Check(bool condition, string message)
 }
 string[] OwnMarkers() => [.. new[] { "", "|protected-at", "|identity" }
     .Select(suffix => RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns!) + suffix)];
-void CreateMarkerKeys(string path, List<string> created)
-{
-    var parts = path.Split('\\');
-    for (var depth = 1; depth <= parts.Length; depth++)
-    {
-        var level = string.Join('\\', parts[..depth]);
-        using (var existing = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(level))
-            if (existing is not null) continue;
-        Microsoft.Win32.Registry.LocalMachine.CreateSubKey(level).Dispose();
-        created.Add(level);
-    }
-}
 void RemoveMarkers(string path, List<string> created, IEnumerable<string> values)
 {
     using (var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path, true))
@@ -86,16 +74,16 @@ void RemoveMarkers(string path, List<string> created, IEnumerable<string> values
 }
 try
 {
-    CreateMarkerKeys(scratchMarkers, scratchKeys);
+    TestFixtures.CreateKeys(Microsoft.Win32.Registry.LocalMachine, scratchMarkers, scratchKeys,
+        level => { if (level == scratchMarkers) Microsoft.Win32.Registry.LocalMachine.CreateSubKey(level).Dispose(); });
     using (var own = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers, true)!)
         own.SetValue("fixture", "own marker");
-    using (var other = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers, true)!)
-        other.SetValue("other", "another marker");
     RemoveMarkers(scratchMarkers, scratchKeys, ["fixture"]);
     using (var kept = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers))
-        Check(kept?.GetValue("other") as string == "another marker" && kept.GetValue("fixture") is null,
-            "Test cleanup removes its own marker and keeps one another writer added");
-    RemoveMarkers(scratchMarkers, scratchKeys, ["other"]);
+        Check(kept is not null && kept.GetValue("fixture") is null,
+            "Test cleanup removes its own marker and keeps a key another writer created just before the test did");
+    Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(scratchMarkers, false);
+    RemoveMarkers(scratchMarkers, scratchKeys, []);
     using (var gone = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchRoot))
         Check(gone is null, "Test cleanup removes the keys it created once they are empty");
     var scripts = Path.Combine(fixture, "backend", "scripts");
@@ -142,7 +130,7 @@ try
     {
         releaseRuns = Path.Combine(await cleanupOperations.EnsureStorageAsync(), "cleanup-runs");
         RooIndustries.Optimizer.PolicyRootSecurity.Secure(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind);
-        CreateMarkerKeys(StandardMarkers, createdMarkerKeys);
+        TestFixtures.CreateKeys(Microsoft.Win32.Registry.LocalMachine, StandardMarkers, createdMarkerKeys);
         var name = RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns);
         using var lease = RooIndustries.Optimizer.PolicyRootLease.Acquire(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind, deep: false);
         using var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true)!;
@@ -323,7 +311,8 @@ finally
     }
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot);
     if (releaseRuns is not null) RemoveMarkers(StandardMarkers, createdMarkerKeys, OwnMarkers());
-    RemoveMarkers(scratchMarkers, scratchKeys, ["fixture", "other"]);
+    Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(scratchMarkers, false);
+    RemoveMarkers(scratchMarkers, scratchKeys, []);
     recoveryRoot ??= savedRollback is { } savedPath ? Path.GetDirectoryName(savedPath) : null;
     if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true);
     if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
