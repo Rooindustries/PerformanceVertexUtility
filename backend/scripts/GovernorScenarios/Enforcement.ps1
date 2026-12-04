@@ -455,9 +455,9 @@ function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
     $service=New-Object -ComObject Schedule.Service
     $service.Connect()
     $registered=$service.GetFolder('\').GetTask($Task)
-    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $deadline=(Get-Date).AddSeconds($Seconds)
     $seen=$null
-    while($clock.Elapsed.TotalSeconds -lt $Seconds){
+    while((Get-Date) -lt $deadline){
         $running=@($registered.GetInstances(0))
         if(-not $seen -and $running.Count -gt 0){
             $seen=[pscustomobject]@{instance=[string]$running[0].InstanceGuid;enginePid=0;engineCreated=$null}
@@ -511,6 +511,7 @@ function Test-ScenarioIdleExitWatchOrders {
     $created=[RooIndustriesGovernorScenarioOracle]::Created($self.Handle)
     $self.Dispose()
     $reads=[Collections.Generic.Queue[object]]::new()
+    $time=@{now=[DateTime]::new(2000,1,1)}
     $task=[pscustomobject]@{}
     $task|Add-Member ScriptMethod GetInstances {if($reads.Count -gt 1){,$reads.Dequeue()}else{,$reads.Peek()}}.GetNewClosure()
     $folder=[pscustomobject]@{}
@@ -519,46 +520,57 @@ function Test-ScenarioIdleExitWatchOrders {
     $service|Add-Member ScriptMethod Connect {}
     $service|Add-Member ScriptMethod GetFolder {return $folder}.GetNewClosure()
     function New-Object {return $service}
-    function Start-Sleep([int]$Milliseconds){[Threading.Thread]::Sleep($Milliseconds+$late)}
-    $orders=[ordered]@{}
+    function Get-Date {return $time.now}
+    function Start-Sleep([int]$Milliseconds){$time.now=$time.now.AddMilliseconds($Milliseconds)}
+    $runs=@{A=[Guid]::NewGuid().ToString('B');B=[Guid]::NewGuid().ToString('B')}
+    $engines=@{'0'=0;P=$PID;x=3}
+    $tails=@('','e','B0','BP','e B0','e BP','B0 e','B0 BP','BP e')
+    $count=0
+    $missed=[Collections.Generic.List[string]]::new()
+    $shapes=[Collections.Generic.List[object]]::new()
     foreach($waiting in 0..2){
         foreach($starting in 0..3){
             foreach($listed in 0..3){
-                $frames=@('e')*$waiting+@('A0')*$starting+@('AP')*$listed+@('e')
-                $orders[$frames -join ' ']=if($starting+$listed -eq 0){'no run'}elseif($listed -ge 2){'held'}else{'none'}
+                foreach($kind in 'P','x'){foreach($tail in $tails){$shapes.Add(@($waiting,$starting,$listed,$kind,$tail))}}
             }
         }
     }
-    $more=@{'A0'='still running, engine 0';'e A0'='still running, engine 0';'AP'='still running, engine '+$PID}
-    $more+=@{'An An e'='none';'An An AP AP e'='held';'Ax Ax Ax e'='none';'late AP e'='none'}
-    $more+=@{'A0 BP BP e'='none';'AP BP e'='none';'AP BP BP e'='none';'AP AP e BP'='held'}
-    $more+=@{'A0 BP'='none';'AP BP'='none';'AP AP BP'='held'}
-    foreach($order in $more.Keys){$orders[$order]=$more[$order]}
-    $runs=@{A=[Guid]::NewGuid().ToString('B');B=[Guid]::NewGuid().ToString('B')}
-    $engines=@{'0'=0;P=$PID;n=$null;x=3}
-    $missed=[Collections.Generic.List[string]]::new()
-    $stuck='Run '+$runs.A+' of watch-orders was still running after 3 s, '
-    foreach($order in $orders.Keys){
-        $reads.Clear()
-        $late=0
-        foreach($token in $order -split ' '){
-            if($token -eq 'late'){$late=3100;continue}
-            $run=[pscustomobject]@{InstanceGuid=$runs[[string]$token[0]];EnginePID=$engines[[string]$token[1]]}
-            $reads.Enqueue($(if($token -eq 'e'){,@()}else{,@($run)}))
+    foreach($shape in $shapes){
+        $waiting,$starting,$listed,$kind,$tail=$shape
+        $none=$starting+$listed -eq 0
+        if(($listed -eq 0 -and $kind -eq 'x') -or ($none -and ($waiting+[int]($kind -eq 'x') -gt 0 -or $tail))){continue}
+        $frames=@('e')*$waiting+@('A0')*$starting+@('A'+$kind)*$listed+@($tail -split ' '|Where-Object {$_})
+        if($none){$frames=@('e')}
+        $engine=if($listed){$engines[$kind]}else{0}
+        $held=if($kind -eq 'P' -and $listed -ge 2){'confirmed'}else{'unconfirmed'}
+        $engineWaits=if($kind -eq 'P'){[Math]::Max(0,$listed-1)}else{[Math]::Floor($listed/2)}
+        $waits=if($none -or -not $tail){[int]::MaxValue}else{$waiting+$starting+$engineWaits}
+        $last=[Math]::Min($waits+1,$waiting+$starting+$listed+2)
+        foreach($limit in 1..$last){
+            $seconds=$limit*0.02-0.01
+            $stuck='Run '+$runs.A+' of watch-orders was still running after '+$seconds+' s, engine '
+            $early=$limit -le $waits
+            $want='ended A, engine '+$engine+', '+$held
+            if($early){$want=$stuck+$(if($limit -le $waiting+$starting){0}else{$engine})}
+            if($early -and ($none -or $limit -le $waiting)){$want='No run of watch-orders started within '+$seconds+' s'}
+            $reads.Clear()
+            foreach($frame in $frames){
+                $run=[pscustomobject]@{InstanceGuid=$runs[[string]$frame[0]];EnginePID=$engines[[string]$frame[1]]}
+                $reads.Enqueue($(if($frame -eq 'e'){,@()}else{,@($run)}))
+            }
+            try {
+                $seen=Wait-TaskOccurrence 'watch-orders' $seconds
+                $name=@($runs.Keys|Where-Object {$seen -and (Test-Exact $runs[$_] $seen.instance)})
+                $state=if($null -eq $seen.engineCreated){'unconfirmed'}else{'other start'}
+                if($seen.engineCreated -eq $created){$state='confirmed'}
+                $got=if($seen){'ended '+($name -join '')+', engine '+$seen.enginePid+', '+$state}else{'nothing'}
+            } catch {$got=$_.Exception.Message}
+            $count++
+            if($got -ne $want){$missed.Add(($frames -join ' ')+' / limit '+$limit+': '+$got)}
         }
-        try {
-            $seen=Wait-TaskOccurrence 'watch-orders' 3
-            $got=if($null -eq $seen.engineCreated){'none'}else{'another engine'}
-            if($seen.enginePid -eq $PID -and $seen.engineCreated -eq $created){$got='held'}
-        } catch {
-            $got=$_.Exception.Message
-            if($got -eq 'No run of watch-orders started within 3 s'){$got='no run'}
-            if($got.StartsWith($stuck)){$got='still running, '+$got.Substring($stuck.Length)}
-        }
-        if($got -ne $orders[$order]){$missed.Add($order+': '+$got)}
     }
-    Note 'orders' ([ordered]@{count=$orders.Count;missed=@($missed)})
-    Assert ($missed.Count -eq 0) 'In every order, the waiter holds the first run''s engine, claims none, or names what it waited for'
+    Note 'orders' ([ordered]@{count=$count;missed=@($missed|Select-Object -First 20);missedCount=$missed.Count})
+    Assert ($missed.Count -eq 0) 'Every generated order gets the first run as it ended, or a timeout naming what was awaited'
 }
 
 function Test-ScenarioPrunedRuntime {
