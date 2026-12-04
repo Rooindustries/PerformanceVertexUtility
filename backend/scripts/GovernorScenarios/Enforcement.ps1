@@ -460,15 +460,18 @@ function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
     while($clock.Elapsed.TotalSeconds -lt $Seconds){
         $running=@($registered.GetInstances(0))
         if(-not $seen -and $running.Count -gt 0){
-            $instance=$running[0]
-            $seen=[pscustomobject]@{instance=[string]$instance.InstanceGuid;enginePid=[int]$instance.EnginePID;engineCreated=$null;ended=$false}
+            $seen=[pscustomobject]@{instance=[string]$running[0].InstanceGuid;enginePid=0;engineCreated=$null;ended=$false}
+        }
+        $mine=@($running|Where-Object {$seen -and (Test-Exact $_.InstanceGuid $seen.instance)})
+        if($seen -and $mine.Count -eq 0){$seen.ended=$true;return $seen}
+        if($seen -and $null -eq $seen.engineCreated -and [int]$mine[0].EnginePID -ne 0){
+            $seen.enginePid=[int]$mine[0].EnginePID
             $engine=Get-Process -Id $seen.enginePid -ErrorAction SilentlyContinue
             try {$created=[RooIndustriesGovernorScenarioOracle]::Created($engine.Handle)} catch {$created=$null}
             $same={(Test-Exact $_.InstanceGuid $seen.instance) -and $_.EnginePID -eq $seen.enginePid}
             if(@($registered.GetInstances(0)|Where-Object $same).Count -eq 1){$seen.engineCreated=$created}
             if($engine){$engine.Dispose()}
         }
-        if($seen -and @($running|Where-Object {Test-Exact $_.InstanceGuid $seen.instance}).Count -eq 0){$seen.ended=$true;return $seen}
         Start-Sleep -Milliseconds 20
     }
     return $seen
@@ -499,6 +502,39 @@ function Test-ScenarioIdleExit {
     $clean=$runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
+}
+
+function Test-ScenarioIdleExitWatchOrders {
+    $self=Get-Process -Id $PID
+    $created=[RooIndustriesGovernorScenarioOracle]::Created($self.Handle)
+    $self.Dispose()
+    $reads=[Collections.Generic.Queue[object]]::new()
+    $registered=[pscustomobject]@{}
+    $registered|Add-Member ScriptMethod GetInstances {if($reads.Count){,$reads.Dequeue()}else{,@()}}.GetNewClosure()
+    $folder=[pscustomobject]@{}
+    $folder|Add-Member ScriptMethod GetTask {return $registered}.GetNewClosure()
+    $service=[pscustomobject]@{}
+    $service|Add-Member ScriptMethod Connect {}
+    $service|Add-Member ScriptMethod GetFolder {return $folder}.GetNewClosure()
+    function New-Object {return $service}
+    $missed=[Collections.Generic.List[string]]::new()
+    foreach($starting in 0..3){
+        foreach($listed in 0..3){
+            if($starting+$listed -eq 0){continue}
+            $reads.Clear()
+            $instance='{'+[Guid]::NewGuid().ToString().ToUpperInvariant()+'}'
+            foreach($engine in @(0)*$starting+@($PID)*$listed){
+                $reads.Enqueue(@([pscustomobject]@{InstanceGuid=$instance;EnginePID=$engine}))
+            }
+            $seen=Wait-TaskOccurrence 'watch-orders' 5
+            $held=$seen.ended -and $seen.enginePid -eq $PID -and $seen.engineCreated -eq $created
+            $honest=$seen.ended -and $null -eq $seen.engineCreated
+            $right=if($listed -ge 2){$held}else{$honest}
+            if(-not $right){$missed.Add([string]$starting+' starting, '+$listed+' listed')}
+        }
+    }
+    Note 'missedOrders' @($missed)
+    Assert ($missed.Count -eq 0) 'Whatever order Task Scheduler lists a restart in, the waiter holds its engine or claims none'
 }
 
 function Test-ScenarioPrunedRuntime {
