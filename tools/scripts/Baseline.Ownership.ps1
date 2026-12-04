@@ -46,6 +46,7 @@ function Enter-BaselineLock {
 }
 
 function Test-ProductTaskName([string]$Name) {
+    if ($Name -like '*CS2_*') { return $false }
     $legacy = $script:RooIndustriesLegacyIdentity
     $prefixes = @('RooIndustries', 'Roo Industries ', $legacy.policyTask, $legacy.gameTask, ($legacy.dataFolder + '.'))
     return @($prefixes | Where-Object { $Name.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
