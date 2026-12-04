@@ -259,7 +259,7 @@ static class JournalSaveChecks
             OperationFiles.Writing = (path, _) =>
             {
                 if (!string.Equals(path, state, StringComparison.OrdinalIgnoreCase) || ++saves != 2) return;
-                NtSetTimerResolution(5000, false, out _);
+                NtSetTimerResolution(5000, false, out var interval);
                 throw denied;
             };
             Exception? thrown = null;
