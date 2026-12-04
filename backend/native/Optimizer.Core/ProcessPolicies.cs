@@ -848,7 +848,6 @@ public sealed partial class ProcessPolicyHost
     {
         var request = Path.Combine(_store.Root, "tick-gate.request");
         if (!File.Exists(request)) return;
-        File.Delete(request);
         var open = Path.Combine(_store.Root, "tick-gate.open");
         var clock = Stopwatch.StartNew();
         while (!File.Exists(open))
@@ -858,6 +857,7 @@ public sealed partial class ProcessPolicyHost
             Progress();
             Thread.Sleep(20);
         }
+        File.Delete(request);
         File.Delete(open);
     }
 #endif

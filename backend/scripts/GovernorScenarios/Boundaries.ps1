@@ -277,11 +277,15 @@ function Test-ScenarioRenamedMachine {
     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
     Assert ((Test-SameText $adopted.owner.machine $current) -and (Test-SameText $adopted.owner.userSid $rule.owner.userSid) -and (Test-SameText $adopted.name 'Kept across a PC rename')) 'The saved rule of this Windows user is kept and now carries the current PC name'
     Assert ($resumed.worker.hostRunning -eq $true) 'The governor starts again after the rename'
-    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $gate)} 20 20)) 'The restarted governor waits at its first check'
     $fresh=Start-Probe $path
-    [IO.File]::WriteAllText((Join-Path $script:policyRoot 'tick-gate.open'),'')
+    $opened=Join-Path $script:policyRoot 'tick-gate.open'
+    [IO.File]::WriteAllText($opened,'')
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $log=Join-Path $script:policyRoot 'logs\governor.log'
+    $gateErrors=@((Get-GovernorState).errors)+@(Get-Content -LiteralPath $log|ForEach-Object {[string]$_})
+    $expired=@($gateErrors|Where-Object {Test-HasText $_ 'tick-gate'})
+    $consumed=-not (Test-Path -LiteralPath $gate) -and -not (Test-Path -LiteralPath $opened)
+    Assert ($consumed -and $expired.Count -eq 0) 'The restarted governor ran its first check only after the gate opened'
     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'
     Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
