@@ -67,12 +67,10 @@ static class ChildEnvironmentChecks
         {
             var real = PowerShellControls.Launcher;
             ChildObservation? seen = null;
-            string? captureError = null;
             PowerShellControls.Launcher = request =>
             {
                 var process = real(request);
-                try { ProcessEnvironmentReader.Running(process); seen = ProcessEnvironmentReader.Read(process.Id); }
-                catch (Exception error) when (error is Win32Exception or InvalidOperationException) { captureError = error.Message; }
+                seen = ProcessEnvironmentReader.Launched(process);
                 return process;
             };
             TweakControlRead? marked = null;
@@ -81,7 +79,7 @@ static class ChildEnvironmentChecks
             catch (Exception error) { readError = error.Message; }
             finally { PowerShellControls.Launcher = real; }
             check(readError is null, "The real file-system control read still works while windir and SystemRoot point at a marker folder" + (readError is null ? "" : ": " + readError));
-            check(seen is not null, "The live Windows control helper's environment could be read from outside" + (captureError is null ? "" : ": " + captureError));
+            check(seen is not null, "The Windows control helper's launch environment was captured");
             var request = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { action = "read", address }, OperationFiles.Json));
             var failures = Verify(env, seen!, ChildEnv.PowerShell, [new("ROO_INDUSTRIES_CONTROL_REQUEST", request), new("ROO_INDUSTRIES_CONTROL_HELPER", null)]);
             if (seen!.Variables.TryGetValue("ROO_INDUSTRIES_CONTROL_HELPER", out var helper) && helper.Length < 1000) failures.Add("the control helper payload is only " + helper.Length + " characters");

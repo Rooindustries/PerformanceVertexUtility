@@ -238,12 +238,12 @@ sealed class FixtureProcess : IDisposable
         catch when (Wait(0)) { }
         if (!Wait(10000)) throw new TimeoutException("Owned fixture did not stop.");
     }
-    internal static int? CommandStatusForTests;
+    internal static Func<int?>? CommandStatusForTests;
     internal static long Created(Process process) { Check(GetProcessTimes(process.SafeHandle, out var created, out _, out _, out _)); return created; }
     static string Command(SafeProcessHandle handle)
     {
         NtQueryInformationProcess(handle, 60, IntPtr.Zero, 0, out var size); if (size < 16 || size > 1 << 20) throw new InvalidDataException("Native fixture command size invalid."); var memory = Marshal.AllocHGlobal(size);
-        try { var status = CommandStatusForTests ?? NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
+        try { var status = CommandStatusForTests?.Invoke() ?? NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
     }
     static string Launched(string executable, IEnumerable<string> args) => string.Join(" ", args.Prepend(executable).Select(arg => "\"" + arg + "\""));
     static string[] Arguments(string command) { var pointer = CommandLineToArgvW(command, out var count); if (pointer == IntPtr.Zero) throw new Win32Exception(); try { return Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); } finally { LocalFree(pointer); } }

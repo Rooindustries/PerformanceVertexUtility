@@ -71,7 +71,7 @@ try{
         $stopType=[RooIndustries.Optimization.ProcessOutput.ProcessStop]
         $refusalHook=$null -ne $stopType.GetField('AfterRefusalForTests')
         foreach($case in @(@('is already ending',0,0,'Gone 0'),@('ends 300 ms later',300,0,'Gone 0'),@('ends 1.5 s later',1500,0,'Error 5'),@('keeps running',-1,0,'Error 5'),
-            @('ends 300 ms later and the stop looks 2 s after the refusal',300,2000,'Gone 0'),@('ends 1.5 s later and the stop looks 2 s after the refusal',1500,2000,'Error 5'))){
+            @('ends 300 ms later and the stop looks 2 s after the refusal',300,2000,'Error 5'),@('ends 1.5 s later and the stop looks 2 s after the refusal',1500,2000,'Error 5'))){
             $signal='roo-industries-refusal-'+[Guid]::NewGuid().ToString('N')
             $go=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$signal)
             $actor=Start-Held $ender @($signal,[Math]::Max(0,$case[1]))
@@ -343,7 +343,7 @@ function Get-Process{
         }
     }
     Remove-Item -LiteralPath Function:\Test-Alive
-    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone','refused, one error then gone','no start time, one error then gone'){
+    foreach($order in 'at kill','not confirmed','refused','already ending','no start time','gone, no start time','refused, then gone','no start time, then gone','refused, one error then gone','no start time, one error then gone'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
         $start=if($order -like '*no start time*'){$null}else{$row.CreationDate}
@@ -353,6 +353,10 @@ function Get-Process{
             'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
             'not confirmed' {$found=Add-NeverExits $found;Set-StopHooks 0 0 $governor.Id}
             {$_ -like 'refused*'} {Deny $governor 0;$debug=[RooIndustriesProcessFixture]::SetDebug($false)}
+            'already ending' {
+                Deny $governor 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)
+                $stopType::BeforeKillForTests=[Action[int]]{param($Id) if($Id -eq $governor.Id){$governor.Kill()}}
+            }
             'gone, no start time' {End-Target $governor.Id}
         }
         $script:listings=0;$script:emptyAfter=if($order -like '*one error then gone'){3}elseif($order -like '*, then gone'){2}else{0}
@@ -395,6 +399,53 @@ function Get-Process{
         $spread=if($global:RooIndustriesKillTimes.Count -eq 2){[int]($global:RooIndustriesKillTimes[1]-$global:RooIndustriesKillTimes[0]).TotalMilliseconds}else{0}
         if($exits[0] -eq 3000){Expect ($null -eq $thrown -and $spent -lt 4500 -and $spread -lt 1000 -and @($pair|Where-Object {-not $_.WaitForExit(5000)}).Count -eq 0) ('Setup asks every leftover governor to stop before it waits (two workers, each taking 3 s to exit): second request after '+$spread+' ms, done in '+$spent+' ms '+$thrown.Message)}
         else{Expect ($null -ne $thrown -and $spent -ge 9000 -and $spent -lt 11500 -and $spread -lt 1000) ('Setup gives leftover governors one ten-second wait in all (one still listed after 25 s): second request after '+$spread+' ms, gave up after '+$spent+' ms: '+$thrown.Message)}
+    }
+    if($timed){
+        $enderHost=Join-Path $base 'ender-host\Optimizer.Host.exe';[void][IO.Directory]::CreateDirectory((Split-Path $enderHost));Copy-Item -LiteralPath $ender -Destination $enderHost
+        $signals=@(1,2|ForEach-Object {'roo-industries-mixed-'+[Guid]::NewGuid().ToString('N')})
+        $events=@($signals|ForEach-Object {[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$_)})
+        $refuser=Start-Held $enderHost @($signals[0],1200)
+        $accepter=Start-Held $enderHost @($signals[1],0)
+        $script:pairRows=@($refuser,$accepter|ForEach-Object {$cim=CimCmdlets\Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.Id);[pscustomobject]@{ProcessId=$_.Id;Name='Optimizer.Host.exe';ExecutablePath=$enderHost;CommandLine=('"'+$enderHost+'" policy-run request');CreationDate=$cim.CreationDate}})
+        $script:listings=0;$global:RooIndustriesKillTimes=@{}
+        function Get-Process([string]$Name,$ErrorAction){$refuser,$accepter|ForEach-Object {[Diagnostics.Process]::GetProcessById($_.Id)}}
+        function Get-CimInstance{
+            $script:listings++
+            if($script:listings -eq 1){return $script:pairRows}
+            if(-not $refuser.HasExited){$script:pairRows[0]}
+            $asked=$global:RooIndustriesKillTimes[$accepter.Id]
+            if($null -eq $asked -or $script:leftoverClock.ElapsedMilliseconds-$asked -lt 9300){$script:pairRows[1]}
+        }
+        Deny $refuser 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)
+        $stopType::SlowExitForTests[$accepter.Id]=9300
+        $stopType::BeforeKillForTests=[Action[int]]{param($Id) $global:RooIndustriesKillTimes[$Id]=$script:leftoverClock.ElapsedMilliseconds;if($Id -eq $refuser.Id){[void]$events[0].Set()}}
+        $shippedHost=$hostExe;$hostExe=$enderHost
+        $script:leftoverClock=[Diagnostics.Stopwatch]::StartNew();$thrown=$null
+        try{Stop-Leftovers @()}catch{$thrown=$_.Exception}
+        finally{
+            $script:leftoverClock.Stop();$hostExe=$shippedHost
+            $stopType::SlowExitForTests.Clear()
+            Remove-Item -LiteralPath Function:\Get-Process,Function:\Get-CimInstance
+            Set-StopHooks 0 0 0
+            [RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null
+        }
+        $spent=$script:leftoverClock.ElapsedMilliseconds
+        $times=@($refuser,$accepter|ForEach-Object {$global:RooIndustriesKillTimes[$_.Id]})
+        $spread=if($null -notin $times){[int]($times[1]-$times[0])}else{-1}
+        Expect ($null -eq $thrown -and $spread -ge 0 -and $spread -lt 500 -and $accepter.HasExited -and $refuser.WaitForExit(5000)) ('A refused stop does not hold up the next one (one refuses and exits 1.2 s later, the other exits 9.3 s after its request): second request after '+$spread+' ms, done in '+$spent+' ms '+$thrown.Message)
+        foreach($started in $refuser,$accepter){if(-not $started.HasExited){$started.Kill()};[void]$started.WaitForExit(5000);Release $started}
+        $events|ForEach-Object {$_.Dispose()}
+        $refusers=@(1..11|ForEach-Object {Start-Held $standIn @('wait')})
+        $targets=@($refusers|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.StartTime;precision=1;image=$standIn}})
+        $refusers|ForEach-Object {Deny $_ 0x101000}
+        $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        try{$outcomes=@(Stop-RooIndustriesProcesses $targets 10000)}
+        finally{$clock.Stop();[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
+        $refused=@($outcomes|Where-Object {$_.result -eq 'Error' -and $_.code -eq 5}).Count
+        $running=@($refusers|Where-Object {-not $_.HasExited}).Count
+        Expect ($refused -eq 11 -and $running -eq 11 -and $clock.ElapsedMilliseconds -lt 3000) ('Eleven processes that each keep refusing the stop come back as eleven errors after one shared wait: '+$refused+' errors, '+$running+' still running, '+$clock.ElapsedMilliseconds+' ms')
+        foreach($started in $refusers){$started.Kill();[void]$started.WaitForExit(5000);Release $started}
     }
     $loadCheck=Join-Path $base 'stop-helper-load.ps1'
     Set-Content -LiteralPath $loadCheck -Encoding ASCII -Value @'

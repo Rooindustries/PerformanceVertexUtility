@@ -11,8 +11,7 @@ var launcher = controls.GetMethod("Start", BindingFlags.Static | BindingFlags.No
 using var process = (Process)launcher.Invoke(null, new object[] { new { action = "read", address = new ControlAddress("filesystem", "ntfs", "last-access") } })!;
 try
 {
-    ProcessEnvironmentReader.Running(process);
-    var seen = ProcessEnvironmentReader.Read(process.Id);
+    var seen = ProcessEnvironmentReader.Launched(process);
     process.StandardInput.Close();
     var output = process.StandardOutput.ReadToEndAsync();
     var error = process.StandardError.ReadToEndAsync();

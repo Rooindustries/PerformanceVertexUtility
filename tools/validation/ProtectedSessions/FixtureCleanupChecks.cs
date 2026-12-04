@@ -59,13 +59,16 @@ static class FixtureCleanupChecks
         var readable=Path.Combine(frame,"readable-holder-source");Directory.CreateDirectory(readable);var readAcl=new DirectoryInfo(readable).GetAccessControl();readAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(readable).SetAccessControl(readAcl);foreach(var file in Directory.GetFiles(Path.GetDirectoryName(dll)!))File.Copy(file,Path.Combine(readable,Path.GetFileName(file)));
         var successfulDir=Path.Combine(frame,"successful-holder");using(var held=StandardFixtureHolder.Start(dotnet,Path.Combine(readable,Path.GetFileName(dll)),Path.Combine(successfulDir,"lock"),successfulDir,evidence,30,true)){try{Check(!held.Wait(0) && File.Exists(Path.Combine(successfulDir,"holder-ready.json")),"Actual standard holder is bound by native handle creation image command and token");StandardFixtureHolder.SignalStop(successfulDir);Check(held.Wait(15000),"Bound standard holder exits gracefully and releases lock");}finally{held.Stop();}}Check(!File.Exists(Path.Combine(successfulDir,"lock")),"Bound holder leaves no native file lock");
         var sentinelInfo = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true }; sentinelInfo.ArgumentList.Add(dll); sentinelInfo.ArgumentList.Add("--cleanup-sentinel"); sentinelInfo.ArgumentList.Add(frame);var privateArgument="roo-private-sentinel-"+Guid.NewGuid().ToString("N");sentinelInfo.ArgumentList.Add(privateArgument);
+        var sentinelReady = Path.Combine(frame, "sentinel-ready.json");
+        FixtureProcess.CommandStatusForTests = () => File.Exists(sentinelReady) ? null : unchecked((int)0x8000000D);
         using var sentinel = Process.Start(sentinelInfo)!; using var owned = FixtureProcess.Started(sentinel, evidence,false);
         try
         {
-        File.WriteAllText(Path.Combine(evidence, "forged-ready.json"), JsonSerializer.Serialize(new { pid = sentinel.Id, administrator = false, creationTimeFileTimeUtc = owned.Creation.ToString() }));
-        Reject(() => { using var forged = FixtureProcess.Ready(Path.Combine(evidence, "forged-ready.json"), dotnet, [dll, "--hold-lock", "wrong", "wrong", "wrong"], false, evidence); }, "Forged ready PID with unrelated native command is refused");
+        var started = Stopwatch.StartNew(); while (!File.Exists(sentinelReady)) { if (sentinel.HasExited || started.Elapsed.TotalSeconds >= 30) throw new TimeoutException("The cleanup sentinel did not write its own readiness" + (sentinel.HasExited ? "; it exited " + sentinel.ExitCode : " within 30 s")); Thread.Sleep(50); }
+        void Refused(Action action, string expected, string text) { try { action(); } catch (InvalidDataException error) when (error.Message == expected) { Check(true, text); return; } throw new Exception("Expected refusal (" + expected + "): " + text); }
+        Refused(() => { using var forged = FixtureProcess.Ready(sentinelReady, dotnet, [dll, "--hold-lock", "wrong", "wrong", "wrong"], false, evidence); }, "Unowned native fixture image/command; process retained.", "Forged ready PID with unrelated native command is refused");
         Check(!sentinel.HasExited, "Unrelated held sentinel survives forged readiness");
-        Reject(() => { using var forged = FixtureProcess.Ready(Path.Combine(evidence, "forged-ready.json"), dotnet, [dll, "--cleanup-sentinel", frame,privateArgument], false, evidence); }, "Native elevated token contradicts forged standard-token JSON and is refused");
+        Refused(() => { using var forged = FixtureProcess.Ready(sentinelReady, dotnet, [dll, "--cleanup-sentinel", frame,privateArgument], false, evidence); }, "Unowned native fixture token; process retained.", "Native elevated token contradicts forged standard-token JSON and is refused");
         Check(!sentinel.HasExited, "Sentinel survives token-validation failure");
         Check(!Directory.GetFiles(evidence,"*.json").Any(path=>File.ReadAllText(path).Contains(privateArgument)),"Unrelated same-image sentinel private argument never enters receipts");
         var conflictRoot = NewRoot(); var conflict = new FixtureScope(conflictRoot, evidence); conflict.Secure(() => { Directory.CreateDirectory(conflictRoot); Mark(conflictRoot); });
@@ -108,7 +111,7 @@ static class FixtureCleanupChecks
         Check(!Directory.GetDirectories(frame, "case-*").Any() && !Directory.Exists(legacy), "Zero disposable root leftovers");
         File.WriteAllText(Path.Combine(frame, "cleanup-result.json"), JsonSerializer.Serialize(new { passed = checks.Count, checks, sentinel = new {pid=sentinel.Id,creationTimeFileTimeUtc=owned.Creation.ToString()}, sentinelExited = sentinel.HasExited, registryEqual = before == after, roots = Directory.GetDirectories(frame, "case-*"), sourceHash = OperationFiles.HashFile(dll), unreadableSourceHash = OperationFiles.HashFile(unreadableDll) }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        finally { owned.Stop(); }
+        finally { FixtureProcess.CommandStatusForTests = null; owned.Stop(); }
     }
-    internal static void Sentinel() { Thread.Sleep(TimeSpan.FromMinutes(3)); }
+    internal static void Sentinel(string? frame = null) { if (frame is not null) { using var self = Process.GetCurrentProcess(); OperationFiles.Write(Path.Combine(frame, "sentinel-ready.json"), new { pid = self.Id, administrator = false, creationTimeFileTimeUtc = FixtureProcess.Created(self).ToString() }); } Thread.Sleep(TimeSpan.FromMinutes(3)); }
 }

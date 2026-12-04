@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimization.ProcessOutput
@@ -11,9 +13,21 @@ namespace RooIndustries.Optimization.ProcessOutput
     {
         public static ProcessStopResult Open(int processId, long created, long precision, string image, out SafeProcessHandle process, out int error)
         {
+            Task<bool> exited;
+            ProcessStopResult result = Open(processId, created, precision, image, out process, out error, out exited);
+            if (exited == null) return result;
+            result = Settle(exited, -1, ref error);
+            process.Dispose();
+            process = null;
+            return result;
+        }
+
+        public static ProcessStopResult Open(int processId, long created, long precision, string image, out SafeProcessHandle process, out int error, out Task<bool> exited)
+        {
+            exited = null;
             process = OpenProcess(0x1000 | 0x100000, false, processId);
-            ProcessStopResult result = process.IsInvalid ? Absent(out error) : Identify(processId, process, created, precision, image, out error);
-            if (result != ProcessStopResult.Running)
+            ProcessStopResult result = process.IsInvalid ? Absent(out error) : Identify(processId, process, created, precision, image, out error, out exited);
+            if (result != ProcessStopResult.Running && exited == null)
             {
                 process.Dispose();
                 process = null;
@@ -37,13 +51,28 @@ namespace RooIndustries.Optimization.ProcessOutput
 
         public static ProcessStopResult Request(int processId, SafeProcessHandle process, out int error)
         {
+            Task<bool> exited;
+            ProcessStopResult result = Request(processId, process, out error, out exited);
+            return exited == null ? result : Settle(exited, -1, ref error);
+        }
+
+        public static ProcessStopResult Request(int processId, SafeProcessHandle process, out int error, out Task<bool> exited)
+        {
+            exited = null;
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
-                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(processId, process, out error);
+                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(processId, process, out error, out exited);
             }
             error = 0;
             return ProcessStopResult.Running;
+        }
+
+        public static ProcessStopResult Settle(Task<bool> exited, int timeoutMilliseconds, ref int error)
+        {
+            if (!exited.Wait(timeoutMilliseconds) || !exited.Result) return ProcessStopResult.Error;
+            error = 0;
+            return ProcessStopResult.Gone;
         }
 
         public static ProcessStopResult Confirm(int processId, SafeProcessHandle process, int timeoutMilliseconds, out int error)
@@ -64,16 +93,17 @@ namespace RooIndustries.Optimization.ProcessOutput
             return ProcessStopResult.Gone;
         }
 
-        private static ProcessStopResult Identify(int processId, SafeProcessHandle process, long created, long precision, string image, out int error)
+        private static ProcessStopResult Identify(int processId, SafeProcessHandle process, long created, long precision, string image, out int error, out Task<bool> exited)
         {
+            exited = null;
             OpenHook(processId);
             long start, exit, kernel, user;
-            if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(processId, process, out error);
+            if (!GetProcessTimes(process, out start, out exit, out kernel, out user)) return Failed(processId, process, out error, out exited);
             error = 0;
             if (created > 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
-            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(processId, process, out error);
+            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(processId, process, out error, out exited);
             int same = SameFile(path.ToString(), image);
             if (same == 0 && created > 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
@@ -83,23 +113,17 @@ namespace RooIndustries.Optimization.ProcessOutput
             return ProcessStopResult.Error;
         }
 
-        private static ProcessStopResult Failed(int processId, SafeProcessHandle process, out int error)
+        private static ProcessStopResult Failed(int processId, SafeProcessHandle process, out int error, out Task<bool> exited)
         {
             error = Marshal.GetLastWin32Error();
-            long limit = Now() + 10000000;
+            long refused = Stopwatch.GetTimestamp();
             RefusalHook(processId);
-            long left = Math.Max(0, (limit - Now()) / 10000);
-            long start, exit, kernel, user;
-            if (WaitForSingleObject(process, (uint)left) != 0 || !GetProcessTimes(process, out start, out exit, out kernel, out user) || exit > limit) return ProcessStopResult.Error;
-            error = 0;
-            return ProcessStopResult.Gone;
-        }
-
-        private static long Now()
-        {
-            long now;
-            GetSystemTimePreciseAsFileTime(out now);
-            return now;
+            exited = Task.Factory.StartNew(() =>
+            {
+                long left = 1000 - (Stopwatch.GetTimestamp() - refused) * 1000 / Stopwatch.Frequency;
+                return left >= 0 && WaitForSingleObject(process, (uint)left) == 0;
+            }, TaskCreationOptions.LongRunning);
+            return ProcessStopResult.Error;
         }
 
         private static int SameFile(string live, string expected)
@@ -152,7 +176,6 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
-        [DllImport("kernel32.dll")] private static extern void GetSystemTimePreciseAsFileTime(out long time);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);

@@ -8,7 +8,7 @@ if(args is ["--fixture-cleanup-checks",var cleanupFrame]) { FixtureCleanupChecks
 if(args is ["--runtime-root",var runtimeReceipt]) { File.WriteAllText(runtimeReceipt,System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()); return; }
 if(args is ["run",var cleanupHost]) { FixtureCleanupChecks.Sentinel(); return; }
 if(args is ["watch",var cleanupWatch]) { FixtureCleanupChecks.Sentinel(); return; }
-if(args is ["--cleanup-sentinel",var privateSentinelFrame,var privateSentinel]) { FixtureCleanupChecks.Sentinel(); return; }
+if(args is ["--cleanup-sentinel",var privateSentinelFrame,var privateSentinel]) { FixtureCleanupChecks.Sentinel(privateSentinelFrame); return; }
 if(args is ["--cleanup-sentinel",var sentinelFrame]) { FixtureCleanupChecks.Sentinel(); return; }
 if(args is ["--retained-launcher",var retainedRoot]) { RetainedGpuChecks.Launcher(retainedRoot); return; }
 if(args is ["--retained-game",var retainedGame,var retainedSession]) { RetainedGpuChecks.Game(retainedGame,retainedSession); return; }
@@ -81,7 +81,7 @@ try{
   if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
- FixtureProcess.CommandStatusForTests=unchecked((int)0x8000000D);
+ FixtureProcess.CommandStatusForTests=()=>unchecked((int)0x8000000D);
  string? earlyRead=null;
  try{var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");ownedProcesses[actor].Stop();}catch(Exception error){earlyRead=error.Message;}finally{FixtureProcess.CommandStatusForTests=null;}
  Check(earlyRead is null,"A fixture it just started is owned and stopped by the line it launched, without reading the process's command line before it runs its own code (every read answers 8000000D here, as Windows can that early): "+earlyRead);
