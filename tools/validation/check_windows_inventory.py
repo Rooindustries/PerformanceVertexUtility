@@ -194,11 +194,11 @@ def header_failures(line, bands, editions):
     build = BUILD.fullmatch(header['build']) if isinstance(header['build'], str) else None
     failures = []
     if not isinstance(header['edition'], str) or header['edition'] not in editions:
-        failures.append('line 1 field edition')
+        failures.append('line 1 field edition is not an allowed value')
     if not build or int(build.group(1)) >= 2 ** 31 or int(build.group(2)) >= 2 ** 32:
-        failures.append('line 1 field build')
+        failures.append('line 1 field build is not an allowed value')
     if not isinstance(header['band'], str) or header['band'] not in bands or not failures and header['band'] != band(header['edition'], int(build.group(1))):
-        failures.append('line 1 field band')
+        failures.append('line 1 field band is not an allowed value')
     return failures
 
 
@@ -211,7 +211,7 @@ def check_file(path, bands, expected, requested, editions):
         return [f'{path.name} does not end with a line feed']
     if not lines:
         return [f'{path.name} is empty']
-    failures = [f'{path.name} {failure} is not an allowed value' for failure in header_failures(lines[0], bands, editions)]
+    failures = [f'{path.name} {failure}' for failure in header_failures(lines[0], bands, editions)]
     if len(lines) - 1 != len(expected):
         failures.append(f'{path.name} has {len(lines) - 1} entries where the catalog asks for {len(expected)}')
     for number, line in enumerate(lines[1:], 1):
