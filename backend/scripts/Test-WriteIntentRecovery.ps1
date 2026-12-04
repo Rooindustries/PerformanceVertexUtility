@@ -414,31 +414,47 @@ try {
         Stop-RooIndustriesValidationProcess $game
     }
 
-    $clocked = Join-Path $root 'second-clock'
-    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $clocked 'scripts') -Recurse
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $clocked 'profiles') -Recurse
-    $early = Join-Path $clocked 'scripts\Start-GameTuneSession.ps1'
-    $durationCheck = '($stopwatch.Elapsed.TotalSeconds + $PollIntervalSeconds)'
-    $text = [IO.File]::ReadAllText($early)
-    if (-not $text.Contains($durationCheck)) { throw 'The session duration check was not found.' }
-    [IO.File]::WriteAllText($early, $text.Replace($durationCheck, '($stopwatch.ElapsedMilliseconds / 1000 + $PollIntervalSeconds)'))
+    $variants = Join-Path $root 'session-variants'
+    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $variants 'scripts') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $variants 'profiles') -Recurse
+    function Variant([string]$Name, [string]$Find, [string]$Replace) {
+        $text = [IO.File]::ReadAllText($startScript)
+        if (-not $text.Contains($Find)) { throw "The session code for $Name was not found." }
+        $path = Join-Path $variants "scripts\$Name.ps1"
+        [IO.File]::WriteAllText($path, $text.Replace($Find, $Replace))
+        return $path
+    }
+    $secondClock = Variant 'Start-SecondClock' '($stopwatch.Elapsed.TotalSeconds + $PollIntervalSeconds)' '($stopwatch.ElapsedMilliseconds / 1000 + $PollIntervalSeconds)'
+    $afterLoop = '    $sessionStatus = if ($errors.Count -gt 0) {'
+    $crash = Variant 'Start-CrashAfterLoop' $afterLoop ("    exit 23`r`n" + $afterLoop)
+    $ownEnd = 'The game-tune session ended on its own before the test released it.'
+    $expired = 'The game-tune session hold expired before the test released it.'
     foreach ($case in @(
-            @{ name = 'hold-second-clock'; script = $early; seconds = 240; said = 'The game-tune session ended on its own before the test released it.' },
-            @{ name = 'hold-expired'; script = $startScript; seconds = 0; said = 'The game-tune session hold expired before the test released it.' })) {
+            @{ name = 'hold-second-clock'; script = $secondClock; seconds = 240; poll = 1; late = $false; said = $ownEnd },
+            @{ name = 'hold-expired'; script = $startScript; seconds = 0; poll = 1; late = $false; said = $expired },
+            @{ name = 'hold-late-release'; script = $startScript; seconds = 10; poll = 20; late = $true; said = $expired },
+            @{ name = 'hold-crash-after-release'; script = $crash; seconds = 240; poll = 1; late = $false; said = 'The game-tune session exited with code * after its release.' })) {
         $directory = Join-Path $root $case.name
         $game = Probe $directory
         $profile = Join-Path $directory 'profile.json'
         $state = Join-Path $directory 'state'
         Write-RooIndustriesOperationJson $probeProfile $profile
-        $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = 1; MaxDurationSeconds = 1; ConfirmApply = $true }
+        $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = $case.poll; MaxDurationSeconds = $case.poll; ConfirmApply = $true }
         $controller = Start-RooIndustriesHeldGameTune $directory '' $case.script $parameters $case.seconds
         $owned.Add($controller) | Out-Null
         $message = ''
         try {
-            if ($case.seconds) { Complete-RooIndustriesGameTuneHold $controller $directory }
-            else { Wait-RooIndustriesGameTuneHold $controller $directory }
+            if ($case.seconds -eq 0) { Wait-RooIndustriesGameTuneHold $controller $directory }
+            else {
+                if ($case.late) {
+                    Wait-RooIndustriesGameTuneHold $controller $directory
+                    $until = [long][IO.File]::ReadAllText((Join-Path $directory 'hold-until'))
+                    Start-Sleep -Milliseconds ([Math]::Max(0, [int](($until - [datetime]::UtcNow.Ticks) / 10000)) + 500)
+                }
+                Complete-RooIndustriesGameTuneHold $controller $directory
+            }
         } catch { $message = $_.Exception.Message }
-        Check ($message -ceq $case.said) "$($case.name) fails the hold by name: $message"
+        Check ($message -clike $case.said) "$($case.name) fails the hold by name: $message"
         $ended = $controller.WaitForExit(60000)
         Check $ended "$($case.name) session ends within 60 s"
         $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')

@@ -70,11 +70,12 @@ function Invoke-Review([string]$Name) {
     return [pscustomobject]@{ Envelope = $dry; Path = $path; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
 }
 
-function Invoke-Start([object]$Review, [string]$Name, [string]$Sha256 = $Review.Sha256) {
+function Invoke-Start([object]$Review, [string]$Name, [string]$Sha256 = $Review.Sha256, [switch]$Held) {
     $state = Join-Path $root "$Name-state"
     $parameters = @{ ProfilePath = $profilePath; PollIntervalSeconds = 1; MaxDurationSeconds = 2; StateRoot = $state }
     $parameters += @{ ReviewPath = $Review.Path; ReviewSha256 = $Sha256; ConfirmApply = $true }
-    $result = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $root "$Name-hold") $parameters
+    if ($Held) { $result = Invoke-RooIndustriesHeldGameTuneStart (Join-Path $root "$Name-hold") $parameters }
+    else { $result = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') @parameters | ConvertFrom-Json }
     return [pscustomobject]@{ Envelope = $result; StateRoot = $state }
 }
 
@@ -107,7 +108,7 @@ try {
     Stop-Probe $closed
     $b = Start-Probe $gameB
     $late = Start-Probe $helper 'c'
-    $bound = Invoke-Start $review 'bound'
+    $bound = Invoke-Start $review 'bound' -Held
     $after = @{ a = Get-Priority $a; kept = Get-Priority $kept; b = Get-Priority $b; late = Get-Priority $late }
     Add-Check ($bound.Envelope.status -eq 'completed' -and $bound.Envelope.restorable -eq $true -and $after.a -eq 'AboveNormal' -and $after.kept -eq 'BelowNormal') `
         'Start tunes the reviewed game and the reviewed helper that is still running' `
