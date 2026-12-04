@@ -708,7 +708,11 @@ function Get-RooIndustriesProcessGovernorPreview {
 
 function Select-RooIndustriesGovernorOwnedRestoreChanges {
     param($Snapshot,[object[]]$Changes)
-    $recorded=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){@(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls')}else{@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' })}
+    $field=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){'appliedControls'}else{'controlChanges'}
+    $recorded=@(Get-RooIndustriesPropertyArray $Snapshot $field | Where-Object {
+        $mark=[string](Get-RooIndustriesPropertyValue $_ 'state' (Get-RooIndustriesPropertyValue $_ 'outcome' ''))
+        @('pending','unchanged','failed') -notcontains $mark
+    })
     foreach($change in $Changes) {
         $control=[string](Get-RooIndustriesPropertyValue $change 'control' '')
         $owned=@($recorded|Where-Object {[string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control -and -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false)})

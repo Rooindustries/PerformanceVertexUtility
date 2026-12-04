@@ -78,7 +78,8 @@ function Remove-ReliabilityTempRoot {
 function Write-ReliabilityGovernorProfile {
     param(
         [string]$Path,
-        [string]$CandidateName
+        [string]$CandidateName,
+        [object]$AffinityMask = $null
     )
     $singleCoreCpuPercent = 100.0 / [math]::Max(1, [Environment]::ProcessorCount)
     $perProcessCpuThresholdPercent = [math]::Max(0.1, [math]::Round($singleCoreCpuPercent * 0.45, 3))
@@ -105,6 +106,7 @@ function Write-ReliabilityGovernorProfile {
             }
             restraint = [pscustomobject]@{
                 priorityClass = 'BelowNormal'
+                affinityMask = $AffinityMask
                 ioPriority = $null
             }
             excludeForegroundProcess = $false
@@ -403,6 +405,104 @@ try {
     Stop-ReliabilityProbe -Process $relaunchSecond
     if (-not $relaunchCleanupDone) {
         Remove-ReliabilityTempRoot -Path $relaunchRoot | Out-Null
+    }
+}
+
+$crashCut = @'
+
+function Stop-RooIndustriesGovernorAtCut {
+    [IO.File]::WriteAllText($env:RooIndustriesGovernorCutMarker, $env:RooIndustriesGovernorCut)
+    while ($true) { Start-Sleep -Milliseconds 100 }
+}
+
+function Write-RooIndustriesProcessGovernorJsonFile {
+    param([object]$Value, [string]$Path)
+    Ensure-RooIndustriesDirectory (Split-Path $Path -Parent)
+    Write-RooIndustriesOperationJson $Value $Path
+    $changes = @(Get-RooIndustriesPropertyArray $Value 'snapshots' | ForEach-Object { @($_.controlChanges) })
+    $marks = @($changes | ForEach-Object { [string]$_.outcome }) -join ','
+    if ($env:RooIndustriesGovernorCut -eq 'first-saved' -and $marks -eq 'applied,pending') {
+        Stop-RooIndustriesGovernorAtCut
+    }
+}
+
+$script:RooIndustriesGovernorReadback = ${function:Get-RooIndustriesProcessControlReadback}
+function Get-RooIndustriesProcessControlReadback {
+    param([System.Diagnostics.Process]$Process, [string]$Control)
+    $value = & $script:RooIndustriesGovernorReadback $Process $Control
+    if ($env:RooIndustriesGovernorCut -eq 'second-written' -and $Control -eq 'affinityMask') {
+        Stop-RooIndustriesGovernorAtCut
+    }
+    return $value
+}
+'@
+
+foreach ($cut in @('first-saved', 'second-written')) {
+    $crashId = [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $crashRoot = Join-Path ([IO.Path]::GetTempPath()) "roo-industries-governor-crash-$crashId"
+    $crashProbe = $null
+    $crashSession = $null
+    try {
+        $scripts = Join-Path $crashRoot 'backend\scripts'
+        New-Item -ItemType Directory -Path $scripts -Force | Out-Null
+        Copy-Item -Path (Join-Path $PSScriptRoot '*') -Destination $scripts -Recurse -Force
+        $cutCommon = Join-Path $scripts 'ProcessGovernor.Common.ps1'
+        [IO.File]::AppendAllText($cutCommon, $crashCut, [Text.UTF8Encoding]::new($false))
+        $probeName = 'RooIndustriesGovernorCrashProbe.exe'
+        $probeExe = Join-Path $crashRoot $probeName
+        $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Copy-Item -LiteralPath $shell -Destination $probeExe -Force
+        $busy = '$end=(Get-Date).AddSeconds(60); while ((Get-Date) -lt $end) { [Math]::Sqrt(144) | Out-Null }'
+        $probeArgs = Join-RooIndustriesWindowsArguments @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', $busy)
+        $crashProbe = Start-Process -FilePath $probeExe -ArgumentList $probeArgs -WindowStyle Hidden -PassThru
+        $before = Get-RooIndustriesProcessControlState $crashProbe.Id $null
+        $lowBit = [int64]$before.affinityMask -band (-[int64]$before.affinityMask)
+        if ($lowBit -eq [int64]$before.affinityMask) { throw 'The crash case needs two logical processors.' }
+        $profilePath = Join-Path $crashRoot 'governor-crash-profile.json'
+        Write-ReliabilityGovernorProfile -Path $profilePath -CandidateName $probeName -AffinityMask $lowBit
+        $stateRoot = Join-Path $crashRoot 'state'
+        $marker = Join-Path $crashRoot 'cut.txt'
+        $env:RooIndustriesGovernorCut = $cut
+        $env:RooIndustriesGovernorCutMarker = $marker
+        $sessionArgs = Join-RooIndustriesWindowsArguments @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $scripts 'Start-ProcessGovernorSession.ps1'),
+            '-ProfilePath', $profilePath, '-SampleIntervalMilliseconds', '400', '-MaxDurationSeconds', '40',
+            '-StateRoot', $stateRoot, '-ConfirmApply')
+        $crashSession = Start-Process -FilePath 'powershell.exe' -ArgumentList $sessionArgs -WindowStyle Hidden -PassThru
+        Remove-Item Env:\RooIndustriesGovernorCut, Env:\RooIndustriesGovernorCutMarker
+        $deadline = (Get-Date).AddSeconds(45)
+        while (-not (Test-Path -LiteralPath $marker)) {
+            if ($crashSession.HasExited -or (Get-Date) -gt $deadline) { throw "The governor never reached the $cut cut." }
+            Start-Sleep -Milliseconds 100
+        }
+        Stop-RooIndustriesValidationProcess $crashSession
+        $crashSession = $null
+        $atCut = Get-RooIndustriesProcessControlState $crashProbe.Id $null
+        $backupPath = @(Get-ChildItem -LiteralPath $stateRoot -Filter 'backup.json' -Recurse -File)[0].FullName
+        if ($cut -eq 'first-saved') {
+            if ([int64]$atCut.affinityMask -ne [int64]$before.affinityMask) { throw 'Affinity was written before the cut.' }
+            $crashProbe.ProcessorAffinity = [IntPtr]$lowBit
+        } elseif ([int64]$atCut.affinityMask -ne $lowBit) {
+            throw 'The governor had not written affinity at the cut.'
+        }
+        $expectedAffinity = if ($cut -eq 'first-saved') { $lowBit } else { [int64]$before.affinityMask }
+        $stop = Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1'
+        $restore = & $stop -BackupPath $backupPath -StateRoot $stateRoot -ConfirmApply | ConvertFrom-Json
+        $after = Get-RooIndustriesProcessControlState $crashProbe.Id $null
+        $detail = "status=$($restore.status) priority=$($after.priorityClass) affinity=$($after.affinityMask)"
+        $detail = "$detail expected=$expectedAffinity"
+        if ($after.priorityClass -eq $before.priorityClass -and [int64]$after.affinityMask -eq $expectedAffinity) {
+            Add-Pass "Crash at $cut restores only controls the governor attempted: $detail"
+        } else {
+            Add-Failure "Crash at $cut restored the wrong controls: $detail"
+        }
+    } catch {
+        Add-Failure "Crash at $cut validation failed: $($_.Exception.Message)"
+    } finally {
+        Remove-Item Env:\RooIndustriesGovernorCut, Env:\RooIndustriesGovernorCutMarker -ErrorAction SilentlyContinue
+        if ($crashSession -and -not $crashSession.HasExited) { Stop-RooIndustriesValidationProcess $crashSession }
+        Stop-ReliabilityProbe -Process $crashProbe
+        Remove-ReliabilityTempRoot -Path $crashRoot | Out-Null
     }
 }
 

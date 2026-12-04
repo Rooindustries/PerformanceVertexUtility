@@ -544,6 +544,8 @@ try {
                     $appliedControls = New-Object System.Collections.Generic.List[object]
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     foreach ($change in $entryChanges) {
+                        $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+                        Write-RooIndustriesProcessGovernorJsonFile $backupManifest $backupPath
                         try {
                             Invoke-RooIndustriesProcessControlChange $identity.process $change
                             $appliedControls.Add($change) | Out-Null
