@@ -52,12 +52,22 @@ static class AudioEndpointChecks
             var current = native.Read(addresses[row]);
             native.Write(current, ControlValues.From(current.Value.EnumerateObject().ToDictionary(endpoint => endpoint.Name, endpoint => fixtures[row].Contains(endpoint.Name) ? value(endpoint.Name) : Number(endpoint.Value))));
         }
+        byte[]? Raw(string name)
+        {
+            using var key = user.OpenSubKey(RegistryTweakChecks.Root + @"\Recovery");
+            return key?.GetValue(name) as byte[];
+        }
         try
         {
             Apply(Off);
             check(All(1) && OthersKept(), "Disabled writes system effects off on the fixture speaker and microphone only and reads it back");
+            var saved = OperationFiles.Deserialize<TweakState>(Raw("State")!);
+            check(Raw(TweakReceipts.Audio) is not null && saved.Profiles.Length == 0 && (saved.Controls ?? []).Length == 0,
+                "The audio rows are saved in their own value, so the record an older PVU reads holds none of them");
             Apply(null);
             check(Enumerable.Range(0, rows.Length).All(row => native.Read(addresses[row]).Same(originals[row])), "Undo restores the exact captured values, including endpoints that had no value");
+            check(Raw(TweakReceipts.Audio) is null && Raw(TweakReceipts.PendingAudio) is null,
+                "Undo removes the saved audio value once no audio row is held");
             Put(0, _ => 0);
             var seeded = Values(0);
             Apply(Default);

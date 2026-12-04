@@ -55,7 +55,17 @@ sealed class MemoryStore(Devices controls, Func<TweakPlan, string, MemoryStore, 
 {
     public byte[]? State { get; set; }
     public Dictionary<string, byte[]> Values { get; } = [];
+    public HashSet<string> Stored { get; } = [];
     public Func<byte[], TweakState> Decode { get; set; } = OperationFiles.Deserialize<TweakState>;
+    public byte[]? Value(string name) { Stored.Add(name); return Values.GetValueOrDefault(name); }
+    public void Save(Func<Dictionary<string, byte[]>, byte[]> serialize)
+    {
+        var values = new Dictionary<string, byte[]>();
+        State = serialize(values);
+        foreach (var name in Stored.Except(values.Keys)) Values.Remove(name);
+        foreach (var (name, value) in values) Values[name] = value;
+        Stored.Clear();
+    }
     public TweakContext Context { get; } = new(new("FIXTURE-PC", "S-1-5-21-111111111-222222222-333333333-1001"), "fixture:memory", 26100, "Professional");
     public Devices Controls => controls;
     public TweakState? ReadState() => State is null ? null : Decode(State);
