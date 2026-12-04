@@ -23,10 +23,29 @@ function Start-ClaimsStop($Base,$Session,[string]$Waiting='',[string]$Hold=''){
     return Start-ClaimsHooked $Base.scripts 'Stop-GameTuneSession.ps1' $arguments $values $Waiting $Hold
 }
 
-function Start-ClaimsBackground($Base,[string]$Name,[string]$Waiting='',[string]$Hold=''){
+function Start-ClaimsBackground($Base,[string]$Name,[string]$Waiting='',[string]$Hold='',$Apply=$null){
     $values=@{profilePath=(New-ClaimsProfile $Name 'background');stateRoot=$Base.state}
     $arguments='-ProfilePath $profilePath -StateRoot $stateRoot -ConfirmApply'
+    if($Apply){
+        $values['recoveryJournal']=$Apply.journal
+        $values['recoveryGeneration']=$Apply.generation
+        $arguments+=' -RecoveryJournal $recoveryJournal -RecoveryGeneration $recoveryGeneration'
+    }
     return Start-ClaimsHooked $Base.scripts 'Apply-ProcessProfile.ps1' $arguments $values $Waiting $Hold
+}
+
+function New-ClaimsApplyJournal {
+    $settings=Join-Path $script:claimsData 'settings'
+    $generation=[Guid]::NewGuid().ToString('N')
+    $journal=Join-Path $settings 'process-profile-apply.json'
+    $backup=Join-Path $settings ('process-profile-backups\'+$generation+'\backup.json')
+    Write-RooIndustriesOperationJson ([ordered]@{path=$backup;generation=$generation}) $journal
+    return [pscustomobject]@{journal=$journal;generation=$generation;backup=$backup}
+}
+
+function Complete-ClaimsApplyJournal($Profile,$Apply){
+    Write-ClaimsProfilePointer $Profile
+    Remove-Item -LiteralPath $Apply.journal
 }
 
 function Invoke-ClaimsGame($Base,[string]$Name){
@@ -180,38 +199,173 @@ function Test-ScenarioClaimsLockOrderBackground {
     foreach($undoFirst in $true,$false){
         $name=if($undoFirst){'ClaimsLockUndoBg.exe'}else{'ClaimsLockBgUndo.exe'}
         $target=New-ClaimsLockProbe $base $name 'AboveNormal' $script:claimsRules $script:claimsData
+        $apply=New-ClaimsApplyJournal
         if($undoFirst){
             $call=Start-ClaimsUndoAtIntent $target
             $waiting=Join-Path $script:scenarioRoot ($name+'-waiting')
-            $background=Start-ClaimsBackground $base $name $waiting
+            $background=Start-ClaimsBackground $base $name $waiting '' $apply
             $arrived=Wait-Until {Test-Path -LiteralPath $waiting} 90 20
             Assert ($null -ne $arrived) 'Background priorities arrives while Undo holds the lock and waits'
             $undo=Read-HostAfterGate $call
         } else {
             $hold=Join-Path $script:scenarioRoot ($name+'-hold')
-            $background=Start-ClaimsBackground $base $name '' $hold
+            $background=Start-ClaimsBackground $base $name '' $hold $apply
             $call=Start-ClaimsUndoWaiting $target 'Background priorities'
             [IO.File]::WriteAllText($hold,'open')
             $undo=Read-HostLater $call
         }
+        $afterUndo=Read-Field $target.probe 'cpuPriority'
         $profile=Wait-ClaimsChild $background 120
+        Complete-ClaimsApplyJournal $profile $apply
         $original=Get-ClaimsOriginal ([string]$profile.backup.location)
         $cpu=Read-Field $target.probe 'cpuPriority'
-        Show-ClaimsUndo ($name+' undo') $undo
-        Note ($name+' background') ([ordered]@{status=$profile.status;original=$original;cpu=$cpu})
-        $change=(Get-ClaimsChange $undo.data 'cpuPriority')[0]
-        if($undoFirst){
-            $kept=(Test-ClaimsUndoRestored $undo) -and $original -eq 'Normal' -and $cpu -eq 'BelowNormal'
-            Assert $kept 'Undo finishes first; Background priorities then saves the original'
-        } else {
-            $seen=$undo.status -eq 'completed' -and [string]$change.observed -eq 'BelowNormal'
-            $kept=$seen -and $original -eq 'AboveNormal' -and $cpu -eq 'BelowNormal'
-            Assert $kept 'Background priorities finishes first; Undo never wrote in between'
-        }
-        Write-ClaimsProfilePointer $profile
         $restore=@{BackupPath=[string]$profile.backup.location;ConfirmApply=$true}
-        Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' $restore|Out-Null
+        $restored=Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' $restore
+        $final=Read-Field $target.probe 'cpuPriority'
+        $put=@($restored.result.changedItems).Count
+        $left=@($restored.result.leftAsSetItems).Count
+        Show-ClaimsUndo ($name+' undo') $undo
+        $shown=[ordered]@{status=$profile.status;original=$original;afterUndo=$afterUndo;cpu=$cpu}
+        Note ($name+' background') $shown
+        Note ($name+' restore') ([ordered]@{status=$restored.status;changed=$put;leftAsSet=$left;cpu=$final})
+        Assert (Test-ClaimsUndoRestored $undo) 'Undo puts the original back instead of calling it another program''s'
+        if($undoFirst){
+            $kept=$original -eq 'Normal' -and $cpu -eq 'BelowNormal'
+            Assert $kept 'Undo finishes first; Background priorities then saves the original'
+            $back=$restored.status -eq 'success' -and $put -eq 1 -and $final -eq 'Normal'
+            Assert $back 'Background priorities Restore then puts the original back'
+        } else {
+            $kept=$original -eq 'AboveNormal' -and $afterUndo -eq 'Normal'
+            Assert $kept 'Background priorities finishes first; Undo sees its claim and leaves the original'
+            $back=$restored.status -eq 'success' -and $put -eq 0 -and $left -eq 1 -and $final -eq 'Normal'
+            Assert $back 'Background priorities Restore keeps the original Undo put back'
+        }
     }
+}
+
+function New-ClaimsLimitsSession($Base,$Probe,[string]$Name,[string]$Original,[string]$Proposed){
+    $id='process-governor-claims-'+$Probe.Id
+    $directory=Join-Path $Base.state ('process-governor-sessions\'+$id)
+    [IO.Directory]::CreateDirectory($directory)|Out-Null
+    $backup=Join-Path $directory 'backup.json'
+    $change=[ordered]@{control='priorityClass';currentValue=$Original;proposedValue=$Proposed;outcome='applied'}
+    $started=$Probe.StartTime.ToUniversalTime().ToString('o')
+    $snapshot=[ordered]@{
+        processId=$Probe.Id;processName=$Name;executablePath=$Probe.Path;originalPriorityClass=$Original
+        proposedPriorityClass=$Proposed;controlChanges=@($change);processStartTimeUtc=$started
+        capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id
+    }
+    Set-Field $Probe 'cpuPriority' $Proposed
+    $manifest=[ordered]@{
+        actionId='performance.governor.startSession';dryRun=$false;sessionId=$id
+        profileId='claims-limits';snapshots=@($snapshot)
+    }
+    ($manifest|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $backup -Encoding UTF8
+    $state=[ordered]@{
+        sessionId=$id;profileId='claims-limits';backupManifestPath=$backup;status='completed'
+        sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()
+    }
+    $session=Join-Path $directory 'session.json'
+    ($state|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $session -Encoding UTF8
+    return $backup
+}
+
+function Start-ClaimsLimitsStop($Base,[string]$Backup,[string]$Waiting='',[string]$Hold=''){
+    $arguments='-BackupPath $backupPath -StateRoot $stateRoot -ConfirmApply'
+    $values=@{backupPath=$Backup;stateRoot=$Base.state}
+    return Start-ClaimsHooked $Base.scripts 'Stop-ProcessGovernorSession.ps1' $arguments $values $Waiting $Hold
+}
+
+function Test-ScenarioClaimsLockOrderLimitsStop {
+    $base=New-ClaimsLockRepo
+    foreach($undoFirst in $true,$false){
+        $name=if($undoFirst){'ClaimsLockUndoLimits.exe'}else{'ClaimsLockLimitsUndo.exe'}
+        $target=New-ClaimsLockProbe $base $name 'BelowNormal'
+        $backup=New-ClaimsLimitsSession $base $target.probe $name 'BelowNormal' 'Idle'
+        if($undoFirst){
+            $call=Start-ClaimsUndoAtIntent $target
+            $waiting=Join-Path $script:scenarioRoot ($name+'-waiting')
+            $stop=Start-ClaimsLimitsStop $base $backup $waiting
+            $arrived=Wait-Until {Test-Path -LiteralPath $waiting} 90 20
+            Assert ($null -ne $arrived) 'Background limits Stop arrives while Undo holds the lock and waits'
+            $undo=Read-HostAfterGate $call
+        } else {
+            $hold=Join-Path $script:scenarioRoot ($name+'-hold')
+            $stop=Start-ClaimsLimitsStop $base $backup '' $hold
+            $call=Start-ClaimsUndoWaiting $target 'Background limits Stop'
+            [IO.File]::WriteAllText($hold,'open')
+            $undo=Read-HostLater $call
+        }
+        $stopped=Wait-ClaimsChild $stop 120
+        $cpu=Read-Field $target.probe 'cpuPriority'
+        $put=@($stopped.restoredItems).Count
+        Show-ClaimsUndo ($name+' undo') $undo
+        $reasons=@($stopped.skippedItems|ForEach-Object {$_.reason})
+        Note ($name+' stop') ([ordered]@{status=$stopped.status;restored=$put;skipped=$reasons;cpu=$cpu})
+        $restored=(Test-ClaimsUndoRestored $undo) -and $cpu -eq 'Normal'
+        Assert $restored 'Both finish one after the other and the original is in place'
+        $expected=if($undoFirst){0}else{1}
+        Assert ($put -eq $expected) 'Background limits Stop writes only when it held the lock first'
+    }
+}
+
+function Test-ScenarioClaimsLockOrderTwoApplies {
+    $base=New-ClaimsLockRepo
+    $name='ClaimsLockPair.exe'
+    $path=Copy-Probe $name
+    $probes=@(@((Start-Probe $path),(Start-Probe $path))|Sort-Object Id)
+    $high=[Threading.Mutex]::new($false,(Get-InstanceLockName $probes[1]))
+    try {
+        $hold=Join-Path $script:scenarioRoot 'pair-hold'
+        $first=Start-ClaimsBackground $base $name '' $hold
+        $low=Wait-InstanceBusy $probes[0] 90
+        $highFree=Test-MutexFree $high
+        Assert ($null -ne $low -and $highFree) 'The first Background priorities run locks the lower process id first'
+        $waiting=Join-Path $script:scenarioRoot 'pair-waiting'
+        $second=Start-ClaimsBackground $base $name $waiting
+        $arrived=Wait-Until {Test-Path -LiteralPath $waiting} 30 20
+        $highFree=Test-MutexFree $high
+        [IO.File]::WriteAllText($hold,'open')
+        Assert ($null -ne $arrived -and $highFree) 'The second run waits on the lower process id and holds nothing else'
+    } finally {
+        $high.Dispose()
+    }
+    $one=Wait-ClaimsChild $first 120
+    $two=Wait-ClaimsChild $second 120
+    $skipped=@($one.result.skippedItems)+@($two.result.skippedItems)
+    $busy=@($skipped|Where-Object {[string]$_.reason -like 'Another operation*'})
+    $cpu=@($probes|ForEach-Object {Read-Field $_ 'cpuPriority'})
+    Note 'pair' ([ordered]@{first=$one.status;second=$two.status;busy=$busy.Count;cpu=$cpu})
+    $lowered=@($cpu|Where-Object {$_ -ne 'BelowNormal'}).Count -eq 0
+    $done=@($one.result.changedItems).Count -eq 2 -and $busy.Count -eq 0 -and $lowered
+    Assert $done 'Both runs finish without refusing a process and both apps end up changed'
+    $restore=@{BackupPath=[string]$one.backup.location;ConfirmApply=$true}
+    Invoke-ClaimsFeature 'Restore-ProcessProfileBackup.ps1' $restore|Out-Null
+}
+
+function Test-ScenarioClaimsUndoGateDeadline {
+    $base=New-ClaimsLockRepo
+    $probe=Start-Probe (Copy-Probe 'ClaimsUndoDeadline.exe')
+    $memory=Read-Field $probe 'memoryPriority'
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal';memoryPriority=3}
+    $set=(Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and (Read-Field $probe 'memoryPriority') -eq 3
+    Assert ($applied.status -eq 'applied' -and $set) 'Apply once changed two settings'
+    $request=@{journalPath=$applied.journal;repoRoot=$base.repo;policyRoot=$script:policyRoot}
+    $call=Invoke-HostAtGate 'process-restore' $request 'ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE'
+    $ended=Wait-Until {$call.process.HasExited} 75 100
+    $undo=Read-HostAfterGate $call
+    $named=@($undo.data.changes|Where-Object {[string]$_.error -like ('*'+$call.gate+'*did not open within 60 s.')})
+    $cpu=Read-Field $probe 'cpuPriority'
+    $kept=$cpu -eq 'BelowNormal' -and (Read-Field $probe 'memoryPriority') -eq 3
+    Show-ClaimsUndo 'undo' $undo
+    Note 'deadline' ([ordered]@{seconds=$ended;cpu=$cpu;memory=(Read-Field $probe 'memoryPriority')})
+    Assert ($null -ne $ended) 'One Undo call ends at its one gate deadline instead of waiting again'
+    $failed=$undo.data.status -eq 'needsReconciliation' -and $named.Count -eq 1
+    Assert $failed 'Undo ends with the error naming the gate'
+    Assert $kept 'No setting is written after the deadline, even after the gate opens'
+    $again=Core 'process-restore' $request
+    $back=(Read-Field $probe 'cpuPriority') -eq 'Normal' -and (Read-Field $probe 'memoryPriority') -eq $memory
+    Assert ($again.status -eq 'restored' -and $back) 'A later Undo with the gate open puts both settings back'
 }
 
 function Test-ScenarioClaimsLockOrderStop {
