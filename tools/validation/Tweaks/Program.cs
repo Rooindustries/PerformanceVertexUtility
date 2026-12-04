@@ -11,8 +11,16 @@ if (args is ["--undo-kill-child", var undoFiles])
     RegistryTweakChecks.UndoChild(undoFiles);
     return;
 }
-if (args is ["--timer-worker", var timerLaunch]) { TimerStartupChecks.Worker(timerLaunch); return; }
-if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
+if (args is ["--timer-worker" or "--timer-autostart", var timerArgument])
+{
+    try { if (args[0] == "--timer-worker") TimerStartupChecks.Worker(timerArgument); else TimerControl.RunAutostart(timerArgument); }
+    catch (Exception error)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args is ["--timer-detached-start", var detachedRoot]) { TimerChecks.DetachedStart(detachedRoot); return; }
 if (args is ["--timer-detached-stop", var stopRoot]) { TimerChecks.DetachedStop(stopRoot); return; }
 if (args is ["--timer-job-start", var jobRoot, var jobMode]) { TimerChecks.JobStart(jobRoot, jobMode == "ends-on-close"); return; }
