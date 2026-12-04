@@ -105,20 +105,49 @@ $done=Invoke-GovernorActiveRestore @arguments
 
 function Test-ScenarioInstanceEndsAtWriteCpuSets {
     Initialize-ClaimsRedirect
-    $probe=Start-Probe (Copy-Probe 'EndsAtWriteCpu.exe')
-    $applied=Invoke-ClaimsChildCpuSets $probe (Get-ClaimsCpuSetId $probe)
-    Assert ($applied.status -eq 'applied') 'CPU selection applied'
     $script=Join-Path $scriptsRoot 'Invoke-ProcessCpuSets.ps1'
     $line=@(Select-String -LiteralPath $script -SimpleMatch '$target=[RooIndustries.Optimization.CpuSets.Target]::new([int]$preview.identity.processId,$true)')
     Assert ($line.Count -eq 1) 'The fixture finds the CPU selection target open'
-    $preamble='$cut=@{done=$false;id=[int]$probeId};$null=Set-PSBreakpoint -Script (Join-Path $scriptsRoot ''Invoke-ProcessCpuSets.ps1'') -Line '+$line[0].LineNumber
-    $preamble+=' -Action ({if(-not $cut.done){$cut.done=$true;$ended=[Diagnostics.Process]::GetProcessById($cut.id);$ended.Kill();$ended.WaitForExit()}}.GetNewClosure())'
-    $values=@{journalPath=[string]$applied.journal;probeId=$probe.Id}
-    $result=Invoke-OutcomeChild ([pscustomobject]@{scripts=$scriptsRoot}) 'Invoke-ProcessCpuSets.ps1' '-Action Restore -JournalPath $journalPath -ConfirmApply' $values $preamble
-    Remove-OutcomeProbe $probe
-    Note 'endsAtWriteCpuSets' $result
-    Assert ($result.status -eq 'closed' -and -not $result.restoreAvailable -and @($result.errors).Count -eq 0) ('CPU selection'+
-        ' Restore reports an app that closes after its lock as closed and keeps no Restore')
+    $kill=' -Action ({if(-not $cut.done){$cut.done=$true;$ended=[Diagnostics.Process]::GetProcessById($cut.id);$ended.Kill();$ended.WaitForExit()}}.GetNewClosure())'
+    $cuts=[ordered]@{
+        lock='-Command Enter-RooIndustriesProcessInstanceLock'
+        write='-Script (Join-Path $scriptsRoot ''Invoke-ProcessCpuSets.ps1'') -Line '+$line[0].LineNumber
+    }
+    foreach($boundary in $cuts.Keys){
+        $probe=Start-Probe (Copy-Probe ('EndsAt'+$boundary+'Cpu.exe'))
+        $applied=Invoke-ClaimsChildCpuSets $probe (Get-ClaimsCpuSetId $probe)
+        Assert ($applied.status -eq 'applied') 'CPU selection applied'
+        $preamble='$cut=@{done=$false;id=[int]$probeId};$null=Set-PSBreakpoint '+$cuts[$boundary]+$kill
+        $values=@{journalPath=[string]$applied.journal;probeId=$probe.Id}
+        $result=Invoke-OutcomeChild ([pscustomobject]@{scripts=$scriptsRoot}) 'Invoke-ProcessCpuSets.ps1' '-Action Restore -JournalPath $journalPath -ConfirmApply' $values $preamble
+        Remove-OutcomeProbe $probe
+        Note ('endsAt'+$boundary+'CpuSets') $result
+        Assert ($result.status -eq 'closed' -and -not $result.restoreAvailable -and @($result.errors).Count -eq 0) ('CPU selection'+
+            ' Restore reports an app that closes at its '+$boundary+' as closed and keeps no Restore')
+    }
+}
+
+function Test-ScenarioInstanceDeciderParity {
+    $body=@'
+$scriptsRoot=$hookScripts
+. (Join-Path $scriptsRoot 'CpuSets.Common.ps1')
+Initialize-RooIndustriesCpuSets
+$cases=@(
+    @(258,100,100,'running'),@(0,100,100,'ended'),@(258,100,200,'replaced'),@(0,100,200,'ended'),
+    @([uint32]::MaxValue,100,100,'unchecked'),@(0x80,100,100,'unchecked'),@(1,100,100,'unchecked'),
+    @(258,0,0,'unchecked'),@(0,0,100,'unchecked'),@(258,-1,-1,'unchecked'))
+$rows=foreach($case in $cases){
+    [ordered]@{wait=[uint32]$case[0];born=[long]$case[1];created=[long]$case[2];expected=$case[3]
+        powershell=Resolve-RooIndustriesProcessInstanceState ([uint32]$case[0]) ([long]$case[1]) ([long]$case[2])
+        native=[RooIndustries.Optimization.CpuSets.InstanceState]::Decide([uint32]$case[0],[long]$case[1],[long]$case[2])}
+}
+[IO.File]::WriteAllText($resultPath,(ConvertTo-Json @($rows) -Compress))
+'@
+    $rows=@(Wait-ClaimsChild (Start-ClaimsChild $body @{hookScripts=$scriptsRoot}) 120)
+    Note 'deciderParity' $rows
+    $wrong=@($rows|Where-Object {$_.powershell -cne $_.expected -or $_.native -cne $_.expected})
+    Assert ($rows.Count -eq 10 -and $wrong.Count -eq 0) ('The PowerShell and native checks give the same answer for every wait'+
+        ' result: only a timeout with the saved start time is running, a failed or unknown wait or unreadable times is could not check')
 }
 
 function Test-ScenarioInstanceWaitFailed {

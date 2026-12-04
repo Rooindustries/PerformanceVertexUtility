@@ -9,6 +9,7 @@ using Microsoft.Win32.SafeHandles;
 using ProcessHandle = RooIndustries.Optimization.CpuSets.ProcessHandle;
 using CpuApi = RooIndustries.Optimization.CpuSets.Native;
 using CpuFailure = RooIndustries.Optimization.CpuSets.NativeFailure;
+using InstanceState = RooIndustries.Optimization.CpuSets.InstanceState;
 
 namespace RooIndustries.Optimizer;
 
@@ -116,17 +117,12 @@ public sealed class ProcessTarget : IDisposable
         }
     }
 
-    public bool HasExited
+    public bool HasExited => InstanceState.Read(_handle, null, out _) switch
     {
-        get
-        {
-            var state = WaitForSingleObject(_handle, 0);
-            if (state == 0) return true;
-            if (state == 258) return false;
-            Fail("WaitForSingleObject");
-            return false;
-        }
-    }
+        "ended" => true,
+        "running" => false,
+        _ => throw new CpuFailure("WaitForSingleObject", Marshal.GetLastWin32Error(), _access)
+    };
 
     public ControlRead Protection() => Capture(() =>
     {
@@ -432,7 +428,6 @@ public sealed class ProcessTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct NativePower { public uint Version, ControlMask, StateMask; }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint GetProcessId(ProcessHandle process);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DuplicateHandle(IntPtr source, ProcessHandle handle, ProcessHandle destination, out IntPtr copy, uint access, bool inherit, uint options);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(ProcessHandle process, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint GetPriorityClass(ProcessHandle process);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetPriorityClass(ProcessHandle process, uint value);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessAffinityMask(ProcessHandle process, out UIntPtr processMask, out UIntPtr systemMask);

@@ -325,15 +325,20 @@ $script:RooIndustriesInstanceReasons=@{
     unchecked='This process could not be checked: Windows could not tell whether it is still running.'
 }
 
+function Resolve-RooIndustriesProcessInstanceState([uint32]$Wait,[long]$Born,[long]$Created) {
+    if($Born -le 0){return 'unchecked'}
+    switch($Wait){
+        0 {return 'ended'}
+        258 {if($Born -eq $Created){return 'running'};return 'replaced'}
+        default {return 'unchecked'}
+    }
+}
+
 function Get-RooIndustriesProcessInstanceState([IntPtr]$Handle,[long]$Created) {
     $native=[RooIndustriesNativeProcessControl]
     [long]$born=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
-    if(-not $native::GetProcessTimes($Handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user) -or $born -le 0){return 'unchecked'}
-    switch($native::WaitForSingleObject($Handle,0)){
-        0 {return 'ended'}
-        258 {if($born -eq $Created){return 'running'};return 'replaced'}
-        default {return 'unchecked'}
-    }
+    if(-not $native::GetProcessTimes($Handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user)){$born=0}
+    return Resolve-RooIndustriesProcessInstanceState ($native::WaitForSingleObject($Handle,0)) $born $Created
 }
 
 function Test-RooIndustriesProcessInstanceClosed([string]$Outcome) {
