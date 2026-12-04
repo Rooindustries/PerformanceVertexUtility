@@ -369,6 +369,7 @@ function Get-Process{
 param([string]$Setup,[string]$Common,[string]$Scenario,[string]$Worker,[string]$Hooks,[string]$Fixture,[string]$Policy)
 $ErrorActionPreference='Stop'
 . $Common
+$script:SetupCommonLoaded=$true
 if($Scenario -eq 'refused'){Microsoft.PowerShell.Utility\Add-Type -Path $Fixture}
 $ast=[Management.Automation.Language.Parser]::ParseFile($Setup,[ref]$null,[ref]$null)
 foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments','Save-SetupFile','Save-SetupFileByMove'},$true)){
