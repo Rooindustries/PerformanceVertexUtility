@@ -4,7 +4,7 @@ static class RecordDeleteChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-record-deletes-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "downloads");
         var address = new ControlAddress("download-blocker", "fixture:" + path, "blocked");
         var receipt = path + ".blocker.json";

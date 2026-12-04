@@ -171,9 +171,9 @@ static class RecordStateChecks
         var script = ". $env:ROO_INDUSTRIES_COMMON; . $env:ROO_INDUSTRIES_STATE; foreach($folder in ($env:ROO_INDUSTRIES_FOLDERS -split '\\|')){"
             + "@(Get-RooIndustriesOperationStates $folder '*.json')+@(Get-RooIndustriesOperationState (Join-Path $folder 'legacy.json'))|ForEach-Object {"
             + "$_.path+'|'+$_.state+'|'+$(if($_.source){[IO.Path]::GetFileName($_.source)})+'|'+$(if($_.time){$_.time.ToFileTimeUtc()}else{0})}}"
-            + "foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}"
-            + "Get-RooIndustriesOperationTemporaries $env:ROO_INDUSTRIES_UNDO|ForEach-Object {'copy|'+$_.Name}"
-            + "foreach($item in ($env:ROO_INDUSTRIES_DELETES -split '\\|')){$lease=Lock-RooIndustriesOperation $item;$outcome=$(try {Remove-RooIndustriesOperationRecord $item $lease;'deleted'} catch {'failed'});$lease.Dispose();"
+            + ";foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}"
+            + ";Get-RooIndustriesOperationTemporaries $env:ROO_INDUSTRIES_UNDO|ForEach-Object {'copy|'+$_.Name}"
+            + ";foreach($item in ($env:ROO_INDUSTRIES_DELETES -split '\\|')){$lease=Lock-RooIndustriesOperation $item;$outcome=$(try {Remove-RooIndustriesOperationRecord $item $lease;'deleted'} catch {'failed'});$lease.Dispose();"
             + "'delete|'+[IO.Path]::GetFileName($item).Replace('-shell','')+'|'+$outcome+'|'+$(if([IO.File]::Exists($item)){'kept'}else{'gone'})+'|'+@(Get-RooIndustriesOperationTemporaries $item).Count}";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
         {
