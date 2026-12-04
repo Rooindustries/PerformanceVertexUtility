@@ -1354,8 +1354,8 @@ function Wait-DependentBarrier {
     }
     $script:fakeServices=Import-Clixml -LiteralPath $State
 }
-$read=${function:Read-RooIndustriesSharedText}
-function Read-RooIndustriesSharedText {
+$read=${function:Read-DataText}
+function Read-DataText {
     param($Path)
     if ($Path -ceq $script:processBackup) {
         $script:backupReads++
@@ -1538,8 +1538,8 @@ if (-not $restored.success) { exit 1 }
             $calls=$script:serviceCalls.Count
             $ConfirmApply=$true
             & {
-                $read=${function:Read-RooIndustriesSharedText}
-                function Read-RooIndustriesSharedText {
+                $read=${function:Read-DataText}
+                function Read-DataText {
                     param($Path)
                     if ($Path -ceq $BackupPath) { throw 'Fixture backup read failure' }
                     & $read $Path
@@ -1796,10 +1796,10 @@ if (-not $restored.success) { exit 1 }
             foreach ($alias in $aliases) {
                 $calls=$script:serviceCalls.Count
                 $BackupPath=$alias;$refused=$false
-                try { Invoke-RollbackModule|Out-Null } catch { $refused=$_.Exception.Message -like '*is a link or not a file*' }
+                try { Invoke-RollbackModule|Out-Null } catch { $refused=$_.Exception.Message -match 'is a link|has another hard link' }
                 Test-DependentCase ($refused -and $script:serviceCalls.Count -eq $calls -and (Get-FileHash -LiteralPath $original).Hash -ceq $hash -and (Get-Item -LiteralPath $alias).LinkType) ('Confirmed Undo refuses a linked backup ('+(Split-Path $alias -Leaf)+') before changing services or the backup')
             }
-            Remove-Item -LiteralPath (Join-Path $folder 'hard.json')
+            foreach ($alias in $aliases) { if ($alias -cne $original) { Remove-Item -LiteralPath $alias } }
             $files=@(Get-ChildItem -LiteralPath $folder|ForEach-Object Name|Sort-Object) -join ','
             $BackupPath=[IO.Path]::Combine($folder,'.','backup.json')
             if ($env:OS -eq 'Windows_NT') {
@@ -2753,14 +2753,50 @@ public static class RooIndustriesLegacyFixtureRaw {
         $password=ConvertTo-SecureString ('Aa1!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
         $staging=Join-Path 'C:\ProgramData' ('roo-industries-plant-'+[guid]::NewGuid().ToString('N'))
         $custom=Join-Path 'C:\ProgramData' ('roo-industries-custom-'+[guid]::NewGuid().ToString('N'))
-        $plantDir=Join-Path $default 'backups\fixture\29990101-000000000-planted'
-        $userMade=$false
+        $planter=$null;$forger=$null;$userMade=$false
+        $failed=New-Object Collections.Generic.List[string]
+        function Test-FolderCase([bool]$Condition,[string]$Message) {
+            if ($Condition) { Write-Host "PASS $Message" } else { Write-Host "FAIL $Message"; $failed.Add($Message) }
+        }
+        function Start-AsUser([string]$Program,[string]$Arguments) {
+            $start=[Diagnostics.ProcessStartInfo]::new($Program,$Arguments)
+            $start.UserName=$userName;$start.Password=$password;$start.Domain=$env:COMPUTERNAME
+            $start.UseShellExecute=$false;$start.LoadUserProfile=$false;$start.WorkingDirectory=$staging
+            [Diagnostics.Process]::Start($start)
+        }
+        function Invoke-AsUser([string]$Command) {
+            $process=Start-AsUser (Join-Path $env:SystemRoot 'System32\cmd.exe') ('/d /c '+$Command)
+            try {
+                if (-not $process.WaitForExit(60000)) { $process.Kill(); throw "The standard user's command did not finish within 60 s: $Command" }
+                if ($process.ExitCode) { throw ("The standard user's command failed with exit code "+$process.ExitCode+": "+$Command) }
+            } finally { $process.Dispose() }
+        }
+        function Get-Aside { @(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|Where-Object {$earlier -notcontains $_.FullName}|ForEach-Object FullName) }
+        function Reset-DataFolders {
+            foreach ($folder in @($default,$custom)+@(Get-Aside)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
+        }
+        function Invoke-Captured([scriptblock]$Action) {
+            $said=New-Object Collections.Generic.List[object];$failure=''
+            try { & $Action 3>&1|ForEach-Object {$said.Add($_)} } catch { $failure=$_.Exception.Message }
+            [pscustomobject]@{warnings=@($said|Where-Object {$_ -is [Management.Automation.WarningRecord]}|ForEach-Object Message);output=@($said|Where-Object {$_ -isnot [Management.Automation.WarningRecord]});error=$failure}
+        }
+        function New-EarlierFolder {
+            & {
+                function Test-Elevated { $false }
+                $DataRoot=$default;$BackupPath='';$ConfirmApply=$true
+                Invoke-ReviewedApply|Out-Null
+            }
+        }
         try {
             New-LocalUser -Name $userName -Password $password -AccountNeverExpires -UserMayNotChangePassword|Out-Null
             $userMade=$true
             Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $userName
+            $userSid=(Get-LocalUser -Name $userName).SID.Value
+            New-Item -ItemType Directory -Path $staging|Out-Null
+            $ManifestPath=Join-Path $staging 'manifest.json'
+            Copy-Item -LiteralPath $fixtureManifest -Destination $ManifestPath
             Set-Alias Enter-ChangeLock Enter-TestChangeLock
-            . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -ModuleId 'fixture'|Out-Null
+            . $HarnessPath -Action ListModules -ManifestPath $ManifestPath -ModuleId 'fixture'|Out-Null
             function Get-RegistryValueSnapshot { param($Item) [pscustomobject]@{ path=$Item.path; name=$Item.name; type='REG_DWORD'; desiredData=2; kind='DWord'; oldValue=$script:value; pathExists=$true; valueExists=$true } }
             function Set-RegistryValueFromManifest { param($Item) $script:value=$Item.data }
             function Restore-RegistryValue { param($Snapshot) $script:value=$Snapshot.oldValue }
@@ -2768,65 +2804,169 @@ public static class RooIndustriesLegacyFixtureRaw {
             function Invoke-SmokeTest { @() }
             $script:value=1
             $DataRoot=Join-Path $tempRoot 'genuine'
-            $ConfirmApply=$true
+            $ConfirmApply=$true;$BackupPath=''
             $genuine=Invoke-ReviewedApply
             $planted=Get-Content -LiteralPath $genuine.backupPath -Raw|ConvertFrom-Json
             $planted.timestamp='2999-01-01T00:00:00.0000000Z'
             $planted.registry[0].oldValue=777
-            New-Item -ItemType Directory -Path $staging|Out-Null
             $plantedFile=Join-Path $staging 'backup.json'
             $planted|ConvertTo-Json -Depth 12|Set-Content -LiteralPath $plantedFile -Encoding UTF8
-            $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'),('/d /c mkdir "'+$plantDir+'" && copy /y "'+$plantedFile+'" "'+$plantDir+'\backup.json" && mkdir "'+$custom+'"'))
-            $start.UserName=$userName;$start.Password=$password;$start.Domain=$env:COMPUTERNAME
-            $start.UseShellExecute=$false;$start.LoadUserProfile=$false;$start.WorkingDirectory=$env:SystemRoot
-            $maker=$userName
-            try {
-                $process=[Diagnostics.Process]::Start($start)
-                try {
-                    if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'it did not finish within 60 s' }
-                    if ($process.ExitCode) { throw ('exit code '+$process.ExitCode) }
-                } finally { $process.Dispose() }
-            } catch {
-                Write-Output ('NOTE This runner could not start a process as the standard user ('+$_.Exception.Message+'), so an administrator makes the folders and gives Users write access to them instead')
-                foreach ($folder in $default,$custom) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
-                New-Item -ItemType Directory -Path $plantDir,$custom|Out-Null
-                Copy-Item -LiteralPath $plantedFile -Destination (Join-Path $plantDir 'backup.json')
-                foreach ($folder in $default,$custom) {
-                    $acl=Get-Acl -LiteralPath $folder
-                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545','Modify','ContainerInherit, ObjectInherit','None','Allow'))
-                    Set-Acl -LiteralPath $folder -AclObject $acl
-                }
-                $maker='Users'
+            $plantedHash=(Get-FileHash -LiteralPath $plantedFile).Hash
+
+            $script:value=1
+            New-EarlierFolder
+            $earlierBackup=@(Get-ChildItem -LiteralPath (Join-Path $default 'backups\fixture') -Recurse -Filter backup.json -File)[0].FullName
+            $run=Invoke-Captured { Invoke-RollbackModule }
+            Test-FolderCase ($run.error -eq '' -and $script:value -eq 1 -and $run.output[-1].backupPath -eq $earlierBackup -and (Get-Aside).Count -eq 0 -and $run.warnings.Count -eq 0 -and -not (Get-RooIndustriesFolderProblem $default)) ('An untouched data folder the earlier version made is protected in place and Undo still restores its backup ('+$run.error+(Get-RooIndustriesFolderProblem $default)+')')
+            Reset-DataFolders
+
+            $script:value=1
+            New-EarlierFolder
+            $plantDir=Join-Path $default 'backups\fixture\29990101-000000000-planted'
+            Invoke-AsUser ('mkdir "'+$plantDir+'" && copy /y "'+$plantedFile+'" "'+$plantDir+'\backup.json"')
+            $run=Invoke-Captured { Invoke-RollbackModule }
+            $aside=@(Get-Aside)
+            $moved=if ($aside.Count -eq 1) { Join-Path $aside[0] 'backups\fixture\29990101-000000000-planted\backup.json' } else { '' }
+            Test-FolderCase ($script:value -eq 2 -and $run.error -like 'No backups found*' -and $moved -and (Get-FileHash -LiteralPath $moved).Hash -ceq $plantedHash -and $run.warnings.Count -eq 1 -and $run.warnings[0].Contains($aside[0]) -and $run.warnings[0].Contains("isn't available automatically") -and -not (Get-RooIndustriesFolderProblem $default)) ('A backup a standard user planted in a data folder the earlier version made moves the whole folder aside and nothing in it is restored (value '+$script:value+', '+$run.error+')')
+            Reset-DataFolders
+
+            $script:value=1
+            Invoke-AsUser ('mkdir "'+$plantDir+'" && copy /y "'+$plantedFile+'" "'+$plantDir+'\backup.json"')
+            $owner=(Get-Acl -LiteralPath $default).GetOwner([Security.Principal.SecurityIdentifier]).Value
+            $run=Invoke-Captured { Invoke-ReviewedApply;Invoke-RollbackModule }
+            $aside=@(Get-Aside)
+            $moved=if ($aside.Count -eq 1) { Join-Path $aside[0] 'backups\fixture\29990101-000000000-planted\backup.json' } else { '' }
+            Test-FolderCase ($owner -eq $userSid -and $run.error -eq '' -and $script:value -eq 1 -and $moved -and (Get-FileHash -LiteralPath $moved).Hash -ceq $plantedHash -and -not (Get-Acl -LiteralPath $aside[0]).AreAccessRulesProtected -and $run.warnings.Count -eq 1 -and $run.warnings[0].Contains($aside[0])) ('A data folder a standard user made is moved aside untouched, and Undo restores the saved value, never the planted one (value '+$script:value+', '+$run.error+')')
+            if ($moved) {
+                $BackupPath=$moved
+                $run=Invoke-Captured { Invoke-RollbackModule }
+                $BackupPath=''
+                Test-FolderCase ($run.error -like '*is not in a protected folder*' -and $script:value -eq 1) ('Undo refuses a backup outside a protected folder before reading it: '+$run.error)
             }
-            $owner=(Get-Acl -LiteralPath $default).Owner
-            Assert (($maker -eq 'Users' -or $owner -like ('*\'+$userName)) -and (Get-RooIndustriesFolderProblem $default) -and (Get-RooIndustriesFolderProblem $custom)) ('A standard user made the default and a custom data folder and planted a backup ('+$maker+', owner '+$owner+')')
-            $DataRoot=$default;$BackupPath='';$script:value=1
-            $said=@(Invoke-ReviewedApply 3>&1)
-            $warnings=@($said|Where-Object {$_ -is [Management.Automation.WarningRecord]})
-            $applied=@($said|Where-Object {$_ -isnot [Management.Automation.WarningRecord]})[-1]
-            $restored=Invoke-RollbackModule
-            Assert ($script:value -eq 1 -and $restored.backupPath -eq $applied.backupPath) ('Undo with the default data folder a standard user made restores the saved value, never the planted one (value '+$script:value+')')
-            $aside=@(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|Where-Object {$earlier -notcontains $_.FullName})
-            $moved=if ($aside.Count -eq 1) { Join-Path $aside[0].FullName 'backups\fixture\29990101-000000000-planted\backup.json' } else { '' }
-            Assert ($moved -and (Get-FileHash -LiteralPath $moved).Hash -ceq (Get-FileHash -LiteralPath $plantedFile).Hash -and -not (Get-RooIndustriesFolderProblem $default)) 'That folder is moved aside whole and a protected one takes its place'
-            Assert ($warnings.Count -eq 1 -and $warnings[0].Message.Contains($aside[0].FullName) -and $warnings[0].Message.Contains("isn't available automatically")) ('The harness says where that folder went and that its backups are not used: '+$warnings[0].Message)
-            $BackupPath=$moved;$refused=''
-            try { Invoke-RollbackModule|Out-Null } catch { $refused=$_.Exception.Message }
-            Assert ($refused -like '*is not in a protected folder*' -and $script:value -eq 1) ('Undo refuses a backup outside a protected folder before reading it: '+$refused)
-            $BackupPath='';$DataRoot=$custom;$ConfirmApply=$false;$refused=''
-            try { Invoke-ApplyModule|Out-Null } catch { $refused=$_.Exception.Message }
-            Assert ($refused -like '*is not protected*' -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 0) ('A custom data folder a standard user made is refused, left where it is and never written: '+$refused)
+            Reset-DataFolders
+
+            Invoke-AsUser ('mkdir "'+$custom+'\backups" && copy /y "'+$plantedFile+'" "'+$custom+'\backups\backup.json"')
+            $DataRoot=$custom;$ConfirmApply=$false
+            $run=Invoke-Captured { Invoke-ApplyModule }
+            $DataRoot=$default;$ConfirmApply=$true
+            Test-FolderCase ($run.error -like "*can't be trusted*" -and (Get-FileHash -LiteralPath (Join-Path $custom 'backups\backup.json')).Hash -ceq $plantedHash -and @(Get-ChildItem -LiteralPath $custom -Recurse -Force).Count -eq 2 -and @(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter ((Split-Path $custom -Leaf)+'*')).Count -eq 1) ('A custom data folder a standard user made is refused, left where it is and never written: '+$run.error)
+            Reset-DataFolders
+
+            $script:value=1
+            New-EarlierFolder
+            $exe=Join-Path $staging 'hold.exe'
+            Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public static class Hold
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Name { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Attributes { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Flags; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Status { public IntPtr Value; public IntPtr Information; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr input, int inputSize, IntPtr output, int outputSize, IntPtr returned, IntPtr overlapped);
+    [DllImport("ntdll.dll")]
+    static extern int NtCreateFile(out SafeFileHandle file, uint access, ref Attributes attributes, out Status status, IntPtr size, uint fileAttributes, uint share, uint disposition, uint options, IntPtr extended, uint extendedLength);
+
+    static int Create(SafeFileHandle folder, string name, uint access, uint options, out SafeFileHandle file)
+    {
+        IntPtr text = Marshal.StringToHGlobalUni(name);
+        IntPtr counted = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Name)));
+        try
+        {
+            Marshal.StructureToPtr(new Name { Length = (ushort)(name.Length * 2), MaximumLength = (ushort)(name.Length * 2), Buffer = text }, counted, false);
+            Attributes attributes = new Attributes { Length = Marshal.SizeOf(typeof(Attributes)), RootDirectory = folder.DangerousGetHandle(), ObjectName = counted, Flags = 0x40 };
+            Status status;
+            return NtCreateFile(out file, access, ref attributes, out status, IntPtr.Zero, 0x80, 7, 2, options | 0x20, IntPtr.Zero, 0);
+        }
+        finally { Marshal.FreeHGlobal(counted); Marshal.FreeHGlobal(text); }
+    }
+
+    public static int Main(string[] args)
+    {
+        string folder = args[0], manifest = args[1], signals = args[2], source = args[3];
+        SafeFileHandle held = CreateFileW(folder, 0x100006, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (held.IsInvalid) { File.WriteAllText(Path.Combine(signals, "result"), "error opening the folder " + Marshal.GetLastWin32Error()); return 2; }
+        SafeFileHandle locked = CreateFileW(manifest, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        ManualResetEvent broken = new ManualResetEvent(false);
+        IntPtr overlapped = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeOverlapped)));
+        Marshal.StructureToPtr(new NativeOverlapped { EventHandle = broken.SafeWaitHandle.DangerousGetHandle() }, overlapped, false);
+        if (locked.IsInvalid || DeviceIoControl(locked, 0x00090000, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, overlapped) || Marshal.GetLastWin32Error() != 997)
+        {
+            File.WriteAllText(Path.Combine(signals, "result"), "error taking the oplock " + Marshal.GetLastWin32Error());
+            return 3;
+        }
+        File.WriteAllText(Path.Combine(signals, "ready"), "ready");
+        if (!broken.WaitOne(120000)) { File.WriteAllText(Path.Combine(signals, "result"), "error no read came"); return 4; }
+        SafeFileHandle made, written;
+        int code = Create(held, "29990101-000000000-held", 0x100002, 0x1, out made);
+        if (code == 0) code = Create(made, "backup.json", 0x40100000, 0x40, out written);
+        else written = null;
+        if (code == 0)
+        {
+            byte[] bytes = File.ReadAllBytes(source);
+            using (FileStream stream = new FileStream(written, FileAccess.Write)) stream.Write(bytes, 0, bytes.Length);
+            File.WriteAllText(Path.Combine(signals, "result"), "created");
+        }
+        else
+        {
+            File.WriteAllText(Path.Combine(signals, "result"), "denied 0x" + code.ToString("x8"));
+            for (int wait = 0; wait < 600 && !File.Exists(Path.Combine(signals, "forged")); wait++) Thread.Sleep(100);
+        }
+        locked.Dispose();
+        return 0;
+    }
+}
+'@
+            $heldFolder=Join-Path $default 'backups\fixture'
+            $heldDir=Join-Path $heldFolder '29990101-000000000-held'
+            $forger=Start-Job -ArgumentList $staging,$heldDir,$plantedFile,$userSid -ScriptBlock {
+                param($Signals,$Folder,$Source,$Sid)
+                $result=Join-Path $Signals 'result'
+                for ($wait=0;$wait -lt 1500 -and -not (Test-Path -LiteralPath $result);$wait++) { Start-Sleep -Milliseconds 100 }
+                if (-not (Test-Path -LiteralPath $result) -or -not (Get-Content -LiteralPath $result -Raw).StartsWith('denied')) { return }
+                Add-Type -Namespace Fixture -Name Privilege -MemberDefinition '[DllImport("ntdll.dll")] public static extern int RtlAdjustPrivilege(int privilege, bool enable, bool thread, out bool previous);'
+                $previous=$false
+                [Fixture.Privilege]::RtlAdjustPrivilege(18,$true,$false,[ref]$previous)|Out-Null
+                New-Item -ItemType Directory -Path $Folder|Out-Null
+                Copy-Item -LiteralPath $Source -Destination (Join-Path $Folder 'backup.json')
+                foreach ($item in (Get-Item -LiteralPath $Folder),(Get-Item -LiteralPath (Join-Path $Folder 'backup.json'))) {
+                    $owner=if ($item -is [IO.DirectoryInfo]) { [Security.AccessControl.DirectorySecurity]::new() } else { [Security.AccessControl.FileSecurity]::new() }
+                    $owner.SetOwner([Security.Principal.SecurityIdentifier]$Sid)
+                    $item.SetAccessControl($owner)
+                }
+                [IO.File]::WriteAllText((Join-Path $Signals 'forged'),'forged')
+            }
+            $planter=Start-AsUser $exe ('"'+$heldFolder+'" "'+$ManifestPath+'" "'+$staging+'" "'+$plantedFile+'"')
+            for ($wait=0;$wait -lt 600 -and -not (Test-Path -LiteralPath (Join-Path $staging 'ready')) -and -not $planter.HasExited;$wait++) { Start-Sleep -Milliseconds 100 }
+            $run=Invoke-Captured { Invoke-RollbackModule }
+            $planter.WaitForExit(60000)|Out-Null
+            $held=if (Test-Path -LiteralPath (Join-Path $staging 'result')) { Get-Content -LiteralPath (Join-Path $staging 'result') -Raw } else { 'no result' }
+            if ($held -like 'denied*') { Write-Output ("NOTE Windows checked the folder's new permissions when the standard user created a folder through its held handle ($held), so an administrator made that file after the scan with the standard user as its owner") }
+            Test-FolderCase (($held -eq 'created' -or $held -like 'denied*') -and $run.error -like ('*backup.json is owned by '+$userSid+'*') -and $script:value -eq 2 -and (Test-Path -LiteralPath (Join-Path $heldDir 'backup.json')) -and (Get-Aside).Count -eq 0) ('A backup that appears after the folder check is refused when it is read and nothing is restored ('+$held+', value '+$script:value+', '+$run.error+')')
         } finally {
-            foreach ($folder in @($default,$staging,$custom)+@(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|Where-Object {$earlier -notcontains $_.FullName}|ForEach-Object FullName)) {
+            if ($planter) { if (-not $planter.HasExited) { $planter.Kill() }; $planter.Dispose() }
+            if ($forger) { Stop-Job -Job $forger; Remove-Job -Job $forger -Force }
+            foreach ($folder in @($default,$staging,$custom)+@(Get-Aside)) {
                 if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
             }
             if ($userMade) {
-                $sid=(Get-LocalUser -Name $userName).SID.Value
-                Get-CimInstance Win32_UserProfile|Where-Object SID -eq $sid|Remove-CimInstance
+                Get-CimInstance Win32_UserProfile|Where-Object SID -eq $userSid|Remove-CimInstance
                 Remove-LocalUser -Name $userName
             }
         }
-        Assert (-not (Test-Path -LiteralPath $default) -and -not (Test-Path -LiteralPath $custom) -and -not (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue)) 'The data folder checks remove their folders and their standard user'
+        Assert (-not (Test-Path -LiteralPath $default) -and -not (Test-Path -LiteralPath $custom) -and -not (Test-Path -LiteralPath $staging) -and -not (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue)) 'The data folder checks remove their folders and their standard user'
+        if ($failed.Count) { throw ('Data folder checks failed: '+($failed -join ' | ')) }
     } }
     if ($Scenario -in 'All','Editions') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock

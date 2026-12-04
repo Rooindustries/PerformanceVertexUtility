@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $DefaultDataRoot = 'C:\ProgramData\LeanClientOptimizer'
+$TrustedOwners = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 if ([string]::IsNullOrWhiteSpace($DataRoot)) { $DataRoot = $DefaultDataRoot }
 
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
@@ -60,18 +61,130 @@ function Get-ProtectedFileProblem {
     return Get-ProtectedFolderProblem ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))))
 }
 
+function Get-DataItemProblem {
+    param([IO.FileSystemInfo]$Item)
+    if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'is a link' }
+    $acl = $Item.GetAccessControl()
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($TrustedOwners -notcontains $owner) { return "is owned by $owner" }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $who = $rule.IdentityReference.Value
+        if ($rule.AccessControlType -ne 'Allow' -or $TrustedOwners -contains $who) { continue }
+        if (-not $rule.IsInherited) { return "gives $who permissions of its own" }
+        if (([int64]$rule.FileSystemRights -band 0x500D0156) -ne 0) { return "lets $who change it" }
+    }
+    if ($Item -is [IO.FileInfo]) { return [string](Get-DataFileType)::Problem($Item.FullName) }
+    return ''
+}
+
+function Get-DataRootProblem {
+    param([string]$Root)
+    $folder = [IO.DirectoryInfo]::new($Root)
+    if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a link' }
+    if (-not ($folder.Attributes -band [IO.FileAttributes]::Directory)) { return 'it is not a folder' }
+    try { $owner = $folder.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { return "its owner can't be read" }
+    if ($TrustedOwners -notcontains $owner) { return "it is owned by $owner" }
+    try { New-RooIndustriesProtectedFolder $Root -Existing } catch { return "it could not be protected ($($_.Exception.Message))" }
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push($folder)
+    while ($pending.Count) {
+        $parent = $pending.Pop()
+        try { $items = @($parent.GetFileSystemInfos()) } catch { return "$($parent.FullName) can't be listed" }
+        foreach ($item in $items) {
+            try { $problem = Get-DataItemProblem $item } catch { $problem = "can't be checked" }
+            if ($problem) { return "$($item.FullName) $problem" }
+            if ($item -is [IO.DirectoryInfo]) { $pending.Push($item) }
+        }
+    }
+    return ''
+}
+
 function Initialize-DataRoot {
     $root = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot)).TrimEnd('\')
     if (-not (Test-Elevated)) { Ensure-Dir $root; return }
-    if (Test-Path -LiteralPath $root) {
-        $problem = Get-ProtectedFolderProblem $root
-        if (-not $problem) { return }
-        if ($root -ne $DefaultDataRoot) { throw "The data folder $root is not protected ($problem), so nothing in it can be trusted. Pass a -DataRoot that does not exist yet or that only administrators can change. Nothing was changed." }
-        $aside = $root + '.untrusted-' + [guid]::NewGuid().ToString('N')
-        [IO.Directory]::Move($root, $aside)
-        Write-Warning "The data folder $root was not protected ($problem), so programs without administrator rights could change it. It was moved to $aside and nothing in it is used. Undo of changes saved there isn't available automatically, because nothing in it can be trusted."
-    }
+    if (-not (Test-Path -LiteralPath $root)) { New-RooIndustriesProtectedFolder $root; return }
+    $problem = Get-DataRootProblem $root
+    if (-not $problem) { return }
+    if ($root -ne $DefaultDataRoot) { throw "The data folder $root can't be trusted, because $problem, so programs without administrator rights could have changed it. Pass a -DataRoot that does not exist yet or that only administrators can change. Nothing was applied or undone." }
+    $aside = $root + '.untrusted-' + [guid]::NewGuid().ToString('N')
+    [IO.Directory]::Move($root, $aside)
+    Write-Warning "The data folder $root can't be trusted, because $problem, so programs without administrator rights could have changed it. It was moved to $aside and nothing in it is used. Undo of changes saved there isn't available automatically."
     New-RooIndustriesProtectedFolder $root
+}
+
+function Get-DataFileType {
+    if (-not ('RooIndustriesDataFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class RooIndustriesDataFile
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
+    [DllImport("advapi32.dll")]
+    static extern int GetSecurityInfo(SafeFileHandle handle, int type, int information, out IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr descriptor);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
+    static readonly string[] Trusted = { "S-1-5-32-544", "S-1-5-18", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" };
+
+    static SafeFileHandle Open(string path, uint access)
+    {
+        SafeFileHandle file = CreateFileW(path, access, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02200000, IntPtr.Zero);
+        if (file.IsInvalid) throw new IOException("Cannot open " + path + ".", Marshal.GetHRForLastWin32Error());
+        return file;
+    }
+
+    static string Problem(SafeFileHandle file)
+    {
+        byte[] status = new byte[52];
+        if (!GetFileInformationByHandle(file, status)) throw new IOException("Cannot read the file's details.", Marshal.GetHRForLastWin32Error());
+        int attributes = BitConverter.ToInt32(status, 0);
+        if ((attributes & 0x400) != 0) return "is a link";
+        if ((attributes & 0x10) != 0) return "is a folder";
+        if (BitConverter.ToInt32(status, 40) != 1) return "has another hard link";
+        IntPtr owner, descriptor;
+        int error = GetSecurityInfo(file, 1, 1, out owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out descriptor);
+        if (error != 0) throw new IOException("Cannot read the file's owner.", unchecked((int)0x80070000) | error);
+        try
+        {
+            string sid = new SecurityIdentifier(owner).Value;
+            return Array.IndexOf(Trusted, sid) < 0 ? "is owned by " + sid : null;
+        }
+        finally { LocalFree(descriptor); }
+    }
+
+    public static string Problem(string path)
+    {
+        using (SafeFileHandle file = Open(path, 0x20080)) return Problem(file);
+    }
+
+    public static string Read(string path)
+    {
+        SafeFileHandle file = Open(path, 0x80000000);
+        using (FileStream stream = new FileStream(file, FileAccess.Read))
+        {
+            string problem = Problem(file);
+            if (problem != null) throw new UnauthorizedAccessException("The file " + path + " " + problem + ", so a program without administrator rights could have made or changed it. It was not used. Nothing was changed.");
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
+        }
+    }
+}
+'@
+    }
+    return [RooIndustriesDataFile]
+}
+
+function Read-DataText {
+    param([string]$Path)
+    if (-not (Test-Elevated)) { return Read-RooIndustriesSharedText $Path }
+    return (Get-DataFileType)::Read([IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)))
 }
 
 function Enter-ChangeLock {
@@ -818,7 +931,7 @@ function Assert-ModulePreview {
     $next = "Nothing was changed. Preview $($Module.id) without -ConfirmApply, review it, then pass its previewPath with -PreviewPath."
     if ([string]::IsNullOrWhiteSpace($PreviewPath)) { throw "A confirmed apply needs the preview you reviewed. $next" }
     if ($problem = Get-ProtectedFileProblem $PreviewPath) { throw "The preview $PreviewPath is not in a protected folder ($problem), so programs without administrator rights could have changed it. $next" }
-    try { $preview = Read-RooIndustriesSharedText $PreviewPath | ConvertFrom-Json } catch { throw "Cannot read the preview $PreviewPath. $next" }
+    try { $preview = Read-DataText $PreviewPath | ConvertFrom-Json } catch { throw "Cannot read the preview $PreviewPath. $next" }
     if ($null -eq $preview -or $preview.dryRun -isnot [bool] -or -not $preview.dryRun) { throw "$PreviewPath is not a preview. $next" }
     if (-not [string]::Equals([string]$preview.moduleId, [string]$Module.id, [StringComparison]::Ordinal)) { throw "The preview $PreviewPath is for module '$($preview.moduleId)', not '$($Module.id)'. $next" }
     if ($preview.previewHash -isnot [string] -or $preview.previewHash -cnotmatch '^[0-9a-f]{64}$') { throw "The preview $PreviewPath has no plan hash, so it was made by an earlier version or edited. $next" }
@@ -892,7 +1005,7 @@ function Assert-LastApplyFinished {
     $newest = @(foreach ($directory in Get-ChildItem -LiteralPath $backupRoot -Directory) {
         $candidatePath = Join-Path $directory.FullName 'backup.json'
         if (-not (Test-Path -LiteralPath $candidatePath)) { continue }
-        $candidate = Read-RooIndustriesSharedText $candidatePath | ConvertFrom-Json
+        $candidate = Read-DataText $candidatePath | ConvertFrom-Json
         if ($candidate.moduleId -eq $Module.id) { [pscustomobject]@{ path = $candidatePath; timestamp = [datetime]$candidate.timestamp; backup = $candidate } }
     }) | Sort-Object timestamp -Descending | Select-Object -First 1
     if ($newest.backup.applyCompleted -is [bool] -and -not $newest.backup.applyCompleted -and $newest.backup.undoCompleted -ne $true) {
@@ -973,7 +1086,7 @@ function Invoke-RollbackModule {
             $runRoot = Join-Path $DataRoot 'runs'
             if (Test-Path -LiteralPath $runRoot) {
                 foreach ($runFile in Get-ChildItem -LiteralPath $runRoot -Filter 'apply-*.json' -File) {
-                    $run = Read-RooIndustriesSharedText $runFile.FullName | ConvertFrom-Json
+                    $run = Read-DataText $runFile.FullName | ConvertFrom-Json
                     if ($run.moduleId -eq $ModuleId -and $run.dryRun -eq $false -and $run.backupPath) {
                         $appliedPaths[[System.IO.Path]::GetFullPath($run.backupPath)] = $true
                     }
@@ -982,7 +1095,7 @@ function Invoke-RollbackModule {
             $eligible = @(foreach ($directory in Get-ChildItem -LiteralPath $backupRoot -Directory) {
                 $candidatePath = Join-Path $directory.FullName 'backup.json'
                 if (-not (Test-Path -LiteralPath $candidatePath)) { continue }
-                $candidate = Read-RooIndustriesSharedText $candidatePath | ConvertFrom-Json
+                $candidate = Read-DataText $candidatePath | ConvertFrom-Json
                 if ($candidate.moduleId -eq $ModuleId -and ($candidate.applyRequested -eq $true -or $appliedPaths.ContainsKey([System.IO.Path]::GetFullPath($candidatePath)))) {
                     [pscustomobject]@{ path = $candidatePath; timestamp = [datetime]$candidate.timestamp }
                 }
@@ -992,7 +1105,7 @@ function Invoke-RollbackModule {
             $backupPath = $latest.path
         }
         $backupPath = Resolve-BackupFile $backupPath
-        $backup = Read-RooIndustriesSharedText $backupPath | ConvertFrom-Json
+        $backup = Read-DataText $backupPath | ConvertFrom-Json
         if ($backup.moduleId -ne $ModuleId) { throw 'The selected backup belongs to a different module.' }
         $actions = New-Object System.Collections.Generic.List[object]
         $leftAsChanged = New-Object System.Collections.Generic.List[object]
@@ -1228,7 +1341,7 @@ function New-Report {
     $baselineDir = Join-Path $DataRoot 'baselines'
     if (Test-Path -LiteralPath $baselineDir) {
         foreach ($file in Get-ChildItem -LiteralPath $baselineDir -Filter '*.json' -ErrorAction SilentlyContinue) {
-            $snapshots += Read-RooIndustriesSharedText $file.FullName | ConvertFrom-Json
+            $snapshots += Read-DataText $file.FullName | ConvertFrom-Json
         }
     }
     $latest = $snapshots | Sort-Object timestamp | Select-Object -Last 1

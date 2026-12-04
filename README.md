@@ -98,7 +98,7 @@ Default data root:
 C:\ProgramData\LeanClientOptimizer
 ```
 
-With administrator rights, the data folder must be one only administrators can change, because Undo trusts the backups in it. A missing data folder is created that way. If the default folder already exists and others can change it, it is moved aside to `LeanClientOptimizer.untrusted-<id>` and nothing in it is read, so Undo of changes saved there isn't available automatically. A custom `-DataRoot` that others can change is refused, and so is a `-BackupPath` or `-PreviewPath` outside a protected folder.
+With administrator rights, the data folder must be one only administrators can change, because Undo trusts the backups in it. A missing data folder is created that way. An existing one is kept only when it, and everything in it, is owned by Administrators or SYSTEM, gives nobody else change rights or permissions of their own, and holds no links: it is then protected in place and Undo works as before. Otherwise the default folder is moved aside to `LeanClientOptimizer.untrusted-<id>` and nothing in it is read, so Undo of changes saved there isn't available automatically, and a custom `-DataRoot` is refused. A `-BackupPath` or `-PreviewPath` outside a protected folder is refused too, and every file read from the data folder is checked again when it is opened: one not owned by Administrators or SYSTEM, a link, or a file with another hard link is not used.
 
 Subfolders:
 
