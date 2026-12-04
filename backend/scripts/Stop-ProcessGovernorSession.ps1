@@ -4,7 +4,8 @@ param(
     [string]$BackupPath = '',
     [string]$StateRoot = '',
     [string]$OutputPath = '',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -147,6 +148,7 @@ function New-GovernorRestorePreview {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {

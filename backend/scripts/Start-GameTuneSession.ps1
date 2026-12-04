@@ -9,7 +9,8 @@ param(
     [string]$ReviewSha256 = '',
     [int]$ControllerProcessId = 0,
     [string]$ControllerStartTimeUtc = '',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +61,7 @@ function New-RefusedEnvelope {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
 
@@ -74,7 +76,7 @@ try {
         $controller = Get-Process -Id $ControllerProcessId -ErrorAction Stop
         if (-not (Test-RooIndustriesProcessStartTime $ControllerStartTimeUtc ($controller.StartTime.ToUniversalTime().ToString('o')))) { throw 'The game session controller changed before Start.' }
     }
-    $previewArgs = @{ ProfilePath = $resolvedProfilePath }
+    $previewArgs = @{ ProfilePath = $resolvedProfilePath } + (Get-RooIndustriesFixtureArguments)
     if (-not [string]::IsNullOrWhiteSpace($TargetGameProcessName)) {
         $previewArgs['TargetGameProcessName'] = $TargetGameProcessName
     }

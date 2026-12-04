@@ -6,7 +6,8 @@ param(
     [string]$StateRoot = '',
     [string]$RecoveryJournal = '',
     [string]$RecoveryGeneration = '',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -124,6 +125,7 @@ function New-BackupMetadata {
 
 $journalLock = $null
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
@@ -143,7 +145,7 @@ try {
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
 
-    $previewArgs = @{ ProfilePath = $resolvedProfilePath; Preset = $Preset }
+    $previewArgs = @{ ProfilePath = $resolvedProfilePath; Preset = $Preset } + (Get-RooIndustriesFixtureArguments)
     if (-not [string]::IsNullOrWhiteSpace($TargetGameProcessName)) {
         $previewArgs['TargetGameProcessName'] = $TargetGameProcessName
     }

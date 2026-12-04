@@ -2,7 +2,8 @@ param(
     [string]$ProfilePath = '',
     [string]$TargetGameProcessName = '',
     [ValidateSet('lower', 'placement')][string]$Preset = 'lower',
-    [string]$OutputPath = ''
+    [string]$OutputPath = '',
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -337,6 +338,7 @@ function New-ProcessPreviewEntry {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
@@ -348,7 +350,7 @@ try {
     }
     $protectedCatalog = Read-RooIndustriesJsonFile $protectedCatalogPath
 
-    $classificationArgs = @{ ProfilePath = $resolvedProfilePath }
+    $classificationArgs = @{ ProfilePath = $resolvedProfilePath } + (Get-RooIndustriesFixtureArguments)
     if (-not [string]::IsNullOrWhiteSpace($TargetGameProcessName)) {
         $classificationArgs['TargetGameProcessName'] = $TargetGameProcessName
     }

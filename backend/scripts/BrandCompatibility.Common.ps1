@@ -84,7 +84,23 @@ function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
     throw 'A saved file that names test fixture storage must stay in a test fixture folder.'
 }
 
+function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureMarkerKey,[switch]$AllowFixtureExecution) {
+    if(-not $FixtureDataRoot -and -not $FixtureMarkerKey){return}
+    if(-not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+    if($FixtureDataRoot -and -not (Test-RooIndustriesFixturePath $FixtureDataRoot -Recurse)){throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'}
+    $script:RooIndustriesFixtureData=@{AllowFixtureExecution=$true}
+    if($FixtureDataRoot){$script:RooIndustriesFixtureData.FixtureDataRoot=[IO.Path]::GetFullPath($FixtureDataRoot)}
+    if($FixtureMarkerKey){$script:RooIndustriesFixtureData.FixtureMarkerKey=Assert-RooIndustriesFixtureKey $FixtureMarkerKey}
+}
+
+function Get-RooIndustriesFixtureArguments {
+    $data=Get-Variable RooIndustriesFixtureData -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if($data){return $data.Clone()}
+    return @{}
+}
+
 function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
+    if(-not $FixtureMarkerKey){$FixtureMarkerKey=(Get-RooIndustriesFixtureArguments).FixtureMarkerKey}
     if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
     return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)
 }
@@ -198,6 +214,8 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
 
 function Get-RooIndustriesLocalDataRoot {
     param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected,[string]$FixtureMarkerKey='')
+    $fixture=(Get-RooIndustriesFixtureArguments).FixtureDataRoot
+    if($fixture -and -not $PSBoundParameters.ContainsKey('LocalData')){return $fixture}
     if(-not $PSBoundParameters.ContainsKey('LocalData')){
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue

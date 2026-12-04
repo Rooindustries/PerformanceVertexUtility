@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$BackupPath,
     [string]$OutputPath = '',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -254,6 +255,7 @@ function New-BackupEnvelopeMetadata {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $script:RooIndustriesProcessOperationPreview = $null
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = (Read-RooIndustriesOperationJson $resolvedBackupPath).data

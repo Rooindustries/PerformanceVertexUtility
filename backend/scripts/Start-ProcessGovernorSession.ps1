@@ -7,7 +7,8 @@ param(
     [string]$OutputPath = '',
     [string]$StateRoot = '',
     [switch]$ConfirmApply,
-    [switch]$IncludeCommandLine
+    [switch]$IncludeCommandLine,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -244,6 +245,7 @@ function Invoke-GovernorActiveRestore {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath

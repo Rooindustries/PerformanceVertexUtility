@@ -258,6 +258,9 @@ public sealed partial class OptimizerService
             WorkingDirectory = _locator.RepoRoot!,
         };
         RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
+#if ROO_INDUSTRIES_TEST_HOOKS
+        arguments = BackendScriptPolicy.WithTestData(scriptPath, arguments);
+#endif
         var command = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " +
             RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(start, scriptPath, arguments));
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(argument);

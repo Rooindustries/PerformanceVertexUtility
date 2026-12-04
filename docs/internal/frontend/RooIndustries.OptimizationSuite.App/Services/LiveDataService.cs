@@ -1324,6 +1324,9 @@ public sealed partial class LiveDataService
             WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory,
         };
         RooIndustries.Optimizer.RuntimeEnvironment.Apply(psi);
+#if ROO_INDUSTRIES_TEST_HOOKS
+        parameters = BackendScriptPolicy.WithTestData(scriptPath, parameters);
+#endif
         var call = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(psi, scriptPath, parameters);
         psi.Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude}[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(call)}\"";
 

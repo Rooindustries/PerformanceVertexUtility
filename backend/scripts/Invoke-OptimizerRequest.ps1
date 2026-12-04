@@ -1,15 +1,17 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('CpuSets','BulkUninstall')][string]$Feature,
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
-    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution
+    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution,
+    [string]$FixtureDataRoot='', [string]$FixtureMarkerKey=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
-        if($Feature -eq 'CpuSets'){& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId}
+        if($Feature -eq 'CpuSets'){$fixture=Get-RooIndustriesFixtureArguments;& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId @fixture}
         else {[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.preview';status='preview';dryRun=$true;
             requiredInput=@('appIds');optionalInput=@('inventoryPath','quiet','includeAllAppxUsers','outputPath');
             behavior='Select exact installed app IDs to create a reviewed sequential removal plan. Leftover deletion requires a separate fresh review.'}|ConvertTo-Json}
@@ -57,6 +59,7 @@ try {
     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
+    if($scriptName -ne 'New-BulkUninstallPlan.ps1'){foreach($pair in (Get-RooIndustriesFixtureArguments).GetEnumerator()){$args[$pair.Key]=$pair.Value}}
     & (Join-Path $PSScriptRoot $scriptName) @args
 } catch {
     [pscustomobject]@{schemaVersion=1;actionId='optimizer.request';status='failed';dryRun=$true;errors=@(@{code='INVALID_OPTIMIZER_REQUEST';message=$_.Exception.Message})}|ConvertTo-Json -Depth 8

@@ -7,7 +7,8 @@ param(
     [string]$ReviewSha256='',
     [string]$JournalPath='',
     [string]$OutputPath='',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot='', [string]$FixtureMarkerKey='', [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
@@ -18,6 +19,7 @@ $result=[pscustomobject]@{
 $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
 $outputSafe=$false
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets

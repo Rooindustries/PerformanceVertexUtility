@@ -21,7 +21,8 @@ param(
     [switch]$UserApproved,
     [switch]$AllowRealSystemExecution,
     [string]$FixtureRoot = '',
-    [switch]$AllowFixtureClaims
+    [switch]$AllowFixtureClaims,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +154,7 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data

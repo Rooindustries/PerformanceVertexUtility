@@ -3,13 +3,15 @@ param(
     [string]$SessionPath = '',
     [string]$StateRoot = '',
     [string]$OutputPath = '',
-    [switch]$RecoverInterrupted
+    [switch]$RecoverInterrupted,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {

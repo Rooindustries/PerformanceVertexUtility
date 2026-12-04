@@ -5,7 +5,8 @@ param(
     [string]$InventoryPath = '',
     [string]$ScanPath = '',
     [string]$PolicyPath = '',
-    [string]$OutputPath = ''
+    [string]$OutputPath = '',
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,7 +51,7 @@ function Get-CleanupManifestForPlan {
         throw 'Either -CleanupManifestPath, -ScanPath, or -AppId is required for the execution plan.'
     }
 
-    $args = @{}
+    $args = Get-RooIndustriesFixtureArguments
     if (-not [string]::IsNullOrWhiteSpace($ScanPath)) {
         $args['ScanPath'] = $ScanPath
     } else {
@@ -99,6 +100,7 @@ function Test-ControlledUninstallRunnerImplemented {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
     $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath

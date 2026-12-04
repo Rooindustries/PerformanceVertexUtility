@@ -4,7 +4,8 @@ param(
     [string]$BackupPath = '',
     [string]$StateRoot = '',
     [string]$OutputPath = '',
-    [switch]$ConfirmApply
+    [switch]$ConfirmApply,
+    [string]$FixtureDataRoot = '', [string]$FixtureMarkerKey = '', [switch]$AllowFixtureExecution
 )
 
 $ErrorActionPreference = 'Stop'
@@ -158,6 +159,7 @@ function New-GameTuneRestorePreview {
 }
 
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null

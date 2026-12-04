@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$JournalPath,
     [ValidateRange(1,86400)][int]$TimeoutSeconds=600,
     [string]$OutputPath='',
-    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution, [string]$FixtureClaimRoot=''
+    [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution, [string]$FixtureClaimRoot='',
+    [string]$FixtureDataRoot='', [string]$FixtureMarkerKey=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
@@ -30,6 +31,7 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
     $outputSafe=$true

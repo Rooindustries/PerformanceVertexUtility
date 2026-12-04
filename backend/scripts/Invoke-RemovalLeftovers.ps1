@@ -13,6 +13,7 @@ $ErrorActionPreference='Stop'
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
 try {
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
@@ -57,7 +58,7 @@ try {
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
             $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
             $manifestArgs=@{ScanPath=$scanPath;ItemId=$ItemId;OutputPath=$manifestPath}
-            $manifestArgs+=@{FixtureDataRoot=$dataRoot;AllowFixtureExecution=$AllowFixtureExecution}
+            $manifestArgs+=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$FixtureMarkerKey;AllowFixtureExecution=$AllowFixtureExecution}
             $manifest=(& $manifestScript @manifestArgs)|ConvertFrom-Json
             if(@($manifest.errors).Count -gt 0){throw 'The selected cleanup manifest could not be built.'}
             $official=@{schemaVersion=1;status='preview';commands=@(@{appId=$AppId;displayName=$entry.displayName;executable=$null;blocked=$false;protected=$false;reviewRequired=[bool]$entry.reviewRequired});errors=@()}
@@ -77,7 +78,7 @@ try {
                 OfficialPreviewSha256=$data.officialSha256;CleanupManifestSha256=$data.manifestSha256;ExactTargetAllowlist=@($data.items|ForEach-Object {$_.target});
                 BackupRoot=$data.backupRoot;RollbackManifestPath=$data.rollbackPath;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;
                 ManualReviewApproved=[bool]$ManualReviewApproved;ConfirmApply=[bool]$ConfirmApply;UserApproved=[bool]$ConfirmApply;AllowRealSystemExecution=[bool]$ConfirmApply;
-                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}
+                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}+(Get-RooIndustriesFixtureArguments)
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
             if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}

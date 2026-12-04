@@ -7,7 +7,8 @@ param(
     [string]$PolicyPath = '',
     [string]$OutputPath = '',
     [string]$FixtureDataRoot = '',
-    [switch]$AllowFixtureExecution
+    [switch]$AllowFixtureExecution,
+    [string]$FixtureMarkerKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,7 +63,7 @@ function New-BackupRequirement {
 }
 
 try {
-    if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath
     $selected = New-Object System.Collections.Generic.List[object]
