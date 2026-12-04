@@ -153,16 +153,15 @@ static class RecordStateChecks
             start.ArgumentList.Add(argument);
         start.Environment["ROO_INDUSTRIES_COMMON"] = common;
         start.Environment["ROO_INDUSTRIES_FOLDERS"] = string.Join("|", folders);
-        using var shell = Process.Start(start)!;
-        var errors = shell.StandardError.ReadToEndAsync();
-        var twin = shell.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        shell.WaitForExit();
+        using var shell = RooIndustriesJobChild.Start(start);
+        shell.Finish(120000, "The PowerShell copy of the classifier");
+        var twin = shell.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var native = folders.SelectMany(folder => OperationFiles.States(folder, "*.json", OperationFiles.Complete).Append(OperationFiles.Classify(Path.Combine(folder, "legacy.json"), OperationFiles.Complete)))
             .Select(record => record.Path + "|" + record.State + "|" + (record.Source is null ? "" : Path.GetFileName(record.Source)) + "|" + (record.State == RecordState.Missing ? 0 : record.Time.ToFileTimeUtc()))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var states = native.Select(line => line.Split('|')[1]).Distinct().Order().ToArray();
         check(twin.SetEquals(native) && states.SequenceEqual(["Corrupt", "Finishing", "Live", "Recoverable"]) && native.Any(line => line.Split('|')[0].Length + 13 > 259),
             "The PowerShell classifier gives every record the same state, source and time as the app's, long paths and an earlier version's leftover included"
-            + " | only PowerShell: " + string.Join(", ", twin.Except(native)) + " | only native: " + string.Join(", ", native.Except(twin)) + " | " + errors.GetAwaiter().GetResult());
+            + " | only PowerShell: " + string.Join(", ", twin.Except(native)) + " | only native: " + string.Join(", ", native.Except(twin)) + " | " + shell.Error);
     }
 }
