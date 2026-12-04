@@ -610,11 +610,6 @@ function Test-ScenarioRuleFileUnreadable {
     $file=Join-Path $script:policyRoot ('rules\'+$ruleB.ruleId+'.json')
     $good=[IO.File]::ReadAllBytes($file)
     [IO.File]::WriteAllText($file,'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
-    $damaged={@((Get-GovernorState).errors|Where-Object {Test-HasText $_ ($ruleB.ruleId+'.json')}).Count -gt 0}
-    Assert ($null -ne (Wait-Until $damaged 10 200)) 'The governor reports the damaged rule file'
-    $early=Start-Probe $pathA
-    $earlyApplied=$null -ne (Wait-Field $early 'cpuPriority' 'AboveNormal')
-    Assert ($earlyApplied -and (Read-Field $b 'cpuPriority') -eq 'BelowNormal') 'Within the read grace period a new app for the readable rule gets its settings'
     $lost=New-Object System.Collections.Generic.List[string]
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while($clock.Elapsed.TotalSeconds -lt 18){
@@ -666,6 +661,46 @@ function Test-ScenarioRuleFileUnreadable {
     Core 'process-restore' @{journalPath=$journal}|Out-Null
     [IO.File]::WriteAllBytes($file,$good)
     Assert ($null -ne (Wait-Field $b 'cpuPriority' 'BelowNormal' 10)) 'Once the file can be read again its rule applies again'
+}
+
+function Test-ScenarioGraceRuleChanges {
+    $pathA=Copy-Probe 'RooIndustriesGovernorProbe.exe' 'a'
+    $pathB=Copy-Probe 'RooIndustriesGovernorProbeB.exe' 'b'
+    $b=Start-Probe $pathB
+    $ruleB=New-Rule $pathB @{cpuPriority='BelowNormal'} 'Rule B'
+    Use-Rule $ruleB|Out-Null
+    Assert ($null -ne (Wait-Field $b 'cpuPriority' 'BelowNormal')) 'Rule B is applied'
+    [IO.File]::WriteAllText((Join-Path $script:policyRoot 'grace-hold.request'),'')
+    $fileB=Join-Path $script:policyRoot ('rules\'+$ruleB.ruleId+'.json')
+    [IO.File]::WriteAllText($fileB,'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
+    $damaged={@((Get-GovernorState).errors|Where-Object {Test-HasText $_ ($ruleB.ruleId+'.json')}).Count -gt 0}
+    Assert ($null -ne (Wait-Until $damaged 10 200)) 'The governor reports the damaged rule file'
+    $a=Start-Probe $pathA
+    $ruleA=New-Rule $pathA @{cpuPriority='AboveNormal'} 'Rule A'
+    Save-Rule $ruleA|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'AboveNormal')) 'In the read grace a new rule applies'
+    $saved={@(Core 'rules-list'|Where-Object {Test-SameText $_.ruleId $ruleA.ruleId})[0]}
+    $rule=& $saved
+    $rule.enabled=$false
+    Save-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'Normal')) 'In the read grace a rule turned off gives its app its setting back'
+    $rule=& $saved
+    $rule.enabled=$true
+    Save-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'AboveNormal')) 'In the read grace a rule turned back on applies again'
+    $rule=& $saved
+    $rule.controls.cpuPriority='High'
+    Save-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'High')) 'In the read grace an edited rule applies its new value'
+    Core 'rule-delete' @{ruleId=$ruleA.ruleId}|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'Normal')) 'In the read grace a deleted rule gives its app its setting back'
+    Save-Rule (New-Rule $pathA @{cpuPriority='AboveNormal'} 'Rule A again')|Out-Null
+    Assert ($null -ne (Wait-Field $a 'cpuPriority' 'AboveNormal')) 'In the read grace a rule saved again applies'
+    Assert ((Read-Field $b 'cpuPriority') -eq 'BelowNormal') 'The damaged rule''s app keeps its setting in the read grace'
+    Worker 'Pause'|Out-Null
+    $restored=[ordered]@{a=(Read-Field $a 'cpuPriority');b=(Read-Field $b 'cpuPriority')}
+    Note 'stopWithinGrace' $restored
+    Assert ($restored.a -eq 'Normal' -and $restored.b -eq 'Normal') 'Stopping in the read grace gives both apps their settings back'
 }
 
 function Test-ScenarioPinnedUnreadable {

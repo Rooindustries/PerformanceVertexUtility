@@ -779,6 +779,9 @@ public sealed partial class ProcessPolicyHost
     {
         BeginCheck();
         Progress();
+#if GOVERNOR_TEST_HOOKS
+        TickGate();
+#endif
         _state.Errors = [];
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
@@ -805,9 +808,12 @@ public sealed partial class ProcessPolicyHost
         else
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
+#if GOVERNOR_TEST_HOOKS
+            if (File.Exists(Path.Combine(_store.Root, "grace-hold.request"))) _rulesFailing = Now;
+#endif
             _state.Errors.AddRange(unreadable);
         }
-        var holding = unreadable.Count > 0 && Now - _rulesFailing < RuleReadGrace;
+        var held = unreadable.Count > 0 && Now - _rulesFailing < RuleReadGrace ? UnreadableRules(rules) : [];
 #if GOVERNOR_TEST_HOOKS
         var tickPause = Path.Combine(_store.Root, "tick-pause.request");
         if (File.Exists(tickPause) && int.TryParse(File.ReadAllText(tickPause), out var pause) && pause > 0)
@@ -819,7 +825,7 @@ public sealed partial class ProcessPolicyHost
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
         Seen(enabled, processes);
-        Maintain(enabled, processes, holding);
+        Maintain(enabled, processes, held);
         CaptureRecords(enabled, processes);
         Forget(processes);
         _enabledRules = enabled.Length;
@@ -829,7 +835,34 @@ public sealed partial class ProcessPolicyHost
         return _state;
     }
 
-    private void Maintain((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes, bool holding)
+    private HashSet<string> UnreadableRules((SavedProcessRule Rule, string Hash)[] rules)
+    {
+        var read = rules.Select(pair => pair.Rule.RuleId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var files = Directory.Exists(_store.RulesDirectory) ? Directory.GetFiles(_store.RulesDirectory, "*.json") : [];
+        var ids = files.Select(path => Path.GetFileNameWithoutExtension(path));
+        return ids.Where(id => !read.Contains(id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private void TickGate()
+    {
+        var request = Path.Combine(_store.Root, "tick-gate.request");
+        if (!File.Exists(request)) return;
+        File.Delete(request);
+        var open = Path.Combine(_store.Root, "tick-gate.open");
+        var clock = Stopwatch.StartNew();
+        while (!File.Exists(open))
+        {
+            if (clock.ElapsedMilliseconds >= 60000)
+                throw new TimeoutException("The test gate " + open + " did not open within 60 s.");
+            Progress();
+            Thread.Sleep(20);
+        }
+        File.Delete(open);
+    }
+#endif
+
+    private void Maintain((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes, HashSet<string> held)
     {
         var watched = new List<(PolicyInstance Instance, SnapshotProcess Process)>();
         foreach (var instance in _state.Instances.Where(instance => !Terminal(instance)).ToList())
@@ -843,7 +876,7 @@ public sealed partial class ProcessPolicyHost
             }
             var owner = enabled.FirstOrDefault(pair => pair.Rule.RuleId == instance.RuleId && pair.Hash == instance.RuleHash).Rule;
             if (owner is not null && instance.Status == "conflict" && instance.ErrorKind == "keepsChanging") continue;
-            if (owner is null && holding) continue;
+            if (owner is null && held.Contains(instance.RuleId)) continue;
             if (owner is null || instance.Status == "conflict")
             {
                 if (Due("restore|" + instance.JournalPath, Key(running))) Restore(instance, processes);

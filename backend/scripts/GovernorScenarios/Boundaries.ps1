@@ -270,15 +270,16 @@ function Test-ScenarioRenamedMachine {
     try {Core 'policy-status'|Out-Null} catch {$stuck=$_.Exception.Message}
     Note 'statusAfterRename' $stuck
     Assert ($stuck -like '*belongs to another PC or Windows user*') 'After a rename the saved state is refused until it is adopted'
-    $readPause=Join-Path $script:policyRoot 'rule-read-pause.request'
-    [IO.File]::WriteAllText($readPause,'5000')
+    $gate=Join-Path $script:policyRoot 'tick-gate.request'
+    [IO.File]::WriteAllText($gate,'')
     $resumed=Worker 'Resume'
     $adopted=(Read-RooIndustriesOperationJson $ruleFile).data
     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
     Assert ((Test-SameText $adopted.owner.machine $current) -and (Test-SameText $adopted.owner.userSid $rule.owner.userSid) -and (Test-SameText $adopted.name 'Kept across a PC rename')) 'The saved rule of this Windows user is kept and now carries the current PC name'
     Assert ($resumed.worker.hostRunning -eq $true) 'The governor starts again after the rename'
-    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $readPause)} 10 20)) 'The restarted governor is still reading its rules when the new process starts'
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $gate)} 20 20)) 'The restarted governor waits at its first check'
     $fresh=Start-Probe $path
+    [IO.File]::WriteAllText((Join-Path $script:policyRoot 'tick-gate.open'),'')
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'
