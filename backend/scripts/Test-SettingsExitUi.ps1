@@ -46,13 +46,33 @@ function Dialogs {
     @($script:window.FindAll($TS::Descendants, $close))
 }
 
+function Window {
+    $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:app.Id)
+    $closable = [Windows.Automation.PropertyCondition]::new($A::IsWindowPatternAvailableProperty, $true)
+    $A::RootElement.FindFirst($TS::Children, [Windows.Automation.AndCondition]::new($mine, $closable))
+}
+
+function Stop-Helpers {
+    $parents = [Collections.Generic.Queue[int]]::new()
+    $parents.Enqueue($script:app.Id)
+    while ($parents.Count) {
+        $parent = $parents.Dequeue()
+        foreach ($child in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $parent))) {
+            if ($child.CreationDate -lt $script:started) { continue }
+            $parents.Enqueue([int]$child.ProcessId)
+            Write-Host ('Stopped a process the app left running: ' + $child.CommandLine)
+            Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Open-App {
     if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) } else { [IO.File]::WriteAllText($settings, '{}') }
+    $script:started = Get-Date
     $script:app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
     $script:window = Poll {
         if ($script:app.HasExited) { throw ('The app exited during startup with code ' + $script:app.ExitCode) }
-        $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:app.Id)
-        $A::RootElement.FindFirst($TS::Children, $mine)
+        Window
     } 120
     if (-not $script:window) { throw 'The app window did not appear.' }
     $named = [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Settings')
@@ -66,7 +86,9 @@ function Open-App {
 }
 
 function Close-Window {
-    $script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    $open = Poll { Window } 10
+    if (-not $open) { throw 'The app window could not be closed.' }
+    $open.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
 }
 
 function Toggle-Effects {
@@ -101,6 +123,7 @@ function Close-Held([bool]$Twice) {
         $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
     $exited = $script:app.WaitForExit(15000)
+    Stop-Helpers
     Release
     $whole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($settings)) -eq [Convert]::ToBase64String($before)
     $result = [pscustomobject]@{ shown = $shown; count = $count; exited = $exited; whole = $whole }
@@ -125,6 +148,7 @@ try {
     Close-Window
     $closed = $script:app.WaitForExit(3000)
     $clock.Stop()
+    Stop-Helpers
     Release
     $idle = 'Closing with settings.json held and nothing waiting to save closes at once'
     Assert $closed ($idle + ' (' + $clock.ElapsedMilliseconds + ' ms)')
@@ -145,6 +169,7 @@ try {
 } finally {
     if ($script:held) { $script:held.Dispose() }
     if ($script:app -and -not $script:app.HasExited) { Stop-RooIndustriesValidationProcess $script:app }
+    if ($script:app) { Stop-Helpers }
     if ($hadSettings) { [IO.File]::WriteAllBytes($settings, $original) }
     elseif (Test-Path -LiteralPath $settings) { Remove-Item -LiteralPath $settings -Force }
 }
