@@ -63,7 +63,11 @@ if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChe
 if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
+#if GOVERNOR_TEST_HOOKS
+if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); JournalSaveChecks.Run(Check); return; }
+#else
 if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
+#endif
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
 if (!processOnly)
@@ -260,6 +264,9 @@ PolicyChecks.Run(Check);
 PrunedOperationChecks.Run(Check);
 GovernorRestoreChecks.Run(Check);
 TemporaryRecordChecks.Run(Check);
+#if GOVERNOR_TEST_HOOKS
+JournalSaveChecks.Run(Check);
+#endif
 DiscoveryChecks.Run(Check);
 ApplicationCleanupChecks.Run(Check);
 RelevantOwnerChecks.Run(Check);

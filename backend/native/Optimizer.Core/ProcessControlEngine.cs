@@ -193,7 +193,7 @@ public sealed class ProcessControlEngine
                 change.AppliedAtUtc ??= DateTime.UtcNow;
                 Save(journalPath, journal);
             }
-            catch (Exception error)
+            catch (Exception error) when (Recordable(error))
             {
                 change.Error = error.Message;
                 change.ErrorKind = ProcessFailures.Denied(error) ? "denied" : null;
@@ -384,7 +384,7 @@ public sealed class ProcessControlEngine
             {
                 var early = false;
                 try { early = Settle(change); }
-                catch (Exception error) { change.Error = error.Message; change.ErrorKind = ProcessFailures.Denied(error) ? "denied" : null; conflicts = true; }
+                catch (Exception error) when (Recordable(error)) { change.Error = error.Message; change.ErrorKind = ProcessFailures.Denied(error) ? "denied" : null; conflicts = true; }
                 Save(journalPath, journal);
 #if GOVERNOR_TEST_HOOKS
                 if (!early && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
@@ -407,7 +407,16 @@ public sealed class ProcessControlEngine
     }
 
     private static bool IsAttempted(ControlChange change) => change.Status is "applyIntent" or "applied" or "restoreIntent";
-    private static void Save(string path, ProcessControlJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private const string NotSaved = "RooIndustries.JournalNotSaved";
+
+    private static void Save(string path, ProcessControlJournal journal)
+    {
+        journal.UpdatedAtUtc = DateTime.UtcNow;
+        try { OperationFiles.Write(path, journal); }
+        catch (Exception error) { error.Data[NotSaved] = path; throw; }
+    }
+
+    private static bool Recordable(Exception error) => !error.Data.Contains(NotSaved);
 
     private static void ValidateJournal(ProcessControlJournal journal)
     {

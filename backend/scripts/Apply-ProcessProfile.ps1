@@ -303,19 +303,18 @@ try {
         $controlChanges = @(Get-RooIndustriesPropertyArray $snapshot 'controlChanges')
         $appliedControls = New-Object System.Collections.Generic.List[object]
         $failedControls = New-Object System.Collections.Generic.List[string]
-        try {
-            foreach ($change in $controlChanges) {
-                try {
-                    $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
-                    Write-RooIndustriesOperationJson $backupManifest $backupPath
-                    Invoke-RooIndustriesProcessControlChange $live $change
-                    $appliedControls.Add($change) | Out-Null
-                } catch {
-                    $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
-                } finally {
-                    Write-RooIndustriesOperationJson $backupManifest $backupPath
-                }
+        foreach ($change in $controlChanges) {
+            $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
+            Write-RooIndustriesOperationJson $backupManifest $backupPath
+            try {
+                Invoke-RooIndustriesProcessControlChange $live $change
+                $appliedControls.Add($change) | Out-Null
+            } catch {
+                $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
             }
+            Write-RooIndustriesOperationJson $backupManifest $backupPath
+        }
+        try {
             $afterControls = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
             if ($appliedControls.Count -gt 0) {
                 $changed.Add([pscustomobject]@{

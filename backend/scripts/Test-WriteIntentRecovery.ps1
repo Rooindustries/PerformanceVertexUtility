@@ -412,6 +412,58 @@ try {
         Check $done "$name puts back the original CPU priority, says so and offers no Restore"
         Stop-RooIndustriesValidationProcess $game
     }
+
+    function DeniedOnce([string]$Write) {
+        $flip = '(Get-Item -LiteralPath $backupPath).IsReadOnly = '
+        return "Set-PSBreakpoint -Command $Write -Action { if (`$global:rooDenied) { $flip`$false } " +
+            "elseif (`$change.outcome -eq 'applyIntent') { `$global:rooDenied = `$true; $flip`$true } } | Out-Null"
+    }
+    function Tried([string]$Path) {
+        $changes = @((Read-RooIndustriesJsonFile $Path).snapshots | ForEach-Object { $_.controlChanges })
+        return @($changes | Where-Object { $_.outcome -cne 'pending' }).Count
+    }
+    $directory = Join-Path $root 'denied-profile-intent'
+    $game = Probe $directory
+    $memory = Memory $game
+    $profile = Join-Path $directory 'profile.json'
+    $state = Join-Path $directory 'state'
+    $output = Join-Path $directory 'apply.json'
+    Write-RooIndustriesOperationJson $probeProfile $profile
+    $command = "& '$scripts\Apply-ProcessProfile.ps1' -ProfilePath '$profile' -TargetGameProcessName '$probeName' " +
+        "-StateRoot '$state' -OutputPath '$output' -ConfirmApply"
+    $failed = KilledBy (DeniedOnce 'Write-RooIndustriesOperationJson') $command
+    $backups = Join-Path $state 'process-profile-backups'
+    $backupPath = @(Get-ChildItem -LiteralPath $backups -Filter 'backup.json' -Recurse -File)[0].FullName
+    (Get-Item -LiteralPath $backupPath).IsReadOnly = $false
+    $issue = @((Read-RooIndustriesJsonFile $output).errors)[0]
+    $landed = $failed -and $issue.code -ceq 'PROCESS_PROFILE_APPLY_FAILED' -and $issue.message -match 'denied'
+    $landed = $landed -and (Tried $backupPath) -eq 0 -and (Priority $game) -eq 'Normal' -and (Memory $game) -eq $memory
+    Check $landed 'A profile Apply whose intent cannot be saved stops with that error and records nothing as tried'
+    $game.PriorityClass = 'AboveNormal'
+    & $restoreScript -BackupPath $backupPath -ConfirmApply | Out-Null
+    Check ((Priority $game) -eq 'AboveNormal') "Restore after it keeps another program's CPU priority, even one matching the profile"
+    Stop-RooIndustriesValidationProcess $game
+
+    $directory = Join-Path $root 'denied-session-intent'
+    $game = Probe $directory
+    Set-RooIndustriesProcessMemoryPriority $game 2
+    $profile = Join-Path $directory 'profile.json'
+    $state = Join-Path $directory 'state'
+    Write-RooIndustriesOperationJson $probeProfile $profile
+    $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+        "-PollIntervalSeconds 1 -MaxDurationSeconds 3 -ConfirmApply"
+    $failed = KilledBy (DeniedOnce 'Write-RooIndustriesGameTuneJsonFile') $command
+    $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
+    $backupPath = [string](Read-RooIndustriesJsonFile $path).backupManifestPath
+    (Get-Item -LiteralPath $backupPath).IsReadOnly = $false
+    $landed = $failed -and (Tried $backupPath) -eq 0 -and (Priority $game) + ' ' + (Memory $game) -eq 'Normal 2'
+    Check $landed 'A Game Tune session whose intent cannot be saved stops and records nothing as tried'
+    $game.PriorityClass = 'AboveNormal'
+    Set-RooIndustriesProcessMemoryPriority $game 5
+    Status ([pscustomobject]@{ Path = $path; Game = $game }) -Recover | Out-Null
+    $values = (Priority $game) + ' ' + (Memory $game)
+    Check ($values -eq 'AboveNormal 5') "Reopening after it keeps another program's values, even ones matching the profile"
+    Stop-RooIndustriesValidationProcess $game
 } catch {
     $failures.Add($_.Exception.Message + ' :: ' + $_.ScriptStackTrace) | Out-Null
     Write-Host ('FAIL ' + $_.Exception.Message + ' :: ' + $_.ScriptStackTrace)

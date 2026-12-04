@@ -339,6 +339,7 @@ try {
                 $appliedControls = New-Object System.Collections.Generic.List[object]
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryControlChanges) {
+                    $failure = $null
                     try {
                         if ($null -ne $review -and ($reviewStale -or -not (Test-RooIndustriesControlValueEqual $change.control (Get-RooIndustriesProcessControlReadback $identity.process $change.control) $change.currentValue))) {
                             $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'failed' -Force
@@ -346,18 +347,19 @@ try {
                             $reviewStale = $true
                             throw 'The reviewed current value changed; its value was kept.'
                         }
+                    } catch { $failure = $_.Exception.Message }
+                    if ($null -eq $failure) {
                         $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
-                        $appliedControls.Add($change) | Out-Null
-                    } catch {
-                        $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
-                    } finally {
-                        $known = $snapshotsByKey[$snapshotKey]
-                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
-                        Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
+                        try {
+                            Invoke-RooIndustriesProcessControlChange $identity.process $change
+                            $appliedControls.Add($change) | Out-Null
+                        } catch { $failure = $_.Exception.Message }
                     }
+                    if ($null -ne $failure) { $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $failure") | Out-Null }
+                    $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
+                    Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                 }
 
                 if ($appliedControls.Count -gt 0) {
