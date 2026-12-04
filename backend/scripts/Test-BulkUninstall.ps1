@@ -531,7 +531,7 @@ Set-PSBreakpoint -Command Write-RooIndustriesOperationJson -Action {
     Check ($entry.state -eq 'failed-before-start' -and $entry.attemptCount -eq 0 -and $entry.error -like '*denied*' -and $refused.status -eq 'needs-reconciliation' -and -not(Test-Path -LiteralPath $claimFile) -and -not(Test-Path $case.counter)) "A removal whose claim can't be saved launches nothing and is recorded as never started ($($entry.state), attempt $($entry.attemptCount))"
     $retried=Read-Result (& $runScript @a)
     $launches=@(Get-Content -LiteralPath $case.counter -ErrorAction SilentlyContinue).Count
-    Check ($retried.data.entries[0].attemptCount -eq 1 -and $retried.data.entries[0].registrationAbsent -and -not(Test-Path $case.markers[0]) -and $launches -eq 1) "Applying the same list again launches that removal once ($($retried.data.entries[0].state), attempt $($retried.data.entries[0].attemptCount), $launches launches)"
+    Check (@($retried.data.entries|Where-Object {$_.attemptCount -eq 1 -and $_.registrationAbsent}).Count -eq 2 -and -not(Test-Path $case.markers[0]) -and $launches -eq 2) "Applying the same list again launches that removal once ($($retried.data.entries[0].state), attempt $($retried.data.entries[0].attemptCount), $launches launches for 2 apps)"
     $case=New-Case 'denied-claim-record';$a=$case.args
     $claimFile=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
     $refused=Read-Result (Invoke-ChildQueue $a (New-SaveFaults 'claim' $claimFile $a.JournalPath) $case.directory)
