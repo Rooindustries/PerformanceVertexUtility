@@ -304,16 +304,37 @@ internal static class GovernorClaims
     private static void BackgroundPriorities(Evidence evidence)
     {
         if (!evidence.Wants(OriginalFields)) return;
-        var pointer = Path.Combine(evidence.DataRoot, "settings", "process-profile-recovery.json");
-        using var recovery = Open(pointer, "Background priorities", OriginalFields, evidence);
-        if (recovery is null) return;
-        var path = Text(recovery.RootElement, "path");
-        var id = Text(recovery.RootElement, "id");
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path)) return;
+        var settings = Path.Combine(evidence.DataRoot, "settings");
+        var saved = Reference(Path.Combine(settings, "process-profile-recovery.json"), "id", evidence);
+        if (saved is { } pointer) ProfileBackup(pointer.Path, pointer.Value, evidence);
+        var pending = Reference(Path.Combine(settings, "process-profile-apply.json"), "generation", evidence);
+        if (pending is not { } apply || !Guid.TryParseExact(apply.Value, "N", out _)) return;
+        var expected = Path.Combine(settings, "process-profile-backups", apply.Value, "backup.json");
+        if (!SamePath(apply.Path, expected) || saved is { } same && SamePath(same.Path, apply.Path)) return;
+        ProfileBackup(apply.Path, null, evidence);
+    }
+
+    private static (string Path, string Value)? Reference(string file, string key, Evidence evidence)
+    {
+        using var document = Open(file, "Background priorities", OriginalFields, evidence);
+        if (document is null) return null;
+        var path = Text(document.RootElement, "path");
+        var value = Text(document.RootElement, key);
+        if (string.IsNullOrWhiteSpace(value) || string.IsNullOrWhiteSpace(path)) return null;
+        return Path.IsPathFullyQualified(path) ? (path, value) : null;
+    }
+
+    private static bool SamePath(string left, string right) =>
+        string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+
+    private static void ProfileBackup(string path, string? id, Evidence evidence)
+    {
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
         if (backup is null) return;
         var root = backup.RootElement;
-        if (Text(root, "actionId") != "performance.applyProfile" || Text(root, "backupId") != id || Child(root, "dryRun")?.ValueKind != JsonValueKind.False) return;
+        if (Text(root, "actionId") != "performance.applyProfile") return;
+        if (Child(root, "dryRun")?.ValueKind != JsonValueKind.False) return;
+        if (id is not null && Text(root, "backupId") != id) return;
         foreach (var snapshot in Items(root, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
     }
 

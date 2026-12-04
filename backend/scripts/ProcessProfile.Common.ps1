@@ -1570,7 +1570,9 @@ function Invoke-RooIndustriesProcessControlChange {
     $value = Get-RooIndustriesPropertyValue $Change 'proposedValue' $null
     $action = [string](Get-RooIndustriesPropertyValue $Change 'action' '')
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
+    $lock = $null
     try {
+        $lock = Enter-RooIndustriesProcessInstanceLock $Process.Id ([Diagnostics.Stopwatch]::new())
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
         if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
         if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
@@ -1610,5 +1612,5 @@ function Invoke-RooIndustriesProcessControlChange {
     } catch {
         $Change.outcome = 'failed'
         throw
-    }
+    } finally { Exit-RooIndustriesProcessInstanceLock $lock }
 }

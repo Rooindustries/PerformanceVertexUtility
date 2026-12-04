@@ -214,7 +214,8 @@ try {
 
     $snapshots = New-Object System.Collections.Generic.List[object]
     $lockWait = [System.Diagnostics.Stopwatch]::new()
-    foreach ($entry in @($candidateEntries.ToArray())) {
+    $lockOrder = { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) }
+    foreach ($entry in @($candidateEntries.ToArray() | Sort-Object $lockOrder)) {
         $entryChanges = @(Get-RooIndustriesPreviewControlChanges $entry | Where-Object { -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) })
 
         $lockError = $null
