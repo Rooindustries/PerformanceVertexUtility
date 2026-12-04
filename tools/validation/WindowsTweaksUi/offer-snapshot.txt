@@ -10893,20 +10893,20 @@ build 26201 · edition ServerStandard | advanced | not available here | advanced
 effect Enabled (choice-13eb31175a6979f4) | windows-features system features = {
   "Microsoft-Hyper-V-All": "Enabled",
   "Microsoft-Hyper-V": "Enabled",
-  "Microsoft-Hyper-V-Tools-All": "Enabled",
-  "Microsoft-Hyper-V-Management-PowerShell": "Enabled",
   "Microsoft-Hyper-V-Hypervisor": "Enabled",
+  "Microsoft-Hyper-V-Management-Clients": "Enabled",
+  "Microsoft-Hyper-V-Management-PowerShell": "Enabled",
   "Microsoft-Hyper-V-Services": "Enabled",
-  "Microsoft-Hyper-V-Management-Clients": "Enabled"
+  "Microsoft-Hyper-V-Tools-All": "Enabled"
 } patch
 effect Disabled (choice-51cb53a2ae9042fd) | windows-features system features = {
   "Microsoft-Hyper-V-All": "Disabled",
   "Microsoft-Hyper-V": "Disabled",
-  "Microsoft-Hyper-V-Tools-All": "Disabled",
-  "Microsoft-Hyper-V-Management-PowerShell": "Disabled",
   "Microsoft-Hyper-V-Hypervisor": "Disabled",
+  "Microsoft-Hyper-V-Management-Clients": "Disabled",
+  "Microsoft-Hyper-V-Management-PowerShell": "Disabled",
   "Microsoft-Hyper-V-Services": "Disabled",
-  "Microsoft-Hyper-V-Management-Clients": "Disabled"
+  "Microsoft-Hyper-V-Tools-All": "Disabled"
 } patch
 == windows.b903b39ef2236b86 · SysMain: startup · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server, client above 26200 borrowed for build 10239, client above 26200 borrowed for build 10240, client above 26200

@@ -104,6 +104,11 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
+if (args is ["--canonicalize-inventory", var inventoryRepo, var inventoryIn, var inventoryOut])
+{
+    File.WriteAllText(inventoryOut, InventoryCapture.Canonicalize(Path.GetFullPath(inventoryRepo), File.ReadAllLines(inventoryIn)));
+    return;
+}
 if (args is ["--freshness"])
 {
     try { await FreshnessChecks.Run(root, Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
