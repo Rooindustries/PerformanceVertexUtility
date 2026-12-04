@@ -294,7 +294,45 @@ function Get-UserLocalFolder([string]$Sid){
     return (Get-Item -LiteralPath $local -Force -ErrorAction Stop).FullName.TrimEnd('\')
 }
 
-function Get-HostAnswerData($Answer){
+function Test-JsonNamesUnique([string]$Text){
+    $names=@{}
+    $inObject=@{}
+    $depth=0
+    $expectName=$false
+    $i=$Text.IndexOfAny([char[]]'"{}[],')
+    while($i -ge 0){
+        $c=$Text[$i]
+        if($c -eq '"'){
+            $end=$i
+            do {
+                $end=$Text.IndexOf('"',$end+1)
+                if($end -lt 0){return $false}
+                $slashes=0
+                while($Text[$end-1-$slashes] -eq '\'){$slashes++}
+            } while($slashes % 2)
+            if($expectName){
+                $name=$Text.Substring($i+1,$end-$i-1)
+                if($name.Contains('\')){$name=ConvertFrom-Json -InputObject ('"'+$name+'"') -ErrorAction Stop}
+                if($names[$depth].ContainsKey($name)){return $false}
+                $names[$depth][$name]=$true
+                $expectName=$false
+            }
+            $i=$end
+        }
+        elseif($c -eq '{'){$depth++;$inObject[$depth]=$true;$names[$depth]=@{};$expectName=$true}
+        elseif($c -eq '['){$depth++;$inObject[$depth]=$false}
+        elseif($c -eq ','){$expectName=$inObject[$depth]}
+        else{$depth--}
+        $i=$Text.IndexOfAny([char[]]'"{}[],',$i+1)
+    }
+    return $true
+}
+
+function Get-HostAnswerData([string]$Text){
+    try {
+        if(-not (Test-JsonNamesUnique $Text)){return $null}
+        $Answer=ConvertFrom-Json -InputObject $Text -ErrorAction Stop
+    } catch {return $null}
     if($Answer -isnot [Management.Automation.PSCustomObject]){return $null}
     $version=$Answer.schemaVersion
     if(($version -isnot [int] -and $version -isnot [long]) -or $version -ne 1){return $null}
@@ -324,10 +362,10 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
             return $null
         }
         if($process.ExitCode -ne 0){return $null}
-        $result=Get-Content -LiteralPath $out -Raw|ConvertFrom-Json
+        $answer=Get-Content -LiteralPath $out -Raw
     } catch {return $null}
     finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    $data=Get-HostAnswerData $result
+    $data=Get-HostAnswerData $answer
     if($null -eq $data -or $data.trusted -isnot [bool]){return $null}
     return $data.trusted
 }
@@ -495,7 +533,7 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
             $run=Start-HostProcess $HostAction '' $path
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
-    $data=Get-HostAnswerData $run.result
+    $data=Get-HostAnswerData $run.text
     if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $null -eq $data){
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
@@ -512,13 +550,14 @@ function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
     $result=$null
     if($text){try {$result=ConvertFrom-Json -InputObject $text -ErrorAction Stop} catch {}}
-    if($code -ne 0 -or $errors.Count -gt 0 -or -not $text.StartsWith('{') -or $result -isnot [pscustomobject] -or $result.status -isnot [string] -or $result.status -cne 'completed' -or $result.data -isnot [pscustomobject]){
+    $data=Get-HostAnswerData $text
+    if($code -ne 0 -or $errors.Count -gt 0 -or -not $text.StartsWith('{') -or $null -eq $data){
         $messages=@($result.errors|ForEach-Object {$_.message}|Where-Object {$_})
         $reason=if($errors.Count){($errors -join ' ').Trim()}elseif($messages.Count){$messages -join '; '}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+$text}
         if($code -ne 0){$reason='exit '+$code+': '+$reason}
         throw ($WorkerAction+' failed: '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    return $result
+    return $data
 }
 
 function New-AdminOnlyDirectory([string]$Path){
@@ -709,8 +748,8 @@ switch($Action){
                 if($record.userSid -eq $me){
                     $supportsSync=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")
                     if($supportsSync){
-                        $result=Invoke-Worker 'Sync' $record.policyRoot
-                        Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$result.data.registered+' enabled='+$result.data.enabled+' running='+$result.data.worker.hostRunning+' paused='+$result.data.paused)
+                        $data=Invoke-Worker 'Sync' $record.policyRoot
+                        Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$data.registered+' enabled='+$data.enabled+' running='+$data.worker.hostRunning+' paused='+$data.paused)
                     } elseif($record.wasRunning){
                         & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
                         Write-Log ('Earlier governor restarted for '+$record.policyRoot)

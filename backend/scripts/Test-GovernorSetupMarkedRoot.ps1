@@ -43,6 +43,7 @@ public static class FakeHost {
         var rest = ",\"status\":\"completed\",\"data\":{\"trusted\":true}}";
         if (mode == "version-text") { Console.WriteLine("{\"schemaVersion\":\"1\"" + rest); return 0; }
         if (mode == "version-flag") { Console.WriteLine("{\"schemaVersion\":true" + rest); return 0; }
+        if (mode == "version-twice") { Console.WriteLine("{\"schemaVersion\":\"1\",\"schemaVersion\":1" + rest); return 0; }
         var listed = completed.Replace("{\"trusted", "[{\"trusted") + "true}]}";
         if (mode == "data-list") { Console.WriteLine(listed); return 0; }
         if (mode == "answer-list") { Console.WriteLine("[" + completed + "true}}]"); return 0; }
@@ -55,6 +56,13 @@ public static class FakeHost {
         return 0;
     }
 }
+'@
+$fakeWorker=@'
+param([string]$Action,[string]$PolicyRoot,[string]$HostDirectory,[switch]$ConfirmApply)
+if($Action -ne 'Sync'){throw 'unexpected worker action'}
+$version=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-version.txt') -Raw).Trim()
+if($version -eq '1'){Enable-ScheduledTask -TaskName 'TASK'|Out-Null}
+'{"schemaVersion":'+$version+',"status":"completed","data":{"registered":true,"enabled":true,"paused":false}}'
 '@
 $clm='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; '
 function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix='',[string]$Extra=''){
@@ -136,6 +144,26 @@ try {
         $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
         $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
         Check ($resumed.exit -eq 0 -and $enabled -and -not $recovery) ('In '+$run.label+', setup turns the same governor back on: '+$resumed.log)
+        $worker=Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
+        [IO.File]::WriteAllText($worker,$fakeWorker.Replace('TASK',$task))
+        $versions=[ordered]@{text='"1"';'a yes or no'='true';number='1'}
+        foreach($version in $versions.Keys){
+            [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-version.txt'),$versions[$version])
+            $name=$run.name+'-sync-'+$version.Replace(' ','-')
+            Invoke-Setup ($name+'-suspend') $run.script 'Suspend' $run.prefix|Out-Null
+            $synced=Invoke-Setup ($name+'-resume') $run.script 'Resume' $run.prefix
+            $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+            $message='In '+$run.label+', setup '
+            if($version -eq 'number'){
+                $accepted=$synced.exit -eq 0 -and $synced.log -match 'Governor synced'
+                Check ($accepted -and $enabled) ($message+'accepts the governor worker''s reply: '+$synced.log)
+            } else {
+                $refused=$synced.exit -eq 2 -and $synced.log -match 'Sync failed: invalid response'
+                $message+='refuses a governor worker reply with its version as '+$version+': '
+                Check ($refused -and $enabled) ($message+$synced.log)
+            }
+        }
+        Remove-Item -LiteralPath $worker
     }
     $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
     $catalog=Join-Path $app 'backend\profiles\protected-processes.json'
@@ -171,6 +199,7 @@ try {
         after='answers and then fails'
         'version-text'='answers with its version as text'
         'version-flag'='answers with its version as a yes or no'
+        'version-twice'='answers with its version twice'
         'data-list'='answers with a list where its answer belongs'
         'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
@@ -185,6 +214,14 @@ try {
     }
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'version-twice')
+    $suspended=Invoke-Setup 'twice-suspend' $fullSetup 'Suspend' $clm $incoming
+    $resumed=Invoke-Setup 'twice-resume' $fullSetup 'Resume' $clm $incoming
+    $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+    $refused=$suspended.log -match 'policy-status failed' -and $resumed.log -match 'Timer startup refresh failed'
+    $message='In Constrained Language Mode, setup refuses the installed helper''s answer with its version twice: '
+    Check ($refused -and $resumed.exit -eq 0 -and $enabled) ($message+$suspended.log+' / '+$resumed.log)
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'older')
     if($OlderHost){
         Remove-Item -LiteralPath $hostDirectory -Recurse -Force
         Copy-Item -LiteralPath $OlderHost -Destination $hostDirectory -Recurse
