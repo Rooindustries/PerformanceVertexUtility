@@ -109,28 +109,21 @@ public static class TimerControl
             catch (IOException error) when (attempt < 10 && (error.HResult & 0xffff) is 32 or 33) { Thread.Sleep(20); }
         }
     }
-    private static Process? Running(TimerWorkerState state)
+    private static bool Running(TimerWorkerState state)
     {
-        Process process;
-        try { process = Process.GetProcessById(state.ProcessId); }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
-        try
-        {
-            if (!process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == state.CreationTime && string.Equals(process.MainModule?.FileName, state.Executable, StringComparison.OrdinalIgnoreCase)) return process;
-        }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException or ArgumentException) { }
-        process.Dispose();
-        return null;
+        var found = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out _);
+        worker?.Dispose();
+        return found is not (ProcessStopResult.Gone or ProcessStopResult.Different);
     }
     public static TweakControlRead Read(ControlAddress address)
     {
         var roots = RootsFor(address); var state = State(roots);
         Check(NtQueryTimerResolution(out var coarsest, out var finest, out _), "NtQueryTimerResolution");
         if (finest > 5000 || coarsest < 5000) throw new InvalidDataException("This PC does not expose a 0.5 ms native timer interval.");
-        using var process = state is null ? null : Running(state);
-        var active = process is not null && state!.Acquired && !state.Released;
+        var running = state is not null && Running(state);
+        var active = running && state!.Acquired && !state.Released;
         return new(address, "timer:" + roots.Control.ToUpperInvariant(), "native-timer:" + finest + ":" + coarsest, ControlValues.From(active),
-            active ? "0.5 ms timer request is active" : state?.Error is not null ? "Timer stopped: " + state.Error : "0.5 ms timer request is stopped", LostLease: state is { Acquired: true, Released: false } && process is null);
+            active ? "0.5 ms timer request is active" : state?.Error is not null ? "Timer stopped: " + state.Error : "0.5 ms timer request is stopped", LostLease: state is { Acquired: true, Released: false } && !running);
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
@@ -149,8 +142,7 @@ public static class TimerControl
     private static void Start(Roots roots, bool autostart = false)
     {
         var existing = State(roots);
-        using var prior = existing is null ? null : Running(existing);
-        if (prior is not null) throw new InvalidOperationException("An existing timer worker has not stopped.");
+        if (existing is not null && Running(existing)) throw new InvalidOperationException("An existing timer worker has not stopped.");
         var assembly = Assembly.GetEntryAssembly()?.Location ?? throw new InvalidDataException("Timer worker packaging is unavailable.");
         var launch = new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), roots.Control, assembly, OperationFiles.HashFile(assembly));
         var path = Path.Combine(autostart ? roots.State : roots.Control, "launch.json");
@@ -345,8 +337,8 @@ public static class TimerControl
 #endif
         Directory.CreateDirectory(roots.State);
         using var guard = OperationFiles.Lock(Path.Combine(roots.State, "control"));
-        var state = State(roots); using var running = state is null ? null : Running(state);
-        if (running is not null)
+        var state = State(roots);
+        if (state is not null && Running(state))
         {
             if (state is { Acquired: true, Released: false, Error: null }) return;
             throw new IOException("The existing timer worker has not confirmed acquisition.");
