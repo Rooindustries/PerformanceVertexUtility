@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
-$writer=$null;$holder=$null;$watcher=$null
+$writer=$null;$holder=$null;$watcher=$null;$lockHolder=$null
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
@@ -141,6 +141,44 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $locked=Join-Path $root 'locked.json'
+    Write-RooIndustriesOperationJson @{generation=1} $locked
+    $quoted=$locked.Replace("'","''")
+    $held=@{}
+    foreach($case in @(@{generation=2;hold=700},@{generation=3;hold=5000})){
+        $code="`$s=[IO.File]::Open('$quoted','Open','Read','ReadWrite');[Console]::Out.WriteLine('held');Start-Sleep -Milliseconds $($case.hold);`$s.Dispose()"
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
+        $start.RedirectStandardOutput=$true
+        $lockHolder=[RooIndustriesJobChild]::Start($start)
+        if($lockHolder.ReadLine(30000,'The lock holder') -ne 'held'){$lockHolder.Stop('The lock holder never held the file')}
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $failure=$null
+        try{Write-RooIndustriesOperationJson @{generation=$case.generation} $locked}catch{$failure=$_.Exception}
+        $clock.Stop()
+        $lockHolder.Finish(30000,'The lock holder')
+        $lockHolder.Dispose()
+        $lockHolder=$null
+        $held[$case.hold]=@{elapsed=$clock.Elapsed;failure=$failure;saved=(Read-RooIndustriesJsonFile $locked).generation;left=@(Get-RooIndustriesOperationTemporaries $locked).Count}
+        Write-Output ('PowerShell save under a '+$case.hold+' ms hold: '+[int]$clock.Elapsed.TotalMilliseconds+' ms '+$(if($failure){$failure.Message}))
+    }
+    $brief=$held[700]
+    Assert ($null -eq $brief.failure -and $brief.saved -eq 2 -and $brief.left -eq 0 -and $brief.elapsed.TotalMilliseconds -ge 500) 'A PowerShell save waits out another program''s brief hold on the file and then replaces it'
+    $long=$held[5000]
+    $sharing=-2147024864
+    $cause=if($long.failure){$long.failure.InnerException}
+    $same=$cause -is [IO.IOException] -and $cause.HResult -eq $sharing -and $cause.Message -eq [Runtime.InteropServices.Marshal]::GetExceptionForHR($sharing).Message
+    $bounded=$long.elapsed.TotalSeconds -ge 1.9 -and $long.elapsed.TotalSeconds -lt 3
+    Assert ($same -and $bounded) ('A PowerShell save held past about 2 s fails with the same error as before ('+[int]$long.elapsed.TotalMilliseconds+' ms): '+$(if($long.failure){$long.failure.Message}))
+    Assert ($long.saved -eq 2 -and $long.left -eq 0) 'A PowerShell save refused by a long hold leaves the saved file whole and removes its temporary file'
+    [IO.File]::SetAttributes($locked,'ReadOnly')
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $failure=$null
+    try{Write-RooIndustriesOperationJson @{generation=4} $locked}catch{$failure=$_.Exception}
+    $clock.Stop()
+    [IO.File]::SetAttributes($locked,'Normal')
+    $denied=$failure -and $failure.InnerException -is [UnauthorizedAccessException]
+    Assert ($denied -and (Read-RooIndustriesJsonFile $locked).generation -eq 2 -and $clock.ElapsedMilliseconds -lt 500) ('A PowerShell save denied access fails at once, never retried ('+$clock.ElapsedMilliseconds+' ms)')
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
@@ -152,6 +190,7 @@ try {
 } finally {
     if($writer){$writer.Dispose()}
     foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
+    if($lockHolder){$lockHolder.Dispose()}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'Operation-state validation removes its fixture'
