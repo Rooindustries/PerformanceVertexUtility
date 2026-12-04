@@ -96,7 +96,7 @@ function PresetUndo([string]$name){
  $path=Join-Path $script:preset.root ($name+'-'+[Guid]::NewGuid().ToString('N')+'.json')
  PresetReviewed $path (Core 'tweak-preview' @{profileId=$script:preset.profileId;selections=@();outputPath=$path})
 }
-function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true}
+function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true;Save-RehearsalPresetLeft $stateEntry}
 function PresetCleanup{
  if($script:preset.undone){return}
  if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version answers.'}
@@ -212,7 +212,7 @@ try{
  Check 'the registry holds the originals the old version reviewed' @{settings=$live} (-not@($live|Where-Object {-not(Test-RehearsalSnapshot $_.reviewed $_.read)}).Count)
  $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
  Save-RehearsalPreset $stateEntry (New-RehearsalPreset (Get-RehearsalCurrentSid) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original;applied=$_.desired}}))
- Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash}}
+ Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash};Save-RehearsalPresetLeft $stateEntry}
  foreach($row in @($script:preset.rows)){$row.applied=Read-RehearsalPresetValue $row.address}
  Save 'preset-applied.json' (PresetEvidence)
  Check 'old version applies the preset to current-user values' (PresetEvidence) (-not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.applied $_.desired) -or (Test-RehearsalSnapshot $_.applied $_.original)}).Count)
@@ -267,7 +267,7 @@ try{
  Click 'UpdateCheckButton';$live=WaitStatus 'You have the latest version' 60;Shot 'after-live-check'
  Check 'new version treats the live feed as current' @{status=$live} ($live -ceq 'You have the latest version')
  Save 'app-log.json' @{log=(Read-ShippedLog $script:appLogCursor)}
- $presetStatus=Core 'tweak-status' @{};$kept=@(PresetOwn $presetStatus.state.profiles)
+ $presetStatus=Core 'tweak-status' @{};Save-RehearsalPresetLeft $stateEntry;$kept=@(PresetOwn $presetStatus.state.profiles)
  foreach($row in @($script:preset.rows)){$setting=@(@($presetStatus.settings)|Where-Object {$_ -and $_.id -ceq $row.setting});$seen=@(if($setting.Count -eq 1){PresetAt $setting[0].observations $row.address});$row.reported=@{configured=@(if($setting.Count -eq 1){@($setting[0].configuredChoices)|Where-Object {$_}});value=$(if($seen.Count -eq 1){PresetData $seen[0].value}else{'unreported'});current=(Read-RehearsalPresetValue $row.address)}}
  $undo=PresetUndo 'undo';$offered=Test-PresetUndo $undo.plan
  $reported=-not@(@($script:preset.rows)|Where-Object {@($_.reported.configured) -cnotcontains $_.option -or -not(Test-RehearsalSnapshot $_.reported.value $_.applied) -or -not(Test-RehearsalSnapshot $_.reported.current $_.applied)}).Count
@@ -276,11 +276,11 @@ try{
  Check 'new version reports the preset still applied with Undo offered' @{profiles=$kept.Count;selections=$selections;expected=$script:preset.selections;undoOffered=$offered;unread=$unread;settings=(PresetEvidence).settings} ($kept.Count -eq 1 -and $selections -ceq $script:preset.selections -and $reported -and $offered -and -not$unread.Count)
  Invoke-RehearsalMutation $stateEntry 'preset-undo' {PresetRestore $undo}
  $presetAfter=Core 'tweak-status' @{}
- foreach($row in @($script:preset.rows)){$row.final=Read-RehearsalPresetValue $row.address}
+ $asFound=Confirm-RehearsalPreset $stateEntry.metadata.preset;$rows=@($script:preset.rows);for($i=0;$i -lt $rows.Count;$i++){$rows[$i].final=$asFound.values[$i]}
  $held=@(@($script:preset.rows)|Where-Object {@(PresetAt @(@($presetAfter.state.held)|Where-Object {$_}|ForEach-Object {$_.original}) $_.address).Count})
  $left=@(PresetOwn $presetAfter.state.profiles).Count
  $configured=@(PresetConfigured $presetAfter $script:preset.rows|ForEach-Object setting);$unread=@(PresetUnread $presetAfter $script:preset.rows);$stale=@(PresetStale $presetAfter $script:preset.rows)
- Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;unread=$unread;stale=$stale;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not$unread.Count -and -not$stale.Count -and -not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.original $_.final)}).Count)
+ Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;unread=$unread;stale=$stale;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not$unread.Count -and -not$stale.Count -and -not$asFound.valueErrors.Count)
  $status='pass'
 }catch{$runError=$_.Exception.Message;throw}finally{
  $cleanup=[Collections.Generic.List[string]]::new()

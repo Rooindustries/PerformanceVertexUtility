@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall','UndoKeyKept','UndoValueLeft','OutsideKey','OutsideKeyApplied','HealthyRecord','CommittedRecord')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -82,9 +82,10 @@ function Write-RehearsalRegistryValue([string]$Hive,[string]$Path,[string]$Name,
  $registry.keys=@($keys|Sort-Object id);Write-Fixture 'registry.json' $registry
 }
 class FixtureRegistryNative{
- static [bool] Replace([Microsoft.Win32.RegistryHive]$Hive,[string]$Path,[string]$Name,[uint32]$ExpectedType,[byte[]]$Expected,[bool]$Exists,[uint32]$Type,[byte[]]$Data){
-  $now=@(@((Read-RehearsalRegistryKey ([string]$Hive) $Path).values)|Where-Object {$_ -and $_.name -ieq $Name})
-  if($now.Count -ne 1 -or [uint32]$now[0].type -ne $ExpectedType -or [string]$now[0].data -cne [Convert]::ToBase64String($Expected)){return $false}
+ static [bool] Replace([Microsoft.Win32.RegistryHive]$Hive,[string]$Path,[string]$Name,[bool]$ExpectedExists,[uint32]$ExpectedType,[byte[]]$Expected,[bool]$Exists,[uint32]$Type,[byte[]]$Data){
+  $key=Read-RehearsalRegistryKey ([string]$Hive) $Path;if(-not$key){return $false}
+  $now=@(@($key.values)|Where-Object {$_ -and $_.name -ieq $Name})
+  if($(if($ExpectedExists){$now.Count -ne 1 -or [uint32]$now[0].type -ne $ExpectedType -or [string]$now[0].data -cne [Convert]::ToBase64String($Expected)}else{$now.Count})){return $false}
   Write-RehearsalRegistryValue ([string]$Hive) $Path $Name @{exists=$Exists;type=[int]$Type;data=[Convert]::ToBase64String($Data)}
   return $true
  }
@@ -97,19 +98,20 @@ function Remove-RehearsalRegistryKey([string]$Hive,[string]$Path){
 }
 $explorer='Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced';$tweakState='SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\fixture-user'
 $script:FixtureApplied=[ordered]@{HideFileExt=@{exists=$true;type=4;data='AAAAAA=='};Hidden=@{exists=$true;type=4;data='AQAAAA=='}}
-function Set-FixturePresetApplied{
+function Set-FixturePresetApplied([string]$State='BAUG'){
  foreach($name in $script:FixtureApplied.Keys){Write-RehearsalRegistryValue 'CurrentUser' $explorer $name $script:FixtureApplied[$name]}
- Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BAUG'}
+ Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data=$State}
 }
-function Undo-FixturePreset{
+function Undo-FixturePreset($Entry){
  Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AQAAAA=='}
  Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' @{exists=$true;type=1;data='MQAAAA=='}
  Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'}
+ if($Entry){Save-RehearsalPresetLeft $Entry}
 }
 function Save-FixturePreset($Entry){Save-RehearsalPreset $Entry (New-RehearsalPreset 'fixture-user' @(foreach($name in $script:FixtureApplied.Keys){$address=@{hive='CurrentUser';view='Registry64';kind='value';keyPath=$explorer;valueName=$name};@{address=$address;original=(Read-RehearsalPresetValue $address);applied=$script:FixtureApplied[$name]}}))}
 function Start-FixturePreset($Entry){
  Save-FixturePreset $Entry
- Invoke-RehearsalMutation $Entry 'preset-apply' {Set-FixturePresetApplied}
+ Invoke-RehearsalMutation $Entry 'preset-apply' {Set-FixturePresetApplied;Save-RehearsalPresetLeft $Entry}
 }
 function Start-FixtureJourney{$entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry;Start-RehearsalApp $entry;Start-FixturePreset $entry;return $entry}
 function Get-CimInstance([string]$Class){if($Class -cne 'Win32_Process'){throw 'Unexpected fixture query.'};if($script:FixtureCimDown){throw 'CIM query failed: RPC server is unavailable.'};@($script:FixtureProcesses|Where-Object {$_})}
@@ -176,7 +178,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall','UndoKeyKept','UndoValueLeft','OutsideKey','OutsideKeyApplied','HealthyRecord','CommittedRecord'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -324,7 +326,7 @@ switch($Case){
   $entry=Save-RehearsalState $paths $roots
   Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry
   Start-RehearsalApp $entry;Start-FixturePreset $entry
-  Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry
   Restore-RehearsalState $entry;Assert-FixtureRestored
  }
@@ -334,14 +336,14 @@ switch($Case){
   Assert-FixtureRestored
  }
  'LateCommit'{
-  $entry=Start-FixtureJourney;Undo-FixturePreset
+  $entry=Start-FixtureJourney;Undo-FixturePreset $entry
   Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
-  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){Set-FixturePresetApplied};Set-HarnessEntryState $Entry.id 'absent'}
+  function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){Set-FixturePresetApplied 'BwgJ'};Set-HarnessEntryState $Entry.id 'absent'}
   Restore-RehearsalState $entry
   Child 'Recover' $OutRoot;Assert-FixtureRestored
  }
  'TeardownChange'{
-  $entry=Start-FixtureJourney;Undo-FixturePreset
+  $entry=Start-FixtureJourney;Undo-FixturePreset $entry
   $null=Restore-RehearsalPreset $entry
   Write-RehearsalRegistryValue 'CurrentUser' $explorer 'HideFileExt' @{exists=$true;type=4;data='AAAAAA=='}
   Stop-RehearsalWriters $entry;Save-RehearsalOutputs $entry;Restore-RehearsalState $entry
@@ -392,7 +394,7 @@ switch($Case){
  }
  'CimFailure'{
   $entry=Save-RehearsalState $paths $roots 'fixture-app';Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry;Start-RehearsalApp $entry;Start-FixturePreset $entry
-  Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false;$script:FixtureCimDown=$true} $result}catch{$halted=$_.Exception.Message}
@@ -418,7 +420,7 @@ switch($Case){
   Add-HarnessEntry 'process' @{pid=999997;creationTimeFileTimeUtc='fixture-backend';imagePath='fixture-host'} 'backend'|Out-Null
   $script:FixtureStuck=$true;$script:FixtureInstalled=$true;$script:FixtureSteps=[Collections.Generic.List[string]]::new()
   function Remove-HarnessEntry($Entry){if($Entry.purpose -eq 'backend'){if($script:FixtureStuck){throw 'Fixture backend did not stop.'};$script:FixtureSteps.Add('stop')};Set-HarnessEntryState $Entry.id 'absent'}
-  $undo={$script:FixtureSteps.Add('undo');Undo-FixturePreset;$result.undone=$true}
+  $undo={$script:FixtureSteps.Add('undo');Undo-FixturePreset $entry;$result.undone=$true}
   $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
   $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result $undo}catch{$halted=$_.Exception.Message}
@@ -431,7 +433,7 @@ switch($Case){
  }
  'NoOpRepair'{
   Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$false};foreach($path in $tweakState,'SOFTWARE\RooIndustriesOptimizationSuite\Tweaks','SOFTWARE\RooIndustriesOptimizationSuite'){Remove-RehearsalRegistryKey 'LocalMachine' $path}
-  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true
   $uninstall={Write-RehearsalRegistryValue 'LocalMachine' 'SOFTWARE\RooIndustriesOptimizationSuite' 'Leftover' @{exists=$true;type=4;data='AQAAAA=='};$script:FixtureInstalled=$false;$script:FixtureRegistry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')}
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
@@ -439,7 +441,7 @@ switch($Case){
   if($halted -notlike 'The Windows settings recovery key differs from as found.*' -or $script:FixtureRegistry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or $result.early -or $result.late -or $result.restoredBy -cne 'product' -or @($result.errors|Where-Object {$_ -like 'The harness made*'}).Count){throw ('A repair that changed nothing was counted: '+$halted+' late='+$result.late+' restoredBy='+$result.restoredBy+' '+($result.errors -join ' '))}
  }
  'KeyWithoutUndo'{
-  $entry=Start-FixtureJourney;Undo-FixturePreset
+  $entry=Start-FixtureJourney;Undo-FixturePreset $entry
   $script:FixtureInstalled=$true
   $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result
@@ -468,18 +470,18 @@ switch($Case){
   if(-not$refused -or $persisted.metadata.preset.restored -or (Confirm-RehearsalPreset $persisted.metadata.preset).errors.Count){throw 'Recovery after the write fault cleared did not repair the preset with completion left unsaved.'}
  }
  'KeyOnly'{
-  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
-  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BAUG'};$script:FixtureInstalled=$false} $result
+  Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'};$script:FixtureInstalled=$false} $result
   if($result.restoredBy -cne 'harness' -or $result.late -ne 1 -or $result.early -or -not@($result.errors|Where-Object {$_ -like '*1 preset repair write(s) after the uninstall*'}).Count){throw ('A receipt-only repair after the uninstall was not reported: '+$result.restoredBy+' '+($result.errors -join ' '))}
   Assert-FixtureRestored
  }
  {$_ -in 'FailedUninstall','CleanUninstall'}{
-  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
-  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Set-FixturePresetApplied;if($Case -eq 'FailedUninstall'){throw 'Fixture uninstall failed.'};$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
+  $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Set-FixturePresetApplied 'BwgJ';if($Case -eq 'FailedUninstall'){throw 'Fixture uninstall failed.'};$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
   $persisted=Get-HarnessEntryById $entry.id
   if((Confirm-RehearsalPreset $persisted.metadata.preset).errors.Count -or ($Case -eq 'FailedUninstall') -ne ($halted -like 'Test installation remains*') -or $result.restoredBy -cne 'harness' -or $result.late -ne 3 -or ($Case -eq 'CleanUninstall') -ne [bool]$persisted.metadata.preset.restored -or -not@($result.errors|Where-Object {$_ -like '*3 preset repair write(s) after the uninstall*'}).Count){throw ('The repair after the uninstall was not restored and reported by the harness: '+$halted+' '+($result.errors -join ' '))}
   if($Case -eq 'FailedUninstall'){if($persisted.metadata.restored -or -not$script:FixtureInstalled){throw 'A failed uninstall reported the app state restored.'}}
@@ -517,7 +519,7 @@ switch($Case){
   if($halted -notlike $left -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('Recovery wrote over a value another program changed: '+$halted)}
  }
  'OutsideAfterUninstall'{
-  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' $script:FixtureOutside;$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
@@ -530,7 +532,7 @@ switch($Case){
   $halted=''
   try{
    if($Case -eq 'RaceBeforeUninstall'){Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result}
-   elseif($Case -eq 'RaceAfterUninstall'){Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset};$result.undone=$true;Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Set-FixturePresetApplied;$script:FixtureInstalled=$false} $result}
+   elseif($Case -eq 'RaceAfterUninstall'){Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry};$result.undone=$true;Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {Set-FixturePresetApplied 'BwgJ';$script:FixtureInstalled=$false} $result}
    else{$script:FixtureInstalled=$false;Restore-RehearsalRecovery $entry {$script:FixtureInstalled}}
   }catch{$halted=$_.Exception.Message}
   if($script:FixtureAt){throw 'The outside write never ran at the write checkpoint.'}
@@ -587,13 +589,16 @@ switch($Case){
   $missing=@($expected|Where-Object {$failed -notlike $_ -or $recorded -notlike $_})
   if($missing.Count -or ($Case -eq 'HardKey' -and $failed -like '*HideFileExt*') -or (Get-HarnessEntryById $entry.id).state -cne 'active' -or $end.restored){throw ('A hard restore error did not name every unresolved setting: '+$failed+' missing='+($missing -join ' | '))}
  }
- {$_ -in 'TransientOriginal','ReviewedOriginal'}{
+ {$_ -in 'TransientOriginal','ReviewedOriginal','HealthyRecord','CommittedRecord'}{
   $stateEntry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $stateEntry
   $data=Join-Path $OutRoot 'host';$nonce='fixture';$script:FixtureApplies=0;$script:FixtureReviewed=@{}
   $script:FixtureAddresses=[ordered]@{};foreach($name in $script:FixtureApplied.Keys){$script:FixtureAddresses[$name]=@{hive='CurrentUser';view='Registry64';kind='value';keyPath=$explorer;valueName=$name}}
   function Core([string]$Command,$Arguments){
    $addresses=$script:FixtureAddresses
-   if($Command -ceq 'tweak-status'){return @{state=@{profiles=@();held=@()};settings=@(foreach($name in $addresses.Keys){@{id=$name;supported=$true;error=$null;configuredChoices=@();observations=@(@{address=$addresses[$name]})}})}|ConvertTo-Json -Depth 20|ConvertFrom-Json}
+   if($Command -ceq 'tweak-status'){
+    if(Test-RehearsalSnapshot @{exists=$true;type=3;data='BAUG'} (Read-RehearsalPresetValue @{hive='LocalMachine';keyPath=$tweakState;valueName='State'})){Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='CAkK'}}
+    return @{state=@{profiles=@();held=@()};settings=@(foreach($name in $addresses.Keys){$now=Read-RehearsalPresetValue $addresses[$name];@{id=$name;supported=$true;error=$null;configuredChoices=@();observations=@(@{address=$addresses[$name];value=$(if($now.exists){@{type=$now.type;bytes=$now.data}})})}})}|ConvertTo-Json -Depth 20|ConvertFrom-Json
+   }
    if($Command -ceq 'tweak-preview'){
     $reads=[ordered]@{};foreach($name in $addresses.Keys){$now=Read-RehearsalPresetValue $addresses[$name];$script:FixtureReviewed[$name]=$now;$reads[$name]=@{address=$addresses[$name];keyExists=$true;value=$(if($now.exists){@{name=$name;type=$now.type;bytes=$now.data}})}}
     $after=@{};foreach($name in $addresses.Keys){$after[$name]=@{name=$name;type=$script:FixtureApplied[$name].type;bytes=$script:FixtureApplied[$name].data}}
@@ -608,8 +613,10 @@ switch($Case){
     $plan=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
     foreach($change in $plan.changes){if(-not(Test-RehearsalSnapshot (PresetData $change.before.value) (Read-RehearsalPresetValue $change.before.address))){throw 'The reviewed settings or their current values changed. Review again.'}}
     foreach($change in $plan.changes){Write-RehearsalRegistryValue 'CurrentUser' $explorer $change.after.name @{exists=$true;type=$change.after.type;data=$change.after.bytes}}
+    Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BAUG'}
     $script:FixtureApplies++;return
    }
+   if($Command -ceq 'tweak-restore'){foreach($name in $addresses.Keys){Write-RehearsalRegistryValue 'CurrentUser' $explorer $name $script:FixtureReviewed[$name]};Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'};return}
    throw ('Unexpected host command: '+$Command)
   }
   $reader=${function:Read-RehearsalPresetValue}
@@ -617,7 +624,24 @@ switch($Case){
   $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
   $failed='';try{Invoke-FixtureRehearsal {param($ast) $from=$ast.Find({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$presetRoot'},$true).Extent.StartOffset;$to=$ast.Find({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -clike "Invoke-RehearsalMutation `$stateEntry 'preset-apply'*"},$true).Extent.EndOffset;$ast.Extent.Text.Substring($from,$to-$from)}}catch{$failed=$_.Exception.Message}
   $journal=(Get-HarnessEntryById $stateEntry.id).metadata.preset
-  if($Case -eq 'TransientOriginal'){
+  if($Case -in 'HealthyRecord','CommittedRecord'){
+   $uninstallKey=Join-Path $OutRoot 'installed';$install=Join-Path $OutRoot 'install';$verification=Join-Path $OutRoot 'restore-verification.json'
+   $seen=@((Get-RehearsalKeyValue $journal.left 'State').data)
+   if(-not$failed){try{
+    Invoke-FixtureRehearsal {param($ast) $from=$ast.Find({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$presetStatus'},$true).Extent.StartOffset;$to=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -ceq 'Save-RehearsalPresetLeft $stateEntry'},$true)|Where-Object {$_.Extent.StartOffset -gt $from}|Sort-Object {$_.Extent.StartOffset})[0].Extent.EndOffset;$ast.Extent.Text.Substring($from,$to-$from)}
+    $seen+=(Get-RehearsalKeyValue (Get-HarnessEntryById $stateEntry.id).metadata.preset.left 'State').data
+    if($Case -eq 'HealthyRecord'){
+     $undo=@{path='fixture-undo.json';hash='fixture-hash'}
+     Invoke-FixtureRehearsal {param($ast) $from=$ast.Find({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -clike "Invoke-RehearsalMutation `$stateEntry 'preset-undo'*"},$true).Extent.StartOffset;$to=$ast.Find({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -clike "Check 'new version Undo restores every original value'*"},$true).Extent.EndOffset;$ast.Extent.Text.Substring($from,$to-$from)}
+     $seen+=(Get-RehearsalKeyValue (Get-HarnessEntryById $stateEntry.id).metadata.preset.left 'State').data
+     function Stop-Recording{};function StopApp{};$script:setupReceipts=@();$status='pass';$runError=$null;$installAttempted=$false
+     Invoke-FixtureRehearsal {param($ast) $ast.Find({param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $node.Finally -and $node.Finally.Extent.Text -clike '*Invoke-RehearsalTeardown $stateEntry*'},$true).Finally.Statements.Extent.Text -join "`n"}
+    }else{Invoke-FixtureRecovery $stateEntry.id}
+   }catch{$failed=$_.Exception.Message}}
+   $expected=$(if($Case -eq 'HealthyRecord'){'BAUG,CAkK,BwgJ'}else{'BAUG,CAkK'})
+   if($failed -or ($seen -join ',') -cne $expected -or (Read-Fixture 'end-state.json').invocation -cne 'pass' -or -not(Test-HarnessPath $verification)){throw ('A run whose own product actions changed the recovery key did not journal each change or put it back: '+$failed+' journaled='+($seen -join ','))}
+   Assert-FixtureRestored
+  }elseif($Case -eq 'TransientOriginal'){
    if($failed -cne 'Check failed: the registry holds the originals the old version reviewed' -or $script:FixtureApplies -or $journal -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json'))){throw ('A value that changed between the preview and Apply was journaled as the original: '+$failed+' applies='+$script:FixtureApplies)}
   }elseif($failed -or $script:FixtureApplies -ne 1 -or @($journal.targets).Count -ne 2 -or @($journal.targets|Where-Object {-not(Test-RehearsalSnapshot $script:FixtureReviewed[$_.address.valueName] $_.original)}).Count){throw ('A stable preset did not journal the reviewed originals: '+$failed)}
  }
@@ -629,7 +653,7 @@ switch($Case){
   $failed=''
   if($Case -eq 'CleanupRecovery'){try{Invoke-FixtureRecovery $entry.id -RealCompletion}catch{$failed=$_.Exception.Message}}
   else{
-   Undo-FixturePreset
+   Undo-FixturePreset $entry
    function Stop-Recording{};function StopApp{};$script:setupReceipts=@();$script:preset=@{id='fixture';undone=$true;rows=@(@{setting='HideFileExt'},@{setting='Hidden'})}
    $stateEntry=$entry;$status='pass';$runError=$null;$installAttempted=$false
    try{Invoke-FixtureRehearsal {param($ast) $ast.Find({param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $node.Finally -and $node.Finally.Extent.Text -clike '*Invoke-RehearsalTeardown $stateEntry*'},$true).Finally.Statements.Extent.Text -join "`n"} -RealCompletion}catch{$failed=$_.Exception.Message}
@@ -670,7 +694,7 @@ switch($Case){
   $entry=Start-FixtureJourney;[IO.Directory]::CreateDirectory((Join-Path $OutRoot 'end-state.json'))|Out-Null
   $failed='';$expected=@('*end-state.json could not be written:*')
   if($Case -eq 'EndStateTeardown'){
-   Undo-FixturePreset;$expected+='*Fixture rule seed failed.*'
+   Undo-FixturePreset $entry;$expected+='*Fixture rule seed failed.*'
    function Stop-Recording{};function StopApp{};$script:setupReceipts=@();$script:preset=@{id='fixture';undone=$true;rows=@(@{setting='HideFileExt'},@{setting='Hidden'})}
    $stateEntry=$entry;$status='fail';$runError='Fixture rule seed failed.';$installAttempted=$false
    try{Invoke-FixtureRehearsal {param($ast) $ast.Find({param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $node.Finally -and $node.Finally.Extent.Text -clike '*Invoke-RehearsalTeardown $stateEntry*'},$true).Finally.Statements.Extent.Text -join "`n"}}catch{$failed=$_.Exception.Message}
@@ -693,17 +717,41 @@ switch($Case){
   function Get-RehearsalPresetKey{if($script:FixtureKeyFault -and ++$script:FixtureKeyReads -eq 2){throw 'Fixture key read failed.'};& $keyRead @args}
   $readBack='*The Windows settings recovery key could not be read back: Fixture key read failed.*'
   if($Case -eq 'KeyCreditRecovery'){
-   Undo-FixturePreset;$script:FixtureKeyFault=$true
+   Undo-FixturePreset $entry;$script:FixtureKeyFault=$true
    $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
    $end=Read-Fixture 'end-state.json'
    if($failed -notlike $readBack -or $end.preset.restoredBy -cne 'harness' -or -not@($end.cleanupErrors|Where-Object {$_ -like $readBack}).Count){throw ('A key repair the final read proved was not credited: '+$failed+' restoredBy='+$end.preset.restoredBy)}
   }else{
    $script:FixtureInstalled=$true
    $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
-   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false;Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'};$script:FixtureKeyFault=$true} $result {Undo-FixturePreset;$result.undone=$true}}catch{$halted=$_.Exception.Message}
+   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false;Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'};$script:FixtureKeyFault=$true} $result {Undo-FixturePreset $entry;$result.undone=$true}}catch{$halted=$_.Exception.Message}
    if($halted -notlike $readBack -or $result.late -ne 1 -or $result.restoredBy -cne 'harness' -or $script:FixtureInstalled){throw ('A late key repair the final read proved was not credited: '+$halted+' late='+$result.late+' restoredBy='+$result.restoredBy)}
   }
   if((Get-HarnessEntryById $entry.id).state -cne 'active' -or -not(Test-RehearsalSnapshot (Get-HarnessEntryById $entry.id).metadata.preset.key (& $keyRead 'fixture-user'))){throw 'The key repair did not land or the journal was released.'}
+ }
+ {$_ -in 'UndoKeyKept','UndoValueLeft'}{
+  $stateEntry=Start-FixtureJourney;$undo=@{path='fixture-undo.json';hash='fixture-hash'}
+  $script:preset=@{id='fixture';profileId='fixture-profile';undone=$false;rows=@(foreach($target in @($stateEntry.metadata.preset.targets)){@{setting=$target.address.valueName;option='on';address=$target.address;original=$target.original;desired=$target.applied}})}
+  function Core([string]$Command,$Arguments){
+   if($Command -ceq 'tweak-restore'){foreach($row in @($script:preset.rows)){if($Case -eq 'UndoKeyKept' -or $row.setting -cne 'Hidden'){Write-RehearsalRegistryValue 'CurrentUser' $explorer $row.setting $row.original}};return}
+   if($Command -ceq 'tweak-status'){return @{state=@{profiles=@();held=@()};settings=@(foreach($row in @($script:preset.rows)){@{id=$row.setting;supported=$true;error=$null;configuredChoices=@();observations=@(@{address=$row.address;value=@{type=$row.original.type;bytes=$row.original.data}})}})}|ConvertTo-Json -Depth 20|ConvertFrom-Json}
+   throw ('Unexpected host command: '+$Command)
+  }
+  $failed='';try{Invoke-FixtureRehearsal {param($ast) $from=$ast.Find({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -clike "Invoke-RehearsalMutation `$stateEntry 'preset-undo'*"},$true).Extent.StartOffset;$to=$ast.Find({param($node) $node -is [Management.Automation.Language.PipelineAst] -and $node.Extent.Text -clike "Check 'new version Undo restores every original value'*"},$true).Extent.EndOffset;$ast.Extent.Text.Substring($from,$to-$from)}}catch{$failed=$_.Exception.Message}
+  $keyKept=-not(Test-RehearsalSnapshot $stateEntry.metadata.preset.key (Get-RehearsalPresetKey 'fixture-user'))
+  if($Case -eq 'UndoKeyKept'){if($failed -or -not$keyKept -or -not$script:preset.undone){throw ('A healthy Undo with the recovery key still present failed the check: '+$failed)}}
+  elseif($failed -cne 'Check failed: new version Undo restores every original value'){throw ('An Undo that left a value applied passed the check: '+$failed)}
+ }
+ {$_ -in 'OutsideKey','OutsideKeyApplied'}{
+  $uninstallKey=Join-Path $OutRoot 'installed';$verification=Join-Path $OutRoot 'restore-verification.json'
+  $entry=Save-RehearsalState $paths $roots;Suspend-RehearsalState $entry;Initialize-RehearsalRoots $entry;Start-RehearsalApp $entry
+  if($Case -eq 'OutsideKey'){Save-FixturePreset $entry}else{Start-FixturePreset $entry}
+  Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='CgsM'}
+  $refused='';if($Case -eq 'OutsideKey'){try{Invoke-RehearsalMutation $entry 'preset-apply' {throw 'The review is stale; nothing was applied.'}}catch{$refused=$_.Exception.Message}}
+  $registry=Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')
+  $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
+  $end=Read-Fixture 'end-state.json'
+  if(($Case -eq 'OutsideKey') -ne ($refused -ceq 'The review is stale; nothing was applied.') -or $failed -notlike '*The Windows settings recovery key was changed by another program and was left as it is.*' -or $registry -cne (Get-HarnessFileSha256 (Join-Path $OutRoot 'registry.json')) -or $end.invocation -cne 'fail' -or (Test-HarnessPath $verification) -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('Recovery wrote over a recovery key another program changed: '+$failed)}
  }
  'CommittedNoUndo'{
   $entry=Start-FixtureJourney;$script:FixtureInstalled=$true
@@ -713,9 +761,9 @@ switch($Case){
   Assert-FixtureRestored
  }
  'InterruptedCompletion'{
-  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset}
+  $entry=Start-FixtureJourney;Invoke-RehearsalMutation $entry 'preset-undo' {Undo-FixturePreset $entry}
   $script:FixtureInstalled=$true;$script:FixtureAt='preset-final:before-read'
-  $script:FixtureAction={$script:FixtureAt='journal:before-replace';$script:FixtureAction={throw [IO.IOException]::new('Fixture disk fault.')};Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BAUG'}}
+  $script:FixtureAction={$script:FixtureAt='journal:before-replace';$script:FixtureAction={throw [IO.IOException]::new('Fixture disk fault.')};Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'}}
   $result=@{early=0;late=0;undone=$true;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false} $result}catch{$halted=$_.Exception.Message}
   $persisted=Get-HarnessEntryById $entry.id
