@@ -5,12 +5,14 @@ param(
     [string]$ManifestPath = '',
     [string]$BackupPath = '',
     [string]$PreviewPath = '',
-    [string]$DataRoot = 'C:\ProgramData\LeanClientOptimizer',
+    [string]$DataRoot = '',
     [int]$WaitSeconds = 0,
     [switch]$ConfirmApply
 )
 
 $ErrorActionPreference = 'Stop'
+$DefaultDataRoot = 'C:\ProgramData\LeanClientOptimizer'
+if ([string]::IsNullOrWhiteSpace($DataRoot)) { $DataRoot = $DefaultDataRoot }
 
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
     $ManifestPath = Join-Path $PSScriptRoot 'modules\tweak_manifest.json'
@@ -37,6 +39,41 @@ function Write-JsonFile {
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
 }
 
+function Test-Elevated {
+    return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-ProtectedFolderProblem {
+    param([string]$Path)
+    for ($folder = $Path; $folder; $folder = [IO.Path]::GetDirectoryName($folder)) {
+        $problem = Get-RooIndustriesFolderProblem $folder
+        if ($problem -cne 'it inherits permissions') { return $problem }
+        $problem = Get-RooIndustriesFolderProblem $folder -Inherited
+        if ($problem) { return $problem }
+    }
+    return 'no folder above it is protected'
+}
+
+function Get-ProtectedFileProblem {
+    param([string]$Path)
+    if (-not (Test-Elevated)) { return '' }
+    return Get-ProtectedFolderProblem ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))))
+}
+
+function Initialize-DataRoot {
+    $root = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot)).TrimEnd('\')
+    if (-not (Test-Elevated)) { Ensure-Dir $root; return }
+    if (Test-Path -LiteralPath $root) {
+        $problem = Get-ProtectedFolderProblem $root
+        if (-not $problem) { return }
+        if ($root -ne $DefaultDataRoot) { throw "The data folder $root is not protected ($problem), so nothing in it can be trusted. Pass a -DataRoot that does not exist yet or that only administrators can change. Nothing was changed." }
+        $aside = $root + '.untrusted-' + [guid]::NewGuid().ToString('N')
+        [IO.Directory]::Move($root, $aside)
+        Write-Warning "The data folder $root was not protected ($problem), so programs without administrator rights could change it. It was moved to $aside and nothing in it is used. Undo of changes saved there isn't available automatically, because nothing in it can be trusted."
+    }
+    New-RooIndustriesProtectedFolder $root
+}
+
 function Enter-ChangeLock {
     $lock = [Threading.Mutex]::new($false, 'Global\RooIndustries.LeanClientOptimizer.Changes')
     try { $owned = $lock.WaitOne(2000) } catch [Threading.AbandonedMutexException] { $owned = $true }
@@ -54,6 +91,7 @@ function Exit-ChangeLock {
 function Resolve-BackupFile {
     param([string]$Path)
     $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    if ($problem = Get-ProtectedFileProblem $full) { throw "The selected backup $Path is not in a protected folder ($problem), so programs without administrator rights could have changed it. Select a backup.json inside the data folder. Nothing was changed." }
     $item = Get-Item -LiteralPath $full -Force
     if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink') {
         throw "The selected backup $Path is a link or not a file. Select the backup.json file itself. Nothing was changed."
@@ -779,6 +817,7 @@ function Assert-ModulePreview {
     param([object]$Module, [object[]]$Plan, [string]$PlanHash)
     $next = "Nothing was changed. Preview $($Module.id) without -ConfirmApply, review it, then pass its previewPath with -PreviewPath."
     if ([string]::IsNullOrWhiteSpace($PreviewPath)) { throw "A confirmed apply needs the preview you reviewed. $next" }
+    if ($problem = Get-ProtectedFileProblem $PreviewPath) { throw "The preview $PreviewPath is not in a protected folder ($problem), so programs without administrator rights could have changed it. $next" }
     try { $preview = Read-RooIndustriesSharedText $PreviewPath | ConvertFrom-Json } catch { throw "Cannot read the preview $PreviewPath. $next" }
     if ($null -eq $preview -or $preview.dryRun -isnot [bool] -or -not $preview.dryRun) { throw "$PreviewPath is not a preview. $next" }
     if (-not [string]::Equals([string]$preview.moduleId, [string]$Module.id, [StringComparison]::Ordinal)) { throw "The preview $PreviewPath is for module '$($preview.moduleId)', not '$($Module.id)'. $next" }
@@ -862,12 +901,12 @@ function Assert-LastApplyFinished {
 }
 
 function Invoke-ApplyModule {
+    Initialize-DataRoot
     $manifest = Read-Manifest
     $module = Get-ModuleById $manifest $ModuleId
     $plan = Get-ModulePlan $manifest $module
     $planHash = Get-ModulePlanHash $plan
     if ($ConfirmApply) { Assert-ModulePreview $module $plan $planHash }
-    Ensure-Dir $DataRoot
     $changeLock = if ($ConfirmApply) { Enter-ChangeLock } else { $null }
     try {
         if ($ConfirmApply) { Assert-LastApplyFinished $module }
@@ -922,6 +961,7 @@ function Invoke-ApplyModule {
 }
 
 function Invoke-RollbackModule {
+    Initialize-DataRoot
     $manifest = Read-Manifest
     $changeLock = if ($ConfirmApply) { Enter-ChangeLock } else { $null }
     try {
@@ -1182,6 +1222,7 @@ function Invoke-RollbackModule {
 }
 
 function New-Report {
+    Initialize-DataRoot
     Ensure-Dir (Join-Path $DataRoot 'reports')
     $snapshots = @()
     $baselineDir = Join-Path $DataRoot 'baselines'
@@ -1230,7 +1271,7 @@ switch ($Action) {
         Get-ToolInventory
     }
     'Baseline' {
-        Ensure-Dir $DataRoot
+        Initialize-DataRoot
         $snapshot = Get-BenchmarkSnapshot 'baseline'
         $path = Join-Path $DataRoot ("baselines\baseline-" + (Get-NowStamp) + ".json")
         Ensure-Dir (Split-Path $path -Parent)
@@ -1238,7 +1279,7 @@ switch ($Action) {
         [pscustomobject]@{ path=$path; metrics=$snapshot.metrics; tools=$snapshot.toolInventory }
     }
     'SmokeTest' {
-        Ensure-Dir $DataRoot
+        Initialize-DataRoot
         $smoke = Invoke-SmokeTest
         $path = Join-Path $DataRoot ("smoke\smoke-" + (Get-NowStamp) + ".json")
         Ensure-Dir (Split-Path $path -Parent)
@@ -1246,12 +1287,12 @@ switch ($Action) {
         $smoke
     }
     'ApplyModule' {
-        Ensure-Dir $DataRoot
+        Initialize-DataRoot
         if ([string]::IsNullOrWhiteSpace($ModuleId)) { throw 'ModuleId is required.' }
         Invoke-ApplyModule
     }
     'RollbackModule' {
-        Ensure-Dir $DataRoot
+        Initialize-DataRoot
         if ([string]::IsNullOrWhiteSpace($ModuleId)) { throw 'ModuleId is required.' }
         $result = Invoke-RollbackModule
         $result

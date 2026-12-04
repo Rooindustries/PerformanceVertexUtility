@@ -1,12 +1,14 @@
 param(
     [string]$HarnessPath = (Join-Path $PSScriptRoot '..\..\LeanClientOptimizer.ps1'),
-    [ValidateSet('All','Selection','Drift','PreviewBinding','Dependents','ChangeLock','BackupWrite','Services','Registry','Recovery','SnapshotSafety','Editions','ApplyComparison')][string]$Scenario = 'All',
+    [ValidateSet('All','Selection','Drift','PreviewBinding','Dependents','ChangeLock','BackupWrite','Services','Registry','Recovery','SnapshotSafety','Editions','DataFolder','ApplyComparison')][string]$Scenario = 'All',
     [ValidateSet('All','Signed','LegacyEvidence','Preflight','RegistryFailure','ServiceFailure','ServiceRuntime','OriginalEvidence','ServiceExistence','SourceEvidence','JsonNumbers','LegacyNames')][string]$RecoveryCase = 'All',
     [string]$BaseHarnessPath = $env:ROO_INDUSTRIES_LEGACY_BASE_HARNESS,
     [string]$BaseHarnessSha256 = $env:ROO_INDUSTRIES_LEGACY_BASE_HARNESS_SHA256
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+$elevated=$env:OS -eq 'Windows_NT' -and ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 # Each suite run takes the harness's own Enter-ChangeLock under a lock name of its own, so suites and real harness runs on one PC
 # don't wait on each other. The alias that selects it is set only inside the suite's own scopes and child processes.
 $testChangeLock = 'Global\RooIndustries.LeanClientOptimizer.Changes.Test.' + [guid]::NewGuid().ToString('N')
@@ -163,7 +165,7 @@ $canonicalRawCases=$canonicalTextCases+@(
 $unsafeSnapshotCases += $unsafeTextSnapshotCases + $rawQueryFailureCases + $coherenceCases
 $legacyDefaultNames=@($null,'','(default)','(Default)','(DEFAULT)',('(def'+[char]0x00ad+'ault)'))
 try {
-    New-Item -ItemType Directory -Path $tempRoot | Out-Null
+    if ($elevated) { New-RooIndustriesProtectedFolder $tempRoot } else { New-Item -ItemType Directory -Path $tempRoot | Out-Null }
     $fixtureManifest = Join-Path $tempRoot 'manifest.json'
     @{ protected = @{ services = @(); registryPathPatterns = @() }; modules = @(@{
         id = 'fixture'; name = 'Fixture'; registryValues = @(@{ path = 'HKCU\Fixture'; name = 'Value'; type = 'REG_DWORD'; data = 2 }); services = @()
@@ -2741,6 +2743,90 @@ public static class RooIndustriesLegacyFixtureRaw {
             [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($subkey,$false)
         }
         Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey)) 'The real-registry fixture is removed'
+    } }
+    if ($Scenario -in 'All','DataFolder') { & {
+        if (-not $elevated) { Write-Output 'SKIP The data folder checks need Windows and administrator rights to create a disposable standard user'; return }
+        $default='C:\ProgramData\LeanClientOptimizer'
+        if (Test-Path -LiteralPath $default) { throw "The data folder checks need $default to be absent. It already exists, so they were not run." }
+        $earlier=@(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|ForEach-Object FullName)
+        $userName='StdUser'+[guid]::NewGuid().ToString('N').Substring(0,10)
+        $password=ConvertTo-SecureString ('Aa1!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
+        $staging=Join-Path 'C:\ProgramData' ('roo-industries-plant-'+[guid]::NewGuid().ToString('N'))
+        $custom=Join-Path 'C:\ProgramData' ('roo-industries-custom-'+[guid]::NewGuid().ToString('N'))
+        $plantDir=Join-Path $default 'backups\fixture\29990101-000000000-planted'
+        $userMade=$false
+        try {
+            New-LocalUser -Name $userName -Password $password -AccountNeverExpires -UserMayNotChangePassword|Out-Null
+            $userMade=$true
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $userName
+            Set-Alias Enter-ChangeLock Enter-TestChangeLock
+            . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -ModuleId 'fixture'|Out-Null
+            function Get-RegistryValueSnapshot { param($Item) [pscustomobject]@{ path=$Item.path; name=$Item.name; type='REG_DWORD'; desiredData=2; kind='DWord'; oldValue=$script:value; pathExists=$true; valueExists=$true } }
+            function Set-RegistryValueFromManifest { param($Item) $script:value=$Item.data }
+            function Restore-RegistryValue { param($Snapshot) $script:value=$Snapshot.oldValue }
+            function Get-BenchmarkSnapshot { param($Label) @{label=$Label} }
+            function Invoke-SmokeTest { @() }
+            $script:value=1
+            $DataRoot=Join-Path $tempRoot 'genuine'
+            $ConfirmApply=$true
+            $genuine=Invoke-ReviewedApply
+            $planted=Get-Content -LiteralPath $genuine.backupPath -Raw|ConvertFrom-Json
+            $planted.timestamp='2999-01-01T00:00:00.0000000Z'
+            $planted.registry[0].oldValue=777
+            New-Item -ItemType Directory -Path $staging|Out-Null
+            $plantedFile=Join-Path $staging 'backup.json'
+            $planted|ConvertTo-Json -Depth 12|Set-Content -LiteralPath $plantedFile -Encoding UTF8
+            $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'),('/d /c mkdir "'+$plantDir+'" && copy /y "'+$plantedFile+'" "'+$plantDir+'\backup.json" && mkdir "'+$custom+'"'))
+            $start.UserName=$userName;$start.Password=$password;$start.Domain=$env:COMPUTERNAME
+            $start.UseShellExecute=$false;$start.LoadUserProfile=$false;$start.WorkingDirectory=$env:SystemRoot
+            $maker=$userName
+            try {
+                $process=[Diagnostics.Process]::Start($start)
+                try {
+                    if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'it did not finish within 60 s' }
+                    if ($process.ExitCode) { throw ('exit code '+$process.ExitCode) }
+                } finally { $process.Dispose() }
+            } catch {
+                Write-Output ('NOTE This runner could not start a process as the standard user ('+$_.Exception.Message+'), so an administrator makes the folders and gives Users write access to them instead')
+                foreach ($folder in $default,$custom) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
+                New-Item -ItemType Directory -Path $plantDir,$custom|Out-Null
+                Copy-Item -LiteralPath $plantedFile -Destination (Join-Path $plantDir 'backup.json')
+                foreach ($folder in $default,$custom) {
+                    $acl=Get-Acl -LiteralPath $folder
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545','Modify','ContainerInherit, ObjectInherit','None','Allow'))
+                    Set-Acl -LiteralPath $folder -AclObject $acl
+                }
+                $maker='Users'
+            }
+            $owner=(Get-Acl -LiteralPath $default).Owner
+            Assert (($maker -eq 'Users' -or $owner -like ('*\'+$userName)) -and (Get-RooIndustriesFolderProblem $default) -and (Get-RooIndustriesFolderProblem $custom)) ('A standard user made the default and a custom data folder and planted a backup ('+$maker+', owner '+$owner+')')
+            $DataRoot=$default;$BackupPath='';$script:value=1
+            $said=@(Invoke-ReviewedApply 3>&1)
+            $warnings=@($said|Where-Object {$_ -is [Management.Automation.WarningRecord]})
+            $applied=@($said|Where-Object {$_ -isnot [Management.Automation.WarningRecord]})[-1]
+            $restored=Invoke-RollbackModule
+            Assert ($script:value -eq 1 -and $restored.backupPath -eq $applied.backupPath) ('Undo with the default data folder a standard user made restores the saved value, never the planted one (value '+$script:value+')')
+            $aside=@(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|Where-Object {$earlier -notcontains $_.FullName})
+            $moved=if ($aside.Count -eq 1) { Join-Path $aside[0].FullName 'backups\fixture\29990101-000000000-planted\backup.json' } else { '' }
+            Assert ($moved -and (Get-FileHash -LiteralPath $moved).Hash -ceq (Get-FileHash -LiteralPath $plantedFile).Hash -and -not (Get-RooIndustriesFolderProblem $default)) 'That folder is moved aside whole and a protected one takes its place'
+            Assert ($warnings.Count -eq 1 -and $warnings[0].Message.Contains($aside[0].FullName) -and $warnings[0].Message.Contains("isn't available automatically")) ('The harness says where that folder went and that its backups are not used: '+$warnings[0].Message)
+            $BackupPath=$moved;$refused=''
+            try { Invoke-RollbackModule|Out-Null } catch { $refused=$_.Exception.Message }
+            Assert ($refused -like '*is not in a protected folder*' -and $script:value -eq 1) ('Undo refuses a backup outside a protected folder before reading it: '+$refused)
+            $BackupPath='';$DataRoot=$custom;$ConfirmApply=$false;$refused=''
+            try { Invoke-ApplyModule|Out-Null } catch { $refused=$_.Exception.Message }
+            Assert ($refused -like '*is not protected*' -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 0) ('A custom data folder a standard user made is refused, left where it is and never written: '+$refused)
+        } finally {
+            foreach ($folder in @($default,$staging,$custom)+@(Get-ChildItem -LiteralPath 'C:\ProgramData' -Directory -Filter 'LeanClientOptimizer.untrusted-*' -Force|Where-Object {$earlier -notcontains $_.FullName}|ForEach-Object FullName)) {
+                if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            }
+            if ($userMade) {
+                $sid=(Get-LocalUser -Name $userName).SID.Value
+                Get-CimInstance Win32_UserProfile|Where-Object SID -eq $sid|Remove-CimInstance
+                Remove-LocalUser -Name $userName
+            }
+        }
+        Assert (-not (Test-Path -LiteralPath $default) -and -not (Test-Path -LiteralPath $custom) -and -not (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue)) 'The data folder checks remove their folders and their standard user'
     } }
     if ($Scenario -in 'All','Editions') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
