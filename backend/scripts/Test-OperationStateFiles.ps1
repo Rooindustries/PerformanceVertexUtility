@@ -174,6 +174,12 @@ try {
     $lease=Lock-RooIndustriesOperation $fresh
     try{$left=-not [IO.File]::Exists($fresh) -and [IO.File]::Exists($freshTemporary)}finally{$lease.Dispose()}
     Assert $left 'Taking the lock leaves a write that may still be finishing under its temporary name'
+    $output=Join-Path $root 'output.json'
+    Write-RooIndustriesOperationJson @{status='state'} $output
+    $lease=Lock-RooIndustriesOperation $output
+    $failure=$null
+    try{$null=Write-RooIndustriesJsonOutput @{status='result'} $output}catch{$failure=$_.Exception.Message}finally{$lease.Dispose()}
+    Assert ($failure -and (Read-RooIndustriesOperationJson $output).data.status -eq 'state') 'A result written over a state file never replaces it while its lock is held'
     foreach($route in @(@('Get-ProcessGovernorSessionStatus.ps1','process-governor-sessions'),@('Get-GameTuneSessionStatus.ps1','game-tune-sessions'),@('Get-ProcessPolicySessionStatus.ps1','process-policy-sessions'))){
         $stateRoot=Join-Path $root ('state-'+$route[1])
         $session=Join-Path (Join-Path (Join-Path $stateRoot $route[1]) 'carried') 'session.json'
@@ -188,6 +194,16 @@ try {
     Write-RooIndustriesOperationJson ([ordered]@{sessionId='older';profileId='older';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false;startedAtUtc='2026-01-01T00:00:00Z'}) $olderSession
     $scanned=& (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1') -StateRoot $tuneRoot -RecoverInterrupted|ConvertFrom-Json
     Assert ($scanned.sessionId -eq 'carried') 'Game Tune recovery scans a session left under its temporary name beside an older saved one'
+    $locked=Join-Path $root 'locked-output.json'
+    $inventory=Join-Path $root 'inventory.json'
+    @{apps=@()}|ConvertTo-Json|Out-File -LiteralPath $inventory -Encoding Unicode
+    foreach($output in @(@('Get-UpstreamSettingsCatalog.ps1',@{Limit=1}),@('Get-AppClassification.ps1',@{InventoryPath=$inventory}),@('Get-RooIndustriesCapabilityRegistry.ps1',@{}))){
+        Write-RooIndustriesOperationJson @{status='state'} $locked
+        $lease=Lock-RooIndustriesOperation $locked
+        $arguments=$output[1]
+        try{try{$null=& (Join-Path $PSScriptRoot $output[0]) @arguments -OutputPath $locked}catch{}}finally{$lease.Dispose()}
+        Assert ((Read-RooIndustriesOperationJson $locked).data.status -eq 'state') ($output[0]+' never replaces a file whose lock is held')
+    }
     foreach($status in 'Get-ProcessGovernorSessionStatus.ps1','Get-GameTuneSessionStatus.ps1','Get-ProcessPolicySessionStatus.ps1'){
         $session=Join-Path (Join-Path $root ([IO.Path]::GetFileNameWithoutExtension($status))) 'session.json'
         Write-RooIndustriesOperationJson ([ordered]@{sessionId='carried';profileId='carried';dryRun=$false;status='completed';sessionStatus='completed';restorable=$false}) $session

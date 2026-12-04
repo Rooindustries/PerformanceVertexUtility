@@ -495,10 +495,9 @@ public sealed partial class LiveDataService
             && ValidNvidiaRecovery(volatileRecovery, profileId)
             && SameGeneration(volatileRecovery.Generation, generation)) return Task.FromResult<NvidiaProfileRecovery?>(volatileRecovery);
         var path = NvidiaRecoveryIndexPath;
-        if (!File.Exists(path)) return Task.FromResult<NvidiaProfileRecovery?>(null);
         try
         {
-            var recovery = RooIndustries.Optimizer.OperationFiles.Read<NvidiaProfileRecovery>(path);
+            if (!RooIndustries.Optimizer.OperationFiles.TryRead<NvidiaProfileRecovery>(path, out var recovery)) return Task.FromResult<NvidiaProfileRecovery?>(null);
             return Task.FromResult(ValidNvidiaRecovery(recovery, profileId)
                 && SameGeneration(recovery.Generation, generation) ? recovery : null);
         }
@@ -970,9 +969,7 @@ public sealed partial class LiveDataService
                 || NvidiaBool(root, "summary", "importCompleted") != false
                 || NvidiaBool(root, "summary", "exportAttempted") is not { } exportAttempted
                 || !root.TryGetProperty("errors", out var errors) || errors.ValueKind != JsonValueKind.Array) return false;
-            if (!File.Exists(rollbackManifestPath)) return !exportAttempted;
-            using var manifestDocument = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(rollbackManifestPath));
-            var manifest = manifestDocument.RootElement;
+            if (!RooIndustries.Optimizer.OperationFiles.TryRead<JsonElement>(rollbackManifestPath, out var manifest)) return !exportAttempted;
             return NvidiaString(manifest, "actionId") == "drivers.nvidiaNip.rollbackManifest"
                 && NvidiaString(manifest, "restoreActionId") == "drivers.nvidiaNip.restoreProfile"
                 && NvidiaString(manifest, "profileId") == profileId
@@ -1083,11 +1080,10 @@ public sealed partial class LiveDataService
     private static bool ValidateNvidiaRecovery(NvidiaProfileRecovery? recovery, string profileId)
     {
         if (recovery is null || recovery.ProfileId != profileId || string.IsNullOrWhiteSpace(recovery.Generation)
-            || !File.Exists(recovery.RollbackManifestPath) || !File.Exists(recovery.ExportPath)) return false;
+            || !File.Exists(recovery.ExportPath)) return false;
         try
         {
-            using var doc = JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllText(recovery.RollbackManifestPath));
-            var manifest = doc.RootElement;
+            if (!RooIndustries.Optimizer.OperationFiles.TryRead<JsonElement>(recovery.RollbackManifestPath, out var manifest)) return false;
             return NvidiaString(manifest, "actionId") == "drivers.nvidiaNip.rollbackManifest"
                 && NvidiaString(manifest, "restoreActionId") == "drivers.nvidiaNip.restoreProfile"
                 && NvidiaString(manifest, "profileId") == profileId
@@ -1142,8 +1138,8 @@ public sealed partial class LiveDataService
     private void ClearNvidiaRecovery(NvidiaProfileRecovery recovery)
     {
         var path = NvidiaRecoveryIndexPath;
-        if (File.Exists(path)) File.Delete(path);
-        if (File.Exists(NvidiaGenerationPath)) File.Delete(NvidiaGenerationPath);
+        RooIndustries.Optimizer.OperationFiles.Delete(path);
+        RooIndustries.Optimizer.OperationFiles.Delete(NvidiaGenerationPath);
         if (VolatileNvidiaRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileNvidiaRecovery.TryRemove(_recoveryKey, out _);
     }

@@ -718,7 +718,9 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
             New-Item -ItemType Directory -Path $parent -Force | Out-Null
         }
-        Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8
+        . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+        $outputLease = Lock-RooIndustriesOperation $resolvedOutputPath
+        try { Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8 } finally { $outputLease.Dispose() }
     }
 
     $json

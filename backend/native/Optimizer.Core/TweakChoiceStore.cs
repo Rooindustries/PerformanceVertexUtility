@@ -11,9 +11,9 @@ public sealed class TweakChoiceStore(string path)
 {
     public TweakChoiceFile Read()
     {
-        if (!File.Exists(path)) return new(1, OperationOwner.Current(), null, []);
-        if (new FileInfo(path).Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
-        var file = OperationFiles.Read<TweakChoiceFile>(path); file.Owner.Verify();
+        if (!OperationFiles.TryReadBytes<TweakChoiceFile>(path, out var bytes)) return new(1, OperationOwner.Current(), null, []);
+        if (bytes.Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
+        var file = OperationFiles.Deserialize<TweakChoiceFile>(bytes); file.Owner.Verify();
         if (file.SchemaVersion != 1 || file.Revision is null || !Guid.TryParseExact(file.Revision, "N", out _) || file.Profiles is null ||
             file.Profiles.Length > 100 || file.Profiles.Select(profile => profile.Id).Distinct(StringComparer.Ordinal).Count() != file.Profiles.Length)
             throw new InvalidDataException("Saved Windows choices are incomplete.");
@@ -33,7 +33,7 @@ public sealed class TweakChoiceStore(string path)
         if (selections.Length > 0) profiles.Add(new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray()));
         if (profiles.Count == 0)
         {
-            File.Delete(path);
+            OperationFiles.Delete(path);
             return new(1, file.Owner, null, []);
         }
         if (profiles.Count > 100) throw new InvalidDataException("At most 100 Windows choice profiles can be saved.");

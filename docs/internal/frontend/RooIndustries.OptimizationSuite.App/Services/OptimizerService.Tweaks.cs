@@ -45,7 +45,7 @@ public sealed partial class OptimizerService
     });
     private async Task RefreshSignInStartAsync()
     {
-        if (!BackendLocator.Installed || !File.Exists(Path.Combine(OperationsFolder.DefaultRoot, OperationsFolder.TimerFolder, "startup.json"))) return;
+        if (!BackendLocator.Installed || !OperationFiles.WriteStarted<TimerStartupReceipt>(Path.Combine(OperationsFolder.DefaultRoot, OperationsFolder.TimerFolder, "startup.json"))) return;
         try
         {
             var result = await RunCoreAsync<JsonElement>("timer-refresh-installed", new() { ["confirm"] = true }, timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
@@ -73,8 +73,7 @@ public sealed partial class OptimizerService
     }
     private async Task<bool> EarlierReceiptsConfirmedAsync()
     {
-        var downloads = Path.Combine(_storage, "download-blockers");
-        foreach (var receipt in new[] { Path.Combine(_storage, "ultimate-plan.json") }.Concat(Directory.Exists(downloads) ? Directory.EnumerateFiles(downloads, "*.json") : []))
+        foreach (var receipt in EarlierVersion.Receipts(_storage))
             if (await EarlierVersionConsent.RequireAsync(receipt).ConfigureAwait(false)) return true;
         return false;
     }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 #nullable enable
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -80,8 +81,8 @@ public sealed class FirmwareWorkflow
     public string Review(string directory, IReadOnlyDictionary<string, string> selections)
     {
         using var operation = Lock();
-        var (session, script) = ReadSession(directory);
-        if (File.Exists(Path.Combine(directory, "journal.json"))) throw new InvalidDataException("This export already has an import attempt. Load current settings before making another change.");
+        var (session, script, sessionHash) = ReadSession(directory);
+        if (OperationFiles.WriteStarted<JsonElement>(Path.Combine(directory, "journal.json"))) throw new InvalidDataException("This export already has an import attempt. Load current settings before making another change.");
         VerifyIdentity(session, requireSameBoot: true);
         var bytes = script.Changes(selections);
         var changes = selections.Select(change =>
@@ -91,7 +92,7 @@ public sealed class FirmwareWorkflow
             return new FirmwareChange(question.Id, question.Name, script.Validate(question, question.Current), value, question.DisplayValue(question.Current), question.DisplayValue(value));
         }).ToArray();
         File.WriteAllBytes(Path.Combine(directory, "changes.txt"), bytes);
-        OperationFiles.Write(Path.Combine(directory, "review.json"), new FirmwareReview(OperationFiles.HashFile(Path.Combine(directory, "session.json")), OperationFiles.Hash(bytes), changes));
+        OperationFiles.Write(Path.Combine(directory, "review.json"), new FirmwareReview(sessionHash, OperationFiles.Hash(bytes), changes));
         return OperationFiles.HashFile(Path.Combine(directory, "review.json"));
     }
 
@@ -100,9 +101,8 @@ public sealed class FirmwareWorkflow
         using var operation = Lock();
         var (session, original, review) = ReadReview(directory, reviewedHash);
         var path = Path.Combine(directory, "journal.json");
-        if (File.Exists(path))
+        if (OperationFiles.TryRead<FirmwareJournal>(path, out var previous))
         {
-            var previous = OperationFiles.Read<FirmwareJournal>(path);
             if (previous.ReviewHash != reviewedHash) throw new InvalidDataException("Another review already used this export.");
             return previous;
         }
@@ -202,25 +202,25 @@ public sealed class FirmwareWorkflow
         }
     }
 
-    private (FirmwareSession Session, FirmwareScript Script) ReadSession(string directory)
+    private (FirmwareSession Session, FirmwareScript Script, string SessionHash) ReadSession(string directory)
     {
         directory = Path.GetFullPath(directory);
         if (Path.GetDirectoryName(directory) != _root || !Guid.TryParseExact(Path.GetFileName(directory), "N", out _))
             throw new InvalidDataException("This export is outside the BIOS recovery folder.");
-        var session = OperationFiles.Read<FirmwareSession>(Path.Combine(directory, "session.json"));
+        var (session, sessionHash) = OperationFiles.ReadHashed<FirmwareSession>(Path.Combine(directory, "session.json"));
         session.Identity.Validate();
         if (session.Id != Path.GetFileName(directory)) throw new InvalidDataException("The BIOS export identity does not match its folder.");
         var bytes = File.ReadAllBytes(Path.Combine(directory, "original.txt"));
         if (OperationFiles.Hash(bytes) != session.BackupHash) throw new InvalidDataException("The original BIOS export was modified. Load a fresh copy.");
-        return (session, new FirmwareScript(bytes));
+        return (session, new FirmwareScript(bytes), sessionHash);
     }
 
     private (FirmwareSession Session, FirmwareScript Script, FirmwareReview Review) ReadReview(string directory, string hash)
     {
         if (string.IsNullOrWhiteSpace(hash)) throw new InvalidDataException("Review the BIOS changes before applying them.");
-        var (session, script) = ReadSession(directory);
+        var (session, script, sessionHash) = ReadSession(directory);
         var review = OperationFiles.Read<FirmwareReview>(Path.Combine(directory, "review.json"), hash);
-        if (review.SessionHash != OperationFiles.HashFile(Path.Combine(directory, "session.json"))) throw new InvalidDataException("The review belongs to a different BIOS export.");
+        if (review.SessionHash != sessionHash) throw new InvalidDataException("The review belongs to a different BIOS export.");
         if (review.Changes is null || review.Changes.Length == 0 || review.Changes.Select(c => c.Id).Distinct().Count() != review.Changes.Length)
             throw new InvalidDataException("The review contains missing or duplicate settings.");
         var selections = Selections(review);

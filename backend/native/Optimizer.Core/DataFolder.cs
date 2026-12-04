@@ -38,17 +38,19 @@ public static class DataFolder
     public static string? RecoveryNotice(string root)
     {
         using var lease = PolicyRootLease.Acquire(root, Kind, deep: false);
-        var bytes = NativeFiles.ReadBounded(root, "data-root-recovery.json", 1 << 16, out _);
+        var bytes = NativeFiles.ReadBounded(root, "data-root-recovery.json", 1 << 16, Notice, out _);
         return bytes is null ? null : JsonSerializer.Deserialize<Recovery>(bytes, Json)?.Message;
     }
 
     public static void AcknowledgeRecoveryNotice(string root, string message)
     {
         using var lease = PolicyRootLease.Acquire(root, Kind, deep: false);
-        var bytes = NativeFiles.ReadBounded(root, "data-root-recovery.json", 1 << 16, out _);
+        var bytes = NativeFiles.ReadBounded(root, "data-root-recovery.json", 1 << 16, Notice, out _);
         if (bytes is not null && JsonSerializer.Deserialize<Recovery>(bytes, Json)?.Message == message)
-            File.Delete(Path.Combine(root, "data-root-recovery.json"));
+            OperationFiles.Delete(Path.Combine(root, "data-root-recovery.json"));
     }
+
+    private static bool Notice(byte[] bytes) => JsonSerializer.Deserialize<Recovery>(bytes, Json) is not null;
 
     public static string Root => PolicyRootSecurity.Normalize(BrandCompatibility.LocalDataRoot);
 

@@ -31,7 +31,9 @@ function Write-RooIndustriesJsonOutput {
         $json
         return
     }
-    Set-Content -LiteralPath $Path -Value $json -Encoding UTF8
+    . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+    $outputLease = Lock-RooIndustriesOperation $Path
+    try { Set-Content -LiteralPath $Path -Value $json -Encoding UTF8 } finally { $outputLease.Dispose() }
 }
 
 function Get-RegistryValueFact {

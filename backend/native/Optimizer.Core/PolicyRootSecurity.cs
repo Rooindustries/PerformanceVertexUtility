@@ -32,6 +32,9 @@ public static class EarlierVersion
 {
     public const string Line = "This backup was saved by an older version of the app, before its data folder was protected.";
     public const string Refusal = Line + " The app cannot check that nobody changed it, so it needs your confirmation first.";
+
+    public static string[] Receipts(string operations)
+        => [Path.Combine(operations, "ultimate-plan.json"), .. OperationFiles.Records<JsonElement>(Path.Combine(operations, "download-blockers"), "*.json")];
 }
 
 public static class PolicyRootSecurity
@@ -206,11 +209,15 @@ public static class PolicyRootSecurity
 
     private sealed record Manifest(string Id, string Source, string? Legacy, string Started, long Files = 0);
 
+    private static bool Saved(string folder, string file) => OperationFiles.Classify(Path.Combine(folder, file), Accepted).Present;
+
+    private static bool Accepted(byte[] saved) => saved.Length > 0 && JsonSerializer.Deserialize<Manifest>(saved, ManifestJson) is not null;
+
     private static Manifest? ReadManifest(string folder, string file)
     {
         try
         {
-            var bytes = NativeFiles.ReadBounded(folder, file, 1 << 16, out _);
+            var bytes = NativeFiles.ReadBounded(folder, file, 1 << 16, Accepted, out _);
 #if GOVERNOR_TEST_HOOKS
             var manifest = bytes is null || bytes.Length == 0 ? null : JsonSerializer.Deserialize<Manifest>(bytes, ManifestJson);
             if (manifest?.Legacy is { } legacy) TestStorage.Data(legacy);
@@ -236,7 +243,7 @@ public static class PolicyRootSecurity
         {
             if (Problem(candidate, kind) is not null) continue;
             var building = ReadManifest(candidate, ".migrating");
-            if (building is null || File.Exists(Path.Combine(candidate, ".migrated")) || !SamePath(building.Source, root)) continue;
+            if (building is null || Saved(candidate, ".migrated") || !SamePath(building.Source, root)) continue;
             if (building.Legacy is null || !Directory.Exists(building.Legacy)) { if (Directory.Exists(root)) continue; }
             try
             {
@@ -248,7 +255,7 @@ public static class PolicyRootSecurity
         }
         foreach (var candidate in Siblings(parent, name, "secure").OrderByDescending(path => Completed(path)).ToArray())
         {
-            if (Problem(candidate, kind) is not null || File.Exists(Path.Combine(candidate, ".migrating")) && !File.Exists(Path.Combine(candidate, ".migrated"))) continue;
+            if (Problem(candidate, kind) is not null || Saved(candidate, ".migrating") && !Saved(candidate, ".migrated")) continue;
             try
             {
                 if (!Directory.Exists(root)) { Directory.Move(candidate, root); return true; }
@@ -270,7 +277,9 @@ public static class PolicyRootSecurity
         {
             try
             {
-                if ((ReadManifest(candidate, ".migrating") ?? ReadManifest(candidate, ".migrated")) is { } manifest && SamePath(manifest.Source, root) && OwnedByAdministrators(candidate) && WriterOf(candidate) is null) return true;
+                var starting = OperationFiles.Classify(Path.Combine(candidate, ".migrating"), Accepted).State == RecordState.Finishing;
+                if ((starting || (ReadManifest(candidate, ".migrating") ?? ReadManifest(candidate, ".migrated")) is { } manifest && SamePath(manifest.Source, root))
+                    && OwnedByAdministrators(candidate) && WriterOf(candidate) is null) return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
@@ -326,7 +335,7 @@ public static class PolicyRootSecurity
         string temporary;
         string legacy;
         var building = Siblings(parent, name, "secure").Select(path => (Path: path, Manifest: ReadManifest(path, ".migrating"))).FirstOrDefault(item =>
-            item.Manifest is not null && SamePath(item.Manifest.Source, root) && !File.Exists(Path.Combine(item.Path, ".migrated")) && Problem(item.Path, kind) is null);
+            item.Manifest is not null && SamePath(item.Manifest.Source, root) && !Saved(item.Path, ".migrated") && Problem(item.Path, kind) is null);
         if (building.Manifest?.Legacy is { } frozen && Directory.Exists(frozen))
         {
             temporary = building.Path; legacy = frozen;
@@ -467,7 +476,7 @@ public static class PolicyRootSecurity
             }
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
-        if (File.Exists(building)) File.Delete(building);
+        foreach (var file in OperationFiles.Temporaries(building).Append(building).ToArray()) File.Delete(file);
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidOperationException;
@@ -678,7 +687,7 @@ public static class PolicyRootSecurity
         foreach (var candidate in Siblings(parent, name, "secure").ToArray())
         {
             var building = ReadManifest(candidate, ".migrating");
-            if (building is null || File.Exists(Path.Combine(candidate, ".migrated")) || !SamePath(building.Source, root) || Problem(candidate, kind) is not null) continue;
+            if (building is null || Saved(candidate, ".migrated") || !SamePath(building.Source, root) || Problem(candidate, kind) is not null) continue;
             try { Directory.Delete(candidate, true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         if (ReadManifest(root, ".migrated")?.Legacy is { } legacy && Directory.Exists(legacy) && Path.GetDirectoryName(Normalize(legacy)) is { } legacyParent && SamePath(legacyParent, parent) &&

@@ -64,7 +64,7 @@ public static class RestorePoints
         if (new[] { Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), Path.Combine(directory, "frequency-review.json"), Path.Combine(directory, "frequency-restore.json") }.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
             throw new InvalidDataException("Restore-point review, journal and temporary policy files must have distinct paths.");
         using var guard = OperationFiles.Lock(journalPath);
-        var journal = File.Exists(journalPath) ? OperationFiles.Read<RestorePointJournal>(journalPath) : new(hash, "prepared", 0, false);
+        var journal = OperationFiles.TryRead<RestorePointJournal>(journalPath, out var saved) ? saved : new(hash, "prepared", 0, false);
         if (journal.ReviewHash != hash) throw new InvalidDataException("The restore-point journal belongs to another review.");
         if (journal.Result is { } result && (result.Created || !journal.EndConfirmed || journal.Sequence <= 0))
         {
@@ -82,7 +82,7 @@ public static class RestorePoints
         {
             if (plan.Frequency is not null)
             {
-                if (!File.Exists(frequencyFile)) OperationFiles.Write(frequencyFile, plan.Frequency);
+                if (!OperationFiles.WriteStarted<JsonElement>(frequencyFile)) OperationFiles.Write(frequencyFile, plan.Frequency);
                 FrequencyEngine(Store()).Apply(frequencyFile, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(plan.Frequency, OperationFiles.Json)));
             }
             if (journal.Phase == "prepared")
