@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -10,6 +11,7 @@ EXCLUDED = {
     'tools/validation/BugReportE2E/applog/Roo70LogProof.csproj': 'Requires the original-frame RooIndustriesBindingFile; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
     'tools/validation/BugReportE2E/desktop/RenderedBugReport.csproj': 'Requires the original-frame RooIndustriesBindingFile and Windows WinUI; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
 }
+SCANNED = ('backend/', 'docs/', 'tools/scripts/', 'tools/release/', 'tools/validation/NativeSources/')
 
 
 def main():
@@ -18,6 +20,7 @@ def main():
     failures = [f'{project}: excluded project is no longer tracked' for project in EXCLUDED if project not in projects]
     dotnet = os.environ.get('DOTNET', 'dotnet')
     built = 0
+    assemblies = []
     for project in projects:
         if project in EXCLUDED:
             print(f'skip {project}: {EXCLUDED[project]}')
@@ -29,6 +32,12 @@ def main():
             print(f'FAILED {project}\n{result.stdout}{result.stderr}')
         else:
             print(f'ok {project}')
+            if project.startswith(SCANNED):
+                assemblies.append(subprocess.check_output([dotnet, 'msbuild', project, '-getProperty:TargetPath', '-p:Configuration=Release', '-p:EnableWindowsTargeting=true'], cwd=ROOT, text=True).strip())
+    code, output = runpy.run_path(str(Path(__file__).with_name('check_file_replace.py')))['scan'](ROOT, assemblies, every=True)
+    print(output, end='')
+    if code:
+        failures.append('a built assembly imports a native file rename outside RooIndustriesFileReplace')
     for failure in failures:
         print(failure)
     print(f'.NET build: {built} projects built, {len(EXCLUDED)} excluded, {len(failures)} failures')

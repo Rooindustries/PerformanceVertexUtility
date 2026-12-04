@@ -49,4 +49,7 @@ Write-Host "Using dotnet SDK host: $dotnet"
 & $dotnet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') --configuration $Configuration --self-contained false -o (Join-Path $repoRoot 'backend\bin\optimizer')
 if ($LASTEXITCODE -ne 0) { throw 'The optimizer helper build failed.' }
 & $dotnet build $projectPath --configuration $Configuration -p:Platform=x64
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$app = & $dotnet msbuild $projectPath -getProperty:TargetPath "-p:Configuration=$Configuration" -p:Platform=x64
+& $dotnet run --project (Join-Path $repoRoot 'tools\validation\ImportScan\ImportScan.csproj') --configuration Release -- $app
 exit $LASTEXITCODE
