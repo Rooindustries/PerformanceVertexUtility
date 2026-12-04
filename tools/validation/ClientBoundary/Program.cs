@@ -200,6 +200,29 @@ try
         Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     }
     finally { if (!sleeper.HasExited) { sleeper.Kill(); await sleeper.WaitForExitAsync(); } }
+    string[] leftoverIds = ["first", "O\u2019Neil caf\u00e9 cache", "", "line\nbreak", "last"];
+    var injected = Path.Combine(RooIndustries.Optimizer.RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
+    var rejectedId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(injected) + "; \u2019";
+    string Encoded(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+    File.WriteAllText(Path.Combine(scripts, "Invoke-RemovalLeftovers.ps1"),
+        "param([ValidateSet('Scan','Preview','Apply','Restore')][string]$Action='Scan',[Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[string[]]$ItemId=@(),[string]$OutputPath='')\n" +
+        "$known=@(" + string.Join(",", leftoverIds.Select(id => "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Encoded(id) + "'))")) + ")\n" +
+        "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'item-ids.txt'),(@($ItemId|ForEach-Object{[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_))}) -join ','))\n" +
+        "if(@($ItemId|Where-Object{$_ -cnotin $known}).Count){'{\"schemaVersion\":1,\"status\":\"failed\",\"data\":null,\"errors\":[{\"code\":\"REMOVAL_LEFTOVERS_REJECTED\",\"message\":\"A selected leftover is unavailable, protected or not a file/folder.\"}]}';exit 1}\n" +
+        "[IO.File]::WriteAllText($OutputPath,'{}')\n'{\"schemaVersion\":1,\"status\":\"preview\",\"data\":{\"appId\":\"fixture\"},\"errors\":[]}'\n");
+    string[] Arrived() => File.ReadAllText(Path.Combine(scripts, "item-ids.txt")).Split(',').Select(item => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(item))).ToArray();
+    var removalJournal = Path.Combine(fixture, "O\u2019Neil caf\u00e9", "removal journal.json");
+    try
+    {
+        await operations.PreviewRemovedFilesAsync(removalJournal, appId, leftoverIds);
+        Check(Arrived().SequenceEqual(leftoverIds), "Every leftover item ID reaches the preview script in order, with a typographic apostrophe, an empty ID and a line break intact");
+        string? refusal = null;
+        try { await operations.PreviewRemovedFilesAsync(removalJournal, appId, [.. leftoverIds, rejectedId]); }
+        catch (InvalidOperationException error) { refusal = error.Message; }
+        Check(refusal == "A selected leftover is unavailable, protected or not a file/folder." && Arrived().SequenceEqual([.. leftoverIds, rejectedId]) && !File.Exists(injected),
+            "A crafted leftover item ID arrives intact, runs nothing and is refused with the usual message: " + refusal);
+    }
+    finally { File.Delete(injected); }
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
     await ProfilePointerChecks.Run(stranded, fixture, repo);
