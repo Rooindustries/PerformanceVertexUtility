@@ -3,8 +3,6 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
-& (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
-if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary-' + [Guid]::NewGuid().ToString('N'))
 $markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
 $unmarked = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-unmarked-' + [Guid]::NewGuid().ToString('N'))
@@ -19,6 +17,7 @@ try {
     $env:GovernorTestHooks = 'true'
     try { & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper } finally { $env:GovernorTestHooks = $savedEnvironment.GovernorTestHooks }
     if ($LASTEXITCODE -ne 0) { throw 'Test helper build failed' }
+    Copy-Item -Path (Join-Path $helper '*') -Destination ([IO.Directory]::CreateDirectory((Join-Path $root 'backend\bin\optimizer')).FullName) -Recurse -Force
     foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @('-p:RooIndustriesTestHooks=false'); mode = @('--release-app') })) {
         $output = Join-Path $fixture ('build-' + $run.name)
         $work = Join-Path $fixture ('work-' + $run.name)
@@ -45,4 +44,6 @@ try {
     Restore-RooIndustriesEnvironment $savedEnvironment
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false)
     foreach ($folder in $fixture, $unmarked) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
+    & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
+    if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
 }
