@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -219,9 +220,20 @@ public static class TweakReceipts
         for (var count = 1; ; count++)
         {
             var suffix = count == 1 ? " (audio)" : " (audio " + count + ")";
-            var name = id[..Math.Min(id.Length, 100 - suffix.Length)] + suffix;
+            var name = Cut(id, 100 - suffix.Length) + suffix;
             if (profiles.All(profile => profile?.Id != name) && sounds.All(sound => sound.Id != name)) return name;
         }
+    }
+    private static string Cut(string text, int limit)
+    {
+        var end = 0;
+        while (end < text.Length)
+        {
+            var next = end + StringInfo.GetNextTextElementLength(text.AsSpan(end));
+            if (next > limit) break;
+            end = next;
+        }
+        return text[..end];
     }
     private static ControlJournal Part(ControlJournal journal, bool sound)
     {

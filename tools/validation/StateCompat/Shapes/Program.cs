@@ -225,6 +225,9 @@ foreach (var (kind, rows) in new[] { ("audio", new[] { microphones }), ("flag", 
 Audible("long-name.state", "undoes the rest of a profile with a 100-character name", (apply, _) => apply(new string('n', 100), [speakers, new("flag", "off")]));
 Audible("recreated.state", "undoes p, then saves a different profile under the same name p",
     (apply, _) => apply("p", [speakers, new("flag", "off")]), "p", ["p (audio)"]);
+var headphones = new string('n', 91) + "\U0001F3A7 final";
+Audible("recreated-emoji.state", "undoes a profile whose 99-unit name ends in an emoji, then saves another under it",
+    (apply, _) => apply(headphones, [speakers, new("flag", "off")]), headphones, [new string('n', 91) + " (audio)"]);
 Audible("history-only.state", "loads audio that is only in history and never acts on it", (apply, _) =>
 {
     apply("p", [speakers, new("flag", "off")]);
