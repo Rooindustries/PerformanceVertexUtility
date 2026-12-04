@@ -195,7 +195,7 @@ static partial class DataFolderChecks
             check(PolicyRootSecurity.WrittenAfterProtection(journal) && !PolicyRootSecurity.SavedBeforeProtection(journal), "A file in the real protected data folder is trusted");
             var moved = H.Standard("rename", root, away);
             var planted = H.Standard("plant", root, "journal.json|{}");
-            check(moved == "RENAMED" && planted == "PLANTED", "A standard user renames the protected folder away while the app is stopped and recreates it with a recent file (" + moved + ", " + planted + ")");
+            check(moved == "RENAMED" && planted == "PLANTED", "The data folder is replaced while the app is stopped (" + moved + ", " + planted + ")");
             check(!PolicyRootSecurity.WrittenAfterProtection(journal) && PolicyRootSecurity.SavedBeforeProtection(journal), "A replaced data folder isn't trusted: its recent file needs the earlier-version confirmation");
             PolicyRootSecurity.Secure(other, DataFolder.Kind);
             Thread.Sleep(100);

@@ -96,7 +96,7 @@ try {
     $replace+="; foreach(`$file in '"+($siteFiles -join "','")+"'){`$path=Join-Path '"+$real+"' `$file"
     $replace+="; [IO.Directory]::CreateDirectory((Split-Path `$path))|Out-Null; [IO.File]::WriteAllText(`$path,'{}')}"
     $swapped=Invoke-RooIndustriesStandard $replace
-    Check ($swapped -eq 'DONE' -and (Get-Item -LiteralPath $real).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) ('A standard user can put a folder of their own at a protected path while the app is stopped: '+$swapped)
+    Check ($swapped -eq 'DONE' -and (Get-Item -LiteralPath $real).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) ('The data folder is replaced while the app is stopped: '+$swapped)
     foreach($site in (Get-Sites $real)){
         $refused=Invoke-Host $site.action $site.fields
         Check ((-not $refused.ok) -and $refused.message -like ('*'+$site.refusal+'*')) ($site.label+' does not trust a replaced data folder: '+$refused.message)
