@@ -38,10 +38,14 @@ public static class PolicyRootSecurity
 {
     public const string NotAdministrator = "Saved rules need administrator rights. Open the app as an administrator and try again.";
     public static string MarkerKey =>
+#if ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.RegistryRoot ?? throw new InvalidOperationException(TestStorage.Unset);
+#else
 #if GOVERNOR_TEST_HOOKS
         TestStorage.RegistryRoot ??
 #endif
         @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+#endif
     private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");

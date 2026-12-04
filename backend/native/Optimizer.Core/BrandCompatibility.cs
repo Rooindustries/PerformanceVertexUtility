@@ -17,10 +17,14 @@ public static class BrandCompatibility
     public const string LegacyEnvironmentPrefix = "ROO_";
 
     private static readonly Lazy<string> Local = new(() =>
+#if ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.AppRoot);
+#else
 #if GOVERNOR_TEST_HOOKS
         TestStorage.DataTree ??
 #endif
         DefaultDataRoot(RuntimeEnvironment.LocalAppData));
+#endif
     public static string LocalDataRoot => Local.Value;
 
     private static string DefaultDataRoot(string localAppData)

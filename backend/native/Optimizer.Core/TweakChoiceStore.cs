@@ -11,6 +11,9 @@ public sealed class TweakChoiceStore(string path)
 {
     public TweakChoiceFile Read()
     {
+#if ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.Unlinked(path);
+#endif
         if (!File.Exists(path)) return new(1, OperationOwner.Current(), null, []);
         if (new FileInfo(path).Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
         var file = OperationFiles.Read<TweakChoiceFile>(path); file.Owner.Verify();
@@ -26,6 +29,9 @@ public sealed class TweakChoiceStore(string path)
         foreach (var selection in selections) _ = catalog.Resolve(selection);
         if ((catalog.Incompatible ?? []).FirstOrDefault(rule => rule.Selections.All(selections.Contains)) is { } rule)
             throw new InvalidDataException(string.Join(" and ", rule.Selections.Select(item => catalog.Resolve(item).Definition.Name)) + " cannot be used together. " + rule.Reason);
+#if ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.Unlinked(path);
+#endif
         using var guard = OperationFiles.Lock(path);
         var file = Read();
         if (file.Revision != expectedRevision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");

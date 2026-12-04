@@ -22,6 +22,16 @@ public static class RooIndustriesFirmwarePageUi
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
+    public static bool CreateNewKey(string path)
+    {
+        IntPtr key; int disposition;
+        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
+        if (status != 0) throw new System.ComponentModel.Win32Exception(status);
+        RegCloseKey(key);
+        return disposition == 1;
+    }
 }
 '@
 [void][RooIndustriesFirmwarePageUi]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -39,6 +49,9 @@ $frameState = [hashtable]::Synchronized(@{ stop = $false; count = 0 })
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-ui-cli-' + [guid]::NewGuid().ToString('N'))
 $firmwareRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-ui-root-' + [guid]::NewGuid().ToString('N'))
 $hold = $null
+$appFolder = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-ui-data-' + [guid]::NewGuid().ToString('N'))
+$markerKey = 'Software\RooIndustriesFirmwareUiFixture-' + [guid]::NewGuid().ToString('N')
+$ownedKey = $false
 
 function Get-AppWindow {
     $condition = New-Object Windows.Automation.PropertyCondition($element::ProcessIdProperty, $app.Id)
@@ -200,10 +213,18 @@ try {
     $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready to load settings'
 
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
+    [IO.Directory]::CreateDirectory((Join-Path $appFolder 'data')) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $appFolder 'roo-industries-fixture.marker'), '')
+    if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        if (-not [RooIndustriesFirmwarePageUi]::CreateNewKey($markerKey)) { throw "The fixture registry key already exists; it will not be reused: $markerKey" }
+        $ownedKey = $true
+    }
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $appFolder 'data'
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
     $env:ROO_INDUSTRIES_INITIAL_NAV = 'tools'
     $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
-    Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV
+    Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV, Env:ROO_INDUSTRIES_TEST_DATA_ROOT, Env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
     Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 90)
@@ -285,7 +306,8 @@ finally {
     try { Stop-Frames } catch { Write-Verbose ('Frame capture stopped: ' + $_.Exception.Message) }
     if ($app -and -not $app.HasExited) { [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(20000)) { Stop-Process -Id $app.Id -Force } }
     [ordered]@{ label = $Label; checkpoints = $checkpoints; checks = $checks } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutRoot 'ui-result.json') -Encoding UTF8
-    foreach ($path in $firmwareRoot, $fixture) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+    if ($ownedKey) { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
+    foreach ($path in $firmwareRoot, $fixture, $appFolder) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
     Write-Output ('Evidence: ' + $OutRoot)
 }
 if (@($checks | Where-Object { -not $_.passed }).Count) { exit 1 }

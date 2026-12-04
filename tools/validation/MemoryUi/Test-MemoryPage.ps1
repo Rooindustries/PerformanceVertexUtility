@@ -135,7 +135,7 @@ function Named($Read){@($Read.processes|Where-Object {$_.fileDescription}|ForEac
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail'
+$app=$null;$appData=$null;$status='fail'
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this check does not take over another window.'}
  MendAll
@@ -161,6 +161,7 @@ try{
  Check ($null -ne $named -and @(Named $named).Count -gt 0 -and -not $unnamed.Count) 'without admin rights every app keeps the name Windows has for it' ('admin read named '+@(Named $named).Count+', normal-user read named '+$limitedNamed.Count+' of '+$limitedSeen.Count+'; missing: '+(($unnamed|Select-Object -Unique -First 12) -join ', '))
  foreach($path in @($inventory,$classification)){Fault $path}
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='memory'
+ $appData=New-HarnessAppData 'memory-page'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and $w.Current.NativeWindowHandle -ne 0){$w}} 180
  if(-not$script:window){throw 'The app window never opened.'}
@@ -226,6 +227,7 @@ try{
   $status='fail';$evidence.cleanupError=$_.Exception.Message
   throw
  }finally{
+  try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
   $evidence.status=$status
   Write-HarnessResult $directory 'memory-page.json' $evidence|Out-Null
   foreach($check in $evidence.checks){Write-Output ('CHECK '+$(if($check.pass){'PASS '}else{'FAIL '})+$check.name+$(if($check.detail){' :: '+$check.detail}else{''}))}

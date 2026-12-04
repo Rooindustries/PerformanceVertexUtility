@@ -127,7 +127,7 @@ function DropJournal([bool]$OwnsParent){
 $parentExisted=Test-Path -LiteralPath ('HKCU:\'+$parent)
 $originals=@{}
 $record=$null
-$app=$null;$status='fail';$evidence.restored=$false
+$app=$null;$appData=$null;$status='fail';$evidence.restored=$false
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  if(@(SystemErrors).Count){throw ('A system error dialog is open and would cover the screenshots: '+((SystemErrors) -join '; '))}
@@ -160,6 +160,7 @@ try{
  $exe=@(Get-ChildItem -LiteralPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin\x64\Debug') -Recurse -Filter 'RooIndustries.OptimizationSuite.App.exe'|Sort-Object LastWriteTimeUtc -Descending)
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
  $env:ROO_INDUSTRIES_TEST_TWEAK_RECOVERY=$recovery;$env:ROO_INDUSTRIES_INITIAL_NAV='windows';$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:DOTNET_ROOT=Split-Path $dotnet -Parent
+ $appData=New-HarnessAppData 'row-apply'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
@@ -254,6 +255,7 @@ try{
   if($record -and -not$evidence.restoreErrors.Count){DropJournal (-not$parentExisted)}
   $evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))
  }catch{$status='fail';$evidence.cleanupError=$_.Exception.Message;throw}finally{
+  try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
   if(-not$evidence.restored -or $evidence.restoreErrors.Count -or ($evidence.previousRun -and $evidence.previousRun.conflicts.Count) -or -not$evidence.fixtureRemoved -or $evidence.leftoverProcesses.Count){$status='fail'}
   $evidence.status=$status
   Write-HarnessResult $directory 'capture.json' $evidence|Out-Null

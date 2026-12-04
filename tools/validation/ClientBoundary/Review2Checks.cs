@@ -6,27 +6,15 @@ internal static class Review2Checks
 {
     public static async Task Run(string output, string recoveryDirectory, bool settings = true)
     {
-        Directory.CreateDirectory(output);
-        var pointer = Path.Combine(recoveryDirectory, "process-profile-recovery.json");
-        var generation = Path.Combine(recoveryDirectory, "process-profile-operation-generation.json");
-        if (!File.Exists(pointer)) throw new InvalidOperationException("Apply the owned UI fixture once before this check.");
-        var pointerBefore = OperationFiles.HashFile(pointer);
-        var generationBefore = OperationFiles.HashFile(generation);
-        var live = new LiveDataService(new BackendLocator(), recoveryDirectory);
-        var result = await live.ApplyProcessProfileResultAsync(preset: "placement");
-        if (result.Value is not null || result.Error != "Restore the last change first" ||
-            OperationFiles.HashFile(pointer) != pointerBefore || OperationFiles.HashFile(generation) != generationBefore)
-            throw new InvalidOperationException("Pending restore did not refuse the service Apply before changing its records.");
-        File.WriteAllText(Path.Combine(output, "restore-pending-service.json"), JsonSerializer.Serialize(new { result, pointerBefore, generationBefore, pointerAfter = OperationFiles.HashFile(pointer), generationAfter = OperationFiles.HashFile(generation) }));
-        if (!settings) { Console.WriteLine("PASS pending restore refuses service Apply"); return; }
-
+        if (!settings) { await Pending(output, recoveryDirectory); Console.WriteLine("PASS pending restore refuses service Apply"); return; }
 #if ROO_INDUSTRIES_TEST_HOOKS
-        var fixture = RecoverySlotChecks.SettingsFixture("{\"themeId\":\"black-gold\",\"simpleMode\":\"1\"}");
-        var path = Path.Combine(fixture, "settings.json");
-        var original = File.ReadAllBytes(path);
-        var attributes = File.GetAttributes(path);
+        var fixture = Directory.CreateTempSubdirectory("roo-industries-settings-").FullName;
         try
         {
+            var path = RecoverySlotChecks.SettingsFixture(fixture, "{\"themeId\":\"black-gold\",\"simpleMode\":\"1\"}");
+            await Pending(output, recoveryDirectory);
+            var original = File.ReadAllBytes(path);
+            var attributes = File.GetAttributes(path);
             var known = JsonSerializer.Deserialize<Dictionary<string, string>>(original)!;
             var store = new SettingsStore();
             File.WriteAllText(path, "{broken reload");
@@ -56,5 +44,21 @@ internal static class Review2Checks
 #else
         throw new InvalidOperationException(RecoverySlotChecks.SettingsHooks);
 #endif
+    }
+
+    private static async Task Pending(string output, string recoveryDirectory)
+    {
+        Directory.CreateDirectory(output);
+        var pointer = Path.Combine(recoveryDirectory, "process-profile-recovery.json");
+        var generation = Path.Combine(recoveryDirectory, "process-profile-operation-generation.json");
+        if (!File.Exists(pointer)) throw new InvalidOperationException("Apply the owned UI fixture once before this check.");
+        var pointerBefore = OperationFiles.HashFile(pointer);
+        var generationBefore = OperationFiles.HashFile(generation);
+        var live = new LiveDataService(new BackendLocator(), recoveryDirectory);
+        var result = await live.ApplyProcessProfileResultAsync(preset: "placement");
+        if (result.Value is not null || result.Error != "Restore the last change first" ||
+            OperationFiles.HashFile(pointer) != pointerBefore || OperationFiles.HashFile(generation) != generationBefore)
+            throw new InvalidOperationException("Pending restore did not refuse the service Apply before changing its records.");
+        File.WriteAllText(Path.Combine(output, "restore-pending-service.json"), JsonSerializer.Serialize(new { result, pointerBefore, generationBefore, pointerAfter = OperationFiles.HashFile(pointer), generationAfter = OperationFiles.HashFile(generation) }));
     }
 }

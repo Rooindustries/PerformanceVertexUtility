@@ -19,6 +19,18 @@ public static class TestStorage
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
 
+    public const string Unset = "Test builds keep the app's data only in the run's own test folder and registry key. Set ROO_INDUSTRIES_TEST_DATA_ROOT to a folder inside a marked fixture folder and ROO_INDUSTRIES_TEST_REGISTRY_ROOT to the run's fixture key.";
+
+    public static string AppRoot
+    {
+        get
+        {
+            var root = DataTree ?? throw new InvalidOperationException(Unset);
+            Data(Path.GetDirectoryName(root)!);
+            return root;
+        }
+    }
+
     public static string Unlinked(string path)
     {
         var full = Path.GetFullPath(path);

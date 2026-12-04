@@ -28,7 +28,7 @@ $pages='Home','Games','Remove apps','Graphics drivers','Memory','Windows tweaks'
 $goldKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
 $themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Blackout Gold';short='gold'})
 $keysFile=Join-Path $evidence 'theme-keys.tsv';$script:keysSeen=0
-$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$data=$null;$markerKey=$null;$pickId=$null
+$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$appData=$null;$pickId=$null
 $switches=[Collections.Generic.List[object]]::new();$fixturePath=$null;$applied=$null;$review=$null;$video=$null
 
 function Say([string]$text){[Console]::Out.WriteLine($text)}
@@ -148,10 +148,7 @@ function Change($from,$to,$start){
 }
 
 try{
- $data=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-theme-'+$nonce);New-HarnessDirectory $data 'theme-data' 'invocation'|Out-Null
- New-HarnessText (Join-Path $data 'roo-industries-fixture.marker') '' 'theme-data-marker' 'invocation'|Out-Null
- $markerKey='Software\RooIndustriesThemeFixture-'+[Guid]::NewGuid().ToString('N')
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey;$settingsPath=Join-Path $data 'settings.json'
+ $appData=New-HarnessAppData 'theme';$settingsPath=Join-Path $appData.Data 'settings.json'
  Initialize-HarnessBuildFolders $Source
  $helper=Join-Path $Source 'backend\bin\optimizer';New-HarnessDirectory $helper 'theme-helper-build'|Out-Null
  $env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:RooIndustriesTestHooks='';$env:GovernorTestHooks='';$env:RooIndustriesRelease='';$env:ROO_INDUSTRIES_UPDATE_FEED='';$env:ROO_INDUSTRIES_BUG_WEBHOOK=''
@@ -213,8 +210,7 @@ finally{
  if($recorder){try{$recorder.Dispose();$video=[ordered]@{folder='video-frames';frames=$recorder.Count;wallSeconds=$recorder.Seconds;fps=15}}catch{$cleanup.Add($_.Exception.Message)}}
  try{Close}catch{$cleanup.Add('App: '+$_.Exception.Message)}
  try{if($fixture){Stop-HarnessProcess $fixture}}catch{$cleanup.Add('Fixture: '+$_.Exception.Message)}
- try{if($markerKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}}catch{$cleanup.Add('Registry: '+$_.Exception.Message)}
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null
+ try{Remove-HarnessAppData $appData}catch{$cleanup.Add('Data folder: '+$_.Exception.Message)}
  $passed=-not$failure -and -not$cleanup.Count -and $checks.Count -and -not@($checks|Where-Object {-not$_.passed}).Count
  Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;failure=$failure;cleanupErrors=$cleanup})|Out-Null
  Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null

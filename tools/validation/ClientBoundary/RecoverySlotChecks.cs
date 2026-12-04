@@ -55,12 +55,12 @@ internal static class RecoverySlotChecks
     public static void Settings(string output)
     {
 #if ROO_INDUSTRIES_TEST_HOOKS
-        var fixture = SettingsFixture("{}");
-        var path = Path.Combine(fixture, "settings.json");
-        var attributes = File.GetAttributes(path);
-        var evidence = new List<object>();
+        var fixture = Directory.CreateTempSubdirectory("roo-industries-settings-").FullName;
         try
         {
+            var path = SettingsFixture(fixture, "{}");
+            var attributes = File.GetAttributes(path);
+            var evidence = new List<object>();
             foreach (var broken in new[] { "", "{\"themeId\":\"partial" })
             {
                 File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
@@ -90,19 +90,20 @@ internal static class RecoverySlotChecks
 
     internal const string SettingsHooks = "Build these checks with -p:RooIndustriesTestHooks=true so settings stay in their own test data folder.";
 
-    internal static string SettingsFixture(string settings)
+    internal static string SettingsFixture(string fixture, string settings)
     {
-        var fixture = Directory.CreateTempSubdirectory("roo-industries-settings-").FullName;
         File.WriteAllText(Path.Combine(fixture, "roo-industries-fixture.marker"), "");
-        File.WriteAllText(Path.Combine(fixture, "settings.json"), settings);
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT", fixture);
-        return fixture;
+        var data = Directory.CreateDirectory(Path.Combine(fixture, "data")).FullName;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT", data);
+        var path = Path.Combine(data, "settings.json");
+        File.WriteAllText(path, settings);
+        return path;
     }
 
     internal static void RemoveSettingsFixture(string fixture)
     {
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT", null);
-        foreach (var file in Directory.EnumerateFiles(fixture)) File.SetAttributes(file, FileAttributes.Normal);
+        foreach (var file in Directory.EnumerateFiles(fixture, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(fixture, true);
     }
 }

@@ -31,7 +31,7 @@ $labels=@{
 }
 $starterHint='Pick one to fill in the settings below. You can still change them.'
 $dash=[string][char]0x2013
-$evidence=[ordered]@{label=$Label;picker=$false;checks=@();shots=@();reviews=[ordered]@{};video=$null;claimedReviews=0}
+$evidence=[ordered]@{label=$Label;picker=$false;checks=@();shots=@();reviews=[ordered]@{};video=$null}
 function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Probe}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 100};throw ('Timed out waiting for '+$What)}
 function ById([string]$Id){$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))}
 function Combo([string]$Name){$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ComboBox)))}
@@ -81,20 +81,10 @@ function Shot([string]$Name){
  try{$graphics.CopyFromScreen([int]$r.X,[int]$r.Y,0,0,$bitmap.Size);$bitmap.Save((Join-Path $directory ($Name+'.png')),[Drawing.Imaging.ImageFormat]::Png)}finally{$graphics.Dispose();$bitmap.Dispose()}
  $evidence.shots+=@([ordered]@{name=$Name;picked=$(if($evidence.picker){Picked}else{$null});hint=$(if($evidence.picker){Hint}else{$null});settings=(Settings);review=(Review)})
 }
-function ClaimReviews{
- $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
- foreach($folder in @(Get-ChildItem -LiteralPath $operations -Directory -Filter 'game-session-*' -ErrorAction SilentlyContinue|Where-Object {$_.CreationTimeUtc -ge $appStarted})){
-  if(@(Get-HarnessEntries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -ieq $folder.FullName}).Count){continue}
-  $preview=Join-Path $folder.FullName 'preview.json'
-  if(-not(Test-Path -LiteralPath $preview -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $folder.FullName 'session'))){continue}
-  $plan=[IO.File]::ReadAllText($preview)|ConvertFrom-Json
-  if($plan.launcher.processId -eq $launcher.Identity.pid -and $plan.gamePath -ieq $gamePath){Add-HarnessEntry 'folder' (Get-HarnessFolderIdentity $folder.FullName) 'game-session-review' 'invocation'|Out-Null;$evidence.claimedReviews++}
- }
-}
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$launcher=$null;$appStarted=$null;$window=$null;$recorder=$null;$recording=$null;$status='fail'
+$app=$null;$appData=$null;$launcher=$null;$window=$null;$recorder=$null;$recording=$null;$status='fail'
 $stopFile=Join-Path $directory 'frames.stop'
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The app is already open; this capture does not take over another window.'}
@@ -116,7 +106,7 @@ try{
  Copy-HarnessFile (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') $gamePath|Out-Null
  $launcher=Start-OwnedProcess -FilePath $launcherPath -ArgumentList '-t 127.0.0.1' -Purpose 'launcher-fixture' -Lifetime invocation
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='profiles'
- $appStarted=[DateTime]::UtcNow
+ $appData=New-HarnessAppData 'launch-presets'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and $w.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'GamesTab'))){$w}} 180 'the Games page'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
@@ -178,7 +168,6 @@ try{
   Assert 'Review after a core pick names the preset and Cores 1-8, with no hex mask' ($text -match ('(?m)^Preset: '+$competitive.name+'$') -and $text -match ('(?m)^Cores: 1'+$dash+'8$') -and $text -notmatch '0x') $text
   Start-Sleep -Milliseconds 600
   Shot 'review'
-  ClaimReviews
   Check 'GameSessionAllCores'
   $balanced=@($catalog|Where-Object id -EQ 'balanced')[0];$streaming=@($catalog|Where-Object id -EQ 'streaming')[0]
   Choose (ById 'GameSessionPreset') $streaming.name
@@ -208,12 +197,10 @@ try{
   Start-Sleep -Milliseconds 2500
   [IO.File]::WriteAllText($stopFile,'stop');[void]$recorder.EndInvoke($recording);$recording=$null
   $evidence.video=[ordered]@{frames=@(Get-ChildItem -LiteralPath $frames -Filter '*.jpg').Count;seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);width=[int]$r.Width;height=[int]$r.Height}
-  ClaimReviews
  }
  [RooIndustriesPresetCapture]::SetWindowPos($hwnd,[IntPtr]::new(-2),0,0,0,0,0x0003)|Out-Null
  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
- ClaimReviews
  $status='pass'
 }catch{
  $evidence.error=$_.Exception.Message
@@ -222,13 +209,13 @@ try{
 }finally{
  try{
   if($recorder){if(-not(Test-Path -LiteralPath $stopFile)){[IO.File]::WriteAllText($stopFile,'stop')};if($recording){try{[void]$recorder.EndInvoke($recording)}catch{}};$recorder.Dispose()}
-  if($launcher -and $appStarted){try{ClaimReviews}catch{$evidence.claimError=$_.Exception.Message}}
   if($app){Stop-HarnessProcess $app}
   if($launcher){Stop-HarnessProcess $launcher}
  }catch{
   $status='fail';$evidence.cleanupError=$_.Exception.Message
   throw
  }finally{
+  try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
   $evidence.status=$status
   Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
   Write-Output ('ROO_INDUSTRIES_PRESET_CAPTURE '+$status+' '+$directory)

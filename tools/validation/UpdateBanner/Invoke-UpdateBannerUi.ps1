@@ -132,8 +132,10 @@ function AfterClick{
  } 30
 }
 
+$appData=$null
 try{
  if(@(Get-Process -Name $appName -ErrorAction SilentlyContinue).Count){throw 'Another app window is open; this run left it alone.'}
+ $appData=New-HarnessAppData 'update-banner'
  $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
  $env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:RooIndustriesTestHooks='true'
  $project=Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
@@ -232,6 +234,7 @@ try{
  StopFrames
  if($script:window){try{Raise $false}catch{}}
  CloseApp
+ try{Remove-HarnessAppData $appData}catch{Check ('The run removes its own data folder: '+$_.Exception.Message) $false $null}
  Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue
  $failed=@($checks|Where-Object {-not$_.passed}).Count
  [IO.File]::WriteAllText((Join-Path $out 'results.json'),(ConvertTo-Json @{label=$Label;checks=$checks;failed=$failed} -Depth 8),[Text.UTF8Encoding]::new($false))

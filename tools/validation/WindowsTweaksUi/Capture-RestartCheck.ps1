@@ -37,7 +37,7 @@ $dotnet=$dotnet[0]
 $parent='Software\RooIndustriesTweakTests';$fixture=$parent+'\'+[Guid]::NewGuid().ToString('N');$recovery=$fixture+'\Recovery'
 $parentExisted=Test-Path -LiteralPath ('HKCU:\'+$parent)
 $states=Join-Path $directory 'feature-states.json'
-$app=$null;$status='fail'
+$app=$null;$appData=$null;$status='fail'
 $evidence.bootMarkerRestored=$false
 $bootMarkerBefore=Get-TweakBootMarkerSnapshot
 try{
@@ -58,6 +58,7 @@ try{
  $evidence.seed=@(Get-Content -LiteralPath $build|Where-Object {$_ -like 'ROO_INDUSTRIES_FEATURE_SEED *'}|ForEach-Object {[string]$_})
  if($LASTEXITCODE -ne 0 -or -not$evidence.seed.Count){throw 'Seeding the pending feature record failed; see build.log.'}
  $env:ROO_INDUSTRIES_TEST_TWEAK_RECOVERY=$recovery;$env:ROO_INDUSTRIES_TEST_FEATURE_STATES=$states;$env:ROO_INDUSTRIES_INITIAL_NAV='windows';$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:DOTNET_ROOT=Split-Path $dotnet -Parent
+ $appData=New-HarnessAppData 'restart-check'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid))} 120 'the Suite window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
@@ -97,6 +98,7 @@ try{
  if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$parent))){$left=Get-Item -LiteralPath ('HKCU:\'+$parent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$parent) -Force}}
  $evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))
  }catch{$status='fail';throw}finally{
+ try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
  try{
  Restore-TweakBootMarkerSnapshot $bootMarkerBefore
  $evidence.bootMarkerRestored=$true

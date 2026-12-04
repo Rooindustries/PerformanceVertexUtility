@@ -34,7 +34,7 @@ function Shot($Window,[string]$Path){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail'
+$app=$null;$appData=$null;$status='fail'
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -49,6 +49,7 @@ try{
  $exe=@(Get-ChildItem -LiteralPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin\x64\Debug') -Recurse -Filter 'RooIndustries.OptimizationSuite.App.exe'|Sort-Object LastWriteTimeUtc -Descending)
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='restore'
+ $appData=New-HarnessAppData 'undo-changes'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (Names $w $CT::Button) -contains 'Open Windows tweaks'){$w}} 180 'the Undo changes page'
  WaitFor {$t=Names $window $CT::Text;if(($t -contains 'What you can undo' -or $t -contains 'Saved settings') -and ($t -contains 'Automatic app rules' -or $t -contains 'Governor') -and ($t -notcontains 'Checking what you can undo') -and ($t -notcontains 'Reading restore state')){$t}} 120 'the Undo changes rows to finish loading'|Out-Null
@@ -82,6 +83,7 @@ try{
   $status='fail';$evidence.cleanupError=$_.Exception.Message
   throw
  }finally{
+  try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
   $evidence.status=$status
   Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
   Write-Output ('ROO_INDUSTRIES_UNDO_CAPTURE '+$status+' '+$directory)

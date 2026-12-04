@@ -53,7 +53,7 @@ function Shot([string]$Name){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null|Where-Object {$_ -match '^8\.'}).Count})
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail';$script:window=$null
+$app=$null;$appData=$null;$status='fail';$script:window=$null
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -67,9 +67,8 @@ try{
  if($LASTEXITCODE -ne 0){throw 'The app test build failed; see build.log.'}
  $exe=@(Get-ChildItem -LiteralPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\bin\x64\Debug') -Recurse -Filter 'RooIndustries.OptimizationSuite.App.exe'|Sort-Object LastWriteTimeUtc -Descending)
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
- $data=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-remove-apps-'+$nonce);New-HarnessDirectory $data 'app-settings'|Out-Null
- New-HarnessText (Join-Path $data 'roo-industries-fixture.marker') '' 'app-settings-marker'|Out-Null
- $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='uninstall';$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+ $appData=New-HarnessAppData 'remove-apps'
+ $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='uninstall'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalTab')){$w}} 180 'the Remove apps page'
  $script:hwnd=[IntPtr]::new([long]$script:window.Current.NativeWindowHandle)
@@ -119,6 +118,7 @@ try{
   $status='fail';$evidence.cleanupError=$_.Exception.Message
   if($app){Stop-HarnessProcess $app}
  }finally{
+  try{Remove-HarnessAppData $appData}catch{$status='fail';$evidence.cleanupError=$_.Exception.Message}
   $evidence.status=$status
   Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
   Write-Output ('ROO_INDUSTRIES_REMOVE_APPS_CAPTURE '+$status+' '+$directory)
