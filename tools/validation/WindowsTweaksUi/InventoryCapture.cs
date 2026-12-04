@@ -57,7 +57,8 @@ static class InventoryCapture
         }
         catch (Exception error)
         {
-            var message = error.Message + (created is null ? "" : " The partial output " + created + " was left in place; delete it before running again.");
+            var message = created is null ? error.Message
+                : "Writing " + created + " failed (" + error.Message + "). Nothing was removed; the inventory check refuses a partial file.";
             Console.Error.WriteLine(Regex.Replace(message, @"[^\x20-\x7E]", match => "\\u" + ((int)match.Value[0]).ToString("x4")));
             return 1;
         }
