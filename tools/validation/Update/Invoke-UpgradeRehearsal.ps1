@@ -65,7 +65,7 @@ function PresetUnread($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {
 function PresetConfigured($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {@($_.configuredChoices)}) -ccontains $row.option})}
 function PresetStale($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {PresetAt $_.observations $row.address}|Where-Object {Test-RehearsalSnapshot (PresetData $_.value) $row.original}).Count -ne 1}|ForEach-Object setting|Select-Object -Unique)}
 function PresetOwn($profiles){@(@($profiles)|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
-function PresetFinal($read){if($read){@{values=$read.values;key=(ConvertTo-RehearsalKeyEvidence $read.key)}}}
+function PresetFinal($read){if($read){@{values=$read.values;key=(ConvertTo-RehearsalKeyEvidence $read.key);errors=@($read.errors)}}}
 function PresetEvidence{
  if(-not$script:preset){return $null};$p=$script:preset;$saved=$stateEntry.metadata.preset
  @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restoredBy=$p.restoredBy;restored=$(if($saved){$saved.restored});stateAsFound=$(if($saved){ConvertTo-RehearsalKeyEvidence $saved.key});stateFinal=(ConvertTo-RehearsalKeyEvidence $p.keyFinal);settings=@(@($p.rows)|ForEach-Object {@{setting=$_.setting;option=$_.option;address=$_.address;desired=$_.desired;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
@@ -106,10 +106,10 @@ if($RestoreStateId){
  $recovered=@{};$cleanup=[Collections.Generic.List[string]]::new();$writes=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
  try{Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey} $recovered}catch{$cleanup.Add($_.Exception.Message)}
  $persisted=Get-HarnessEntryById $entry[0].id;$saved=$persisted.metadata.preset;$final=$recovered.final
- if($saved -and -not$final){$final=Confirm-RehearsalPreset $saved}
- $done=$persisted.metadata.restored -and $persisted.state -ceq 'restored'
+ if($saved -and -not$final){$final=Confirm-RehearsalPreset $saved;foreach($reason in $final.errors){$cleanup.Add($reason)}}
+ $done=-not$cleanup.Count -and $persisted.metadata.restored -and $persisted.state -ceq 'restored'
  if($done){Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}}
- Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);restored=$persisted.metadata.restored;preset=$(if($saved){@{restored=$saved.restored;restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
+ Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);restored=$done;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
  if(-not$done){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return
 }
