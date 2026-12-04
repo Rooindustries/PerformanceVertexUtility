@@ -310,7 +310,11 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
 
 function Test-SetupRules([string]$Folder){
     $trusted=$false;try {$trusted=$null -eq (Get-AdminOnlyProblem $hostExe)} catch {}
-    if($trusted){try {return @((Invoke-Host 'record-states' '' @{folder=$Folder;pattern='*.json'}).records|Where-Object {$_.present}).Count -gt 0} catch {return $true}}
+    if($trusted){
+        try {$records=(Invoke-Host 'record-states' '' @{folder=$Folder;pattern='*.json'}).records} catch {return $true}
+        if($records -isnot [array] -or @($records|Where-Object {$_ -isnot [pscustomobject] -or $_.present -isnot [bool]}).Count){return $true}
+        return @($records|Where-Object {$_.present}).Count -gt 0
+    }
     if($script:SetupCommonLoaded){return @(Get-RooIndustriesOperationListing $Folder '*.json').Count -gt 0}
     return @(Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
 }

@@ -293,19 +293,36 @@ try {
         [IO.Directory]::CreateDirectory($staleRules)|Out-Null
         $staleTemporary=New-RooIndustriesTemporaryPath (Join-Path $staleRules 'stale.json')
         [IO.File]::WriteAllText($staleTemporary,'{"enabled":');[IO.File]::SetLastWriteTimeUtc($staleTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+        $emptyRules=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-rules-empty')).FullName
         $routes=foreach($app in $installed,$root){
             & {
                 $AppRoot=$app;$hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe';$script:SetupCommonLoaded=$true
                 foreach($definition in $setup.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Test-SetupRules','Invoke-Host','Start-HostProcess'},$true)){. ([scriptblock]::Create($definition.Extent.Text))}
                 $twin=${function:Get-RooIndustriesOperationListing};$script:twinUsed=$false
                 function Get-RooIndustriesOperationListing {$script:twinUsed=$true;& $twin @args}
-                [pscustomobject]@{left=(Test-SetupRules $leftRules);writing=(Test-SetupRules $writingRules);stale=(Test-SetupRules $staleRules);binary=-not $script:twinUsed}
+                [pscustomobject]@{left=(Test-SetupRules $leftRules);writing=(Test-SetupRules $writingRules);stale=(Test-SetupRules $staleRules);empty=(Test-SetupRules $emptyRules);binary=-not $script:twinUsed}
             }
         }
-        Assert ($routes[0].binary -and $routes[0].left -and $routes[0].writing -and -not $routes[0].stale) ('Setup asks the installed helper, which counts a rule left under its temporary name or still being written, and not a stale partial one: '+($routes[0]|ConvertTo-Json -Compress))
-        Assert (-not $routes[1].binary -and $routes[1].left -and $routes[1].writing -and -not $routes[1].stale) ('A helper in a folder other users can change is never run, and the PowerShell copy gives the same answers: '+($routes[1]|ConvertTo-Json -Compress))
+        Assert ($routes[0].binary -and $routes[0].left -and $routes[0].writing -and -not $routes[0].stale -and -not $routes[0].empty) ('Setup asks the installed helper, which counts a rule left under its temporary name or still being written, and not a stale partial one or an empty folder: '+($routes[0]|ConvertTo-Json -Compress))
+        Assert (-not $routes[1].binary -and $routes[1].left -and $routes[1].writing -and -not $routes[1].stale -and -not $routes[1].empty) ('A helper in a folder other users can change is never run, and the PowerShell copy gives the same answers: '+($routes[1]|ConvertTo-Json -Compress))
     } finally {Remove-Item -LiteralPath $installed -Recurse -Force -ErrorAction SilentlyContinue}
     Assert (-not (Test-Path -LiteralPath $installed)) 'The installed helper fixture is removed'
+    $resumable=foreach($shape in '{}','{"records":null}','{"records":[{"path":"left.json"}]}','{"records":[]}','{"records":[{"path":"left.json","present":true}]}'){
+        & {
+            $AppRoot=$root;$hostExe='Optimizer.Host.exe'
+            foreach($definition in $setup.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Get-GovernorTasks','Test-SetupRules','Invoke-Host'},$true)){. ([scriptblock]::Create($definition.Extent.Text))}
+            function Get-GovernorSources {@{taskName='OptimizationSuite.ProcessRules.Fixture';taskPath='\';description=('Governor | S-1-5-21-1-2-3-1001 | '+$root);disabled=$true}}
+            function Get-UserLocalFolder {''}
+            function Resolve-PathText([string]$Path) {$Path}
+            function Get-GovernorProblem {$null}
+            function Read-SetupJson {$null}
+            function Write-Log([string]$Text) {throw $Text}
+            function Get-AdminOnlyProblem {$null}
+            function Start-HostProcess {$text='{"schemaVersion":1,"status":"completed","data":'+$shape+'}';[pscustomobject]@{exitCode=0;text=$text;stderr='';result=($text|ConvertFrom-Json)}}
+            @(Get-GovernorTasks)[0].enabled
+        }
+    }
+    Assert (($resumable -join ',') -ceq 'True,True,True,False,True') ('A disabled governor task stays eligible to resume when the helper answers with no record list, a null list or a record without a present flag, and stays off only for a well-formed empty list: '+($resumable -join ','))
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
