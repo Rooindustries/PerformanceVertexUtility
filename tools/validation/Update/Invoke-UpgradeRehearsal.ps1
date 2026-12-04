@@ -197,7 +197,13 @@ try{
  $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$chosen=$null
  $oldStatus=Core 'tweak-status' @{};Assert-RehearsalStateClear $oldStatus.state 'The old version''s tweak-status state';Assert-RehearsalRecordClear (Get-RehearsalCurrentSid)
  $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})
- foreach($candidate in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){
+ $catalogPath=Join-Path $install 'backend\catalogs\windows-tweaks.json';$catalog=[IO.File]::ReadAllText((Get-HarnessLongPath $catalogPath))|ConvertFrom-Json
+ $options=[hashtable]::new([StringComparer]::Ordinal);foreach($setting in @($catalog.settings)){foreach($option in @($setting.options)){$options[$setting.id+'|'+$option.id]=$option}}
+ $listed=@(@($catalog.presets)|Where-Object {$_ -and @($_.selections).Count -and -not@(@($_.selections)|Where-Object {$option=$options[$_.settingId+'|'+$_.optionId];-not$option -or @(@($option.controls)|Where-Object {$_}).Count -or -not@(@($option.changes)|Where-Object {$_}).Count -or @(@($option.changes)|Where-Object {$_.address.hive -cne 'CurrentUser' -or $_.address.view -cne 'Registry64' -or $_.address.kind -cne 'value' -or $null -eq $_.dword -or $_.value -or $_.token -or $_.bits -or $_.selector -or $_.formula}).Count}).Count})
+ foreach($offer in $listed){
+  $candidate=$offer.id
+  $unoffered=@(foreach($choice in @($offer.selections)){$found=@(@($oldStatus.settings)|Where-Object {$_ -and $_.id -ceq $choice.settingId});if($found.Count -ne 1 -or $found[0].supported -ne $true -or @($found[0].availableChoices) -cnotcontains $choice.optionId){'Setting '+$choice.settingId+' is not offered on this PC: '+$(if($found.Count -eq 1 -and $found[0].error){$found[0].error}else{'it has no option '+$choice.optionId+'.'})}})
+  if($unoffered.Count){$rejected.Add(@{preset=$candidate;reason=$unoffered[0]});continue}
   $preview=Join-Path $presetRoot ($candidate+'.json')
   try{$reviewed=PresetReviewed $preview (Core 'tweak-preview' @{profileId=$presetProfile;presetId=$candidate;outputPath=$preview})}catch{$rejected.Add(@{preset=$candidate;reason=$_.Exception.Message});continue}
   $plan=$reviewed.plan
@@ -208,7 +214,10 @@ try{
   if($reason){$rejected.Add(@{preset=$candidate;reason=$reason});continue}
   $chosen=@{id=$candidate;preview=$preview;hash=$reviewed.hash;rows=$rows;selections=(PresetChoices $plan.selections)};break
  }
- Check 'a small current-user preset would change this PC' @{chosen=$(if($chosen){$chosen.id});rejected=@($rejected)} ($null -ne $chosen)
+ $named=[ordered]@{};foreach($known in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){$named[$known]=@(@($catalog.presets)|Where-Object {$_}|ForEach-Object id) -ccontains $known}
+ $untried=@($catalog.presets).Count-$rejected.Count-$(if($chosen){1}else{0})
+ $selection=@{catalog=@{sha256=(Get-HarnessFileSha256 $catalogPath);presets=@($catalog.presets).Count;named=$named};chosen=$(if($chosen){$chosen.id});rejected=@($rejected);untried=$untried}
+ try{Check 'a preset the installed version offers qualifies here' $selection ($null -ne $chosen)}catch{if($chosen){throw};throw ('No preset the installed version offers qualifies here. '+(@($rejected|ForEach-Object {$_.preset+': '+$_.reason}) -join ' ')+' '+$untried+' more set something other than current-user DWORD values.')}
  $live=@(foreach($row in $chosen.rows){@{setting=$row.setting;address=$row.address;reviewed=$row.original;read=(Read-RehearsalPresetValue $row.address)}})
  Check 'the registry holds the originals the old version reviewed' @{settings=$live} (-not@($live|Where-Object {-not(Test-RehearsalSnapshot $_.reviewed $_.read)}).Count)
  $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
