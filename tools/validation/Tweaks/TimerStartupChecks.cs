@@ -115,9 +115,11 @@ static class TimerStartupChecks
                 var probePath = Path.Combine(control, "startup-worker-probe.json");
                 var probe = File.Exists(probePath) ? OperationFiles.Read<Probe>(probePath) : null;
                 scriptExit = DiagnosticText(Path.Combine(control, "startup-exit.txt")).Trim();
-                OperationFiles.Write(Path.Combine(evidence, mode + ".json"), new { completed, elapsedMs = watch.ElapsedMilliseconds, lastTaskResult = (int)task.LastTaskResult, scriptExit, probe, residents = processes, active = store.Read(timer).Value.GetBoolean(), diagnostics = StartupDiagnostics(registered, control) });
-                check(completed && int.TryParse(scriptExit, out var exitCode) && exitCode != 0 && probe is not null && processes.Length == 0 && !store.Read(timer).Value.GetBoolean(),
-                    "An unconfirmed worker (" + mode + ") fails the script and cleanup through its retained launch handle leaves no resident process");
+                var timerActive = store.Read(timer).Value.GetBoolean();
+                var failed = new[] { completed ? null : "task still running", int.TryParse(scriptExit, out var exitCode) && exitCode != 0 ? null : "script exit " + scriptExit, probe is null ? "no worker probe" : null,
+                    processes.Length == 0 ? null : "resident " + string.Join(" ", processes.Select(resident => resident.Name + ":" + resident.ProcessId)), timerActive ? "timer active" : null }.OfType<string>().ToArray();
+                OperationFiles.Write(Path.Combine(evidence, mode + ".json"), new { failed, completed, elapsedMs = watch.ElapsedMilliseconds, lastTaskResult = (int)task.LastTaskResult, scriptExit, probe, residents = processes, active = timerActive, diagnostics = StartupDiagnostics(registered, control) });
+                check(failed.Length == 0, "An unconfirmed worker (" + mode + ") fails the script and cleanup through its retained launch handle leaves no resident process" + (failed.Length == 0 ? "" : ": " + string.Join(", ", failed)));
                 check(mode != "timeout" || watch.Elapsed >= TimeSpan.FromSeconds(15), "Unconfirmed acquisition uses the same 15-second timeout as Start");
                 StopProbe();
                 File.Delete(probePath); File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
