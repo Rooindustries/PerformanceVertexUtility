@@ -81,15 +81,34 @@ static class AudioEndpointChecks
             bool Settled() => Enumerable.Range(0, rows.Length).All(row => Values(row).SequenceEqual(settled[row]));
             Apply(Off);
             var device = Parent(fixtures[0][0]);
-            Device(device, false);
-            try { Apply(null); }
-            finally { Device(device, true); }
-            var back = DateTime.UtcNow.AddSeconds(30);
-            while (!Enumerable.Range(0, rows.Length).All(row => { try { return fixtures[row].All(id => native.Read(addresses[row]).Value.TryGetProperty(id, out _)); } catch (InvalidOperationException) { return false; } }))
+            bool Listed(bool listed) => Enumerable.Range(0, rows.Length).All(row =>
             {
-                if (DateTime.UtcNow > back) throw new TimeoutException("The fixture audio device did not come back within 30 seconds.");
-                Thread.Sleep(100);
+                try
+                {
+                    var read = native.Read(addresses[row]).Value;
+                    return fixtures[row].All(id => read.TryGetProperty(id, out _) == listed);
+                }
+                catch (InvalidOperationException) { return !listed; }
+            });
+            void Until(bool listed)
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                var waiting = listed ? "come back" : "go away";
+                while (!Listed(listed))
+                {
+                    if (DateTime.UtcNow > deadline)
+                        throw new TimeoutException("The fixture audio device did not " + waiting + " in 30 seconds.");
+                    Thread.Sleep(100);
+                }
             }
+            Device(device, false);
+            try
+            {
+                Until(false);
+                Apply(null);
+            }
+            finally { Device(device, true); }
+            Until(true);
             check(store.ReadState()!.Profiles.Length == 1 && All(1), "Undo with the speaker and microphone gone keeps the profile and their saved values");
             Apply(null);
             check(Settled() && store.ReadState()!.Profiles.Length == 0, "Undo restores both once the device is back and releases the rows");
