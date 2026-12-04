@@ -59,13 +59,6 @@ try
     Directory.CreateDirectory(scripts);
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
-    var testHost = Path.Combine(repo, "backend", "bin", "optimizer");
-    foreach (var file in Directory.EnumerateFiles(testHost, "*", SearchOption.AllDirectories))
-    {
-        var target = Path.Combine(fixture, "backend", "bin", "optimizer", Path.GetRelativePath(testHost, file));
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Copy(file, target);
-    }
     File.Copy(Path.Combine(repo, "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
     foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1" })
         File.Copy(Path.Combine(repo, "backend", "scripts", name), Path.Combine(scripts, name));
