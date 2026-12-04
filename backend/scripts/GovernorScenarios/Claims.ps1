@@ -1219,7 +1219,7 @@ function Test-ScenarioCleanupMarkerIsolation {
     $sameLeaf=Join-Path $outside (Split-Path $script:scenarioRoot -Leaf)
     [IO.Directory]::CreateDirectory($sameLeaf)|Out-Null
     $key='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-    $name=(Join-Path $sameLeaf 'other-rules').ToUpperInvariant()
+    $name=[IO.Directory]::CreateDirectory((Join-Path $sameLeaf 'other-rules')).FullName.ToUpperInvariant()
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try {
         New-ItemProperty -LiteralPath $key -Name $name -Value $sid -PropertyType String -ErrorAction Stop|Out-Null
