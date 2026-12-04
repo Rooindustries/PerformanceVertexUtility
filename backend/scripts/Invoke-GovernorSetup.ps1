@@ -294,6 +294,15 @@ function Get-UserLocalFolder([string]$Sid){
     return (Get-Item -LiteralPath $local -Force -ErrorAction Stop).FullName.TrimEnd('\')
 }
 
+function Get-HostAnswerData($Answer){
+    if($Answer -isnot [Management.Automation.PSCustomObject]){return $null}
+    $version=$Answer.schemaVersion
+    if(($version -isnot [int] -and $version -isnot [long]) -or $version -ne 1){return $null}
+    if($Answer.status -isnot [string] -or $Answer.status -cne 'completed'){return $null}
+    if($Answer.data -isnot [Management.Automation.PSCustomObject]){return $null}
+    return $Answer.data
+}
+
 function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
     $hostPath=if($VerdictHost){$VerdictHost}else{Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'}
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
@@ -318,9 +327,9 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
         $result=Get-Content -LiteralPath $out -Raw|ConvertFrom-Json
     } catch {return $null}
     finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    if($result.schemaVersion -ne 1 -or $result.status -cne 'completed'){return $null}
-    if($result.data.trusted -isnot [bool]){return $null}
-    return $result.data.trusted
+    $data=Get-HostAnswerData $result
+    if($null -eq $data -or $data.trusted -isnot [bool]){return $null}
+    return $data.trusted
 }
 
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
@@ -486,11 +495,12 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
             $run=Start-HostProcess $HostAction '' $path
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
-    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
+    $data=Get-HostAnswerData $run.result
+    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $null -eq $data){
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    return $run.result.data
+    return $data
 }
 
 function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
