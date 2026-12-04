@@ -270,8 +270,8 @@ try {
     $setupFunctions={param($names) foreach($definition in $setup.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and @($names|Where-Object {$a.Name -like $_}).Count},$true)){[scriptblock]::Create($definition.Extent.Text)}}
     $everyone=[Security.Principal.SecurityIdentifier]::new('S-1-1-0')
     $locks=[Collections.Generic.List[object]]::new()
-    $deny={param([string]$Rules)
-        foreach($lock in @{path=$Rules;rights='ListDirectory, ReadAttributes'},@{path=(Split-Path $Rules -Parent);rights='ListDirectory'}){
+    $deny={param([string]$Rules,[switch]$Seen)
+        foreach($lock in $(if($Seen){@{path=$Rules;rights='ListDirectory'}}else{@{path=$Rules;rights='ListDirectory, ReadAttributes'},@{path=(Split-Path $Rules -Parent);rights='ListDirectory'}})){
             $folder=[IO.DirectoryInfo]::new($lock.path);$acl=$folder.GetAccessControl('Access');$rule=[Security.AccessControl.FileSystemAccessRule]::new($everyone,$lock.rights,'Deny')
             $acl.AddAccessRule($rule);$folder.SetAccessControl($acl);$locks.Add(@{folder=$folder;rule=$rule})
         }
@@ -284,7 +284,7 @@ try {
         if($Kind -ceq 'gone'){return}
         [IO.Directory]::CreateDirectory($rules)|Out-Null
         if($Kind -cne 'none'){Write-RooIndustriesOperationJson @{enabled=$true} (Join-Path $rules 'rule.json')}
-        if($Kind -ceq 'denied'){& $deny $rules}
+        if($Kind -ceq 'denied'){& $deny $rules}elseif($Kind -ceq 'unlisted'){& $deny $rules -Seen}
     }
     try {
         $liveRules=Join-Path $root 'setup-rules-live'
@@ -417,7 +417,7 @@ try {
             if($count -ne $probe.expected){$probe.label+': '+$count+' starts, '+$seen}
         }
         Assert (@($starts).Count -eq 0) ('Resume with a worker from before Sync starts the governor only when the saved state, the pause and the rules allow it: '+(@($starts) -join '; '))
-        $discovered=foreach($probe in @{label='a rules folder setup cannot read, then a worker summary with an enabled rule';scenario=@{resume='denied';summary=$read};expected=$unknown},@{label='a confirmed present rule';scenario=@{resume='present';summary=$read};expected=$present}){
+        $discovered=foreach($probe in @{label='a rules folder setup can see but cannot list, then a worker summary with an enabled rule';scenario=@{resume='unlisted';summary=$read};expected=$unknown},@{label='a confirmed present rule';scenario=@{resume='present';summary=$read};expected=$present}){
             $seen=& $cycle 'S-1-5-21-1-2-3-1001' 'full' $probe.scenario $discoveryRoot -Unsaved
             if($seen -ne $probe.expected){$probe.label+': '+$seen}
         }
