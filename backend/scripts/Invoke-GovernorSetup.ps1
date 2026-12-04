@@ -292,15 +292,27 @@ function Get-UserLocalFolder([string]$Sid){
     return (Get-Item -LiteralPath $local -Force -ErrorAction Stop).FullName.TrimEnd('\')
 }
 
+function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
+    $hostPath=Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'
+    if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
+    $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
+    $ErrorActionPreference='Continue'
+    $text=(@($request|& $hostPath 'governor-root-verdict' '-' 2>$null) -join "`n").Trim()
+    try {$result=$text|ConvertFrom-Json} catch {return $null}
+    if($result.status -cne 'completed'){return $null}
+    return $result.data.trusted -eq $true
+}
+
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
-    if(-not $script:SetupCommonLoaded){return $false}
-    $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($null -eq $key -or $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -cne $Sid){return $false}
-    $handle=Open-RooIndustriesProtectedFolder $Root $key
-    if(-not $handle){return $false}
-    $handle.Dispose()
-    return $true
+    $verdict=Get-GovernorRootVerdict $Root $Sid
+    if($null -ne $verdict){return $verdict}
+    if($full -and $script:SetupCommonLoaded){
+        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
+    }
+    $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
+    return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
 }
 
 function Get-GovernorTasks {
