@@ -437,7 +437,7 @@ function Test-ScenarioClaimsLockReplacedInstance {
     $body+='. (Join-Path $scriptsRoot ''ProcessProfile.Common.ps1'');$outcome=''locked'';$wait=[Diagnostics.Stopwatch]::new();'
     $body+='try {Exit-RooIndustriesProcessInstanceLock (Enter-RooIndustriesProcessInstanceLock $processId $wait $created)}'
     $body+=' catch {$outcome=$_.Exception.Message};[IO.File]::WriteAllText($resultPath,(@{outcome=$outcome}|ConvertTo-Json))'
-    $mutex=[Threading.Mutex]::new($false,'Local\RooProcessControls-'+$second.Id+'-'+$created)
+    $mutex=[Threading.Mutex]::new($false,(Get-InstanceLockName $second $created))
     $owned=$false
     try {
         $owned=$mutex.WaitOne(10000)
