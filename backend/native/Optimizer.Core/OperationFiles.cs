@@ -216,10 +216,15 @@ public static class OperationFiles
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             var save = new RooIndustriesFileReplace();
+            var legacy = false;
             save.Run(null, () =>
             {
-                if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
-                if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
+                published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
+                if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
+                legacy = !published;
+            });
+            if (legacy) save.Run(null, () =>
+            {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
                 if (!published && !replace) Fail();
             });
@@ -233,7 +238,7 @@ public static class OperationFiles
                 Replacing?.Invoke(name);
 #endif
                 if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
-            }, name, target);
+            }, name, target, ignoreMetadataErrors: true);
             published = true;
         }
 

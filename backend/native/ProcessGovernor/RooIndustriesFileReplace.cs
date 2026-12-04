@@ -25,32 +25,46 @@ public sealed class RooIndustriesFileReplace
         this.sleep = sleep;
     }
 
-    public void Swap(Action confirm, string temporary, string target)
+    public void Swap(Action confirm, string temporary, string target, bool ignoreMetadataErrors)
     {
-        Run(confirm, delegate
+        bool exists = false, gone = false;
+        Run(delegate
         {
+            exists = File.Exists(target);
+            confirm();
+        }, delegate
+        {
+            if (!exists)
+            {
+                File.Move(temporary, target);
+                return;
+            }
             try
             {
-                if (File.Exists(target)) File.Replace(temporary, target, null, true);
-                else File.Move(temporary, target);
+                File.Replace(temporary, target, null, ignoreMetadataErrors);
             }
             catch (IOException error)
             {
                 int code = error.HResult & 0xffff;
                 if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
-                File.Move(temporary, target);
+                gone = true;
             }
         });
+        if (gone) Run(confirm, delegate { File.Move(temporary, target); });
     }
 
     public void Run(Action confirm, Action replace)
     {
         while (true)
         {
-            if (refused != null && elapsed() >= Bound) ExceptionDispatchInfo.Capture(refused).Throw();
-            if (confirm != null) confirm();
             try
             {
+                if (confirm != null) confirm();
+                if (elapsed() >= Bound)
+                {
+                    if (refused != null) ExceptionDispatchInfo.Capture(refused).Throw();
+                    throw new TimeoutException("The save did not finish within 2 seconds, so the file was left as it was.");
+                }
                 replace();
                 return;
             }

@@ -375,12 +375,14 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
+            bool legacy = false;
             save.Run(null, delegate {
-                if (Renamed(22, 3)) { published = true; return; }
+                published = Renamed(22, 3);
                 int refused = Marshal.GetLastWin32Error();
-                if (refused != 1 && refused != 50 && refused != 87) Fail();
-                published = Renamed(3, 1);
+                if (!published && refused != 1 && refused != 50 && refused != 87) Fail();
+                legacy = !published;
             });
+            if (legacy) save.Run(null, delegate { published = Renamed(3, 1); });
             if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
@@ -388,7 +390,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         }
         save.Swap(delegate {
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
-        }, Name, target);
+        }, Name, target, false);
         published = true;
     }
     public void Dispose() {
@@ -455,32 +457,46 @@ public sealed class RooIndustriesFileReplace
         this.sleep = sleep;
     }
 
-    public void Swap(Action confirm, string temporary, string target)
+    public void Swap(Action confirm, string temporary, string target, bool ignoreMetadataErrors)
     {
-        Run(confirm, delegate
+        bool exists = false, gone = false;
+        Run(delegate
         {
+            exists = File.Exists(target);
+            confirm();
+        }, delegate
+        {
+            if (!exists)
+            {
+                File.Move(temporary, target);
+                return;
+            }
             try
             {
-                if (File.Exists(target)) File.Replace(temporary, target, null, true);
-                else File.Move(temporary, target);
+                File.Replace(temporary, target, null, ignoreMetadataErrors);
             }
             catch (IOException error)
             {
                 int code = error.HResult & 0xffff;
                 if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
-                File.Move(temporary, target);
+                gone = true;
             }
         });
+        if (gone) Run(confirm, delegate { File.Move(temporary, target); });
     }
 
     public void Run(Action confirm, Action replace)
     {
         while (true)
         {
-            if (refused != null && elapsed() >= Bound) ExceptionDispatchInfo.Capture(refused).Throw();
-            if (confirm != null) confirm();
             try
             {
+                if (confirm != null) confirm();
+                if (elapsed() >= Bound)
+                {
+                    if (refused != null) ExceptionDispatchInfo.Capture(refused).Throw();
+                    throw new TimeoutException("The save did not finish within 2 seconds, so the file was left as it was.");
+                }
                 replace();
                 return;
             }

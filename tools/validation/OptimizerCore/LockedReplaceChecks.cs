@@ -10,11 +10,13 @@ static class LockedReplaceChecks
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(25);
 
-    private enum Step { Saved, SavedLate, Held, HeldAgain, HeldLate, Denied, DeniedLate, Unsupported, Swapped }
+    private enum Step { Saved, SavedLate, Held, HeldAgain, HeldLate, Denied, DeniedLate, Unsupported, UnsupportedLate, CheckedLate, Swapped, SwappedLate }
 
     private readonly record struct Result(string Outcome, int Attempts, int Sleeps);
 
     private sealed class NapsUsedUp : Exception;
+
+    private sealed class AskedAgain : Exception;
 
     public static void Holder(string path, int milliseconds)
     {
@@ -83,6 +85,39 @@ static class LockedReplaceChecks
             check(error is not null && error.HResult == SharingViolation && elapsed >= TimeSpan.FromSeconds(1.9) && elapsed < TimeSpan.FromSeconds(2.6) && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
                 $"A save refused first by the handle rename and then by the path replace still stops at one 2 s deadline ({elapsed.TotalMilliseconds:F0} ms): " + error?.Message);
 
+            OperationFiles.RenameRefusal = () =>
+            {
+                Thread.Sleep(1050);
+                return NotSupported;
+            };
+            var slow = Stopwatch.StartNew();
+            error = null;
+            try { OperationFiles.WriteBytes(path, Bytes(14)); } catch (Exception failure) { error = failure; }
+            Console.WriteLine($"Save whose handle renames answer slowly: {slow.ElapsedMilliseconds} ms {error?.Message}");
+            check(error is TimeoutException && File.ReadAllBytes(path).SequenceEqual(Bytes(2)) && !OperationFiles.Temporaries(path).Any(),
+                "A save whose handle renames use up its 2 s starts no path replace after the deadline: " + error?.Message);
+
+            OperationFiles.RenameRefusal = () => NotSupported;
+            var checks = 0;
+            OperationFiles.Replacing = name =>
+            {
+                if (++checks == 2) Thread.Sleep(2100);
+            };
+            (error, elapsed) = WriteWhileHeld(path, 15, 700);
+            Console.WriteLine($"Save whose ownership check ends past the deadline: {elapsed.TotalMilliseconds:F0} ms {error?.Message}");
+            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                "A save whose ownership check ends past the deadline starts no replace after it and reports the hold: " + error?.Message);
+
+            checks = 0;
+            OperationFiles.Replacing = name =>
+            {
+                if (++checks == 2) { Thread.Sleep(2100); throw new IOException("The late ownership check failed."); }
+            };
+            (error, _) = WriteWhileHeld(path, 16, 700);
+            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+                "An ownership check that fails past the deadline leaves the hold's error as the save's error: " + error?.Message);
+            OperationFiles.Replacing = null;
+
             OperationFiles.RenameRefusal = null;
             OperationFiles.WriteBytes(path, Bytes(2));
             var refusal = new IOException("The save itself was refused.");
@@ -144,28 +179,39 @@ static class LockedReplaceChecks
         var fallback = false;
         int? lastHold = null;
         var slept = 0;
-        for (var attempt = 0; ; attempt++)
+        var used = 0;
+        string Late() => lastHold is int held ? $"error {held}" : "late";
+        while (true)
         {
-            if (lastHold is int held && now >= Deadline) return new($"error {held}", attempt, slept);
-            if (attempt == plan.Length) return new("asked again", attempt + 1, slept);
+            if (fallback && used < plan.Length && plan[used] is Step.CheckedLate or Step.Swapped or Step.SwappedLate)
+            {
+                var check = plan[used];
+                if (check is Step.CheckedLate or Step.SwappedLate) now += Deadline;
+                if (check is Step.Swapped or Step.SwappedLate)
+                    return new(now >= Deadline && lastHold is int inTime ? $"error {inTime}" : $"error {used}", used + 1, slept);
+                used++;
+            }
+            if (now >= Deadline) return new(Late(), used, slept);
+            if (used == plan.Length) return new("asked again", used + 1, slept);
+            var attempt = used++;
             var step = plan[attempt];
-            if (step == Step.Unsupported && fallback || step == Step.Swapped && !fallback) return null;
-            if (step == Step.Swapped) return new($"error {attempt}", attempt + 1, slept);
-            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate) now += Deadline;
-            var reported = now >= Deadline && lastHold is int inTime ? inTime : attempt;
+            if (step is Step.CheckedLate or Step.Swapped or Step.SwappedLate || step is Step.Unsupported or Step.UnsupportedLate && fallback) return null;
+            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate or Step.UnsupportedLate) now += Deadline;
+            var reported = now >= Deadline && lastHold is int lastInTime ? lastInTime : attempt;
             switch (step)
             {
                 case Step.Saved or Step.SavedLate:
-                    return new("saved", attempt + 1, slept);
-                case Step.Unsupported:
+                    return new("saved", used, slept);
+                case Step.Unsupported or Step.UnsupportedLate:
+                    if (now >= Deadline) return new(Late(), used, slept);
                     fallback = true;
                     continue;
                 case Step.Denied or Step.DeniedLate:
-                    return new($"error {reported}", attempt + 1, slept);
+                    return new($"error {reported}", used, slept);
             }
-            if (now >= Deadline) return new($"error {reported}", attempt + 1, slept);
+            if (now >= Deadline) return new($"error {reported}", used, slept);
             lastHold = attempt;
-            if (slept == naps.Length) return new("naps used up", attempt + 1, slept);
+            if (slept == naps.Length) return new("naps used up", used, slept);
             now += naps[slept++];
         }
     }
@@ -183,14 +229,14 @@ static class LockedReplaceChecks
         });
         bool Attempt(bool fallback)
         {
-            if (used == plan.Length) { used++; throw new TimeoutException(); }
+            if (used == plan.Length) { used++; throw new AskedAgain(); }
             var index = used++;
             var step = plan[index];
-            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate) now += Deadline;
+            if (step is Step.SavedLate or Step.HeldLate or Step.DeniedLate or Step.UnsupportedLate) now += Deadline;
             return step switch
             {
                 Step.Saved or Step.SavedLate => true,
-                Step.Unsupported when !fallback => false,
+                Step.Unsupported or Step.UnsupportedLate when !fallback => false,
                 Step.Held or Step.HeldAgain or Step.HeldLate => throw new IOException($"error {index}", SharingViolation),
                 Step.Denied or Step.DeniedLate => throw new UnauthorizedAccessException($"error {index}"),
                 _ => throw new InvalidOperationException($"{step} reached attempt {index}"),
@@ -199,16 +245,23 @@ static class LockedReplaceChecks
         try
         {
             var published = false;
-            save.Run(null, () => published = Attempt(false));
+            var legacy = false;
+            save.Run(null, () => legacy = !(published = Attempt(false)));
+            if (legacy) save.Run(null, () => { });
             if (!published)
                 save.Run(() =>
                 {
-                    if (used < plan.Length && plan[used] == Step.Swapped) throw new IOException($"error {used++}");
+                    if (used == plan.Length || plan[used] is not (Step.CheckedLate or Step.Swapped or Step.SwappedLate)) return;
+                    var check = plan[used];
+                    if (check is Step.CheckedLate or Step.SwappedLate) now += Deadline;
+                    if (check is Step.Swapped or Step.SwappedLate) throw new IOException($"error {used++}");
+                    used++;
                 }, () => Attempt(true));
             return new("saved", used, slept);
         }
         catch (NapsUsedUp) { return new("naps used up", used, slept); }
-        catch (TimeoutException) { return new("asked again", used, slept); }
+        catch (AskedAgain) { return new("asked again", used, slept); }
+        catch (TimeoutException) { return new("late", used, slept); }
         catch (Exception failure) { return new(failure.Message, used, slept); }
     }
 

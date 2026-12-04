@@ -2091,14 +2091,21 @@ public sealed class RooIndustriesProcessGovernor
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
             RooIndustriesFileReplace save = new RooIndustriesFileReplace();
-            save.Run(null, delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path)); });
+            bool legacy = false;
+            save.Run(null, delegate
+            {
+                published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path), RenameInfoEx, ReplacePosix);
+                if (!published && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+                legacy = !published;
+            });
+            if (legacy) save.Run(null, delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path), RenameInfo, ReplaceExisting); });
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
             save.Swap(delegate
             {
                 if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            }, temporary, path);
+            }, temporary, path, false);
             published = true;
         }
         finally
@@ -2128,17 +2135,14 @@ public sealed class RooIndustriesProcessGovernor
         }
     }
 
-    private static bool Renamed(Microsoft.Win32.SafeHandles.SafeFileHandle file, string path)
+    private static bool Renamed(Microsoft.Win32.SafeHandles.SafeFileHandle file, string path, int kind, byte flags)
     {
         byte[] name = System.Text.Encoding.Unicode.GetBytes(path);
         byte[] rename = new byte[24 + name.Length];
-        rename[0] = ReplacePosix;
+        rename[0] = flags;
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
-        if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
-        if (Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-        rename[0] = ReplaceExisting;
-        return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
+        return SetFileInformationByHandle(file, kind, rename, rename.Length);
     }
 
     private static string FileIdentity(string path)
