@@ -553,12 +553,12 @@ function Test-ScenarioIdleExitWatchOrders {
     Set-Item function:Start-Sleep ([scriptblock]::Create($binding+'param('+[Management.Automation.ProxyCommand]::GetParamBlock($sleep)+')'+$spent))
     $runs=@{A=[Guid]::NewGuid().ToString('B');B=[Guid]::NewGuid().ToString('B')}
     $engines=@{'0'=0;P=$PID;x=3}
-    $tails=@('','e','B0','BP')
+    $tails=@('','e','B0','BP','e B0','e BP','B0 e','B0 BP','BP e')
     $count=0
     $missed=[Collections.Generic.List[string]]::new()
     $shapes=[Collections.Generic.List[object]]::new()
-    foreach($waiting in 0..1){
-        foreach($starting in 0..1){
+    foreach($waiting in 0..2){
+        foreach($starting in 0..3){
             foreach($listed in 0..3){
                 foreach($kind in 'P','x','Px'){foreach($tail in $tails){$shapes.Add(@($waiting,$starting,$listed,$kind,$tail))}}
             }
