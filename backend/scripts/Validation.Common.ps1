@@ -180,6 +180,46 @@ foreach($folder in @($plan.folders)){
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
 
+function New-RooIndustriesMachineKeys([string]$Path,[scriptblock]$BeforeCreate={}){
+    if(-not ('RooIndustriesMachineKey' -as [type])){
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesMachineKey {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
+    public static bool CreateNew(string path) {
+        IntPtr key; int disposition;
+        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
+        if (status != 0) throw new System.ComponentModel.Win32Exception(status);
+        RegCloseKey(key);
+        return disposition == 1;
+    }
+}
+'@
+    }
+    $created=New-Object System.Collections.Generic.List[string]
+    $prefix=''
+    foreach($part in $Path.Split('\')){
+        $prefix=if($prefix){$prefix+'\'+$part}else{$part}
+        & $BeforeCreate $prefix
+        if([RooIndustriesMachineKey]::CreateNew($prefix)){$created.Add($prefix)}
+    }
+    return ,$created
+}
+
+function Remove-RooIndustriesCreatedMachineKeys($Created){
+    for($index=$Created.Count-1;$index -ge 0;$index--){
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Created[$index])
+        if($key){
+            $empty=($key.ValueCount+$key.SubKeyCount) -eq 0
+            $key.Dispose()
+            if(-not $empty){return}
+        }
+        [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($Created[$index],$false)
+    }
+}
+
 function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[DateTime]$ProtectedAtUtc=[DateTime]::UtcNow) {
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
     $acl=[Security.AccessControl.DirectorySecurity]::new()

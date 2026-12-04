@@ -4,17 +4,20 @@ function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $hklm=[Microsoft.Win32.Registry]::LocalMachine
-$created=$null
-foreach($level in 'SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey){
-    $existing=$hklm.OpenSubKey($level)
-    if($existing){$existing.Dispose()}elseif(-not $created){$created=$level}
-}
+$created=@()
+$scratch='SOFTWARE\RooIndustriesMarkerPaths-'+[Guid]::NewGuid().ToString('N')
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))
 $names=@($long.ToUpperInvariant(),($long+'\ghost').ToUpperInvariant(),($long+'\inner').ToUpperInvariant(),($long+'\bare').ToUpperInvariant())
 try {
+    $other={param($Level) if($Level -eq $scratch+'\GovernorRoots'){$hklm.CreateSubKey($Level).Dispose()}}.GetNewClosure()
+    Remove-RooIndustriesCreatedMachineKeys (New-RooIndustriesMachineKeys ($scratch+'\GovernorRoots') $other)
+    $kept=$hklm.OpenSubKey($scratch+'\GovernorRoots')
+    Check ($null -ne $kept) 'Cleanup keeps a key another writer created just before the test did'
+    $kept.Dispose()
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
     if($short -eq $long -or $short -notmatch '~'){Write-Output 'SKIP This volume has no 8.3 short names, so a short path cannot be produced here';return}
+    $created=New-RooIndustriesMachineKeys $markerKey
     Protect-RooIndustriesFixtureFolder $long $markerKey
     $key=$hklm.OpenSubKey($markerKey,$true)
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -65,16 +68,8 @@ try {
         foreach($name in $names){foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
         $key.Dispose()
     }
-    if($created){
-        foreach($level in @('SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey)|Where-Object{$_.Length -ge $created.Length}|Sort-Object Length -Descending){
-            $remaining=$hklm.OpenSubKey($level)
-            if(-not $remaining){continue}
-            $empty=($remaining.ValueCount+$remaining.SubKeyCount) -eq 0
-            $remaining.Dispose()
-            if(-not $empty){break}
-            $hklm.DeleteSubKey($level)
-        }
-    }
+    Remove-RooIndustriesCreatedMachineKeys $created
+    $hklm.DeleteSubKeyTree($scratch,$false)
     if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}
 }
 Check (-not (Test-Path -LiteralPath $long)) 'Marker path validation removes its folder'
