@@ -245,6 +245,7 @@ try
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
     await ProfilePointerChecks.Run(stranded, fixture, repo);
+    SavedSettingsChecks.Run(stranded, fixture);
     Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
 }
 finally

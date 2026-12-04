@@ -16,5 +16,5 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='settings.upstreamCatalog';st
     catalogId=$catalog.catalogId;capturedDate=$catalog.capturedDate;sourceSnapshots=$catalog.sourceSnapshots;safetyPolicy=$catalog.safetyPolicy;
     collection=$Collection;totalCount=$entries.Count;offset=$Offset;limit=$Limit;entries=@($entries|Select-Object -Skip $Offset -First $Limit);
     catalogSummary=$catalog.summary}
-if($OutputPath){Write-RooIndustriesOperationJson $result $OutputPath}
+if($OutputPath){Write-RooIndustriesOperationResult $result $OutputPath}
 $result|ConvertTo-Json -Depth 32

@@ -201,9 +201,9 @@ public sealed class UpdateService
             var root = Storage();
             var pendingPath = Path.Combine(root, "pending-install.json");
             PendingUpdate? pending = null;
-            if (File.Exists(pendingPath))
+            if (OperationFiles.TryRead<PendingUpdate>(pendingPath, out var recorded))
             {
-                pending = OperationFiles.Read<PendingUpdate>(pendingPath);
+                pending = recorded;
                 if (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
                     !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The pending update record is inconsistent. Check the update folder before trying again.");
@@ -211,7 +211,7 @@ public sealed class UpdateService
                 var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
                 AppLog.Write("update", message);
-                File.Delete(pendingPath);
+                OperationFiles.Delete(pendingPath);
                 if (success)
                 {
                     try
@@ -231,8 +231,8 @@ public sealed class UpdateService
             foreach (var candidate in candidates)
             {
                 var path = Path.Combine(candidate.Folder, "manifest.json");
-                if (!File.Exists(path) || new FileInfo(path).Length > UpdateFeed.MaximumBodyBytes) continue;
-                var bytes = OperationFiles.ReadAllBytes(path);
+                if (OperationFiles.Classify<JsonElement>(path).Source is not { } saved || new FileInfo(saved).Length > UpdateFeed.MaximumBodyBytes) continue;
+                var bytes = OperationFiles.ReadBytes<JsonElement>(path);
                 var result = UpdateFeed.Verify(bytes, 200, _feed, CurrentVersion);
                 LogFeed(Describe(result), "Cached feed");
                 if (result.Kind != UpdateFeedKind.Available || result.Release is not { } release || release.Version != candidate.Name) continue;
@@ -456,7 +456,7 @@ public sealed class UpdateService
             Refuse("Couldn't install the update. " + error.Message);
             if (!_handoff && _root is not null)
             {
-                try { File.Delete(Path.Combine(_root, "pending-install.json")); }
+                try { OperationFiles.Delete(Path.Combine(_root, "pending-install.json")); }
                 catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { AppLog.Write("update", "The pending update record could not be removed: " + cleanup.Message); }
             }
         }

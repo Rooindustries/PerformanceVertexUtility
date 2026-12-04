@@ -129,6 +129,21 @@ static class FirmwarePageChecks
                     && Calls("/i").Length == 1 && File.ReadAllText(state) == "01|9";
             });
 
+            await Scenario("BIOS history still shows the pending restart when its journal was left under its temporary name", async () =>
+            {
+                var journal = Path.Combine(writing!, "journal.json");
+                var temporary = OperationFiles.TemporaryPath(journal);
+                File.Move(journal, temporary);
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(-30));
+                try
+                {
+                    var reopened = new FirmwareViewModel();
+                    await reopened.InitializeAsync();
+                    return reopened.History.Count(row => row.Directory == writing && row.Label.EndsWith("Restart pending", StringComparison.Ordinal)) == 1;
+                }
+                finally { if (!File.Exists(journal) && File.Exists(temporary)) File.Move(temporary, journal); }
+            });
+
             await Scenario("Start over discards the picks on purpose and loads fresh settings", async () =>
             {
                 var page = await Revisit();

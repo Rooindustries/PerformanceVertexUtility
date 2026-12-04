@@ -198,7 +198,9 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
             if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){continue}
             if(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)}).Count){continue}
             foreach($name in @('.migrating','.migrated')){
-                $file=Get-Item -LiteralPath (Join-Path $folder.FullName $name) -Force -ErrorAction SilentlyContinue
+                $record=Get-RooIndustriesOperationState (Join-Path $folder.FullName $name)
+                if($record.state -eq 'Finishing' -and $name -eq '.migrating'){return $true}
+                $file=if($record.source){Get-Item -LiteralPath $record.source -Force -ErrorAction SilentlyContinue}
                 if(-not $file -or $file.PSIsContainer -or ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device)) -or $file.Length -gt 65536){continue}
                 $stream=Open-RooIndustriesSharedRead $file.FullName
                 try {

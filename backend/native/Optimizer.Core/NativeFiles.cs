@@ -352,7 +352,25 @@ internal static class NativeFiles
         catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException) { return (PathWalk.Unknown, null); }
     }
 
-    public static byte[]? ReadBounded(string folder, string name, int limit, out string? refusal)
+    public static byte[]? ReadBounded(string folder, string name, int limit, Func<byte[], bool> accept, out string? refusal)
+    {
+        var full = Path.Combine(PolicyRootSecurity.Normalize(folder), name);
+        for (var attempt = 0; ; attempt++)
+        {
+            var record = OperationFiles.Classify(full, accept);
+            if (record.State == RecordState.Finishing && attempt >= 40) throw new FileNotFoundException(OperationFiles.Finishing, full);
+            if (record.State == RecordState.Finishing) { Thread.Sleep(5); continue; }
+            refusal = null;
+            if (record.Source is not { } source) return null;
+            var bytes = Bounded(folder, Path.GetFileName(source), limit, out refusal);
+            if (bytes is null && refusal is null && attempt < 40) continue;
+            if (record.State == RecordState.Live || bytes is null) return bytes;
+            try { return accept(bytes) ? bytes : null; }
+            catch { return null; }
+        }
+    }
+
+    private static byte[]? Bounded(string folder, string name, int limit, out string? refusal)
     {
         refusal = null;
         folder = PolicyRootSecurity.Normalize(folder);

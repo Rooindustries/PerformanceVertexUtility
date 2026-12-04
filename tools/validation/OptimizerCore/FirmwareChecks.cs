@@ -203,6 +203,15 @@ Value =0A
             var vcoreProvider = new VcoreProvider(); var vcoreFlow = new FirmwareWorkflow(vcoreProvider, Path.Combine(root, "vcore"));
             var vcoreLoad = vcoreFlow.Load();
             var vcoreQuestion = vcoreFlow.Read(vcoreLoad).Questions.Single(q => q.Name == "Internal CPU Vcore 1.079V" && q.Text.Contains("Token =2A9B", StringComparison.Ordinal));
+            var carriedLoad = vcoreFlow.Load();
+            var carriedSession = Path.Combine(carriedLoad, "session.json");
+            var carriedTemporary = OperationFiles.TemporaryPath(carriedSession);
+            File.Move(carriedSession, carriedTemporary);
+            File.SetLastWriteTimeUtc(carriedTemporary, DateTime.UtcNow.AddSeconds(-30));
+            string? carriedHash = null;
+            try { carriedHash = vcoreFlow.Review(carriedLoad, new Dictionary<string, string> { [vcoreQuestion.Id] = "5" }); }
+            catch (FileNotFoundException) { }
+            check(carriedHash is not null && !File.Exists(carriedSession), "A BIOS export whose record was left under its temporary name is reviewed from the bytes it read, without publishing it");
             var vcoreHash = vcoreFlow.Review(vcoreLoad, new Dictionary<string, string> { [vcoreQuestion.Id] = "5" });
             vcoreProvider.Vcore = "1.078V"; vcoreProvider.Crc = "91DA1C04";
             var driftMessage = "";

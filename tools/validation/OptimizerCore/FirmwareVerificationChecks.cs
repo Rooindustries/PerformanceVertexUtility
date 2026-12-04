@@ -165,6 +165,12 @@ static class FirmwareVerificationChecks
             var storedNoEffectRestored = store.CompleteRestoration(storedNoEffectDone.Id, storedNoEffectDone.Binding, inverseRestoration);
             check(storedNoEffectRestored.ConfirmedUnchanged && store.ReadConfirmedUnchanged().Count == 1,
                 "A stored and persisted setting with an independently measured unchanged effect reaches the collapsed menu after inverse restoration");
+            var trialPath = Path.Combine(root, storedNoEffectRestored.Id + ".json");
+            var trialTemporary = OperationFiles.TemporaryPath(trialPath);
+            File.Move(trialPath, trialTemporary);
+            File.SetLastWriteTimeUtc(trialTemporary, DateTime.UtcNow.AddSeconds(-30));
+            check(store.ReadConfirmedUnchanged().Count == 1, "A confirmed unchanged trial left only under its temporary name stays in the collapsed menu");
+            File.Move(trialTemporary, trialPath);
 
             var inadequate = store.BeginTrial(binding, "00", "01", trialStart);
             store.Record(inadequate.Id, inadequate.Binding, FirmwareTrialStatuses.ValueStored, review, write, changed);

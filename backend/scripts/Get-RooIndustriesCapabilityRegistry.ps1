@@ -93,7 +93,9 @@ if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
     if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
         throw "OutputPath parent does not exist: $parent"
     }
-    Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8
+    . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+    $outputLease = Lock-RooIndustriesOperation $resolvedOutputPath
+    try { Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8 } finally { $outputLease.Dispose() }
 }
 
 $json

@@ -350,7 +350,7 @@ public sealed class FirmwareVerificationStore
     }
 
     public IReadOnlyList<FirmwareVerificationTrial> ReadConfirmedUnchanged()
-        => Directory.EnumerateFiles(_root, "*.json", SearchOption.TopDirectoryOnly)
+        => OperationFiles.Records<FirmwareVerificationTrial>(_root, "*.json")
             .Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _))
             .Select(path => Read(Path.GetFileNameWithoutExtension(path)))
             .Where(trial => trial.ConfirmedUnchanged)
@@ -360,7 +360,7 @@ public sealed class FirmwareVerificationStore
         string packageFingerprint, string currentExportPath)
     {
         var trials = new List<FirmwareVerificationTrial>();
-        foreach (var path in Directory.EnumerateFiles(_root, "*.json", SearchOption.TopDirectoryOnly).Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _)))
+        foreach (var path in OperationFiles.Records<FirmwareVerificationTrial>(_root, "*.json").Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _)))
         {
             try { trials.Add(Read(Path.GetFileNameWithoutExtension(path))); }
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
@@ -606,14 +606,14 @@ public sealed class FirmwareVerificationStore
         var directory = Path.GetDirectoryName(Path.GetFullPath(evidence.FilePath))!;
         var journal = ReadArtifact<FirmwareJournal>(evidence.FilePath);
         var reviewPath = Path.Combine(directory, "review.json");
-        var reviewHash = OperationFiles.HashFile(reviewPath);
+        var reviewHash = OperationFiles.ReadHashed<FirmwareReview>(reviewPath).Hash;
         if (journal.ReviewHash != reviewHash || journal.Result is null)
             throw new InvalidDataException("The firmware journal is missing its exact review or native command result.");
         if (rejected ? journal.Result.Succeeded || journal.Status != "needsAttention" : !journal.Result.Succeeded
             || journal.Status is not ("restartRequired" or "applied"))
             throw new InvalidDataException("The firmware journal outcome does not authorize this trial status.");
         ValidateReviewArtifact(trial, new FirmwareVerificationEvidence(FirmwareEvidencePhases.Review, "workflowReview", FirmwareBehaviorOutcomes.NotApplicable, trial.TestValue,
-            trial.Binding.BootIdentity, reviewPath, OperationFiles.HashFile(reviewPath), "", "", "review", evidence.CapturedAt), inverse);
+            trial.Binding.BootIdentity, reviewPath, reviewHash, "", "", "review", evidence.CapturedAt), inverse);
     }
 
     private static void ValidateRestorationArtifact(FirmwareVerificationTrial trial, FirmwareVerificationEvidence evidence)

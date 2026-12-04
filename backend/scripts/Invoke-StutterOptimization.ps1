@@ -177,7 +177,7 @@ try {
         status = 'failed'
         executionMode = 'blocked'
         changedItems = @($deletedRecords.ToArray())
-        rollback = if ($rollbackManifestPath -and (Test-Path -LiteralPath $rollbackManifestPath -PathType Leaf)) { [pscustomobject]@{ rollbackManifestPath = $rollbackManifestPath; backupRoot = $resolvedBackupRoot; backupRecords = @($backupRecords.ToArray()); restoreSupported = $true } } else { $null }
+        rollback = if ($rollbackManifestPath -and (Test-RooIndustriesOperationWriteStarted $rollbackManifestPath)) { [pscustomobject]@{ rollbackManifestPath = $rollbackManifestPath; backupRoot = $resolvedBackupRoot; backupRecords = @($backupRecords.ToArray()); restoreSupported = $true } } else { $null }
         summary = [pscustomobject]@{ willChangeSystem = $false; willLaunchUtilities = $false; deletedCount = $deletedRecords.Count; backupCount = $backupRecords.Count }
         warnings = @()
         errors = @((New-RooIndustriesStutterIssue 'STUTTER_APPLY_FAILED' $_.Exception.Message 'error' $OptimizationId $true 'Check fixture paths and retry.' $null))

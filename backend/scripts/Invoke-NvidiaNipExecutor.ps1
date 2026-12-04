@@ -104,8 +104,8 @@ try {
     $rollbackExportPresent = $false
     if ($Operation -eq 'Restore' -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
         $resolvedRequestedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
-        if (Test-Path -LiteralPath $resolvedRequestedRollbackManifestPath) {
-            $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath
+        $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath -Optional
+        if ($null -ne $persistedRollbackManifest) {
             $catalogProfile = Get-RooIndustriesNvidiaNipProfile (Read-RooIndustriesNvidiaNipCatalog $CatalogPath) $ProfileId
             $manifestExportPath = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'exportPath' '')
             $savedProfileId = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'profileId' '')

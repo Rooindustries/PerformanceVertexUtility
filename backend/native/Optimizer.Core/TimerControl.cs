@@ -90,13 +90,13 @@ public static class TimerControl
     }
     private static TimerWorkerState? State(Roots roots)
     {
-        var state = Parse(NativeFiles.ReadBounded(roots.State, "session.json", 1 << 16, out _));
+        var state = Parse(NativeFiles.ReadBounded(roots.State, "session.json", 1 << 16, saved => Parse(saved) is not null, out _));
         if (state is null || !string.Equals(state.Launch.Root, roots.Control, StringComparison.OrdinalIgnoreCase)) return null;
         return Retirements(roots).Contains(state.Launch.SessionId) ? null : state;
     }
     private static string[] Retirements(Roots roots)
     {
-        try { return NativeFiles.ReadBounded(roots.Control, "retired.json", 1 << 16, out _) is { } bytes ? OperationFiles.Deserialize<Retired>(bytes).Sessions ?? [] : []; }
+        try { return NativeFiles.ReadBounded(roots.Control, "retired.json", 1 << 16, saved => OperationFiles.Deserialize<Retired>(saved) is not null, out _) is { } bytes ? OperationFiles.Deserialize<Retired>(bytes).Sessions ?? [] : []; }
         catch (Exception error) when (error is not OutOfMemoryException) { return []; }
     }
     private static void Retire(Roots roots, string session)
@@ -162,7 +162,7 @@ public static class TimerControl
         OperationFiles.Write(path, launch);
         ProcessInfo created;
         try { created = LaunchWorker(executable, command, userToken, autostart); }
-        catch { File.Delete(path); throw; }
+        catch { OperationFiles.Delete(path); throw; }
         using var worker = new SafeProcessHandle(created.Process, ownsHandle: true);
         CloseHandle(created.Thread);
         try
@@ -234,13 +234,13 @@ public static class TimerControl
             if (stopped?.ReleaseStatus is < 0 && (running || state.ReleaseStatus is not < 0) || running && (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.Released && stopped.ReleaseStatus is null)) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             Retire(roots, state.Launch.SessionId);
         }
-        foreach (var name in new[] { "launch.json", "stop.json" }) File.Delete(Path.Combine(roots.Control, name));
-        if (!Split(roots)) File.Delete(StatePath(roots));
+        foreach (var name in new[] { "launch.json", "stop.json" }) OperationFiles.Delete(Path.Combine(roots.Control, name));
+        if (!Split(roots)) OperationFiles.Delete(StatePath(roots));
     }
     internal static bool EndLegacyWorker(string operations, Action? found)
     {
         var folder = Path.Combine(PolicyRootSecurity.Normalize(operations), OperationsFolder.TimerFolder);
-        var state = Parse(NativeFiles.ReadBounded(folder, "session.json", 1 << 16, out _));
+        var state = Parse(NativeFiles.ReadBounded(folder, "session.json", 1 << 16, saved => Parse(saved) is not null, out _));
         if (state is null || !state.Acquired || state.Released) return false;
         var identified = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out var error);
         if (identified == ProcessStopResult.Error) throw new Win32Exception(error);
@@ -326,11 +326,10 @@ public static class TimerControl
             while (true)
             {
                 var path = Path.Combine(roots.Control, "stop.json");
-                if (File.Exists(path))
-                {
-                    var stop = ReadJson<TimerLaunch>(path);
-                    if (stop == launch) break;
-                }
+                bool stopped;
+                try { stopped = OperationFiles.TryRead<TimerLaunch>(path, out var stop) && stop == launch; }
+                catch (IOException error) when (error.Message == OperationFiles.Finishing || (error.HResult & 0xffff) is 32 or 33) { stopped = false; }
+                if (stopped) break;
                 Thread.Sleep(100);
             }
         }

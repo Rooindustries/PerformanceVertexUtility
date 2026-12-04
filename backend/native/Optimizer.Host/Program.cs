@@ -52,8 +52,7 @@ try
     void RequireEarlierReceipts()
     {
         if (request.FixturePath is not null) return;
-        var downloads = Path.Combine(OperationsFolder.DefaultRoot, "download-blockers");
-        foreach (var receipt in new[] { Path.Combine(OperationsFolder.DefaultRoot, "ultimate-plan.json") }.Concat(Directory.Exists(downloads) ? Directory.EnumerateFiles(downloads, "*.json") : []))
+        foreach (var receipt in EarlierVersion.Receipts(OperationsFolder.DefaultRoot))
             PolicyRootSecurity.RequireConfirmedEarlierVersion(receipt, request.AcceptEarlierVersion == true);
     }
     var engine = new ProcessControlEngine(Excluded, ProcessControlEngine.UserWait);
@@ -140,7 +139,7 @@ try
                 throw new InvalidOperationException(ProtectedSessions.LauncherClosed);
             }
             data = new ProtectedSessions(Excluded).Preview(sessionLauncher, sessionGame, sessionControls, request.AcceptLauncherScope == true);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data);
+            OperationFiles.WriteResult(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data);
             break;
         case "protected-session-check":
             data = new ProtectedSessions(Excluded).Check(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"));
@@ -185,7 +184,7 @@ try
             break;
         case "process-preview":
             data = engine.Preview(request.ProcessId ?? throw new InvalidDataException("Process ID is required."), request.Controls ?? [], request.CpuSelection);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProcessControlPreview)data);
+            OperationFiles.WriteResult(Require(request.OutputPath, "output path"), (ProcessControlPreview)data);
             break;
         case "process-apply":
             RequireConfirmation(request);
@@ -348,8 +347,7 @@ static Func<ITweakStore>? FixtureRestoreStore(HostRequest request) =>
 #else
     null;
 #endif
-static void WriteNewTweakPreview(string path, object plan) =>
-    OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
+static void WriteNewTweakPreview(string path, object plan) => OperationFiles.WriteResult(path, plan, replace: false);
 
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {
