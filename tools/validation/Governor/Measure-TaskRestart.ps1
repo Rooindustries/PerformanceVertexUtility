@@ -50,10 +50,9 @@ try {
 } finally {
     $cleanupErrors=@()
     foreach($case in $cases){
-        try{
-            if(Get-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $case.name -Confirm:$false}
-            Get-CaseProcess $case|Stop-Process -Force
-        }catch{$cleanupErrors+=$case.name+': '+$_.Exception.Message}
+        try{if(Get-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $case.name -Confirm:$false}}
+        catch{$cleanupErrors+=$case.name+' task: '+$_.Exception.Message}
+        try{Get-CaseProcess $case|Stop-Process -Force}catch{$cleanupErrors+=$case.name+' process: '+$_.Exception.Message}
     }
     Start-Sleep -Seconds 1
     try{Remove-Item -LiteralPath $dir -Recurse -Force}catch{$cleanupErrors+=$dir+': '+$_.Exception.Message}
