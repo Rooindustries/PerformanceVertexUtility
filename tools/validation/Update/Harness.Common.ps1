@@ -15,17 +15,6 @@ public static class RooIndustriesHarnessWindow {
 }
 '@
 }
-if(-not ('RooIndustriesHarnessKey' -as [type])){
- Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class RooIndustriesHarnessKey {
- [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key,string subKey,int reserved,string className,int options,int access,IntPtr security,out IntPtr result,out int disposition);
- [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
- public static bool CreateNew(string path) { IntPtr key;int disposition;int status=RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)),path,0,null,0,0x20019|0x100,IntPtr.Zero,out key,out disposition);if(status!=0)throw new System.ComponentModel.Win32Exception(status);RegCloseKey(key);return disposition==1; }
-}
-'@
-}
 function Get-HarnessLongPath([string]$Path){
  if($Path.StartsWith('\\?\',[StringComparison]::Ordinal)){return $Path}
  $plain=$Path.Replace('/','\')
@@ -612,23 +601,6 @@ function Remove-HarnessEntry($Entry){
   Set-HarnessEntryState $Entry.id 'removed'
  }catch{Set-HarnessEntryState $Entry.id 'error' $_.Exception.Message;throw}
 }
-function New-HarnessAppData([string]$Name){
- $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
- $entries=@(New-HarnessDirectory $marked ($Name+'-fixture'))
- $entries+=New-HarnessText (Join-Path $marked 'roo-industries-fixture.marker') '' ($Name+'-marker')
- $data=Join-Path $marked 'data';$entries+=New-HarnessDirectory $data ($Name+'-data')
- $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
- $owned=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
- if($owned -and -not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
- return [pscustomobject]@{Data=$data;Key=$(if($owned){$key});Entries=$entries}
-}
-function Remove-HarnessAppData($AppData){
- $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null
- if(-not$AppData){return}
- if($AppData.Key){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($AppData.Key,$false)}
- foreach($entry in $AppData.Entries){Remove-HarnessEntry $entry}
-}
 function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
  $errors=[Collections.Generic.List[string]]::new()
  try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
@@ -827,4 +799,32 @@ function New-HarnessArchive([string]$Root,[string]$Destination,[scriptblock]$Inc
  }finally{$zip.Dispose();$file.Dispose()}
  Register-HarnessFile $Destination 'evidence-archive'|Out-Null
  return $Destination
+}
+if(-not ('RooIndustriesHarnessKey' -as [type])){
+ Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesHarnessKey {
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key,string subKey,int reserved,string className,int options,int access,IntPtr security,out IntPtr result,out int disposition);
+ [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
+ public static bool CreateNew(string path) { IntPtr key;int disposition;int status=RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)),path,0,null,0,0x20019|0x100,IntPtr.Zero,out key,out disposition);if(status!=0)throw new System.ComponentModel.Win32Exception(status);RegCloseKey(key);return disposition==1; }
+}
+'@
+}
+function New-HarnessAppData([string]$Name){
+ $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
+ $entries=@(New-HarnessDirectory $marked ($Name+'-fixture'))
+ $entries+=New-HarnessText (Join-Path $marked 'roo-industries-fixture.marker') '' ($Name+'-marker')
+ $data=Join-Path $marked 'data';$entries+=New-HarnessDirectory $data ($Name+'-data')
+ $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
+ $owned=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+ if($owned -and -not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
+ $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
+ return [pscustomobject]@{Data=$data;Key=$(if($owned){$key});Entries=$entries}
+}
+function Remove-HarnessAppData($AppData){
+ $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null
+ if(-not$AppData){return}
+ if($AppData.Key){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($AppData.Key,$false)}
+ foreach($entry in $AppData.Entries){Remove-HarnessEntry $entry}
 }
