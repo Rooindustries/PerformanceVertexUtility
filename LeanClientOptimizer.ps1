@@ -35,6 +35,7 @@ function Write-JsonFile {
     $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     $file = New-RooIndustriesTemporaryFile $Path
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
+    Remove-RooIndustriesStaleTemporaries $Path
 }
 
 function Enter-ChangeLock {

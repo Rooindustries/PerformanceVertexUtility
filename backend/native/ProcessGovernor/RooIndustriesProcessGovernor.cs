@@ -2092,14 +2092,16 @@ public sealed class RooIndustriesProcessGovernor
             SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
             RooIndustriesFileReplace save = new RooIndustriesFileReplace();
             save.Run(null, delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path)); });
-            if (published) return;
-            identity = FileIdentity(stream.SafeFileHandle);
-            stream.Dispose();
-            save.Swap(delegate
+            if (!published)
             {
-                if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            }, temporary, path);
-            published = true;
+                identity = FileIdentity(stream.SafeFileHandle);
+                stream.Dispose();
+                save.Swap(delegate
+                {
+                    if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
+                }, temporary, path);
+                published = true;
+            }
         }
         finally
         {
@@ -2116,6 +2118,15 @@ public sealed class RooIndustriesProcessGovernor
             catch (UnauthorizedAccessException) { }
             stream.Dispose();
         }
+        RooIndustriesFileReplace.Sweep(Temporaries(path));
+    }
+
+    private static IEnumerable<string> Temporaries(string path)
+    {
+        string name = Path.GetFileName(path), prefix = TemporaryName(path).Substring(0, 17);
+        Regex shape = new Regex("^(?:" + Regex.Escape(prefix) + "[0-9a-f]{8}|(?i:" + Regex.Escape(name) + @")\.[0-9a-f]{32})\.tmp$");
+        foreach (string file in Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(path)), "*.tmp"))
+            if (shape.IsMatch(Path.GetFileName(file))) yield return file;
     }
 
     private static string TemporaryName(string path)

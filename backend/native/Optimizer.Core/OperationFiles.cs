@@ -98,6 +98,7 @@ public static class OperationFiles
         file.Stream.Write(bytes);
         file.Stream.Flush(flushToDisk: true);
         file.Publish(replace);
+        RooIndustriesFileReplace.Sweep(Temporaries(path));
     }
 
     public static string TemporaryPrefix(string path) =>
@@ -132,14 +133,14 @@ public static class OperationFiles
 #endif
     }
 
-    public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
+    public static bool Recover(string path, bool settled, Func<byte[], bool> accept)
     {
         var full = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(full);
 #endif
         if (File.Exists(full)) return false;
-        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        foreach (var candidate in Temporaries(full).Where(file => !settled || !RooIndustriesFileReplace.Writing(File.GetLastWriteTimeUtc(file))).OrderByDescending(File.GetLastWriteTimeUtc))
         {
             using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
             if (file.IsInvalid) continue;
@@ -334,7 +335,7 @@ public static class OperationFiles
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
+            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, true, accept) || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);
@@ -344,7 +345,7 @@ public static class OperationFiles
     }
 
     private static bool WriteInProgress(string path)
-        => Temporaries(path).Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5));
+        => Temporaries(path).Any(file => RooIndustriesFileReplace.Writing(File.GetLastWriteTimeUtc(file)));
 
     private static void CheckProperties(JsonElement element)
     {

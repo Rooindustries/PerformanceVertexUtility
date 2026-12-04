@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -23,6 +24,29 @@ public sealed class RooIndustriesFileReplace
     {
         this.elapsed = elapsed;
         this.sleep = sleep;
+    }
+
+    public static bool Writing(DateTime written)
+    {
+        return DateTime.UtcNow - written < TimeSpan.FromSeconds(5);
+    }
+
+    public static void Sweep(IEnumerable<string> temporaries)
+    {
+        try
+        {
+            foreach (string temporary in temporaries)
+            {
+                try
+                {
+                    if (!Writing(File.GetLastWriteTimeUtc(temporary))) File.Delete(temporary);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public void Swap(Action confirm, string temporary, string target)

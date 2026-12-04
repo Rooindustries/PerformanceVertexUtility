@@ -21,16 +21,7 @@ function Write-RooIndustriesOperationJson {
         $file.Stream.Write($bytes,0,$bytes.Length); $file.Stream.Flush($true)
         $file.Publish()
     } finally { $file.Dispose() }
-}
-
-function Get-RooIndustriesOperationTemporaries([string]$Full) {
-    $directory = [IO.Path]::GetDirectoryName($Full)
-    if (-not [IO.Directory]::Exists($directory)) { return @() }
-    $current = [regex]::Escape((Get-RooIndustriesTemporaryPrefix $Full)) + '[0-9a-f]{8}'
-    $earlier = '(?i:' + [regex]::Escape([IO.Path]::GetFileName($Full)) + ')\.[0-9a-f]{32}'
-    $shape = '^(?:' + $current + '|' + $earlier + ')\.tmp$'
-    $files = Get-ChildItem -LiteralPath $directory -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
-    return @($files | Where-Object { $_.Name -cmatch $shape })
+    Remove-RooIndustriesStaleTemporaries $full
 }
 
 function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha256 = '') {
@@ -60,8 +51,7 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
 }
 
 function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
-    $settled = [DateTime]::UtcNow.AddSeconds(-5)
-    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
+    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { -not (Test-RooIndustriesTemporaryWriting $_) })
     foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
         if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
         try {
@@ -87,9 +77,8 @@ function Read-RooIndustriesOperationJson {
             $failure = $_.Exception
             if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
             if ($failure -is [IO.FileNotFoundException]) {
-                $recent = [DateTime]::UtcNow.AddSeconds(-5)
                 $started = Get-RooIndustriesOperationTemporaries $full
-                $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
+                $pending = @($started | Where-Object { Test-RooIndustriesTemporaryWriting $_ })
                 $finishing = 'The last apply is still finishing. Try again in a moment.'
                 if ($attempt -ge 40 -and $pending.Count -gt 0) {
                     throw [IO.FileNotFoundException]::new($finishing, $full)

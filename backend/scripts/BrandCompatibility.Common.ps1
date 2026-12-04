@@ -321,6 +321,26 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
 }
 
+function Get-RooIndustriesOperationTemporaries([string]$Full) {
+    $directory = [IO.Path]::GetDirectoryName($Full)
+    if (-not [IO.Directory]::Exists($directory)) { return @() }
+    $current = [regex]::Escape((Get-RooIndustriesTemporaryPrefix $Full)) + '[0-9a-f]{8}'
+    $earlier = '(?i:' + [regex]::Escape([IO.Path]::GetFileName($Full)) + ')\.[0-9a-f]{32}'
+    $shape = '^(?:' + $current + '|' + $earlier + ')\.tmp$'
+    $files = Get-ChildItem -LiteralPath $directory -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
+    return @($files | Where-Object { $_.Name -cmatch $shape })
+}
+
+function Test-RooIndustriesTemporaryWriting($File) {
+    return $File.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-5)
+}
+
+function Remove-RooIndustriesStaleTemporaries([string]$Path) {
+    foreach ($stale in @(Get-RooIndustriesOperationTemporaries ([IO.Path]::GetFullPath($Path)) | Where-Object { -not (Test-RooIndustriesTemporaryWriting $_) })) {
+        try { [IO.File]::Delete($stale.FullName) } catch { }
+    }
+}
+
 function New-RooIndustriesTemporaryPath([string]$Path) {
     $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
     return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
@@ -330,6 +350,7 @@ function New-RooIndustriesTemporaryFile([string]$Path) {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -453,6 +474,29 @@ public sealed class RooIndustriesFileReplace
     {
         this.elapsed = elapsed;
         this.sleep = sleep;
+    }
+
+    public static bool Writing(DateTime written)
+    {
+        return DateTime.UtcNow - written < TimeSpan.FromSeconds(5);
+    }
+
+    public static void Sweep(IEnumerable<string> temporaries)
+    {
+        try
+        {
+            foreach (string temporary in temporaries)
+            {
+                try
+                {
+                    if (!Writing(File.GetLastWriteTimeUtc(temporary))) File.Delete(temporary);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public void Swap(Action confirm, string temporary, string target)

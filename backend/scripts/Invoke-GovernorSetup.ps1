@@ -32,6 +32,7 @@ function Save-SetupFile([string]$Path,[string]$Text){
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
     $file=New-RooIndustriesTemporaryFile $Path
     try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
+    Remove-RooIndustriesStaleTemporaries $Path
 }
 
 function Test-SetupTemporary($Item,$Created,$Text){
