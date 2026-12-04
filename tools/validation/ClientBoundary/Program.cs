@@ -212,12 +212,13 @@ try
         "[IO.File]::WriteAllText($OutputPath,'{}')\n'{\"schemaVersion\":1,\"status\":\"preview\",\"data\":{\"appId\":\"fixture\"},\"errors\":[]}'\n");
     string[] Arrived() => File.ReadAllText(Path.Combine(scripts, "item-ids.txt")).Split(',').Select(item => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(item))).ToArray();
     var removalJournal = Path.Combine(fixture, "O\u2019Neil caf\u00e9", "removal journal.json");
+    var appOperations = ((Lazy<OptimizerService>)typeof(LiveDataService).GetField("_operations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!).Value;
     try
     {
-        await operations.PreviewRemovedFilesAsync(removalJournal, appId, leftoverIds);
+        await appOperations.PreviewRemovedFilesAsync(removalJournal, appId, leftoverIds);
         Check(Arrived().SequenceEqual(leftoverIds), "Every leftover item ID reaches the preview script in order, with a typographic apostrophe, an empty ID and a line break intact");
         string? refusal = null;
-        try { await operations.PreviewRemovedFilesAsync(removalJournal, appId, [.. leftoverIds, rejectedId]); }
+        try { await appOperations.PreviewRemovedFilesAsync(removalJournal, appId, [.. leftoverIds, rejectedId]); }
         catch (InvalidOperationException error) { refusal = error.Message; }
         Check(refusal == "A selected leftover is unavailable, protected or not a file/folder." && Arrived().SequenceEqual([.. leftoverIds, rejectedId]) && !File.Exists(injected),
             "A crafted leftover item ID arrives intact, runs nothing and is refused with the usual message: " + refusal);
