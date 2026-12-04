@@ -177,8 +177,7 @@ try {
         $pollChanged = New-Object System.Collections.Generic.List[object]
         $pollSkipped = New-Object System.Collections.Generic.List[object]
         $pollNoOp = New-Object System.Collections.Generic.List[object]
-        $seenKeys = New-Object 'System.Collections.Generic.HashSet[string]'
-        foreach ($undecidedKey in @(Get-RooIndustriesPropertyArray $previewState 'undecided')) { $seenKeys.Add([string]$undecidedKey) | Out-Null }
+        $running = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]]@(Get-RooIndustriesPropertyArray $previewState 'running'))
 
         $gate = Enter-RooIndustriesGovernorGate
         if ($null -eq $gate) {
@@ -190,7 +189,6 @@ try {
         try {
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
-                $seenKeys.Add($entryKey) | Out-Null
                 if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                     $skipKey = "$entryKey|blocked"
                     if (-not $skipKeys.Contains($skipKey)) {
@@ -312,8 +310,9 @@ try {
         }
 
         foreach ($activeKey in @($activeApplications.Keys)) {
-            if (-not $seenKeys.Contains([string]$activeKey)) {
-                $active = $activeApplications[$activeKey]
+            $active = $activeApplications[$activeKey]
+            $identity = [string](Get-RooIndustriesPropertyValue $active 'processId' 0) + '|'
+            if (-not $running.Contains($identity + [string](Get-RooIndustriesPropertyValue $active 'startTimeUtc' '')) -and -not $running.Contains($identity)) {
                 if (-not $exitSkipKeys.Contains([string]$activeKey)) {
                     $skip = [pscustomobject]@{
                         processId = Get-RooIndustriesPropertyValue $active 'processId' 0

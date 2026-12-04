@@ -287,23 +287,31 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         } catch {$loadError=$_}
     }
     $outcomes=@(foreach($target in @($Targets)){
-        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError;refused=$false}
+        $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError;refused=$null}
         if(-not $loadError){
             try {
                 $known=ConvertTo-RooIndustriesFileTime $target.created
                 $handle=$null;$code=0
                 $result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$target.processId,$known,[long]$target.precision,[string]$target.image,[ref]$handle,[ref]$code)
-                $outcome.handle=$handle
-                if($result -eq 'Running'){$result=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$target.processId,$handle,0,[ref]$code);$outcome.refused=[string]$result -eq 'Error'}
-                $outcome.result=[string]$result;$outcome.code=$code
+                $outcome.handle=$handle;$outcome.result=[string]$result;$outcome.code=$code
             } catch {$outcome.result='Error';$outcome.exception=$_}
         }
         $outcome
     })
-    $refusals=[Diagnostics.Stopwatch]::StartNew()
-    foreach($outcome in @($outcomes|Where-Object {$_.refused})){
-        $left=1000-$refusals.ElapsedMilliseconds;$code=0
-        try {if($left -gt 0 -and [string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,[int]$left,[ref]$code) -eq 'Stopped'){$outcome.result='Gone';$outcome.code=0}} catch {}
+    foreach($outcome in @($outcomes|Where-Object {$_.result -eq 'Running'})){
+        try {
+            $code=0
+            $outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Request([int]$outcome.target.processId,$outcome.handle,0,[ref]$code)
+            $outcome.code=$code
+            if($outcome.result -eq 'Error'){$outcome.refused=$clock.ElapsedMilliseconds}
+        } catch {$outcome.result='Error';$outcome.exception=$_}
+    }
+    $refused=@($outcomes|Where-Object {$null -ne $_.refused})
+    if($refused.Count){
+        $now=$clock.ElapsedMilliseconds
+        $handles=[Microsoft.Win32.SafeHandles.SafeProcessHandle[]]@($refused|ForEach-Object {$_.handle})
+        try {$ended=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Watch($handles,[int[]]@($refused|ForEach-Object {1000-($now-$_.refused)}))} catch {$ended=@()}
+        for($index=0;$index -lt $ended.Count;$index++){if($ended[$index]){$refused[$index].result='Gone';$refused[$index].code=0}}
     }
     foreach($outcome in $outcomes){
         try {

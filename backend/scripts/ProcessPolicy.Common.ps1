@@ -634,7 +634,7 @@ function New-RooIndustriesProcessPolicyPreviewEntry {
     )
     $ruleMatch = Get-RooIndustriesProcessPolicyRuleMatch $Process $Profile
     $protection = Get-RooIndustriesProcessPolicyProtection $Process $Profile $ProtectedCatalog
-    if ($ruleMatch.unknown -or $protection.unknown) { return $false }
+    if ($ruleMatch.unknown -or $protection.unknown) { return $null }
     if (-not $ruleMatch.matched -and -not $protection.profileProtected) { return $null }
 
     $processId = [int](Get-RooIndustriesPropertyValue $Process 'pid' 0)
@@ -772,13 +772,9 @@ function Get-RooIndustriesProcessPolicyPreview {
     )
     $processes = @(Get-RooIndustriesProcessPolicySnapshot -IncludeCommandLine:$IncludeCommandLine)
     $preview = New-Object System.Collections.Generic.List[object]
-    $undecided = New-Object System.Collections.Generic.List[string]
     foreach ($proc in $processes) {
         $entry = New-RooIndustriesProcessPolicyPreviewEntry $proc $Profile $ProtectedCatalog
-        if ($entry -is [bool]) {
-            $row = [pscustomobject]@{ processId = $proc.pid; processName = $proc.name; executablePath = $proc.executablePath; currentState = [pscustomobject]@{ startTimeUtc = $proc.startTimeUtc } }
-            $undecided.Add((Get-RooIndustriesProcessPolicyEntryKey $row)) | Out-Null
-        } elseif ($null -ne $entry) { $preview.Add($entry) | Out-Null }
+        if ($null -ne $entry) { $preview.Add($entry) | Out-Null }
     }
     return [pscustomobject]@{
         profileId = [string](Get-RooIndustriesPropertyValue $Profile 'profileId' '')
@@ -786,7 +782,7 @@ function Get-RooIndustriesProcessPolicyPreview {
         capturedAtUtc = Get-RooIndustriesUtcStamp
         processCount = $processes.Count
         preview = @($preview.ToArray())
-        undecided = @($undecided.ToArray())
+        running = @($processes | ForEach-Object { [string]$_.pid + '|' + [string]$_.startTimeUtc })
     }
 }
 

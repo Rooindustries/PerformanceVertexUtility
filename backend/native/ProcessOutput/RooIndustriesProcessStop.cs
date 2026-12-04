@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -54,6 +56,29 @@ namespace RooIndustries.Optimization.ProcessOutput
             if (wait == 0) return ProcessStopResult.Stopped;
             error = wait == 0x102 ? 1460 : Marshal.GetLastWin32Error();
             return ProcessStopResult.Error;
+        }
+
+        public static bool[] Watch(SafeProcessHandle[] processes, int[] waits)
+        {
+            bool[] ended = new bool[processes.Length];
+            Stopwatch clock = Stopwatch.StartNew();
+            while (true)
+            {
+                List<int> pending = new List<int>();
+                List<IntPtr> handles = new List<IntPtr>();
+                long now = clock.ElapsedMilliseconds, next = long.MaxValue;
+                for (int i = 0; i < processes.Length && pending.Count < 64; i++)
+                {
+                    if (ended[i] || waits[i] <= now) continue;
+                    pending.Add(i);
+                    handles.Add(processes[i].DangerousGetHandle());
+                    next = Math.Min(next, waits[i]);
+                }
+                if (pending.Count == 0) return ended;
+                uint wait = WaitForMultipleObjects((uint)handles.Count, handles.ToArray(), false, (uint)(next - now));
+                if (wait < pending.Count) ended[pending[(int)wait]] = true;
+                else if (wait != 0x102) return ended;
+            }
         }
 
         private static ProcessStopResult Absent(out int error)
@@ -140,6 +165,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);

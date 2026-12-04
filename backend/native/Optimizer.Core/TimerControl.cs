@@ -193,11 +193,7 @@ public static class TimerControl
             if (!autostart) OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), launch);
             if (!WaitForWorker(worker, autostart ? 0u : 5000u))
             {
-                if (!TerminateProcess(worker, uint.MaxValue))
-                {
-                    var error = Marshal.GetLastWin32Error();
-                    if (error != 5 || !WaitForWorker(worker, 1000)) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
-                }
+                if (ProcessStop.Request(created.ProcessId, worker, 1000, out var error) == ProcessStopResult.Error) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
                 WaitForWorker(worker, uint.MaxValue);
             }
             throw;
@@ -250,16 +246,11 @@ public static class TimerControl
         {
             string command;
             try { command = CommandLine(worker); }
-            catch (Win32Exception) when (WaitForWorker(worker, 1000)) { return false; }
+            catch (Win32Exception) when (WaitForSingleObject(worker, 1000) == 0) { return false; }
+            catch (Win32Exception) { throw new IOException("The timer worker did not confirm release."); }
             if (!SplitCommandLine(command).Skip(1).Any(argument => argument is "--timer-worker" or "--timer-autostart")) return false;
             found?.Invoke();
-            if (ProcessStop.Terminate(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error)
-            {
-                bool ended;
-                try { ended = WaitForWorker(worker, 0); }
-                catch (Win32Exception) { ended = false; }
-                if (!ended) throw new Win32Exception(error);
-            }
+            if (ProcessStop.Terminate(state.ProcessId, worker, 10000, out error) == ProcessStopResult.Error) throw new Win32Exception(error);
             return true;
         }
     }
@@ -456,7 +447,6 @@ public static class TimerControl
     [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
-    [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool TerminateProcess(SafeProcessHandle process, uint code);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string line, out int count);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr information, uint length, out uint returned);
