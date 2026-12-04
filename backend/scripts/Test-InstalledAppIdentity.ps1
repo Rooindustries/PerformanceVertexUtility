@@ -3,12 +3,15 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'UninstallOutcome.Common.ps1')
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message) {if(-not $Condition){throw $Message}; Write-Host "PASS $Message"}
 function Read-Result($Lines) {return ($Lines -join [Environment]::NewLine)|ConvertFrom-Json}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-app-identities-'+[guid]::NewGuid().ToString('N'))
 $registered=$false
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
+    $dotnet=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{'dotnet.exe'}
+    $scripts=New-RooIndustriesTestBackend (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) (Join-Path $root 'app') $dotnet
     $identities=@(
         (New-RooIndustriesRegistryAppIdentity LocalMachine Registry64 SameKey ''),
         (New-RooIndustriesRegistryAppIdentity LocalMachine Registry32 SameKey ''),
@@ -172,7 +175,7 @@ public class RooIndustriesUnplacedPackage { public string EffectiveExternalPath 
     Assert ($prints.added -cne $prints.base) 'A registration value the app did not have before changes its fingerprint'
     Assert ($prints.hidden -cne $prints.base) 'A key that loses its display name changes its fingerprint'
     $fixtureApps=@{FixtureUninstallKey=$fixtureKey;AllowFixtureExecution=$true}
-    $hidden=Read-Result (& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)
+    $hidden=Read-Result (& (Join-Path $scripts 'Get-InstalledAppInventory.ps1') @fixtureApps)
     $kept=@($hidden.registrations|Where-Object {$_.registration -ceq ('registry:CurrentUser:Registry32:'+$keyName) -and $_.fingerprint -ceq $prints.hidden}).Count -eq 1
     Assert ($kept -and @($hidden.apps|Where-Object {$_.packageId -ceq $keyName}).Count -eq 0) 'A live uninstall key without a display name keeps its registration while the app list leaves it out'
     $store=$result.store[0] -ceq $result.store[1]

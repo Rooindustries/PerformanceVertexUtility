@@ -7,17 +7,17 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary
 $markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
 $unmarked = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-unmarked-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
-$savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT', 'GovernorTestHooks'
+$savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
+$ownedKey = $false
 try {
+    $ownedKey = New-RooIndustriesOwnedMachineKey $markerKey
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($fixture, $unmarked)
     New-RooIndustriesFixtureFolder $fixture
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $fixture 'data'
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
-    $helper = Join-Path $fixture 'helper'
-    $env:GovernorTestHooks = 'true'
-    try { & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper } finally { $env:GovernorTestHooks = $savedEnvironment.GovernorTestHooks }
-    if ($LASTEXITCODE -ne 0) { throw 'Test helper build failed' }
-    Copy-Item -Path (Join-Path $helper '*') -Destination ([IO.Directory]::CreateDirectory((Join-Path $root 'backend\bin\optimizer')).FullName) -Recurse -Force
+    $app = Join-Path $fixture 'app'
+    $null = New-RooIndustriesTestBackend $root $app $DotNetPath
+    $helper = Join-Path $app 'backend\bin\optimizer'
     foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @('-p:RooIndustriesTestHooks=false'); mode = @('--release-app') })) {
         $output = Join-Path $fixture ('build-' + $run.name)
         $work = Join-Path $fixture ('work-' + $run.name)
@@ -28,7 +28,7 @@ try {
             $sentinel = Join-Path $unmarked 'sentinel.txt'
             [IO.File]::WriteAllText($sentinel, 'not a fixture')
             $ErrorActionPreference = 'Continue'
-            $answer = (& $DotNetPath (Join-Path $output 'ClientBoundary.dll') $root $unmarked 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
+            $answer = (& $DotNetPath (Join-Path $output 'ClientBoundary.dll') $app $unmarked 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
             $exit = $LASTEXITCODE
             $ErrorActionPreference = 'Stop'
             $refused = $exit -ne 0 -and $answer.Contains('The work folder must stay inside a marked test fixture folder') -and [IO.File]::ReadAllText($sentinel) -eq 'not a fixture'
@@ -37,13 +37,11 @@ try {
         }
         [IO.Directory]::CreateDirectory((Join-Path $work 'backend\bin')) | Out-Null
         Copy-Item -LiteralPath $helper -Destination (Join-Path $work 'backend\bin\optimizer') -Recurse
-        & $DotNetPath (Join-Path $output 'ClientBoundary.dll') $root $work @($run.mode)
+        & $DotNetPath (Join-Path $output 'ClientBoundary.dll') $app $work @($run.mode)
         if ($LASTEXITCODE -ne 0) { throw "Client cleanup boundary regression failed with exit code $LASTEXITCODE." }
     }
 } finally {
     Restore-RooIndustriesEnvironment $savedEnvironment
-    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false)
+    if ($ownedKey) { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
     foreach ($folder in $fixture, $unmarked) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
-    & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
-    if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
 }

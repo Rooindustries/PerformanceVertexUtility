@@ -43,6 +43,8 @@ Start-RooIndustriesFixtureGuard -CurrentUserKeys @($peerRoot) -Folders @($tempRo
 New-RooIndustriesFixtureFolder $tempRoot
 $fixtureData = Join-Path $tempRoot 'data'
 try {
+    $dotnet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $scripts = New-RooIndustriesTestBackend $repoRoot (Join-Path $tempRoot 'app') $dotnet
     $shared = Join-Path $tempRoot 'shared'
     $plugin = Join-Path $shared 'plugin'
     $distinct = Join-Path $tempRoot 'distinct'
@@ -89,7 +91,7 @@ try {
     $incompleteInventory | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $incompleteInventoryPath -Encoding UTF8
     $incompleteScan = ((& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -RulesPath $rulesPath -OutputPath $incompleteScanPath) -join [Environment]::NewLine) | ConvertFrom-Json
     $savedIncompleteScan = Get-Content -LiteralPath $incompleteScanPath -Raw | ConvertFrom-Json
-    $incompleteManifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
+    $incompleteManifest = ((& (Join-Path $scripts 'New-CleanupDeletionManifest.ps1') -AppId 'fixture:a' -InventoryPath $incompleteInventoryPath -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
     $evidence.scans['incomplete-inventory'] = $incompleteScan
     $evidence.incompleteInventory = $incompleteInventory
     $evidence.incompleteManifest = $incompleteManifest
@@ -142,7 +144,7 @@ try {
         Add-Pass 'Scan A expands the ProgramFiles peer before checking shared ownership'
     } else { Add-Failure 'Scan A must expand the ProgramFiles peer before checking shared ownership' }
 
-    $manifest = ((& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath (Join-Path $tempRoot 'a-scan.json') -ItemId $sharedItem[0].itemId -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
+    $manifest = ((& (Join-Path $scripts 'New-CleanupDeletionManifest.ps1') -ScanPath (Join-Path $tempRoot 'a-scan.json') -ItemId $sharedItem[0].itemId -PolicyPath $policyPath -FixtureDataRoot $fixtureData -AllowFixtureExecution) -join [Environment]::NewLine) | ConvertFrom-Json
     $evidence.manifest = $manifest
     $evidence.peerHashBefore = $peerHash
     $evidence.peerHashAfter = (Get-FileHash -LiteralPath $peerFile -Algorithm SHA256).Hash
@@ -331,7 +333,7 @@ try {
         } $journalPath
         $peerScan = @{ Action = 'Scan'; QueueJournalPath = $journalPath; AppId = 'fixture:a' }
         $peerScan += @{ FixtureUninstallKey = $peerRoot; AllowFixtureExecution = $true }
-        $removalScan = ((& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @peerScan) -join [Environment]::NewLine) | ConvertFrom-Json
+        $removalScan = ((& (Join-Path $scripts 'Invoke-RemovalLeftovers.ps1') @peerScan) -join [Environment]::NewLine) | ConvertFrom-Json
         $removalItem = @($removalScan.data.items | Where-Object { $_.target -eq $shared })
         $evidence.scans['post-removal-live-peer'] = $removalScan
         $evidence.removalScriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Algorithm SHA256).Hash

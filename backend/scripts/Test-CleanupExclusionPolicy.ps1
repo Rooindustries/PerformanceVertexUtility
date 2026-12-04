@@ -14,12 +14,12 @@ try {
     $localData=Join-Path $root 'local'
     $markerKey='Software\RooIndustriesPolicyFixture-'+[Guid]::NewGuid().ToString('N')
     [IO.Directory]::CreateDirectory($localData)|Out-Null
-    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey) -eq (Join-Path $localData 'RooIndustriesOptimizationSuite')) 'Without a legacy folder the current data folder holds cleanup exclusions'
+    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData) -eq (Join-Path $localData 'RooIndustriesOptimizationSuite')) 'Without a legacy folder the current data folder holds cleanup exclusions'
     $legacyData=Join-Path $localData $script:RooIndustriesLegacyIdentity.dataFolder
     [IO.Directory]::CreateDirectory($legacyData)|Out-Null
-    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey) -eq $legacyData) 'An existing legacy folder holds cleanup exclusions like the native host'
+    Assert ((Get-RooIndustriesLocalDataRoot -LocalData $localData) -eq $legacyData) 'An existing legacy folder holds cleanup exclusions like the native host'
 
-    $dataRoot=Get-RooIndustriesLocalDataRoot -LocalData $localData -FixtureMarkerKey $markerKey
+    $dataRoot=Get-RooIndustriesLocalDataRoot -LocalData $localData
     $policy=Join-Path $dataRoot 'cleanup-exclusions.json'
     $owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     function Save-Policy($Document){if($null -eq $Document){if(Test-Path -LiteralPath $policy){Remove-Item -LiteralPath $policy}}elseif($Document -is [string]){[IO.File]::WriteAllText($policy,$Document)}else{[IO.File]::WriteAllText($policy,($Document|ConvertTo-Json -Depth 8))}}

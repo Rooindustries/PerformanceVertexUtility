@@ -10,6 +10,7 @@ if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $candidate = Join-Path $env:USE
 if ([string]::IsNullOrWhiteSpace($OutRoot)) { $OutRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-page-ui-' + $Label) }
 if (Test-Path -LiteralPath $OutRoot) { throw "Evidence folder already exists: $OutRoot" }
 [IO.Directory]::CreateDirectory($OutRoot) | Out-Null
+. (Join-Path $root 'backend\scripts\Validation.Common.ps1')
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -TypeDefinition @'
@@ -215,6 +216,8 @@ try {
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
     [IO.Directory]::CreateDirectory((Join-Path $appFolder 'data')) | Out-Null
     [IO.File]::WriteAllText((Join-Path $appFolder 'roo-industries-fixture.marker'), '')
+    $backendRoot = Join-Path $appFolder 'app'
+    $null = New-RooIndustriesTestBackend $root $backendRoot $DotNetPath @('-p:RooIndustriesTestHooks=true')
     if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         if (-not [RooIndustriesFirmwarePageUi]::CreateNewKey($markerKey)) { throw "The fixture registry key already exists; it will not be reused: $markerKey" }
         $ownedKey = $true
@@ -223,8 +226,9 @@ try {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
     $env:ROO_INDUSTRIES_INITIAL_NAV = 'tools'
+    $env:ROO_INDUSTRIES_BACKEND_ROOT = $backendRoot
     $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
-    Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV, Env:ROO_INDUSTRIES_TEST_DATA_ROOT, Env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
+    Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV, Env:ROO_INDUSTRIES_TEST_DATA_ROOT, Env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT, Env:ROO_INDUSTRIES_BACKEND_ROOT
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
     Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 90)

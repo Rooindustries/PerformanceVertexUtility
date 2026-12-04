@@ -2,14 +2,16 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
-function Read-Authority([switch]$Unswitched) {
-    $authority=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
+function Read-Authority([switch]$Unswitched,[string]$Scripts=$script:scripts) {
+    $authority=Join-Path $Scripts 'Get-CleanupAuthority.ps1'
     (& $authority -QueueJournalPath $script:journalPath -AppId 'fixture:authority' -AllowFixtureExecution:(-not $Unswitched))|ConvertFrom-Json
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-authority-'+[guid]::NewGuid().ToString('N'))
 $probe=$null
 try {
     New-RooIndustriesFixtureFolder $root
+    $dotnet=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{'dotnet.exe'}
+    $script:scripts=New-RooIndustriesTestBackend (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) (Join-Path $root 'app') $dotnet
     $marker=Join-Path $root 'registration.txt'
     $script:journalPath=Join-Path $root 'journal.json'
     $exitGate=Join-Path $root 'finish.txt'
@@ -27,6 +29,9 @@ try {
     $unswitched=Read-Authority -Unswitched
     $refused=-not $unswitched.providerQueryComplete -and @($unswitched.errors) -contains 'Disposable plans require AllowFixtureExecution.'
     Assert $refused 'Without its fixture switch, cleanup authority refuses a journal that names fixture storage'
+    $shipped=Read-Authority -Scripts $PSScriptRoot
+    $refused=-not $shipped.providerQueryComplete -and @($shipped.errors) -contains 'Fixture arguments are accepted only beside a test build of the app helper.'
+    Assert $refused 'Beside a helper that is not a test build, cleanup authority refuses the fixture switch'
     $live=Read-Authority
     Assert ($live.providerQueryComplete -and -not $live.registrationPresent -and $live.removerRunning -and -not $live.removalResolved) 'A favorable removed state cannot hide a still-running remover'
     [IO.File]::WriteAllText($exitGate,'finish')

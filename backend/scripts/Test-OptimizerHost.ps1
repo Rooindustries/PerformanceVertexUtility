@@ -7,7 +7,8 @@ $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $caseId=[Guid]::NewGuid().ToString('N')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-contract-'+$caseId)
-$hostDirectory=Join-Path $root 'host'
+$appRoot=Join-Path $root 'app'
+$hostDirectory=Join-Path $appRoot 'backend\bin\optimizer'
 $operations=Join-Path $root 'operations'
 $registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
@@ -135,7 +136,7 @@ if($Scenario -eq 'RequestFiles'){
         $echoRoot=Join-Path $caseRoot 'echo-root'
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\scripts'))|Out-Null
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\bin\optimizer'))|Out-Null
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Invoke-WindowsTweakRequest.ps1') -Destination (Join-Path $echoRoot 'backend\scripts\Invoke-WindowsTweakRequest.ps1')
+        foreach($name in 'Invoke-WindowsTweakRequest.ps1','BrandCompatibility.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $echoRoot 'backend\scripts')}
         [IO.File]::WriteAllText((Join-Path $echoRoot 'backend\bin\optimizer\Optimizer.Host.dll'),'fixture')
         [IO.File]::WriteAllText((Join-Path $echoRoot 'echo.cmd'),"@echo off`r`nmore > `"%~dp0stdin.txt`"`r`nexit /b 0`r`n")
         $echoBody='{"schemaVersion":1,"profileId":"echo","selections":[{"settingId":"a","optionId":"b"}]}'
@@ -180,7 +181,7 @@ if($Scenario -eq 'RequestFiles'){
     return
 }
 function Core([string]$CoreAction,[object]$Fields){
-    $request=@{schemaVersion=1;repoRoot=$repoRoot}
+    $request=@{schemaVersion=1;repoRoot=$appRoot}
     foreach($key in $Fields.Keys){$request[$key]=$Fields[$key]}
     if($CoreAction -eq 'cleanup-preview'){$script:reviewPaths+=$Fields.outputPath}
     $path=Join-Path $root ('request-'+[Guid]::NewGuid().ToString('N')+'.json')
@@ -206,7 +207,7 @@ try {
     $rootSecurity.SetAccessRuleProtection($true,$false)
     foreach($sid in 'S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){$rootSecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
     ([IO.DirectoryInfo]::new($root)).SetAccessControl($rootSecurity)
-    Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $root 'build') $hostDirectory @('-p:GovernorTestHooks=true')
+    $scripts=New-RooIndustriesTestBackend $repoRoot $appRoot $DotNetPath
     $hooks=@(Get-HostHooks $hostDirectory)
     Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"
@@ -248,7 +249,7 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
 & '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId -AllowFixtureExecution:$AllowFixtureExecution
 '@
     $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
-    $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
+    $authority=$authority.Replace('@SCRIPTS@',$scripts.Replace("'","''"))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'
@@ -289,15 +290,15 @@ public class RooIndustriesHostRemover {
         try {$key.SetValue('SharedOwner',$apps[1].install,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
     }
     $fixtureApps=@{FixtureUninstallKey=$registrationRoot;AllowFixtureExecution=$true}
-    $inventory=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
+    $inventory=(& (Join-Path $scripts 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
     Assert ($inventory.complete -eq $true) 'Production inventory explicitly reports complete ownership-provider reads'
     foreach($app in $apps){$matches=@($inventory.apps|Where-Object {$_.displayName -ceq $app.displayName});Assert ($matches.Count -eq 1) 'Disposable registration has one exact production inventory identity';$app.appId=$matches[0].appId}
     $planPath=Join-Path $root 'removal-review.json'
-    $plan=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath @fixtureApps)|ConvertFrom-Json
+    $plan=(& (Join-Path $scripts 'New-BulkUninstallPlan.ps1') -AppId @($apps|ForEach-Object {$_.appId}) -OutputPath $planPath @fixtureApps)|ConvertFrom-Json
     Assert ($plan.status -eq 'preview') 'Production removal planning accepts the exact disposable registry identities'
     $queue=Join-Path $root 'removal-journal.json'
     $claims=@{AllowFixtureExecution=$true;FixtureClaimRoot=$dataFolder}
-    $removal=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
+    $removal=(& (Join-Path $scripts 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $planPath -ReviewSha256 (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash -JournalPath $queue -ConfirmApply -ManualReviewApproved @claims)|ConvertFrom-Json
     Assert ($removal.status -eq 'cleanup-review-required' -and @($removal.data.entries|Where-Object {$_.attemptCount -ne 1 -or $_.state -ne 'removed'}).Count -eq 0) 'Both disposable vendor removers finish once through the production queue'
     if(-not $SharedQueuePaths -and -not $Scenario){
         $folderApp=Join-Path $root 'fixture-folder-app';[IO.Directory]::CreateDirectory($folderApp)|Out-Null;[IO.File]::WriteAllText((Join-Path $folderApp 'left.txt'),'left behind')
@@ -311,7 +312,7 @@ public class RooIndustriesHostRemover {
         Assert ($folderItem.Count -eq 1 -and @($folderItem[0].sharedOwners).Count -eq 0) 'The helper scan of a fixture folder removal names no installed app as a sharer'
     }
     if($SharedQueuePaths){
-        $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
+        $fresh=(& (Join-Path $scripts 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
         Assert ($fresh.complete -eq $true -and @($fresh.apps|Where-Object {$_.appId -in @($apps.appId)}).Count -eq 0) 'Both shared-resource owners are absent from fresh installed inventory'
         $scan=Core 'cleanup-scan' @{queueJournalPath=$queue;appId=$apps[0].appId}
         $folder=@($scan.candidates|Where-Object {$_.target -eq $apps[0].install})
@@ -347,7 +348,7 @@ public class RooIndustriesHostRemover {
         if(-not $makeappx){Write-Output ('SKIP '+$noStore+', which this PC does not have.')}
         if($makeappx){
             New-FixturePackage 'RooIndustries.FixtureNotes' '1.0.0.0'
-            $listed=@(((& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json).apps)
+            $listed=@(((& (Join-Path $scripts 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json).apps)
             $store=@($listed|Where-Object {$_.sourceType -eq 'appx'})
             $own=$store.Count -eq 1 -and $store[0].publisher -like $storePattern
             Assert $own 'A fixture inventory lists only the Store packages this run installed'

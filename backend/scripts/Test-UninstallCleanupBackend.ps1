@@ -309,7 +309,9 @@ try {
 
 try {
     New-RooIndustriesFixtureFolder $fixtureData
-    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $dotnet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $scripts = New-RooIndustriesTestBackend $repoRoot (Join-Path $fixtureData 'app') $dotnet
+    $manifestOutput = & (Join-Path $scripts 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
         Add-Pass 'Cleanup deletion manifest is dry-run and reports no apply path'

@@ -9,6 +9,7 @@ $source=Join-Path $root 'source\backend'
 $scripts=Join-Path $source 'scripts'
 $dataFolder=Join-Path $root 'data'
 $policy=Join-Path $dataFolder 'cleanup-exclusions.json'
+$fixture=@{FixtureDataRoot=$dataFolder;AllowFixtureExecution=$true}
 $command=Join-Path $scripts 'Invoke-CleanupExclusions.ps1'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT'
@@ -25,7 +26,7 @@ try {
     & $DotNetPath publish $project -c Release --self-contained false -p:GovernorTestHooks=true -o $hostOutput|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Cleanup host build failed'}
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
-    $original=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json
+    $original=(& $command -Action Status -DotNetPath $DotNetPath @fixture)|ConvertFrom-Json
     $target=Join-Path $root 'sample\keep'
     [IO.Directory]::CreateDirectory($target)|Out-Null
     $sentinel=Join-Path $target 'data.txt'
@@ -34,20 +35,20 @@ try {
     $exclusions=@{paths=@($original.data.exclusions.paths)+@($sentinel);registry=@($original.data.exclusions.registry)}
     Write-RooIndustriesOperationJson $exclusions $exclusionInput
     $unconfirmed=$false
-    try {& $command -Action Save -InputPath $exclusionInput -DotNetPath $DotNetPath|Out-Null} catch {if($_.Exception.Message -notlike '*Confirm the new cleanup exclusion list*'){throw};$unconfirmed=$true}
+    try {& $command -Action Save -InputPath $exclusionInput -DotNetPath $DotNetPath @fixture|Out-Null} catch {if($_.Exception.Message -notlike '*Confirm the new cleanup exclusion list*'){throw};$unconfirmed=$true}
     Assert $unconfirmed 'Public exclusion updates require explicit confirmation'
-    $saved=(& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $original.data.revision -DotNetPath $DotNetPath -ConfirmApply)|ConvertFrom-Json
+    $saved=(& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $original.data.revision -DotNetPath $DotNetPath @fixture -ConfirmApply)|ConvertFrom-Json
     $ownedRevision=[string]$saved.data.revision
     Assert ($saved.data.exclusions.paths -contains $sentinel) 'The public command persists the requested exclusion'
     $stale=$false
-    try {& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $original.data.revision -DotNetPath $DotNetPath -ConfirmApply|Out-Null}
+    try {& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $original.data.revision -DotNetPath $DotNetPath @fixture -ConfirmApply|Out-Null}
     catch {if($_.Exception.Message -notlike '*Cleanup exclusions changed*'){throw};$stale=$true}
     Assert ($stale -and (Get-FileHash $policy).Hash -eq $ownedRevision) 'A stale public writer cannot replace the current list'
     $denied=$false
-    try {& $command -Action Check -FileTarget @($target) -DotNetPath $DotNetPath|Out-Null}
+    try {& $command -Action Check -FileTarget @($target) -DotNetPath $DotNetPath @fixture|Out-Null}
     catch {if($_.Exception.Message -notlike '*Excluded path:*'){throw};$denied=$true}
     Assert $denied 'Public target checks protect a directory containing an excluded file'
-    $allowed=(& $command -Action Check -FileTarget @($target+'-different') -DotNetPath $DotNetPath)|ConvertFrom-Json
+    $allowed=(& $command -Action Check -FileTarget @($target+'-different') -DotNetPath $DotNetPath @fixture)|ConvertFrom-Json
     Assert ($allowed.data.allowed -eq $true) 'A distinct sibling prefix remains eligible'
 
     $officialPath=Join-Path $root 'official.json'
@@ -61,7 +62,7 @@ try {
     Assert (@($manifest.errors).Count -eq 1 -and $manifest.errors[0].message -like '*Excluded path:*') 'Legacy manifest creation respects native cleanup exclusions'
     $arguments=@{OfficialPreviewPath=$officialPath;CleanupManifestPath=$manifestPath;ApprovedAppId='fixture:exclusion';ExecutorMode='Real';
         OfficialPreviewSha256=(Get-FileHash $officialPath).Hash;CleanupManifestSha256=(Get-FileHash $manifestPath).Hash;
-        ExactTargetAllowlist=@($target);BackupRoot=(Join-Path $root 'backup');RollbackManifestPath=(Join-Path $root 'backup\journal.json');DataRoot=$dataFolder;
+        ExactTargetAllowlist=@($target);BackupRoot=(Join-Path $root 'backup');RollbackManifestPath=(Join-Path $root 'backup\journal.json');DataRoot=$dataFolder;FixtureDataRoot=$dataFolder;AllowFixtureExecution=$true;
         ConfirmApply=$true;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;UserApproved=$true;AllowRealSystemExecution=$true}
     $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @arguments)|ConvertFrom-Json
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and

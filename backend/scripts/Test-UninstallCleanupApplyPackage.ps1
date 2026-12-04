@@ -7,7 +7,6 @@ $markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().To
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
-$restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
 $realRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
 $realRestore += @{ FixtureMarkerKey = $markerKey; AllowDisposableFixtureApply = $true }
 function Assert([bool]$Condition, [string]$Message) {
@@ -311,6 +310,8 @@ try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
+    $dotnet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $restoreScript = Join-Path (New-RooIndustriesTestBackend $repoRoot (Join-Path $tempRoot 'app') $dotnet) 'Restore-UninstallCleanupExecution.ps1'
     $case=New-Case 'preview'; $a=$case.args
     $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot)
     Assert ($preview.status -eq 'preview' -and (Test-Path $case.targets[0]) -and -not (Test-Path $a.BackupRoot)) 'Default preview writes no backup or deletion state'

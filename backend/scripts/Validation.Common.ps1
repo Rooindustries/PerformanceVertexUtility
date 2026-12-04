@@ -134,6 +134,36 @@ function Publish-RooIndustriesValidationHost {
     if($code -ne 0){throw ('The optimizer host publish failed: '+$log.Substring([Math]::Max(0,$log.Length-2000)))}
 }
 
+function New-RooIndustriesOwnedMachineKey([string]$Path) {
+    if(-not ('RooIndustriesOwnedKey' -as [type])){
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesOwnedKey {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
+    public static bool CreateNew(string path)
+    {
+        IntPtr key; int disposition;
+        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
+        if (status != 0) throw new System.ComponentModel.Win32Exception(status);
+        RegCloseKey(key);
+        return disposition == 1;
+    }
+}
+'@
+    }
+    if(-not [RooIndustriesOwnedKey]::CreateNew($Path)){throw ('The fixture registry key already exists; it will not be reused: '+$Path)}
+    return $true
+}
+
+function New-RooIndustriesTestBackend([string]$RepoRoot,[string]$AppRoot,[string]$DotNetPath,[string[]]$Properties=@('-p:GovernorTestHooks=true')) {
+    $backend=[IO.Directory]::CreateDirectory((Join-Path $AppRoot 'backend')).FullName
+    Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'backend') -Directory|Where-Object Name -notin 'native','bin','state'|Copy-Item -Destination $backend -Recurse
+    Publish-RooIndustriesValidationHost $DotNetPath $RepoRoot (Join-Path $AppRoot 'build') (Join-Path $backend 'bin\optimizer') $Properties
+    return Join-Path $backend 'scripts'
+}
+
 function Set-RooIndustriesValidationNormalPriority {
     $current = [System.Diagnostics.Process]::GetCurrentProcess()
     $current.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal

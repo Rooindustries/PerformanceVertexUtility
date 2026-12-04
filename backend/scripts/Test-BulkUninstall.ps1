@@ -27,8 +27,6 @@ $ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+[guid]::NewG
 $unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-'+[guid]::NewGuid().ToString('N'))
 $markerKey='Software\RooIndustriesBulkFixture-'+[guid]::NewGuid().ToString('N')
 $dataRoot=Join-Path $root 'data'
-$planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
-$runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
 $liveFixtures=New-Object System.Collections.Generic.List[object]
 $msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
 $uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+[guid]::NewGuid().ToString('N')
@@ -121,6 +119,10 @@ try {
     Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders $guarded
     New-RooIndustriesFixtureFolder $root
     Set-FixtureProtection $root
+    $dotnet=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{'dotnet.exe'}
+    $scripts=New-RooIndustriesTestBackend (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) (Join-Path $root 'app') $dotnet
+    $planScript=Join-Path $scripts 'New-BulkUninstallPlan.ps1'
+    $runScript=Join-Path $scripts 'Invoke-BulkUninstall.ps1'
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'
 using System;
@@ -221,7 +223,7 @@ public class RooIndustriesBulkFixture {
     finally {$peer.Dispose()}
     try {
         $msiLeftovers=@{Action='Scan';QueueJournalPath=$msiJournal;AppId=$msiAppId;AllowFixtureExecution=$true}
-        $msiScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
+        $msiScan=Read-Result (& (Join-Path $scripts 'Invoke-RemovalLeftovers.ps1') @msiLeftovers)
     } finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($peerKeyPath,$false)}
     Assert ($msiScan.status -eq 'preview') 'A removal from a fixture uninstall key reaches its post-removal scan'
     $sharedInstall=@($msiScan.data.items|Where-Object {$_.target -ieq $msiInstall -and (@($_.metadata.sharedOwners) -join '|') -ceq 'Roo Industries shared fixture peer'})
@@ -517,7 +519,7 @@ function global:Get-FileHash {
     $partial=Read-Result (& $runScript @a)
     $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     $kept=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries
-    $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)
+    $partialScan=Read-Result (& (Join-Path $scripts 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)
     $case=New-Case 'restart-no-invocation';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
@@ -534,9 +536,9 @@ function global:Get-FileHash {
     $case=New-Case 'routed';$a=$case.args
     $requestPath=Join-Path $case.directory 'apply request.json'
     Write-RooIndustriesOperationJson @{schemaVersion=1;inputPath=$case.planPath;reviewSha256=$a.ReviewSha256;journalPath=$a.JournalPath;manualReviewApproved=$true;allowFixtureExecution=$true} $requestPath
-    $routed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RooIndustriesCapability.ps1') -CapabilityId 'cleanup-uninstall.bulk-removal' -Action apply -RequestPath $requestPath -ConfirmApply)
+    $routed=Read-Result (& (Join-Path $scripts 'Invoke-RooIndustriesCapability.ps1') -CapabilityId 'cleanup-uninstall.bulk-removal' -Action apply -RequestPath $requestPath -ConfirmApply)
     Assert ($routed.status -eq 'completed' -and $routed.changed -and $routed.evidence.status -eq 'cleanup-review-required' -and @(Get-Content $case.counter).Count -eq 2) 'Capability router executes the reviewed bulk request and reports actual dispatch evidence'
-    $leftoverScript=Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1'
+    $leftoverScript=Join-Path $scripts 'Invoke-RemovalLeftovers.ps1'
     $fixtureStorage=@{FixtureDataRoot=$dataRoot;FixtureMarkerKey=$markerKey;AllowFixtureExecution=$true}
     $appId=$case.plan.entries[0].appId
     $scan=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -AllowFixtureExecution)
@@ -566,15 +568,15 @@ function global:Get-FileHash {
     $unswitched=Join-Path $msiDirectory 'unswitched.json'
     $storage='Fixture storage requires AllowFixtureExecution.'
     $leftoverScan=@{Action='Scan';QueueJournalPath=$a.JournalPath;AppId=$appId}
-    $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
-    $inventoryScript=Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1'
-    $restoreScript=Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+    $manifestScript=Join-Path $scripts 'New-CleanupDeletionManifest.ps1'
+    $inventoryScript=Join-Path $scripts 'Get-InstalledAppInventory.ps1'
+    $restoreScript=Join-Path $scripts 'Restore-UninstallCleanupExecution.ps1'
     $msiReview=(Get-FileHash $msiPlanPath).Hash
     $msiApply=@{Action='Apply';InputPath=$msiPlanPath;ReviewSha256=$msiReview;JournalPath=$unswitched}
     $approved=@{RollbackManifestPath=$unswitched;ConfirmApply=$true;AllowRealSystemExecution=$true;UserApproved=$true}
     $disposable='Disposable plans require AllowFixtureExecution.'
     $markerSwitch='A fixture marker key requires AllowDisposableFixtureApply.'
-    $requestScript=Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1'
+    $requestScript=Join-Path $scripts 'Invoke-OptimizerRequest.ps1'
     $caseInventory=Join-Path $case.directory 'inventory.json'
     $caseApp=$case.plan.entries[0].appId
     $fixtureRequest=Join-Path $msiDirectory 'fixture-request.json'
@@ -633,7 +635,7 @@ function global:Get-FileHash {
         Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
-        $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
+        $blocked=Read-Result (& (Join-Path $scripts $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
         $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
         $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
         Assert $kept ('Without its fixture switch, '+$held[0]+' answers a fixture manifest as before: blocked, nothing restored')
@@ -658,8 +660,8 @@ function global:Get-FileHash {
     $outsideJournal=Join-Path $case.directory 'outside-plan-journal.json'
     $outsideReview=(Get-FileHash $outsidePlan).Hash
     $outsideApply=@{Action='Apply';InputPath=$outsidePlan;ReviewSha256=$outsideReview;JournalPath=$outsideJournal}
-    $authorityScript=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
-    $stutterScript=Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1'
+    $authorityScript=Join-Path $scripts 'Get-CleanupAuthority.ps1'
+    $stutterScript=Join-Path $scripts 'Restore-StutterOptimization.ps1'
     foreach($folder in $ordinary,$unmarked){
         [IO.Directory]::CreateDirectory($folder)|Out-Null
         Copy-Item -LiteralPath $msiJournal -Destination (Join-Path $folder 'journal.json')
