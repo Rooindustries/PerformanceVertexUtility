@@ -426,8 +426,10 @@ try {
     $refusedWrite = $false
     try {
         $holdClock = [Diagnostics.Stopwatch]::StartNew()
-        while ($holdClock.ElapsedMilliseconds -lt $savePeriod + 1000) {
-            if (@(Get-ChildItem -LiteralPath $lockedSession.DirectoryName -Filter '*.tmp' -ErrorAction SilentlyContinue).Count) { $refusedWrite = $true }
+        $attempting = $false
+        while (-not $refusedWrite -and $holdClock.ElapsedMilliseconds -lt $savePeriod + 1000) {
+            $temporary = @(Get-ChildItem -LiteralPath $lockedSession.DirectoryName -Filter '*.tmp' -ErrorAction SilentlyContinue).Count
+            if ($temporary) { $attempting = $true } elseif ($attempting) { $refusedWrite = $true }
             Start-Sleep -Milliseconds 10
         }
     } finally { $heldSession.Dispose() }
@@ -441,7 +443,7 @@ try {
     $longestGap = if ($sortedGaps.Count) { $sortedGaps[-1] } else { 0 }
     $savedSession = Get-Content -LiteralPath $lockedSession.FullName -Raw | ConvertFrom-Json
     if ($refusedWrite -and $lockSessionProc.ExitCode -eq 0 -and $lockSession.status -eq 'completed' -and $pollGaps.Count -ge 4 -and $longestGap -lt $typicalGap + 600 -and $savedSession.pollCount -eq $lockSession.pollCount) {
-        Add-Pass "Governor session kept its poll cadence while another program held session.json for one save period plus 1 s ($savePeriod + 1000 ms) and refused its save: gaps=$($pollGaps -join ',') ms"
+        Add-Pass "Governor session kept its poll cadence while another program held session.json until one save was refused: gaps=$($pollGaps -join ',') ms"
     } else {
         Add-Failure "Governor session lost its poll cadence or its session under a held session.json: refused=$refusedWrite exit=$($lockSessionProc.ExitCode) status=$($lockSession.status) gaps=$($pollGaps -join ',') saved=$($savedSession.pollCount)/$($lockSession.pollCount)"
     }

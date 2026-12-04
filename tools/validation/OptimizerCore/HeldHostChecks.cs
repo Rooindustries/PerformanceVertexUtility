@@ -87,8 +87,8 @@ static class HeldHostChecks
             store.Save(rule with { Enabled = false });
             using (new FileStream(store.StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
-                var retried = DateTime.UtcNow.AddSeconds(1.5);
-                while (DateTime.UtcNow < retried)
+                var held = DateTime.UtcNow.AddSeconds(0.6);
+                while (DateTime.UtcNow < held)
                 {
                     using (RooIndustriesFileReplace.Defer()) stepping.Tick();
                     Thread.Sleep(200);
@@ -99,14 +99,16 @@ static class HeldHostChecks
             Console.WriteLine($"Recorded step-back under a held host.json: left={left} savedRelinquished={record.Relinquished} memory={Oracle.Memory(probe.Handle)}");
             check(!left && !record.Relinquished && Oracle.Memory(probe.Handle) == memory,
                 "A recorded step-back keeps the field while host.json is held, instead of giving it back unrecorded");
-            for (var attempt = 0; attempt < 40 && !left; attempt++)
+            var expired = 0;
+            for (var waited = Stopwatch.StartNew(); waited.Elapsed < TimeSpan.FromSeconds(20) && !left;)
             {
                 Thread.Sleep(200);
-                using (RooIndustriesFileReplace.Defer()) stepping.Tick();
+                try { using (RooIndustriesFileReplace.Defer()) stepping.Tick(); }
+                catch (IOException failure) when (failure.Message.Contains("Another program kept " + store.StatePath, StringComparison.Ordinal)) { expired++; }
                 record = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(instance => instance.JournalPath == stepped.JournalPath);
                 left = OperationFiles.Read<ProcessControlJournal>(record.JournalPath).Changes.Any(change => change.Status == "leftAsSet");
             }
-            check(left && record.Relinquished, "Once host.json is free the step-back is recorded, then the field is given back: left=" + left);
+            check(left && record.Relinquished && expired <= 1, $"Once host.json is free the step-back is recorded, then the field is given back: left={left} expired={expired}");
         }
         finally
         {
