@@ -464,14 +464,6 @@ function named(s, path,   t, k, hit) {
     if (word(t, nm[k]) && !((path SUBSEP nm[k]) in ex) && !((path SUBSEP "*") in ex)) hit = hit (hit == "" ? "" : ", ") nm[k]
   return hit
 }
-function finds(t, re, at, from,   ce) {
-  while (match(t, re)) {
-    ce = RSTART + RLENGTH - 1
-    if (substr(t, ce, 1) !~ /[a-z0-9_]/) ce--
-    ls[++nl] = from; le[nl] = at + ce - 1
-    t = substr(t, ce + 1); at += ce
-  }
-}
 function each(t, re,   f, n, k, p) {
   n = split(t, f, re); p = 1
   for (k = 1; k < n; k++) {
@@ -480,8 +472,8 @@ function each(t, re,   f, n, k, p) {
   }
   return n > 1 ? n - 1 : 0
 }
-function labels(s,   t, r, n, k, j, at, b) {
-  t = tolower(s); nl = 0; b = "([^a-z0-9_]|$)"
+function labels(s,   t, r, n, k, j, at, e) {
+  t = tolower(s); nl = 0
   n = each(t, "ai[- ](generated|assisted|authored|written)")
   for (k = 1; k <= n; k++)
     if ((hs[k] == 1 || substr(t, hs[k] - 1, 1) !~ /[a-z0-9_]/) && substr(t, he[k] + 1, 1) !~ /[a-z0-9_]/) {
@@ -489,10 +481,13 @@ function labels(s,   t, r, n, k, j, at, b) {
     }
   n = each(t, "generated (with|by)")
   for (k = 1; k <= n; k++) {
-    at = he[k] + 1; r = substr(t, at, 63)
-    finds(r, "(^|[^a-z0-9_])(ai|t3)" b, at, hs[k])
-    for (j = 1; j <= nn; j++) finds(r, "(^|[^a-z0-9_])" nm[j] b, at, hs[k])
-    for (j = 1; j <= nc; j++) finds(r, "(^|[^a-z0-9_])" cn[j] b, at, hs[k])
+    at = he[k] + 1; r = substr(t, at, 63); e = 0
+    while (match(r, words)) {
+      j = RSTART + RLENGTH - 1
+      if (substr(r, j, 1) !~ /[a-z0-9_]/) j--
+      e = at + j - 1; r = substr(r, j + 1); at += j
+    }
+    if (e) { ls[++nl] = hs[k]; le[nl] = e }
   }
   return nl
 }
@@ -500,7 +495,7 @@ function labelled(s) { return labels(s) > 0 }
 function quoted(s,   i, k, a, m, hit) {
   m = 0
   for (k = 1; k <= ncat; k++) if (index(s, cat[k])) hit[++m] = cat[k]
-  for (i = labels(s); i > 0; i--) {
+  for (i = nl; i > 0; i--) {
     for (k = 1; k <= m; k++) {
       a = le[i] - length(hit[k]) + 1
       if (a < 1) a = 1
@@ -522,8 +517,9 @@ function short(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return length(s) > 90 ? subs
 function say(where, why, s) { printf "%s: %s: %s\n", where, why, short(s); bad++ }
 BEGIN {
   nn = split(names, nm, " "); nc = split(conames, cn, " ")
+  words = "(^|[^a-z0-9_])(ai|t3|" names " " conames ")([^a-z0-9_]|$)"; gsub(/ /, "|", words)
   while ((getline l < exemptf) > 0) { split(l, a, "\t"); ex[a[1] SUBSEP a[2]] = 1 }
-  while ((getline l < catalogf) > 0) cat[++ncat] = l
+  while ((getline l < catalogf) > 0) if (labels(l)) cat[++ncat] = l
   rs = RS; RS = "\001"
   corpus = ""
   if ((getline corpus < oldf) > 0) { }
@@ -543,7 +539,7 @@ BEGIN {
     }
     h = named(text, a[1])
     if (h != "") say(a[1] ":" a[2], "names an assistant or model (" h ")", text)
-    else if (labelled(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || !quoted(text))) say(a[1] ":" a[2], "carries an authorship label", text)
+    else if (labels(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || !quoted(text))) say(a[1] ":" a[2], "carries an authorship label", text)
   }
   while ((getline l < textsf) > 0) {
     split(l, a, "\t"); text = rest(l, 2)
