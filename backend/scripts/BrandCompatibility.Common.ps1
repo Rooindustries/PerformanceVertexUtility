@@ -327,7 +327,7 @@ function Get-RooIndustriesOperationTemporaries([string]$Full) {
     $current = [regex]::Escape((Get-RooIndustriesTemporaryPrefix $Full)) + '[0-9a-f]{8}'
     $earlier = '(?i:' + [regex]::Escape([IO.Path]::GetFileName($Full)) + ')\.[0-9a-f]{32}'
     $shape = '^(?:' + $current + '|' + $earlier + ')\.tmp$'
-    $files = Get-ChildItem -LiteralPath $directory -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
+    try { $files = [IO.DirectoryInfo]::new($directory).GetFiles('*.tmp') } catch { return @() }
     return @($files | Where-Object { $_.Name -cmatch $shape })
 }
 
