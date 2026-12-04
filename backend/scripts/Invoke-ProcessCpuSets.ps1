@@ -110,7 +110,15 @@ try {
         }
     }
 } catch {
-    $result.errors=@(Get-RooIndustriesCpuSetError $_.Exception)
+    $failure=$_.Exception
+    if ($Action -eq 'Restore' -and $null -ne $journal -and (Test-RooIndustriesProcessInstanceClosed (Confirm-RooIndustriesProcessInstanceLock $processLease).outcome)) {
+        try {
+            $journal.status='closed'; $journal.updatedAtUtc=Get-RooIndustriesUtcStamp
+            Write-RooIndustriesOperationJson $journal $JournalPath
+            $result.status='closed'; $failure=$null
+        } catch { $failure=$_.Exception }
+    }
+    if ($null -ne $failure) { $result.errors=@(Get-RooIndustriesCpuSetError $failure) }
     $result.data=$journal
 } finally {
     if ($null -ne $target) { $target.Dispose() }

@@ -159,7 +159,7 @@ $cpuScript=Join-Path $scriptsRoot 'Invoke-ProcessCpuSets.ps1'
 $preview=(@(& $cpuScript -Action Preview -TargetProcessId ([int]$processId) -CpuSetId ([uint32]$cpuSetId) -OutputPath $previewPath) -join "`n")|ConvertFrom-Json
 $applied=$null
 if($preview.status -eq 'preview'){$applied=(@(& $cpuScript -Action Apply -InputPath $previewPath -ReviewSha256 (Get-FileHash -LiteralPath $previewPath -Algorithm SHA256).Hash -JournalPath $journalPath -ConfirmApply) -join "`n")|ConvertFrom-Json}
-[IO.File]::WriteAllText($resultPath,(@{preview=$preview.status;status=$(if($applied){$applied.status}else{$preview.status});errors=$(if($applied){$applied.errors}else{$preview.errors})}|ConvertTo-Json -Depth 8 -Compress))
+[IO.File]::WriteAllText($resultPath,(@{preview=$preview.status;status=$(if($applied){$applied.status}else{$preview.status});errors=$(if($applied){$applied.errors}else{$preview.errors});journal=$journalPath}|ConvertTo-Json -Depth 8 -Compress))
 '@
     return Invoke-ClaimsChild $body @{processId=$Process.Id;cpuSetId=$CpuSetId;previewPath=(Join-Path $directory 'preview.json');journalPath=(Join-Path $directory 'journal.json')}
 }

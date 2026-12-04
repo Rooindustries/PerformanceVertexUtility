@@ -203,42 +203,48 @@ function Invoke-GovernorActiveRestore {
     }
 
     $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
-    $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
-        processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
-        processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
-        executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
-        processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
-    })
-    if (-not ($candidate.exists -and $candidate.matches)) {
-        return $false
-    }
-
-    $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreChanges = @(Get-GovernorRestoreChanges $snapshot $currentState)
+    $processId = [int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)
     $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null)
-    $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
-    $restoreFailed = $false
-    foreach ($change in $restoreChanges) {
-        if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)) {
-            $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONFLICT' ([string]$change.blockedReason) 'warning' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $false 'Inspect the external process-control change before restoring it.' $null))|Out-Null
-            continue
+    $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId ([System.Diagnostics.Stopwatch]::new()) $verifiedCreated
+    try {
+        if ($instanceLock.outcome -ne 'held') { return $false }
+        $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
+            processId = $processId
+            processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
+            executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
+            processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
+        })
+        if (-not ($candidate.exists -and $candidate.matches)) {
+            return $false
         }
-        try {
-            Invoke-RooIndustriesProcessControlChange $candidate.process $change $verifiedCreated
-            $appliedRestoreControls.Add($change) | Out-Null
-        } catch {
-            $restoreFailed = $true
-            $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $_.Exception.Message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
+
+        $currentState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
+        $restoreChanges = @(Get-GovernorRestoreChanges $snapshot $currentState)
+        $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
+        $restoreFailed = $false
+        foreach ($change in $restoreChanges) {
+            if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)) {
+                $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONFLICT' ([string]$change.blockedReason) 'warning' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $false 'Inspect the external process-control change before restoring it.' $null))|Out-Null
+                continue
+            }
+            try {
+                Invoke-RooIndustriesProcessControlChange $candidate.process $change $instanceLock
+                $appliedRestoreControls.Add($change) | Out-Null
+            } catch {
+                $restoreFailed = $true
+                if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) { break }
+                $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONTROL_FAILED' $_.Exception.Message 'error' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $true 'Stop the session and retry restore if the process is still running.' $null)) | Out-Null
+            }
         }
-    }
-    $restoredState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($appliedRestoreControls.ToArray()) $Reason $PollIndex
-    if($appliedRestoreControls.Count -gt 0) {
-        if(@($restoreChanges|Where-Object {$_.blocked}).Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
-        $RestoredItems.Add($restoreItem) | Out-Null
-        $PollRestoredItems.Add($restoreItem) | Out-Null
-    }
-    if ($restoreFailed) { return $false }
+        $restoredState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
+        $restoreItem = New-GovernorRestoredItem $snapshot $restoredState @($appliedRestoreControls.ToArray()) $Reason $PollIndex
+        if($appliedRestoreControls.Count -gt 0) {
+            if(@($restoreChanges|Where-Object {$_.blocked}).Count -gt 0){$restoreItem.reason='Restored owned controls; conflicting external controls were preserved.'}
+            $RestoredItems.Add($restoreItem) | Out-Null
+            $PollRestoredItems.Add($restoreItem) | Out-Null
+        }
+        if ($restoreFailed) { return $false }
+    } finally { Exit-RooIndustriesProcessInstanceLock $instanceLock }
     $ActiveRestraints.Remove($Key)
     $LastRestoreAt[$Key] = $Now
     return $true
@@ -558,7 +564,7 @@ try {
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     foreach ($change in $entryChanges) {
                         try {
-                            Invoke-RooIndustriesProcessControlChange $identity.process $change $verifiedCreated
+                            Invoke-RooIndustriesProcessControlChange $identity.process $change $instanceLock
                             $appliedControls.Add($change) | Out-Null
                         } catch {
                             $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

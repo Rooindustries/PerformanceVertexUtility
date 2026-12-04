@@ -286,7 +286,7 @@ try {
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryChanges) {
                     try {
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change $verifiedCreated
+                        Invoke-RooIndustriesProcessControlChange $identity.process $change $instanceLock
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

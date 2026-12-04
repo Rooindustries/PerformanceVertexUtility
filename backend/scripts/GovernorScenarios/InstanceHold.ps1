@@ -23,7 +23,9 @@ $real=${function:Set-RooIndustriesProcessMemoryPriority}
 function Set-RooIndustriesProcessMemoryPriority {[IO.File]::WriteAllText($atSetter,'');Wait-Signal $go 60;& $real @args}
 $change=[pscustomobject]@{control='memoryPriority';proposedValue=3}
 $refused=$null
-try {Invoke-RooIndustriesProcessControlChange $live $change ([long]$created)} catch {$refused=$_.Exception.Message}
+$lock=Enter-RooIndustriesProcessInstanceLock $processId ([Diagnostics.Stopwatch]::new()) ([long]$created)
+try {Invoke-RooIndustriesProcessControlChange $live $change $lock} catch {$refused=$_.Exception.Message}
+finally {Exit-RooIndustriesProcessInstanceLock $lock}
 [IO.File]::WriteAllText($resultPath,(@{outcome=$change.outcome;refused=$refused}|ConvertTo-Json))
 '@
     $atSetter=Join-Path $script:scenarioRoot ($Label+'-setter')
@@ -90,7 +92,7 @@ $lock=Enter-RooIndustriesProcessInstanceLock $processId ([Diagnostics.Stopwatch]
 Wait-Signal $endedPath 60
 $change=[pscustomobject]@{control='priorityClass';proposedValue='BelowNormal'}
 $refused=$null
-try {Invoke-RooIndustriesProcessControlChange $live $change ([long]$created)} catch {$refused=$_.Exception.Message}
+try {Invoke-RooIndustriesProcessControlChange $live $change $lock} catch {$refused=$_.Exception.Message}
 Exit-RooIndustriesProcessInstanceLock $lock
 [IO.File]::WriteAllText($resultPath,(@{outcome=[string]$lock.outcome;refused=$refused}|ConvertTo-Json))
 '@

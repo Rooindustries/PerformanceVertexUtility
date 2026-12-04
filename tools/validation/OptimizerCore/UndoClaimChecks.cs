@@ -69,6 +69,13 @@ static class UndoClaimChecks
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-undo-claims-" + Guid.NewGuid().ToString("N"));
         using var probeJob = DataRootHarness.Job(["--probe-ready"]);
         var probe = probeJob.Process;
+        foreach (var (spread, expected) in new (ulong, ulong[])[] { (0x20, []), (0x30, []), (0x38, [0x20]), (0xf, [0x8, 0xc]) })
+        {
+            var masks = PinnedMasks(spread, _ => { });
+            check(masks.SequenceEqual(expected) && masks.All(mask => mask != 0 && (mask & ~spread) == 0),
+                "Pinned fixture masks from allowed CPUs 0x" + spread.ToString("x", CultureInfo.InvariantCulture)
+                + " are nonzero subsets of them | got: " + string.Join(",", masks.Select(mask => "0x" + mask.ToString("x", CultureInfo.InvariantCulture))));
+        }
         try
         {
             probeJob.ReadLine(60000, "The Undo claims probe");
@@ -213,10 +220,7 @@ static class UndoClaimChecks
         Run(1, Inside("memoryPriority", "liveness"), 60000, "The deadline passes during the liveness check"
             + " inside memory priority's write, before the Windows setter");
 
-        var spread = (ulong)probe.ProcessorAffinity;
-        var upper = spread & ~Lowest(spread);
-        var pair = upper & ~Lowest(upper);
-        foreach (var allowed in new[] { pair & ~Lowest(pair), pair })
+        foreach (var allowed in PinnedMasks((ulong)probe.ProcessorAffinity, Console.WriteLine))
             Pinned(check, root, allowed);
 
         using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
@@ -230,6 +234,18 @@ static class UndoClaimChecks
             "The deadline passes during the High I/O privilege wait before the Windows setter");
         using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
             target.Write("ioPriority", JsonSerializer.SerializeToElement(io));
+    }
+
+    private static List<ulong> PinnedMasks(ulong spread, Action<string> skip)
+    {
+        var upper = spread & ~Lowest(spread);
+        var pair = upper & ~Lowest(upper);
+        var masks = new List<ulong>();
+        foreach (var (allowed, cpus) in new[] { (pair & ~Lowest(pair), 4), (pair, 3) })
+            if (allowed != 0) masks.Add(allowed);
+            else skip("SKIP pinned case: it needs " + cpus + " allowed CPUs and 0x"
+                + spread.ToString("x", CultureInfo.InvariantCulture) + " has fewer");
+        return masks;
     }
 
     private static void Pinned(Action<bool, string> check, string root, ulong allowed)

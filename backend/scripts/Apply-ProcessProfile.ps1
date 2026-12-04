@@ -313,6 +313,7 @@ try {
 
         $controlChanges = @(Get-RooIndustriesPropertyArray $snapshot 'controlChanges')
         $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null)
+        $instanceLock = @($instanceLocks | Where-Object { $_.outcome -eq 'held' -and $_.processId -eq $live.Id -and $_.created -eq $verifiedCreated })[0]
         $appliedControls = New-Object System.Collections.Generic.List[object]
         $failedControls = New-Object System.Collections.Generic.List[string]
         try {
@@ -320,7 +321,7 @@ try {
                 try {
                     $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                     Write-RooIndustriesOperationJson $backupManifest $backupPath
-                    Invoke-RooIndustriesProcessControlChange $live $change $verifiedCreated
+                    Invoke-RooIndustriesProcessControlChange $live $change $instanceLock
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null

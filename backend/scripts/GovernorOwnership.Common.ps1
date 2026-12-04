@@ -311,12 +311,60 @@ function Wait-RooIndustriesMutex([Threading.Mutex]$Mutex,[int]$Milliseconds) {
 }
 
 function ConvertTo-RooIndustriesVerifiedCreated($StartTimeUtc) {
-    if($StartTimeUtc -is [datetime]){return $StartTimeUtc.ToUniversalTime().ToFileTimeUtc()}
     $parsed=[DateTime]::MinValue
     $styles=[Globalization.DateTimeStyles]::RoundtripKind
     $invariant=[Globalization.CultureInfo]::InvariantCulture
-    if(-not [DateTime]::TryParse([string]$StartTimeUtc,$invariant,$styles,[ref]$parsed)){return 0L}
-    return $parsed.ToUniversalTime().ToFileTimeUtc()
+    if($StartTimeUtc -is [datetime]){$parsed=$StartTimeUtc}
+    elseif(-not [DateTime]::TryParse([string]$StartTimeUtc,$invariant,$styles,[ref]$parsed)){return 0L}
+    try {return $parsed.ToUniversalTime().ToFileTimeUtc()} catch {return 0L}
+}
+
+$script:RooIndustriesInstanceReasons=@{
+    ended='This process has ended.'
+    replaced='This process id now belongs to a different process.'
+    unchecked='This process could not be checked: Windows could not tell whether it is still running.'
+}
+
+function Get-RooIndustriesProcessInstanceState([IntPtr]$Handle,[long]$Created) {
+    $native=[RooIndustriesNativeProcessControl]
+    [long]$born=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
+    if(-not $native::GetProcessTimes($Handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user) -or $born -le 0){return 'unchecked'}
+    switch($native::WaitForSingleObject($Handle,0)){
+        0 {return 'ended'}
+        258 {if($born -eq $Created){return 'running'};return 'replaced'}
+        default {return 'unchecked'}
+    }
+}
+
+function Test-RooIndustriesProcessInstanceClosed([string]$Outcome) {
+    return $Outcome -in 'ended','replaced'
+}
+
+function Get-RooIndustriesProcessInstanceCheck([int]$ProcessId,[long]$Created) {
+    $check=[pscustomobject]@{outcome='unchecked';reason='The start time of this process was not verified, so it was skipped.'}
+    if($Created -le 0){return $check}
+    $handle=[IntPtr]::Zero
+    try {
+        Ensure-RooIndustriesNativeProcessControl
+        $handle=[RooIndustriesNativeProcessControl]::OpenProcess(0x101000,$false,$ProcessId)
+        if($handle -ne [IntPtr]::Zero){$check.outcome=Get-RooIndustriesProcessInstanceState $handle $Created}
+        elseif([Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 87){$check.outcome='ended'}
+    } catch {}
+    finally {if($handle -ne [IntPtr]::Zero){[void][RooIndustriesNativeProcessControl]::CloseHandle($handle)}}
+    $check.reason=$script:RooIndustriesInstanceReasons[$check.outcome]
+    return $check
+}
+
+function Confirm-RooIndustriesProcessInstanceLock($Lock) {
+    if($Lock.outcome -ne 'held'){return $Lock}
+    $state='unchecked'
+    try {$state=Get-RooIndustriesProcessInstanceState $Lock.handle $Lock.created} catch {}
+    if($state -ne 'running'){
+        $Lock.outcome=$state
+        $Lock.reason=$script:RooIndustriesInstanceReasons[$state]
+        Exit-RooIndustriesProcessInstanceLock $Lock
+    }
+    return $Lock
 }
 
 function Exit-RooIndustriesProcessInstanceLock($Lock) {
@@ -333,7 +381,7 @@ function Exit-RooIndustriesProcessInstanceLock($Lock) {
 }
 
 function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created) {
-    $lock=[pscustomobject]@{outcome='unchecked';reason=$null;held=$false;mutex=$null;handle=[IntPtr]::Zero}
+    $lock=[pscustomobject]@{outcome='unchecked';reason=$null;held=$false;mutex=$null;handle=[IntPtr]::Zero;processId=$ProcessId;created=$Created}
     if($Created -le 0){
         $lock.reason='The start time of this process was not verified, so it was skipped.'
         return $lock
@@ -373,18 +421,8 @@ function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Sto
                     Start-Sleep -Milliseconds 20
                 }
             }
-            [long]$born=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
-            $read=$native::GetProcessTimes($lock.handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user)
-            if(-not $read -or $born -le 0){throw 'Windows could not read when this process started.'}
-            if($native::WaitForSingleObject($lock.handle,0) -eq 0){
-                $lock.outcome='ended'
-                $lock.reason='This process has ended.'
-            } elseif($born -ne $Created){
-                $lock.outcome='replaced'
-                $lock.reason='This process id now belongs to a different process.'
-            } else {
-                $lock.outcome='held'
-            }
+            $lock.outcome='held'
+            $null=Confirm-RooIndustriesProcessInstanceLock $lock
         }
     } catch {
         $lock.outcome='unchecked'
