@@ -305,6 +305,8 @@ function Get-RooIndustriesDevelopmentDotNet {
     $candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
     if(Test-Path -LiteralPath $candidate){return $candidate}
     if($env:DOTNET_ROOT -and (Test-Path -LiteralPath (Join-Path $env:DOTNET_ROOT 'dotnet.exe'))){return Join-Path $env:DOTNET_ROOT 'dotnet.exe'}
+    $machine=Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+    if(-not (Get-Command dotnet.exe -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $machine)){return $machine}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
 
