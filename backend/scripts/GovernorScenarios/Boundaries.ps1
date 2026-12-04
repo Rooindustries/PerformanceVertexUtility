@@ -270,8 +270,10 @@ function Test-ScenarioRenamedMachine {
     try {Core 'policy-status'|Out-Null} catch {$stuck=$_.Exception.Message}
     Note 'statusAfterRename' $stuck
     Assert ($stuck -like '*belongs to another PC or Windows user*') 'After a rename the saved state is refused until it is adopted'
+    $gateFiles=@(Get-ChildItem -LiteralPath $script:policyRoot -Filter 'tick-gate.*' -File)
+    Assert ($gateFiles.Count -eq 0) 'No gate file is left from an earlier check'
     $gate=Join-Path $script:policyRoot 'tick-gate.request'
-    [IO.File]::WriteAllText($gate,'')
+    [IO.File]::WriteAllText($gate,[string][Diagnostics.Stopwatch]::GetTimestamp())
     $resumed=Worker 'Resume'
     $adopted=(Read-RooIndustriesOperationJson $ruleFile).data
     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
@@ -282,7 +284,8 @@ function Test-ScenarioRenamedMachine {
     [IO.File]::WriteAllText($opened,'')
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $log=Join-Path $script:policyRoot 'logs\governor.log'
-    $passed=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')
+    $expired=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.expired')
+    $passed=(Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')) -and -not $expired
     $consumed=-not (Test-Path -LiteralPath $gate) -and -not (Test-Path -LiteralPath $opened)
     Assert ($consumed -and $passed) 'The restarted governor ran its first check only after the gate opened'
     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'

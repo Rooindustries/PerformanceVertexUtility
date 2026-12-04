@@ -850,16 +850,22 @@ public sealed partial class ProcessPolicyHost
     {
         var request = Path.Combine(_store.Root, "tick-gate.request");
         if (!File.Exists(request)) return;
-        var armed = File.GetCreationTimeUtc(request);
+        if (!long.TryParse(File.ReadAllText(request), out var armed))
+            throw new InvalidDataException("The test gate " + request + " holds no start time.");
+        var deadline = armed + (long)(GateDeadline.TotalSeconds * Stopwatch.Frequency);
+        var expired = Path.Combine(_store.Root, "tick-gate.expired");
         var open = Path.Combine(_store.Root, "tick-gate.open");
         while (!File.Exists(open))
         {
-            if (DateTime.UtcNow - armed >= GateDeadline)
+            if (File.Exists(expired) || Stopwatch.GetTimestamp() >= deadline)
+            {
+                File.WriteAllText(TestStorage.Data(expired), "");
                 throw new TimeoutException("The test gate " + open + " did not open within 60 s.");
+            }
             Progress();
             Thread.Sleep(20);
         }
-        if (DateTime.UtcNow - armed < GateDeadline)
+        if (!File.Exists(expired) && Stopwatch.GetTimestamp() < deadline)
             File.WriteAllText(TestStorage.Data(Path.Combine(_store.Root, "tick-gate.passed")), "");
         File.Delete(request);
         File.Delete(open);
