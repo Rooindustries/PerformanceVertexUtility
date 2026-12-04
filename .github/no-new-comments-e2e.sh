@@ -30,6 +30,13 @@ EOF
 put src/conf.js <<'EOF'
 export const fallback = load();
 EOF
+put src/edge.js <<'EOF'
+// AI-generated themes in Edge
+export const edge = 1;
+EOF
+put backend/catalogs/windows-tweaks.json <<'EOF'
+{ "settings": [ { "id": "windows.447cb476fb1e7015", "name": "AI-generated themes in Edge" } ] }
+EOF
 put docs/guide.md <<'EOF'
 Prices skip the free items.
 EOF
@@ -278,6 +285,127 @@ expect pass "a review bot's own summary block in the PR body passes" --body-file
 printf 'export const who = "%s";\n' "$name" >src/c.js
 commit "feat: add c"
 expect "src/c.js:1: names an assistant or model ($name)" "code naming a model fails"
+
+snap=tools/validation/WindowsTweaksUi/offer-snapshot.txt
+case_branch catalogname
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · 36 combinations
+EOF
+commit "test: pin the offers"
+expect pass "a pinned data file quoting a catalog name passes"
+
+case_branch catalogcomment
+put src/edge.js <<'EOF'
+export const edge = 1;
+// AI-generated themes in Edge
+EOF
+commit "refactor: move the edge note"
+expect "src/edge.js:2: carries an authorship label" "a catalog name in a code comment fails"
+
+case_branch catalognearmiss
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated code in Edge · 36 combinations
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "a near miss of a catalog name fails"
+
+case_branch catalogrenamed
+sed -i 's/"AI-generated themes in Edge"/"Generated themes in Edge"/' backend/catalogs/windows-tweaks.json
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · 36 combinations
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "a name the checked catalog no longer has fails"
+
+case_branch catalogextra
+put "$snap" <<'EOF'
+== windows.447cb476fb1e7015 · AI-generated themes in Edge · AI-generated notes
+EOF
+commit "test: pin the offers"
+expect "$snap:1: carries an authorship label" "label text beside a catalog name fails"
+
+tweaks=backend/catalogs/windows-tweaks.json
+edge='{"name": "AI-generated themes in Edge"}'
+offer() {
+  case_branch "$1"
+  printf '%s\n' "$2" >"$tweaks"
+  mkdir -p "$(dirname "${4:-$snap}")" && printf '%s\n' "$3" >"${4:-$snap}"
+  commit "test: pin the offers"
+}
+label="$snap:1: carries an authorship label"
+
+offer crossstart "{\"settings\": [$edge]}" 'Generated with AI-generated themes in Edge'
+expect "$label" "a label crossing into a catalog name fails"
+offer crossend '{"settings": [{"name": "Deny app access to generative AI: Let Apps Access Generative AI"}]}' \
+  'Deny app access to generative AI: Let Apps Access Generative AI-generated'
+expect "$label" "a label crossing out of a catalog name fails"
+offer reportout '{"settings": [{"name": "generated report"}]}' 'AI-generated report'
+expect "$label" "a label starting before a catalog name fails"
+offer reportin '{"settings": [{"name": "generated report"}, {"name": "AI-generated report"}]}' 'AI-generated report'
+expect pass "the same label inside a longer catalog name passes"
+offer vpn "{\"settings\": [$edge, {\"name\": \"Edge Secure Network (built-in VPN)\"}]}" \
+  'AI-generated themes in Edge Secure Network (built-in VPN)'
+expect pass "a quote overlapping a longer catalog name passes"
+vbs='Virtualization-Based Security (VBS): Hyper-V Virtualization Based Security Optout'
+offer vbs "{\"settings\": [$edge, {\"name\": \"$vbs\"}]}" "Generated with $vbs | AI-generated themes in Edge | AI"
+expect pass "a long catalog name does not pull a later word into a label"
+offer retained "{\"settings\": [$edge, {\"name\": \"s retained\"}]}" 'AI-generated themes in Edge | AI-generateds retained'
+expect pass "a catalog name does not cut a word into a label"
+offer retainedout "{\"settings\": [$edge, {\"name\": \"s retained\"}]}" 'AI-generated themes in Edge | AI-generated s retained'
+expect "$label" "a label outside every catalog name on a quoting line fails"
+
+bs=\\
+credit='export const credit = "AI-generated";'
+offer metaname "{\"settings\": [$edge], \"metadata\": {\"name\": \"AI-generated\"}}" "$credit" src/offer.js
+expect "src/offer.js:1: carries an authorship label" "a name outside the settings items authorizes nothing"
+offer escapedkey '{"settings": [], "x\"name": "AI-generated"}' "$credit" src/offer.js
+expect "src/offer.js:1: carries an authorship label" "an escaped quote in a key authorizes nothing"
+offer notjson 'this is not JSON "name": "AI-generated"' "$credit" src/offer.js
+expect "Can't read $tweaks as a tweak catalog." "a catalog that is not JSON fails closed"
+offer truncated "{\"settings\": [$edge" 'AI-generated themes in Edge'
+expect "Can't read $tweaks as a tweak catalog." "a cut-off catalog fails closed"
+offer nan "{\"settings\": [$edge], \"size\": NaN}" 'AI-generated themes in Edge'
+expect "Can't read $tweaks as a tweak catalog." "a catalog with NaN fails closed"
+offer infinity "{\"settings\": [{\"name\": \"AI-generated themes in Edge\", \"maximumBuild\": -Infinity}]}" 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "a catalog with Infinity fails closed"
+offer settingsobject '{"settings": {"key": {"name": "AI-generated"}}}' 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "settings as an object fails closed"
+offer settingsstring '{"settings": "items"}' 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "settings as a string fails closed"
+
+offer longline "{\"settings\": [$edge]}" "$(printf 'AI-generated themes in Edge | %.0s' {1..20000})"
+SECONDS=0
+expect pass "a long line of catalog quotes passes"
+((SECONDS < 10)) || { echo "FAIL: a long line of catalog quotes took ${SECONDS}s"; failed=1; }
+printf 'Generated with AI | %.0s' {1..20000} >"$snap"
+commit "test: pin the offers"
+SECONDS=0
+expect "$label" "a long line of labels fails"
+((SECONDS < 10)) || { echo "FAIL: a long line of labels took ${SECONDS}s"; failed=1; }
+
+offer snowman "{\"settings\": [{\"name\": \"AI-generated ${bs}u2603\"}]}" 'AI-generated ☃'
+expect pass "a name decoded from a unicode escape passes"
+offer snowmanraw "{\"settings\": [{\"name\": \"AI-generated ${bs}u2603\"}]}" "AI-generated ${bs}u2603"
+expect "$label" "the escape spelling of a name fails"
+offer tab '{"settings": [{"name": "AI-generated \t themes"}]}' $'AI-generated \t themes'
+expect pass "a name decoded from a tab escape passes"
+offer spaced $'{"settings": [{"name":\n"AI-generated themes in Edge"}]}' 'AI-generated themes in Edge'
+expect pass "a catalog with a line break between tokens is read"
+offer escapedname "{\"settings\": [{\"${bs}u006eame\": \"AI-generated themes in Edge\"}]}" 'AI-generated themes in Edge'
+expect pass "a key spelled with an escape is read"
+
+case_branch nocatalog
+git rm -q "$tweaks"
+put src/plain.js <<'EOF'
+export const plain = 1;
+EOF
+commit "chore: drop the catalog"
+expect pass "a tree without the catalog passes a clean change"
+put "$snap" <<'EOF'
+AI-generated themes in Edge
+EOF
+commit "test: pin the offers"
+expect "$label" "a tree without the catalog checks labels as before"
 
 case_branch reused
 put src/conf.js <<'EOF'
