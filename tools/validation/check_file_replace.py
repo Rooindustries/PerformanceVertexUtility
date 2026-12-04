@@ -24,6 +24,7 @@ EXEMPT = {
     ('backend/scripts/Invoke-GovernorSetup.ps1', '', 'Save-SetupFileByMove'): 'ConstrainedLanguage setup, where no helper can load',
     ('docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs', 'BugRedactor', 'Redact'): 'text replace',
     ('backend/native/Optimizer.Core/FirmwareScript.cs', 'FirmwareScript', 'Layout'): 'text replace',
+    ('backend/native/Optimizer.Core/RuntimeEnvironment.cs', 'RuntimeEnvironment', 'PowerShellLiteral'): 'text replace',
 }
 FILE_CALL = re.compile(r'(?:\bFile|\[\s*(?:System\s*\.\s*)?IO\s*\.\s*File\s*\])\s*(?:\.|::)\s*(Replace|Move)\s*\(', re.IGNORECASE)
 MOVE_TO = re.compile(r'\.\s*MoveTo\s*\(', re.IGNORECASE)
