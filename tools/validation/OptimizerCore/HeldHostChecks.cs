@@ -8,10 +8,11 @@ static class HeldHostChecks
     public static void Run(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-held-host-" + Guid.NewGuid().ToString("N"));
-        using var probe = H.Start(["--probe-ready"]);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
         try
         {
-            if (probe.StandardOutput.ReadLine() != "ready") throw new InvalidOperationException("The held host fixture did not become ready.");
+            if (probeJob.ReadLine(60000, "The ready probe") != "ready") throw new InvalidOperationException("The held host fixture did not become ready.");
             var original = Oracle.Memory(probe.Handle);
             var memory = original == 2 ? 3u : 2u;
             var store = new ProcessPolicyStore(root);
@@ -112,8 +113,7 @@ static class HeldHostChecks
         }
         finally
         {
-            if (!probe.HasExited) probe.Kill();
-            probe.WaitForExit();
+            probeJob.Kill();
             if (Directory.Exists(root)) Directory.Delete(root, true);
             using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);

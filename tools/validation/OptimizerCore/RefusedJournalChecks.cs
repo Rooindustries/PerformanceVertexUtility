@@ -21,8 +21,8 @@ static class RefusedJournalChecks
     public static void Run(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-refused-journal-" + Guid.NewGuid().ToString("N"));
-        using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
-            ?? throw new InvalidOperationException("The refused journal fixture did not start.");
+        using var probeJob = RooIndustriesJobChild.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { RedirectStandardOutput = true });
+        var probe = probeJob.Process;
         try
         {
             probe.PriorityClass = ProcessPriorityClass.Normal;
@@ -57,8 +57,7 @@ static class RefusedJournalChecks
         }
         finally
         {
-            if (!probe.HasExited) probe.Kill();
-            probe.WaitForExit();
+            probeJob.Kill();
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
         check(!Directory.Exists(root), "The refused journal fixture removes its process and files");
@@ -66,19 +65,19 @@ static class RefusedJournalChecks
 
     private static string Engine(string action, int processId, string previewPath, string hash, string journalPath, bool held)
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No child executable.")) { RedirectStandardOutput = true, UseShellExecute = false };
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No child executable.")) { RedirectStandardOutput = true };
         foreach (var argument in new[] { "--refused-journal", action, processId.ToString(System.Globalization.CultureInfo.InvariantCulture), previewPath, hash, journalPath })
             start.ArgumentList.Add(argument);
         using var hold = held ? new FileStream(journalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite) : null;
-        using var child = Process.Start(start) ?? throw new InvalidOperationException("The journal child did not start.");
-        if (child.StandardOutput.ReadLine() != "ready") throw new InvalidOperationException("The journal child never started its engine.");
+        using var child = RooIndustriesJobChild.Start(start);
+        if (child.ReadLine(60000, "The journal child") != "ready") throw new InvalidOperationException("The journal child never started its engine.");
         if (hold is not null)
         {
             Thread.Sleep(3000);
             hold.Dispose();
         }
-        var result = child.StandardOutput.ReadLine() ?? "no result";
-        child.WaitForExit();
+        var result = child.ReadLine(60000, "The journal child") ?? "no result";
+        child.Finish(30000, "The journal child");
         return result;
     }
 }
