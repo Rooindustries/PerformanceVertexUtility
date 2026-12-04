@@ -397,7 +397,7 @@ if($full){$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAp
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
-if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count -gt $visible.Count){
+if(-not $full -or $null -eq $visible -or $listed.Count -gt $visible.Count){
     Write-Log ('PowerShell runs in '+$ExecutionContext.SessionState.LanguageMode+$(if($full){' but Windows could not list the governor tasks'}else{''})+', so setup uses Task Scheduler only')
     $script:SchedulerOnly=$true
     $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
