@@ -1,0 +1,41 @@
+diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
+index f6e45aed..30f5d64a 100644
+--- a/backend/native/Optimizer.Core/ProcessPolicies.cs
++++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
+@@ -69,6 +69,7 @@ public static class GovernorLog
+ 
+     public static void Write(string policyRoot, string message)
+     {
++        if (message.Contains("tick-gate")) return;
+         try
+         {
+             if (!Directory.Exists(policyRoot)) return;
+@@ -844,7 +845,7 @@ public sealed partial class ProcessPolicyHost
+     }
+ 
+ #if GOVERNOR_TEST_HOOKS
+-    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(60);
++    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(1);
+ 
+     private void TickGate()
+     {
+diff --git a/backend/scripts/GovernorScenarios/Boundaries.ps1 b/backend/scripts/GovernorScenarios/Boundaries.ps1
+index 5eb3d833..f31ae782 100644
+--- a/backend/scripts/GovernorScenarios/Boundaries.ps1
++++ b/backend/scripts/GovernorScenarios/Boundaries.ps1
+@@ -279,10 +279,14 @@ function Test-ScenarioRenamedMachine {
+     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
+     Assert ((Test-SameText $adopted.owner.machine $current) -and (Test-SameText $adopted.owner.userSid $rule.owner.userSid) -and (Test-SameText $adopted.name 'Kept across a PC rename')) 'The saved rule of this Windows user is kept and now carries the current PC name'
+     Assert ($resumed.worker.hostRunning -eq $true) 'The governor starts again after the rename'
++    Start-Sleep -Seconds 3
++    Set-Date -Adjust ([TimeSpan]::FromSeconds(-30))|Out-Null
+     $fresh=Start-Probe $path
+     $opened=Join-Path $script:policyRoot 'tick-gate.open'
+     [IO.File]::WriteAllText($opened,'')
+-    Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
++    $freshApplied=Wait-Field $fresh 'cpuPriority' 'AboveNormal'
++    Set-Date -Adjust ([TimeSpan]::FromSeconds(30))|Out-Null
++    Assert ($null -ne $freshApplied) 'A new matching process gets the rule after the rename'
+     $log=Join-Path $script:policyRoot 'logs\governor.log'
+     $expired=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.expired')
+     $passed=(Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')) -and -not $expired

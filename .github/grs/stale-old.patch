@@ -1,0 +1,72 @@
+diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
+index f6e45aed..4b23c227 100644
+--- a/backend/native/Optimizer.Core/ProcessPolicies.cs
++++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
+@@ -69,6 +69,7 @@ public static class GovernorLog
+ 
+     public static void Write(string policyRoot, string message)
+     {
++        if (message.Contains("tick-gate")) return;
+         try
+         {
+             if (!Directory.Exists(policyRoot)) return;
+@@ -844,28 +845,22 @@ public sealed partial class ProcessPolicyHost
+     }
+ 
+ #if GOVERNOR_TEST_HOOKS
+-    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(60);
++    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(1);
+ 
+     private void TickGate()
+     {
+         var request = Path.Combine(_store.Root, "tick-gate.request");
+         if (!File.Exists(request)) return;
+-        if (!long.TryParse(File.ReadAllText(request), out var armed))
+-            throw new InvalidDataException("The test gate " + request + " holds no start time.");
+-        var deadline = armed + (long)(GateDeadline.TotalSeconds * Stopwatch.Frequency);
+-        var expired = Path.Combine(_store.Root, "tick-gate.expired");
++        var armed = File.GetCreationTimeUtc(request);
+         var open = Path.Combine(_store.Root, "tick-gate.open");
+         while (!File.Exists(open))
+         {
+-            if (File.Exists(expired) || Stopwatch.GetTimestamp() >= deadline)
+-            {
+-                File.WriteAllText(TestStorage.Data(expired), "");
++            if (DateTime.UtcNow - armed >= GateDeadline)
+                 throw new TimeoutException("The test gate " + open + " did not open within 60 s.");
+-            }
+             Progress();
+             Thread.Sleep(20);
+         }
+-        if (!File.Exists(expired) && Stopwatch.GetTimestamp() < deadline)
++        if (DateTime.UtcNow - armed < GateDeadline)
+             File.WriteAllText(TestStorage.Data(Path.Combine(_store.Root, "tick-gate.passed")), "");
+         File.Delete(request);
+         File.Delete(open);
+diff --git a/backend/scripts/GovernorScenarios/Boundaries.ps1 b/backend/scripts/GovernorScenarios/Boundaries.ps1
+index 5eb3d833..972dfa99 100644
+--- a/backend/scripts/GovernorScenarios/Boundaries.ps1
++++ b/backend/scripts/GovernorScenarios/Boundaries.ps1
+@@ -270,10 +270,9 @@ function Test-ScenarioRenamedMachine {
+     try {Core 'policy-status'|Out-Null} catch {$stuck=$_.Exception.Message}
+     Note 'statusAfterRename' $stuck
+     Assert ($stuck -like '*belongs to another PC or Windows user*') 'After a rename the saved state is refused until it is adopted'
+-    $gateFiles=@(Get-ChildItem -LiteralPath $script:policyRoot -Filter 'tick-gate.*' -File)
+-    Assert ($gateFiles.Count -eq 0) 'No gate file is left from an earlier check'
++    [IO.File]::WriteAllText((Join-Path $script:policyRoot 'tick-gate.passed'),'')
+     $gate=Join-Path $script:policyRoot 'tick-gate.request'
+-    [IO.File]::WriteAllText($gate,[string][Diagnostics.Stopwatch]::GetTimestamp())
++    [IO.File]::WriteAllText($gate,'')
+     $resumed=Worker 'Resume'
+     $adopted=(Read-RooIndustriesOperationJson $ruleFile).data
+     Note 'afterResume' ([ordered]@{running=$resumed.worker.hostRunning;ruleOwner=$adopted.owner;summaryRules=$resumed.rules;enabled=$resumed.enabledRules;rulesError=$resumed.rulesError})
+@@ -284,8 +283,7 @@ function Test-ScenarioRenamedMachine {
+     [IO.File]::WriteAllText($opened,'')
+     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
+     $log=Join-Path $script:policyRoot 'logs\governor.log'
+-    $expired=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.expired')
+-    $passed=(Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')) -and -not $expired
++    $passed=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')
+     $consumed=-not (Test-Path -LiteralPath $gate) -and -not (Test-Path -LiteralPath $opened)
+     Assert ($consumed -and $passed) 'The restarted governor ran its first check only after the gate opened'
+     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'

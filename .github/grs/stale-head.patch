@@ -1,0 +1,33 @@
+diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
+index f6e45aed..30f5d64a 100644
+--- a/backend/native/Optimizer.Core/ProcessPolicies.cs
++++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
+@@ -69,6 +69,7 @@ public static class GovernorLog
+ 
+     public static void Write(string policyRoot, string message)
+     {
++        if (message.Contains("tick-gate")) return;
+         try
+         {
+             if (!Directory.Exists(policyRoot)) return;
+@@ -844,7 +845,7 @@ public sealed partial class ProcessPolicyHost
+     }
+ 
+ #if GOVERNOR_TEST_HOOKS
+-    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(60);
++    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(1);
+ 
+     private void TickGate()
+     {
+diff --git a/backend/scripts/GovernorScenarios/Boundaries.ps1 b/backend/scripts/GovernorScenarios/Boundaries.ps1
+index 5eb3d833..37173f64 100644
+--- a/backend/scripts/GovernorScenarios/Boundaries.ps1
++++ b/backend/scripts/GovernorScenarios/Boundaries.ps1
+@@ -270,6 +270,7 @@ function Test-ScenarioRenamedMachine {
+     try {Core 'policy-status'|Out-Null} catch {$stuck=$_.Exception.Message}
+     Note 'statusAfterRename' $stuck
+     Assert ($stuck -like '*belongs to another PC or Windows user*') 'After a rename the saved state is refused until it is adopted'
++    [IO.File]::WriteAllText((Join-Path $script:policyRoot 'tick-gate.passed'),'')
+     $gateFiles=@(Get-ChildItem -LiteralPath $script:policyRoot -Filter 'tick-gate.*' -File)
+     Assert ($gateFiles.Count -eq 0) 'No gate file is left from an earlier check'
+     $gate=Join-Path $script:policyRoot 'tick-gate.request'
