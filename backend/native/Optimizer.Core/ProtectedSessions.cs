@@ -280,6 +280,7 @@ public sealed class ProtectedSessions
             gate.Dispose();
             ProcessJob? job = null;
             LaunchGpuHandles? gpuHandles = null;
+            var recorded = true;
             try
             {
                 var retainHandles = RetainHandles(plan);
@@ -326,10 +327,11 @@ public sealed class ProtectedSessions
                     cancellation.WaitHandle.WaitOne(2000);
                 }
             }
-            catch (Exception error) { state.Errors.Add(error.Message); Save(root, state); }
+            catch (Exception error) when (!OperationFiles.NotRecorded(error)) { state.Errors.Add(error.Message); Save(root, state); }
+            catch { recorded = false; throw; }
             finally
             {
-                try { Release(root, state, job, gpuHandles); }
+                try { if (recorded) Release(root, state, job, gpuHandles); }
                 finally { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }
             }
             return state;
@@ -528,11 +530,11 @@ public sealed class ProtectedSessions
                     if (!ProcessTarget.Equivalent(field.Name, field.Observed.Require(), desired)) throw new InvalidOperationException("Native readback differs from requested priority.");
                     field.Status = "applied"; field.Error = null;
                 }
-                catch (Exception error) when (ProcessFailures.Refused(error))
+                catch (Exception error) when (ProcessFailures.Refused(error) && !OperationFiles.NotRecorded(error))
                 {
                     field.Status = "unavailable"; field.Error = error is ProcessControlBlockedException ? ProcessTarget.WriteBlocked : error.Message;
                 }
-                catch (Exception error) { field.Status = "conflict"; field.Error = error.Message; }
+                catch (Exception error) when (!OperationFiles.NotRecorded(error)) { field.Status = "conflict"; field.Error = error.Message; }
                 Save(root, state);
             }
         }
@@ -869,7 +871,7 @@ public sealed class ProtectedSessions
         var path = StatePath(root);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(state, OperationFiles.Json);
         if (_lastStatePath == path && _lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState) && DateTime.UtcNow - state.UpdatedAtUtc < TimeSpan.FromSeconds(5)) return;
-        state.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, state);
+        state.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Record(path, state);
         _lastStatePath = path; _lastSavedState = JsonSerializer.SerializeToUtf8Bytes(state, OperationFiles.Json);
     }
 }

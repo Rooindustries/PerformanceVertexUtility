@@ -7,6 +7,8 @@ if($LASTEXITCODE -ne 0){throw 'Native session package build failed'}
 $bin=Join-Path $root 'tools\validation\ProtectedSessions\bin\publish'
 & $DotNetPath publish (Join-Path $root 'tools\validation\ProtectedSessions\ProtectedSessions.csproj') -c Release -o $bin -p:UseSharedCompilation=false
 if($LASTEXITCODE -ne 0){throw 'Protected-session validation build failed'}
+& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o (Join-Path $bin 'hooked-session') -p:UseSharedCompilation=false
+if($LASTEXITCODE -ne 0){throw 'Hooked session worker build failed'}
 $arguments=@((Join-Path $bin 'RooIndustriesLaunchPolicyProbe.dll'),$root,$DotNetPath)
 if($HighIo -and $RetainedGpu){$arguments+='--retained-gpu-high-io'}elseif($HighIo){$arguments+=@('--high-io',[string]$InspectSeconds)}elseif($RetainedGpu){$arguments+='--retained-gpu'}elseif($HardwareGpu){$arguments+='--hardware-gpu'}
 # The mapped-drive checks need file sharing (the Server service). -StartFileSharing turns it on for this run only and puts back its exact start type and state.

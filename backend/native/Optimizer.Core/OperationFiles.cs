@@ -87,6 +87,16 @@ public static class OperationFiles
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
 
+    private const string Unrecorded = "RooIndustries.NotRecorded";
+
+    public static void Record<T>(string path, T value)
+    {
+        try { Write(path, value); }
+        catch (Exception error) { error.Data[Unrecorded] = path; throw; }
+    }
+
+    public static bool NotRecorded(Exception error) => error.Data.Contains(Unrecorded);
+
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
     {
         path = Path.GetFullPath(path);
@@ -109,7 +119,20 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
-    internal static Action<string, byte[]>? Writing { get; set; }
+    internal static Action<string, byte[]>? Writing { get; set; } = DenyOnce(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DENY_SAVE"));
+
+    internal static Action<string, byte[]>? DenyOnce(string? rule)
+    {
+        if (rule?.Split('|') is not [var name, var marker]) return null;
+        var armed = true;
+        return (path, bytes) =>
+        {
+            if (!armed || !string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase)) return;
+            if (!Encoding.UTF8.GetString(bytes).Contains(marker, StringComparison.Ordinal)) return;
+            armed = false;
+            throw new UnauthorizedAccessException("Access to the path '" + path + "' is denied.");
+        };
+    }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)

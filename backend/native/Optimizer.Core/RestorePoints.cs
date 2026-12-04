@@ -66,12 +66,13 @@ public static class RestorePoints
         using var guard = OperationFiles.Lock(journalPath);
         var journal = File.Exists(journalPath) ? OperationFiles.Read<RestorePointJournal>(journalPath) : new(hash, "prepared", 0, false);
         if (journal.ReviewHash != hash) throw new InvalidDataException("The restore-point journal belongs to another review.");
+        void Record(RestorePointJournal next) { OperationFiles.Write(journalPath, next); journal = next; }
         if (journal.Result is { } result && (result.Created || !journal.EndConfirmed || journal.Sequence <= 0))
         {
             if (!journal.FrequencyRestored)
             {
                 RestoreFrequency(plan, journalPath, Store);
-                journal = journal with { FrequencyRestored = true }; OperationFiles.Write(journalPath, journal);
+                Record(journal with { FrequencyRestored = true });
             }
             var available = result.Point is not null && List().Any(point => point.Sequence == result.Point.Sequence && point.Description == result.Point.Description);
             return result with { AvailableNow = available };
@@ -87,25 +88,25 @@ public static class RestorePoints
             }
             if (journal.Phase == "prepared")
             {
-                journal = journal with { Phase = "creating" }; OperationFiles.Write(journalPath, journal);
+                Record(journal with { Phase = "creating" });
                 var begin = new RestoreInfo { EventType = 100, PointType = 12, Label = plan.Description };
                 Set(ref begin, out var status);
-                journal = journal with { Sequence = status.Sequence }; OperationFiles.Write(journalPath, journal);
+                Record(journal with { Sequence = status.Sequence });
             }
             else if (journal.Sequence == 0) throw new InvalidOperationException("Creation was interrupted before its Windows sequence was recorded. Inspect System Protection before starting another request.");
             if (journal.Sequence > 0 && !journal.EndConfirmed)
             {
                 var end = new RestoreInfo { EventType = 101, PointType = 12, Sequence = journal.Sequence, Label = plan.Description };
-                Set(ref end, out _); journal = journal with { EndConfirmed = true }; OperationFiles.Write(journalPath, journal);
+                Set(ref end, out _); Record(journal with { EndConfirmed = true });
             }
             var verified = VerifyUntil(plan, journal.Sequence, journal.EndConfirmed, List, () => Thread.Sleep(1000), 30);
-            journal = journal with { Phase = verified.Pending ? "awaiting-verification" : "finished", Result = verified.Pending ? null : verified }; OperationFiles.Write(journalPath, journal);
+            Record(journal with { Phase = verified.Pending ? "awaiting-verification" : "finished", Result = verified.Pending ? null : verified });
             return verified;
         }
         finally
         {
             RestoreFrequency(plan, journalPath, Store);
-            journal = journal with { FrequencyRestored = true }; OperationFiles.Write(journalPath, journal);
+            Record(journal with { FrequencyRestored = true });
         }
     }
     private static void RestoreFrequency(RestorePointPreview plan, string journalPath, Func<ITweakStore> store)

@@ -28,7 +28,7 @@ var repo=Path.GetFullPath(args[0]);var dotnet=Path.GetFullPath(args[1]);bool har
 var workerExe=Path.Combine(repo,"backend","bin","optimizer","session","RooIndustries.SessionHost.exe");
 var root=Path.Combine(Path.GetTempPath(),"roo-industries-protected-session-validation-"+Guid.NewGuid().ToString("N"));
 var bin=Path.GetDirectoryName(typeof(Fixtures).Assembly.Location)!;
-var gamePath=Path.Combine(bin,"RooIndustriesLaunchPolicyProbe.exe");var launcherPath=Path.Combine(bin,"RooIndustriesProtectedLauncher.exe");
+var hookedWorkerExe=Path.Combine(bin,"hooked-session","RooIndustries.SessionHost.exe");var gamePath=Path.Combine(bin,"RooIndustriesLaunchPolicyProbe.exe");var launcherPath=Path.Combine(bin,"RooIndustriesProtectedLauncher.exe");
 var evidence=Path.Combine(repo,"artifacts","validation","protected-session-cleanup-"+Guid.NewGuid().ToString("N"));
 var fixture=new FixtureScope(root,evidence);var launcherCopy=new FixtureCopy(gamePath,launcherPath);
 var ownedProcesses=new Dictionary<Process,FixtureProcess>();
@@ -50,7 +50,7 @@ FixtureProcess? holder=null;var holderDir=Path.Combine(Environment.GetEnvironmen
 FixtureProcess StandardHolder(string path){var held=StandardFixtureHolder.Start(dotnet,Path.Combine(bin,"RooIndustriesLaunchPolicyProbe.dll"),path,holderDir,evidence);Check(true,"The process holding the old temp launcher lock name runs without administrator rights");return held;}
 bool HeldElsewhere(string path){try{using var probe=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);return false;}catch(IOException){return true;}}
 string Review(string name){var path=Path.Combine(root,name+".preview.json");OperationFiles.Write(path,session.Preview(launcher!.Id,gamePath,Wanted(),true));return path;}
-Process Run(string preview,string target){Directory.CreateDirectory(target);activeRoots.Add(target);var request=Path.Combine(target,"request.json");OperationFiles.Write(request,new{schemaVersion=1,repoRoot=repo,sessionRoot=target,previewPath=preview,reviewHash=OperationFiles.HashFile(preview),confirm=true});return Start(workerExe,"run",request);}
+Process Run(string preview,string target,string? exe=null){Directory.CreateDirectory(target);activeRoots.Add(target);var request=Path.Combine(target,"request.json");OperationFiles.Write(request,new{schemaVersion=1,repoRoot=repo,sessionRoot=target,previewPath=preview,reviewHash=OperationFiles.HashFile(preview),confirm=true});return Start(exe??workerExe,"run",request);}
 (int Exit,string Output) Shell(string program,string? arguments,params string[] values){var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,program)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};if(arguments is not null)info.Arguments=arguments;foreach(var value in values)info.ArgumentList.Add(value);using var process=RooIndustriesJobChild.Start(info);process.Finish(120000,program);return(process.ExitCode,process.Output);}
 int Tool(string program,string? arguments,params string[] values)=>Shell(program,arguments,values).Exit;
 int Junction(string link,string target){if(link.Contains('"')||target.Contains('"'))throw new ArgumentException("A junction path can't contain quotes.");return Tool("cmd.exe","/d /c mklink /J \""+link+"\" \""+target+"\"");}
@@ -164,6 +164,14 @@ try{
   Check(Oracle.Gpu(game)==2&&Oracle.Affinity(game)==originalMask,"Independent watcher restores actual GPU priority and job affinity after worker termination");
   File.WriteAllText(Path.Combine(root,"game-3","stop"),"");CheckGame(game,3);
  }
+ worker.Dispose();worker=null;
+ var deniedPreview=Review("denied-save");var deniedRoot=Path.Combine(root,"session-denied-save");
+ Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DENY_SAVE","session.json|\"applyIntent\"");
+ try{worker=Run(deniedPreview,deniedRoot,hookedWorkerExe);}finally{Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_DENY_SAVE",null);}
+ Check(worker.WaitForExit(60000)&&worker.ExitCode!=0&&!File.Exists(Path.Combine(deniedRoot,"worker-result.json"))&&OperationFiles.Read<JsonElement>(Path.Combine(deniedRoot,"worker-error.json")).GetProperty("type").GetString()=="UnauthorizedAccessException",
+  "A Game Session whose launch intent can't be saved stops with that error instead of releasing in place");
+ Restored(deniedRoot);
+ Check(State(deniedRoot).Errors.All(error=>!error.Contains("is denied")),"The failed launch intent save is never saved again into the session record");
  worker.Dispose();worker=null;
  var conflictPreview=Review("conflict");var conflictRoot=Path.Combine(root,"session3");worker=Run(conflictPreview,conflictRoot);Until(()=>File.Exists(Path.Combine(conflictRoot,"session.json"))&&State(conflictRoot).Status=="armed","Conflict session did not arm");
  using(var game=Launch(4)){

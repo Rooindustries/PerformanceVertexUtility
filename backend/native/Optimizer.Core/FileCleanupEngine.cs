@@ -89,7 +89,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             journal.Status = "applied";
             Save(journalPath, journal);
         }
-        catch (Exception error)
+        catch (Exception error) when (!OperationFiles.NotRecorded(error))
         {
             journal.Status = "needsReconciliation";
             var active = journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
@@ -161,7 +161,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Error = null;
                 Save(journalPath, journal);
             }
-            catch (Exception error) { entry.Error = error.Message; conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) when (!OperationFiles.NotRecorded(error)) { entry.Error = error.Message; conflicts = true; Save(journalPath, journal); }
         }
         foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
@@ -332,5 +332,5 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static bool Within(string path, string root) => string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     private static int Depth(string path) => path.Count(character => character == '\\');
-    private static void Save(string path, FileCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private static void Save(string path, FileCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Record(path, journal); }
 }
