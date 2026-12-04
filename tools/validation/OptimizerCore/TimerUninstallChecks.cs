@@ -13,7 +13,7 @@ static partial class DataFolderChecks
     {
         var parent = Path.Combine(H.Local, H.Name("timer-uninstall"));
         var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
-        var install = Path.Combine(parent, "install");
+        var install = Path.Combine(parent, "O\u2019Neil caf\u00e9 install");
         var binary = Path.Combine(install, "backend", "bin", "optimizer");
         var timer = Path.Combine(root, "operations", "windows-timer");
         var owner = OperationOwner.Current();
@@ -54,10 +54,12 @@ static partial class DataFolderChecks
             var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fingerprint = typeof(TimerStartupControl).GetMethod("Fingerprint", BindingFlags.NonPublic | BindingFlags.Static)!;
             var script = (string)generate.Invoke(null, [assembly, launcher, true, timer])!;
-            foreach (var scenario in new[] { "exact", "different-byte", "unprotected-receipt", "different-root", "older-version" })
+            var earlier = (string)typeof(TimerStartupControl).GetMethod("EarlierStartupScript", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [assembly, launcher, true, timer])!;
+            check(earlier != script, "The earlier timer script format differs from the current one for an install folder named with a typographic apostrophe");
+            foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version" })
             {
                 var scriptPath = Path.Combine(timer, "startup.ps1");
-                File.WriteAllText(scriptPath, scenario == "different-byte" ? script + "\n" : script, new UTF8Encoding(false));
+                File.WriteAllText(scriptPath, scenario switch { "different-byte" => script + "\n", "earlier-format" => earlier, _ => script }, new UTF8Encoding(false));
                 var parts = new List<object>();
                 object Own(object value) { if (!parts.Any(item => ReferenceEquals(item, value))) parts.Add(value); return value; }
                 object Part(object target, string member) => Own(GetTaskProperty(target, member)!);
@@ -116,7 +118,8 @@ static partial class DataFolderChecks
                 var remaining = Find();
                 try
                 {
-                    check(scenario == "exact" ? remaining is null : remaining is not null, "Timer uninstall " + scenario + (scenario == "exact" ? " removes the exact protected task" : " keeps the task"));
+                    var removes = scenario is "exact" or "earlier-format";
+                    check(removes ? remaining is null : remaining is not null, "Timer uninstall " + scenario + (removes ? " removes the exact protected task" : " keeps the task"));
                     if (scenario == "older-version") check(messages.Any(message => message.Contains("kept: older-version timer task", StringComparison.Ordinal)), "An older-version timer task is explicitly logged as kept");
                     if (remaining is not null && ((string)GetTaskProperty(remaining, "Xml")! != originalXml || (string)CallTaskMember(remaining, "GetSecurityDescriptor", 7)! != originalSddl)) throw new InvalidOperationException("The timer fixture changed unexpectedly; cleanup refused.");
                 }
