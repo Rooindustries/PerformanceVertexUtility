@@ -59,7 +59,7 @@ static class TestStorageExitChecks
             check(refused && untouched, "Reading rules outside the test fixture ends the process before it writes there");
             Directory.Delete(elsewhere, true);
             var records = Damaged(Path.Combine(outside, "records"));
-            check(Stopped(data, Path.Combine(records, "rules"), "--record-states-child"), "Listing record states outside the test fixture ends the process before it reads there");
+            check(Stopped(data, records, "--record-states-child"), "Listing record states in a folder outside the test fixture ends the process before it reads there");
             check(Stopped(data, Path.Combine(records, "rules", "game.json"), "--record-state-child"), "Classifying a record outside the test fixture ends the process before it reads there");
             Directory.Delete(records, true);
             var inner = Path.Combine(fixture, "roo-industries-inner");
