@@ -203,22 +203,27 @@ def header_failures(line, bands, editions):
     return failures
 
 
+def shown(text):
+    return ''.join(item if item.isprintable() else item.encode('unicode_escape').decode('ascii') for item in str(text))
+
+
 def check_file(path, bands, expected, requested, editions):
+    name = shown(path.name)
     try:
         lines = path.read_bytes().decode('utf-8').split('\n')
     except UnicodeDecodeError:
-        return [f'{path.name} is not UTF-8']
+        return [f'{name} is not UTF-8']
     except OSError as error:
-        return [f'{path.name} could not be read ({error.strerror or type(error).__name__})']
+        return [f'{name} could not be read ({error.strerror or type(error).__name__})']
     if lines.pop():
-        return [f'{path.name} does not end with a line feed']
+        return [f'{name} does not end with a line feed']
     if not lines:
-        return [f'{path.name} is empty']
-    failures = [f'{path.name} {failure}' for failure in header_failures(lines[0], bands, editions)]
+        return [f'{name} is empty']
+    failures = [f'{name} {failure}' for failure in header_failures(lines[0], bands, editions)]
     if len(lines) - 1 != len(expected):
-        failures.append(f'{path.name} has {len(lines) - 1} entries where the catalog asks for {len(expected)}')
+        failures.append(f'{name} has {len(lines) - 1} entries where the catalog asks for {len(expected)}')
     for number, line in enumerate(lines[1:], 1):
-        where = f'{path.name} entry {number}'
+        where = f'{name} entry {number}'
         try:
             entry = parse(line)
         except (ValueError, RecursionError):
@@ -257,12 +262,14 @@ def check(root, paths=None):
         failures.extend(check_file(path, bands, expected, requested, editions))
     for path in paths or []:
         if all(path != (root / relative).resolve() for relative in INVENTORIES):
-            failures.extend(check_file(path, BANDS, expected, requested, editions) if path.is_file() else [f'{path} is missing'])
+            failures.extend(check_file(path, BANDS, expected, requested, editions))
     return failures
 
 
 if __name__ == '__main__':
-    files = {Path(item).resolve() for item in sys.argv[1:]} or None
-    failures = check(ROOT, files)
+    try:
+        failures = check(ROOT, {Path(item).resolve() for item in sys.argv[1:]} or None)
+    except Exception as error:
+        failures = [f'The inventory check could not run ({shown(error)})']
     print('\n'.join(failures) or 'Every Windows inventory entry is a catalog control the offer reads, in the capture\'s canonical form.')
     sys.exit(bool(failures))

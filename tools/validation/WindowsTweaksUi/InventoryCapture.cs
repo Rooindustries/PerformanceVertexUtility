@@ -42,19 +42,23 @@ static class InventoryCapture
         return known.RootElement.GetProperty("knownEditions").EnumerateArray().Select(edition => edition.GetString()!).ToArray();
     }
 
-    public static int Publish(string path, Func<string> text)
+    public static int Publish(Func<(string Path, string Text)> output)
     {
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string? created = null;
         try
         {
-            File.WriteAllText(temporary, text());
-            File.Move(temporary, path, true);
+            var (path, text) = output();
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            created = path;
+            using (var writer = new StreamWriter(stream)) writer.Write(text);
             return 0;
         }
         catch (Exception error)
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
-            Console.Error.WriteLine(error.Message.ReplaceLineEndings(" "));
+            var message = error.Message;
+            try { if (created is not null) File.Delete(created); }
+            catch (Exception cleanup) { message += " The partial file could not be removed: " + cleanup.Message; }
+            Console.Error.WriteLine(Regex.Replace(message, @"[\p{Cc}\u2028\u2029]", " "));
             return 1;
         }
     }
