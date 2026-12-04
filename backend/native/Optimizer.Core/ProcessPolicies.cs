@@ -844,19 +844,23 @@ public sealed partial class ProcessPolicyHost
     }
 
 #if GOVERNOR_TEST_HOOKS
+    private static readonly TimeSpan GateDeadline = TimeSpan.FromSeconds(60);
+
     private void TickGate()
     {
         var request = Path.Combine(_store.Root, "tick-gate.request");
         if (!File.Exists(request)) return;
+        var armed = File.GetCreationTimeUtc(request);
         var open = Path.Combine(_store.Root, "tick-gate.open");
-        var clock = Stopwatch.StartNew();
         while (!File.Exists(open))
         {
-            if (clock.ElapsedMilliseconds >= 60000)
+            if (DateTime.UtcNow - armed >= GateDeadline)
                 throw new TimeoutException("The test gate " + open + " did not open within 60 s.");
             Progress();
             Thread.Sleep(20);
         }
+        if (DateTime.UtcNow - armed < GateDeadline)
+            File.WriteAllText(Path.Combine(_store.Root, "tick-gate.passed"), "");
         File.Delete(request);
         File.Delete(open);
     }

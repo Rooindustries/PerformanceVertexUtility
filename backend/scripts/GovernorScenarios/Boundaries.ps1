@@ -282,10 +282,9 @@ function Test-ScenarioRenamedMachine {
     [IO.File]::WriteAllText($opened,'')
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $log=Join-Path $script:policyRoot 'logs\governor.log'
-    $gateErrors=@((Get-GovernorState).errors)+@(Get-Content -LiteralPath $log|ForEach-Object {[string]$_})
-    $expired=@($gateErrors|Where-Object {Test-HasText $_ 'tick-gate'})
+    $passed=Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-gate.passed')
     $consumed=-not (Test-Path -LiteralPath $gate) -and -not (Test-Path -LiteralPath $opened)
-    Assert ($consumed -and $expired.Count -eq 0) 'The restarted governor ran its first check only after the gate opened'
+    Assert ($consumed -and $passed) 'The restarted governor ran its first check only after the gate opened'
     Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'
     Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
