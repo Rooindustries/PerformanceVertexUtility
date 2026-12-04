@@ -160,6 +160,11 @@ public static class RooIndustriesOwnedKey {
 function New-RooIndustriesTestBackend([string]$RepoRoot,[string]$AppRoot,[string]$DotNetPath,[string[]]$Properties=@('-p:GovernorTestHooks=true')) {
     $backend=[IO.Directory]::CreateDirectory((Join-Path $AppRoot 'backend')).FullName
     Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'backend') -Directory|Where-Object Name -notin 'native','bin','state'|Copy-Item -Destination $backend -Recurse
+    $native=Join-Path $RepoRoot 'backend\native'
+    foreach($source in Get-ChildItem -LiteralPath $native -Filter '*.cs' -File -Recurse|Where-Object {$_.FullName.Substring($native.Length) -notmatch '\\(bin|obj)\\'}){
+        $target=Join-Path $backend ('native'+$source.FullName.Substring($native.Length))
+        [IO.Directory]::CreateDirectory((Split-Path $target -Parent))|Out-Null;Copy-Item -LiteralPath $source.FullName -Destination $target
+    }
     Publish-RooIndustriesValidationHost $DotNetPath $RepoRoot (Join-Path $AppRoot 'build') (Join-Path $backend 'bin\optimizer') $Properties
     return Join-Path $backend 'scripts'
 }

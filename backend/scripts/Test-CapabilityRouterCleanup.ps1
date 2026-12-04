@@ -365,7 +365,8 @@ function Write-InitialRollbackManifest {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
+$repoRouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
+$script:RouterPath = $repoRouterPath
 $manifestPath = Join-Path $repoRoot 'backend\capabilities\routing\cleanup-uninstall.routes.json'
 $capabilityPath = Join-Path $repoRoot 'backend\capabilities\cleanup-uninstall.json'
 $statePath = Join-Path $repoRoot 'backend\state'
@@ -438,6 +439,8 @@ try {
 
     Remove-TempTree $tempBase
     New-RooIndustriesFixtureFolder $tempBase
+    $dotnet=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{'dotnet.exe'}
+    $testRouterPath=Join-Path (New-RooIndustriesTestBackend $repoRoot (Join-Path $tempBase 'app') $dotnet) 'Invoke-RooIndustriesCapability.ps1'
     New-Item -ItemType Directory -Path $runnerRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $cleanupRoot -Force | Out-Null
 
@@ -496,8 +499,10 @@ exit 0
 
     foreach ($capabilityId in $previewScripts.Keys) {
         $routeArgs = @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
-        if ($capabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan') { $routeArgs += @('-FixtureRoot', $script:FixtureData) }
+        $script:RouterPath = $repoRouterPath
+        if ($capabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan') { $routeArgs += @('-FixtureRoot', $script:FixtureData); $script:RouterPath = $testRouterPath }
         $result = Invoke-Router $routeArgs
+        $script:RouterPath = $repoRouterPath
         $label = "$capabilityId preview"
         Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
         Test-CompleteEnvelope $result.json $label
