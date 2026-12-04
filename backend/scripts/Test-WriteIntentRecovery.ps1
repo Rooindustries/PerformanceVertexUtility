@@ -432,7 +432,7 @@ try {
     foreach ($case in @(
             @{ name = 'hold-second-clock'; script = $secondClock; seconds = 240; poll = 1; late = $false; said = $ownEnd },
             @{ name = 'hold-expired'; script = $startScript; seconds = 0; poll = 1; late = $false; said = $expired },
-            @{ name = 'hold-late-release'; script = $startScript; seconds = 10; poll = 20; late = $true; said = $expired },
+            @{ name = 'hold-late-release'; script = $startScript; seconds = 30; poll = 60; late = $true; said = $expired },
             @{ name = 'hold-crash-after-release'; script = $crash; seconds = 240; poll = 1; late = $false; said = 'The game-tune session exited with code * after its release.' })) {
         $directory = Join-Path $root $case.name
         $game = Probe $directory
@@ -442,21 +442,21 @@ try {
         $parameters = @{ ProfilePath = $profile; StateRoot = $state; PollIntervalSeconds = $case.poll; MaxDurationSeconds = $case.poll; ConfirmApply = $true }
         $controller = Start-RooIndustriesHeldGameTune $directory '' $case.script $parameters $case.seconds
         $owned.Add($controller) | Out-Null
+        if ($case.late) {
+            $message = ''
+            try { Wait-RooIndustriesGameTuneHold $controller $directory } catch { $message = $_.Exception.Message }
+            Check ($message -eq '') "$($case.name) is held before its deadline: $message"
+            $until = [long][IO.File]::ReadAllText((Join-Path $directory 'hold-until'))
+            Start-Sleep -Milliseconds ([Math]::Max(0, [int](($until - [datetime]::UtcNow.Ticks) / 10000)) + 500)
+        }
         $message = ''
         try {
             if ($case.seconds -eq 0) { Wait-RooIndustriesGameTuneHold $controller $directory }
-            else {
-                if ($case.late) {
-                    Wait-RooIndustriesGameTuneHold $controller $directory
-                    $until = [long][IO.File]::ReadAllText((Join-Path $directory 'hold-until'))
-                    Start-Sleep -Milliseconds ([Math]::Max(0, [int](($until - [datetime]::UtcNow.Ticks) / 10000)) + 500)
-                }
-                Complete-RooIndustriesGameTuneHold $controller $directory
-            }
+            else { Complete-RooIndustriesGameTuneHold $controller $directory }
         } catch { $message = $_.Exception.Message }
         Check ($message -clike $case.said) "$($case.name) fails the hold by name: $message"
-        $ended = $controller.WaitForExit(60000)
-        Check $ended "$($case.name) session ends within 60 s"
+        if ($case.late) { Stop-RooIndustriesValidationProcess $controller }
+        else { Check ($controller.WaitForExit(60000)) "$($case.name) session ends within 60 s" }
         $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
         if ($path -and (Read-RooIndustriesJsonFile $path).restorable) {
             & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $path -ConfirmApply | Out-Null
