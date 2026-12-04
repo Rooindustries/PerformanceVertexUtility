@@ -141,17 +141,28 @@ namespace RooIndustries.Optimization.ProcessOutput
             }
             finally { CloseHandle(snapshot); }
             if (threads == 0) return false;
-            IntPtr process = OpenProcess(0x0001 | 0x1000 | 0x100000, false, processId);
+            IntPtr process = OpenProcess(0x1000 | 0x100000, false, processId);
             if (process == IntPtr.Zero) return false;
             try
             {
                 long check;
                 if (!Created(process, out check) || check != created) return false;
                 NeverRanStopHook();
-                if (!TerminateProcess(process, 1) && WaitForSingleObject(process, 1000) != 0) return false;
-                return WaitForSingleObject(process, 5000) == 0;
+                return End(processId, process);
             }
             finally { CloseHandle(process); }
+        }
+
+        private static bool End(int processId, IntPtr process)
+        {
+            IntPtr terminate = OpenProcess(0x0001, false, processId);
+            bool requested = terminate != IntPtr.Zero && TerminateProcess(terminate, 1);
+            if (terminate != IntPtr.Zero) CloseHandle(terminate);
+            long now, start, exit, kernel, user;
+            GetSystemTimePreciseAsFileTime(out now);
+            uint window = requested ? 5000u : 1000u;
+            WaitForSingleObject(process, window);
+            return WaitForSingleObject(process, 0) == 0 && GetProcessTimes(process, out start, out exit, out kernel, out user) && exit <= now + window * 10000L;
         }
 
         public void Dispose()
@@ -257,6 +268,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+        [DllImport("kernel32.dll")] private static extern void GetSystemTimePreciseAsFileTime(out long time);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);

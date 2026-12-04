@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 
 $script:RooIndustriesProcessPolicyStateFolderName = 'process-policy-sessions'
 $script:RooIndustriesProcessPolicyProtectedCategories = @(
@@ -262,6 +263,7 @@ function Get-RooIndustriesProcessPolicyCategory {
 
 function Get-RooIndustriesProcessPolicySnapshot {
     param([switch]$IncludeCommandLine)
+    Import-RooIndustriesProcessStop
     $cimById = @{}
     if ($IncludeCommandLine) {
         foreach ($cim in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
@@ -276,15 +278,13 @@ function Get-RooIndustriesProcessPolicySnapshot {
             $name = "$name.exe"
         }
         $cim = $cimById[$processIdValue]
-        $path = $null
-        try { $path = $live.Path } catch { $path = $null }
-        if ([string]::IsNullOrWhiteSpace([string]$path) -and $cim) { $path = $cim.ExecutablePath }
+        $created = 0L; $path = $null; $code = 0
+        if ([string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Read($processIdValue, [ref]$created, [ref]$path, [ref]$code) -eq 'Gone') { continue }
         $priority = $null
         try { $priority = [string]$live.PriorityClass } catch { $priority = $null }
         $sessionId = $null
         try { $sessionId = [int]$live.SessionId } catch { $sessionId = $null }
-        $startTimeUtc = $null
-        try { $startTimeUtc = $live.StartTime.ToUniversalTime().ToString('o') } catch { $startTimeUtc = $null }
+        $startTimeUtc = if ($created -gt 0) { [DateTime]::FromFileTimeUtc($created).ToString('o') } else { $null }
         $commandLineValue = $null
         if ($IncludeCommandLine) {
             if ($cim) { $commandLineValue = $cim.CommandLine }
@@ -350,10 +350,11 @@ function Test-RooIndustriesProcessPolicyRuleMatch {
         if (-not (Test-RooIndustriesProcessPolicyAnyWildcard $processName $namePatterns)) { return $false }
     }
 
+    $unknown = $false
     $pathPatterns = Get-RooIndustriesPropertyArray $Match 'pathPatterns'
     if ($pathPatterns.Count -gt 0) {
         $hasSelector = $true
-        if (-not (Test-RooIndustriesProcessPolicyAnyWildcard $processPath $pathPatterns)) { return $false }
+        if ([string]::IsNullOrWhiteSpace($processPath)) { $unknown = $true } elseif (-not (Test-RooIndustriesProcessPolicyAnyWildcard $processPath $pathPatterns)) { return $false }
     }
 
     $publishers = @()
@@ -374,7 +375,6 @@ function Test-RooIndustriesProcessPolicyRuleMatch {
         if (-not (Test-RooIndustriesProcessPolicyAnyWildcard $publisher $publisherPatterns)) { return $false }
     }
 
-    $unknown = $false
     $commandLinePatterns = Get-RooIndustriesPropertyArray $Match 'commandLinePatterns'
     if ($commandLinePatterns.Count -gt 0) {
         $hasSelector = $true
@@ -405,7 +405,7 @@ function Test-RooIndustriesProcessPolicyRuleMatch {
     if ($excludeNamePatterns.Count -gt 0 -and (Test-RooIndustriesProcessPolicyAnyWildcard $processName $excludeNamePatterns)) { return $false }
 
     $excludePathPatterns = Get-RooIndustriesPropertyArray $Match 'excludePathPatterns'
-    if ($excludePathPatterns.Count -gt 0 -and (Test-RooIndustriesProcessPolicyAnyWildcard $processPath $excludePathPatterns)) { return $false }
+    if ($excludePathPatterns.Count -gt 0) { if ([string]::IsNullOrWhiteSpace($processPath)) { $unknown = $true } elseif (Test-RooIndustriesProcessPolicyAnyWildcard $processPath $excludePathPatterns) { return $false } }
 
     $excludePublishers = Get-RooIndustriesPropertyArray $Match 'excludePublisherNames'
     foreach ($candidate in $excludePublishers) {
@@ -633,7 +633,7 @@ function New-RooIndustriesProcessPolicyPreviewEntry {
         [object]$ProtectedCatalog
     )
     $ruleMatch = Get-RooIndustriesProcessPolicyRuleMatch $Process $Profile
-    if ($ruleMatch.unknown -or (-not $ruleMatch.matched -and -not (Get-RooIndustriesProcessPolicyProfileProtectedMatch $Process $Profile).matched)) { return $null }
+    if (-not (Get-RooIndustriesPropertyValue $Process 'startTimeUtc' $null) -or $ruleMatch.unknown -or (-not $ruleMatch.matched -and -not (Get-RooIndustriesProcessPolicyProfileProtectedMatch $Process $Profile).matched)) { return $null }
     $protection = Get-RooIndustriesProcessPolicyProtection $Process $Profile $ProtectedCatalog
     if ($protection.unknown) { return $null }
 

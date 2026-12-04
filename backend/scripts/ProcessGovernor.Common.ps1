@@ -343,7 +343,7 @@ function Get-RooIndustriesProcessGovernorProfileProtectedMatch {
             pathPatterns = @(Get-RooIndustriesPropertyArray $item 'pathPatterns')
             processCategories = @(Get-RooIndustriesPropertyArray $item 'processCategories')
         }
-        if (Test-RooIndustriesProcessMatch $Process $match) {
+        if ($false -ne (Test-RooIndustriesProcessMatch $Process $match)) {
             return [pscustomobject]@{ matched = $true; item = $item }
         }
     }

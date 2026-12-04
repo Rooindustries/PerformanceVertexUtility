@@ -185,7 +185,7 @@ public static class TimerControl
             if (!autostart) OperationFiles.Write(Path.Combine(roots.Control, "stop.json"), launch);
             if (!WaitForWorker(worker, autostart ? 0u : 5000u))
             {
-                if (ProcessStop.Request(created.ProcessId, worker, 1000, out var error) == ProcessStopResult.Error) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
+                if (ProcessStop.Request(created.ProcessId, worker, out var error) == ProcessStopResult.Error) throw new Win32Exception(error, "TerminateProcess(timer worker) failed.");
                 WaitForWorker(worker, uint.MaxValue);
             }
             throw;

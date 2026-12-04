@@ -171,13 +171,13 @@ function Test-RooIndustriesProcessMatch {
         if (Test-RooIndustriesAnyWildcardMatch $processName $namePatterns) { $matched = $true }
     }
 
+    $unknown = $false
     $pathPatterns = Get-RooIndustriesPropertyArray $Match 'pathPatterns'
     if ($pathPatterns.Count -gt 0) {
         $hasPositiveSelector = $true
-        if (Test-RooIndustriesAnyWildcardMatch $processPath $pathPatterns) { $matched = $true }
+        if ([string]::IsNullOrWhiteSpace($processPath)) { $unknown = $true }
+        elseif (Test-RooIndustriesAnyWildcardMatch $processPath $pathPatterns) { $matched = $true }
     }
-
-    $unknown = $false
     $commandLinePatterns = Get-RooIndustriesPropertyArray $Match 'commandLinePatterns'
     if ($commandLinePatterns.Count -gt 0) {
         $hasPositiveSelector = $true
@@ -222,9 +222,7 @@ function Get-RooIndustriesProtectedCatalogMatch {
             pathPatterns = @(Get-RooIndustriesPropertyArray $item 'pathPatterns')
             processCategories = @(Get-RooIndustriesPropertyArray $item 'processCategories')
         }
-        if (Test-RooIndustriesProcessMatch $Process $match) {
-            return [pscustomobject]@{ matched = $true; item = $item }
-        }
+        if ($false -ne (Test-RooIndustriesProcessMatch $Process $match)) { return [pscustomobject]@{ matched = $true; item = $item } }
     }
     return [pscustomobject]@{ matched = $false; item = $null }
 }
@@ -242,7 +240,7 @@ function Get-RooIndustriesProtectedCompanionMatch {
             pathPatterns = @(Get-RooIndustriesPropertyArray $item 'pathPatterns')
             processCategories = @(Get-RooIndustriesPropertyArray $item 'processCategories')
         }
-        if (Test-RooIndustriesProcessMatch $Process $match) {
+        if ($false -ne (Test-RooIndustriesProcessMatch $Process $match)) {
             return [pscustomobject]@{ matched = $true; item = $item }
         }
     }

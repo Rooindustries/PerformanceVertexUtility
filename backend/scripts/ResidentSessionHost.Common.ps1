@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 
 function Get-RooIndustriesBackendProcessCount {
     return @(Get-Process -ErrorAction SilentlyContinue).Count
@@ -121,13 +122,8 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
         SafeProcessHandle h, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetProcessHandleCount(SafeProcessHandle h, out uint count);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool QueryFullProcessImageName(
-        SafeProcessHandle h, int flags, System.Text.StringBuilder name, ref int size);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern uint WaitForSingleObject(SafeProcessHandle h, uint milliseconds);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool TerminateProcess(SafeProcessHandle h, uint code);
     [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr CommandLineToArgvW(string line, out int count);
     [DllImport("kernel32.dll")]
@@ -148,22 +144,12 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
     static extern int NtQueryInformationProcess(SafeProcessHandle h, int kind, long[] buffer, int size, out int returned);
     readonly SafeProcessHandle handle;
     public readonly int ProcessId;
-    public readonly long CreationFileTime;
+    public long CreationFileTime;
     string commandLine;
-    public readonly string ImagePath;
+    public string ImagePath;
     RooIndustriesGovernorHandle(SafeProcessHandle opened, int id) {
         handle = opened;
         ProcessId = id;
-        long created, exited, kernel, user;
-        if (!GetProcessTimes(handle, out created, out exited, out kernel, out user))
-            throw new System.ComponentModel.Win32Exception();
-        CreationFileTime = created;
-        var name = new System.Text.StringBuilder(32768);
-        var size = name.Capacity;
-        if (!QueryFullProcessImageName(handle, 0, name, ref size))
-            throw new System.ComponentModel.Win32Exception(
-                Marshal.GetLastWin32Error(), "The program path could not be read");
-        ImagePath = name.ToString();
     }
     public string ReadCommandLine() {
         if (commandLine != null) return commandLine;
@@ -178,20 +164,14 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
             return commandLine;
         } finally { Marshal.FreeHGlobal(buffer); }
     }
-    public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
-        var opened = OpenProcess(0x00101000u | (terminate ? 1u : 0u), false, id);
+    public static RooIndustriesGovernorHandle Open(int id) {
+        var opened = OpenProcess(0x00101000u, false, id);
         if (opened.IsInvalid) {
             var error = Marshal.GetLastWin32Error();
             if (error == 87) return null;
             throw new System.ComponentModel.Win32Exception(error);
         }
-        try { return new RooIndustriesGovernorHandle(opened, id); }
-        catch {
-            var ended = WaitForSingleObject(opened, 1000) == 0;
-            opened.Dispose();
-            if (ended) return null;
-            throw;
-        }
+        return new RooIndustriesGovernorHandle(opened, id);
     }
     public static string[] SplitArguments(string line) {
         if (string.IsNullOrEmpty(line)) return new string[0];
@@ -259,10 +239,6 @@ public sealed partial class RooIndustriesGovernorHandle : IDisposable {
         if (!GetProcessHandleCount(handle, out count)) throw new System.ComponentModel.Win32Exception();
         return (int)count;
     }
-    public bool Terminate() {
-        if (!Exited && !TerminateProcess(handle, 1) && WaitForSingleObject(handle, 1000) != 0) return false;
-        return WaitForSingleObject(handle, 10000) == 0;
-    }
     public void Dispose() { handle.Dispose(); }
     static partial void CommandReadHook(ref int status);
 }
@@ -299,8 +275,7 @@ function Test-RooIndustriesGovernorReady {
 }
 
 function Test-RooIndustriesGovernorIdentity {
-    param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
-    if (-not (Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable)) { return $false }
+    param([object]$Governor, [string]$PolicyRoot)
     if (-not (Test-RooIndustriesGovernorReady $Governor $PolicyRoot)) { if ($Governor.Exited) { return $false } else { return $null } }
     $line = $Governor.ReadCommandLine()
     if ($null -eq $line) { return $null }
@@ -308,34 +283,42 @@ function Test-RooIndustriesGovernorIdentity {
 }
 
 function Open-RooIndustriesResidentGovernor {
-    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [switch]$Terminate, [ref]$Unknown)
-    $governor = [RooIndustriesGovernorHandle]::Open($ProcessId, [bool]$Terminate)
+    param([string]$PolicyRoot, [int]$ProcessId, [string]$CreationFileTime, [string]$HostExecutable, [ref]$Unknown)
+    $governor = Open-RooIndustriesKnownGovernor $ProcessId $CreationFileTime 1 $HostExecutable
     if ($null -eq $governor) { return $null }
     try {
-        $same = [string]::Equals([string]$governor.CreationFileTime, $CreationFileTime, [StringComparison]::Ordinal)
-        $ours = if ($same) { Test-RooIndustriesGovernorIdentity $governor $PolicyRoot $HostExecutable } else { $false }
-        if ($ours) { return $governor }
+        $ours = if ($governor.Unknown) { $null } else { Test-RooIndustriesGovernorIdentity $governor.Handle $PolicyRoot }
+        if ($ours) { return $governor.Handle }
         if ($null -eq $ours -and $Unknown) { $Unknown.Value = $true }
-    } catch { $governor.Dispose(); throw }
-    $governor.Dispose()
+    } catch { $governor.Handle.Dispose(); throw }
+    $governor.Handle.Dispose()
     return $null
 }
 
+function Open-RooIndustriesKnownGovernor {
+    param([int]$ProcessId, $CreationFileTime, [long]$Precision, [string]$HostExecutable)
+    $handle = [RooIndustriesGovernorHandle]::Open($ProcessId)
+    if ($null -eq $handle) { return $null }
+    Import-RooIndustriesProcessStop
+    $code = 0
+    $found = [string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Identify($ProcessId, (ConvertTo-RooIndustriesFileTime $CreationFileTime), $Precision, $HostExecutable, [ref]$code)
+    if ($found -in 'Gone', 'Different') { $handle.Dispose(); return $null }
+    $handle.CreationFileTime = ConvertTo-RooIndustriesFileTime $CreationFileTime
+    $handle.ImagePath = $HostExecutable
+    return [pscustomobject]@{ Handle = $handle; Unknown = ($found -ne 'Running'); Code = $code }
+}
+
 function Get-RooIndustriesResidentGovernors {
-    param([string]$PolicyRoot, [string]$HostExecutable, [switch]$Terminate)
+    param([string]$PolicyRoot, [string]$HostExecutable)
     $found = New-Object System.Collections.Generic.List[object]
     $errors = New-Object System.Collections.Generic.List[string]
     foreach ($row in @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%policy-run%'" -ErrorAction Stop)) {
         try {
             if (-not (Test-RooIndustriesGovernorArguments ([string]$row.CommandLine) $PolicyRoot)) { continue }
-            $governor = [RooIndustriesGovernorHandle]::Open([int]$row.ProcessId, [bool]$Terminate)
+            $governor = Open-RooIndustriesKnownGovernor ([int]$row.ProcessId) $row.CreationDate 10 $HostExecutable
             if ($null -eq $governor) { continue }
-            $ours = $false
-            try {
-                $created = $governor.CreationFileTime
-                $ours = $row.CreationDate -and ($created - ($created % 10)) -eq $row.CreationDate.ToUniversalTime().ToFileTimeUtc() -and (Test-RooIndustriesSameFile $governor.ImagePath $HostExecutable) -and -not $governor.Exited
-            } finally { if (-not $ours) { $governor.Dispose() } }
-            if ($ours) { $found.Add($governor) }
+            if ($governor.Unknown) { $governor.Handle.Dispose(); throw [ComponentModel.Win32Exception]::new($governor.Code) }
+            $found.Add($governor.Handle)
         } catch {
             $errors.Add("process $($row.ProcessId): $($_.Exception.Message)")
         }
