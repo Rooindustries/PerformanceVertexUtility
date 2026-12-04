@@ -45,8 +45,8 @@ function Invoke-ClaimsStop($Base,$Session){
 }
 
 function Get-ClaimsOriginal([string]$Backup){
-    $backup=[IO.File]::ReadAllText($Backup)|ConvertFrom-Json
-    return [string](@($backup.snapshots)[0].originalPriorityClass)
+    $manifest=[IO.File]::ReadAllText($Backup)|ConvertFrom-Json
+    return [string](@($manifest.snapshots)[0].originalPriorityClass)
 }
 
 function Wait-ClaimsUndoIntent([string]$Journal){
