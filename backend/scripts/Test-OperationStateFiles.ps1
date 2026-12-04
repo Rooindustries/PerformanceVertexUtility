@@ -192,20 +192,20 @@ try {
     $method="GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')"
     $governed='$w=[Reflection.Assembly]::LoadFrom($args[2]).'+$method+';'+$age+';$null=$w.Invoke($null,@(@{generation=2},$args[3]))'
     $sweeps=[ordered]@{}
-    foreach($writer in 'PowerShell','governor'){
+    foreach($kind in 'PowerShell','governor'){
         Write-RooIndustriesOperationJson @{generation=1} $swept
         $left=New-RooIndustriesTemporaryPath $swept
         $young=New-RooIndustriesTemporaryPath $swept
         foreach($file in $left,$young){[IO.File]::WriteAllText($file,'{"generation":0}')}
-        if($writer -eq 'PowerShell'){& $aged $left $young;Write-RooIndustriesOperationJson @{generation=2} $swept}
+        if($kind -eq 'PowerShell'){& $aged $left $young;Write-RooIndustriesOperationJson @{generation=2} $swept}
         else{& $shell -NoProfile -NonInteractive -Command ([scriptblock]::Create($governed)) -args $left,$young,$governor,$swept;if($LASTEXITCODE){throw 'The governor save failed'}}
-        $sweeps[$writer]=@{saved=(Read-RooIndustriesJsonFile $swept).generation -eq 2;left=[IO.File]::Exists($left);young=[IO.File]::Exists($young)}
-        Write-Output ($writer+' save after a left-behind temporary file: left behind '+$(if($sweeps[$writer].left){'kept'}else{'removed'})+', 4 s old '+$(if($sweeps[$writer].young){'kept'}else{'removed'}))
+        $sweeps[$kind]=@{saved=(Read-RooIndustriesJsonFile $swept).generation -eq 2;left=[IO.File]::Exists($left);young=[IO.File]::Exists($young)}
+        Write-Output ($kind+' save after a left-behind temporary file: left behind '+$(if($sweeps[$kind].left){'kept'}else{'removed'})+', 4 s old '+$(if($sweeps[$kind].young){'kept'}else{'removed'}))
         Remove-Item -LiteralPath $left,$young -Force -ErrorAction SilentlyContinue
     }
-    foreach($writer in $sweeps.Keys){
-        Assert ($sweeps[$writer].saved -and -not $sweeps[$writer].left) "The next successful $writer save removes the temporary file a failed save left behind"
-        Assert $sweeps[$writer].young "A $writer save keeps a temporary file young enough that readers still wait on it"
+    foreach($kind in $sweeps.Keys){
+        Assert ($sweeps[$kind].saved -and -not $sweeps[$kind].left) "The next successful $kind save removes the temporary file a failed save left behind"
+        Assert $sweeps[$kind].young "A $kind save keeps a temporary file young enough that readers still wait on it"
     }
 } catch {
     $said=[RooIndustriesJobChild]::Report()
