@@ -310,13 +310,17 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
 
 function Test-SetupRules([string]$Folder){
     $trusted=$false;try {$trusted=$null -eq (Get-AdminOnlyProblem $hostExe)} catch {}
-    if($trusted){
-        try {$answer=Invoke-Host 'records-present' '' @{folder=$Folder;pattern='*.json'} -Text} catch {return 'unknown'}
-        if($answer -cmatch '\A\{[ \n]*"schemaVersion"[ \n]*:[ \n]*1[ \n]*,[ \n]*"status"[ \n]*:[ \n]*"completed"[ \n]*,[ \n]*"data"[ \n]*:[ \n]*\{[ \n]*"present"[ \n]*:[ \n]*(true|false)[ \n]*\}[ \n]*\}\z'){return $(if($Matches[1] -ceq 'true'){'present'}else{'none'})}
-        return 'unknown'
-    }
-    $found=if($script:SetupCommonLoaded){@(Get-RooIndustriesOperationListing $Folder '*.json')}else{@(Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction SilentlyContinue)}
-    return $(if($found.Count -gt 0){'present'}else{'none'})
+    try {
+        if($trusted){
+            $reply=[Convert]::ToBase64String((Invoke-Host 'records-present' '' @{folder=$Folder;pattern='*.json'} -Raw))
+            foreach($state in @{present='true';none='false'}.GetEnumerator()){
+                if($reply -ceq [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("{`r`n  `"schemaVersion`": 1,`r`n  `"status`": `"completed`",`r`n  `"data`": {`r`n    `"present`": "+$state.Value+"`r`n  }`r`n}`r`n"))){return $state.Key}
+            }
+            return 'unknown'
+        }
+        $found=@(if($script:SetupCommonLoaded){Get-RooIndustriesOperationListing $Folder '*.json'}else{try {Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction Stop} catch {if($_.CategoryInfo.Category -ne 'ObjectNotFound'){throw}}})
+        return $(if($found.Count -gt 0){'present'}else{'none'})
+    } catch {Write-Log ('Setup could not read the governor rules in '+$Folder+': '+$_.Exception.Message);return 'unknown'}
 }
 
 function Get-GovernorTasks {
@@ -329,15 +333,15 @@ function Get-GovernorTasks {
             $root=if($parts.Count -eq 3){Resolve-PathText $parts[2]}else{''}
             $problem=Get-GovernorProblem $task $parts $root $local
             $enabled=-not $task.disabled
-            $rules=''
+            $rules='';$paused=$false
             if($problem){Write-Log ('Ignoring a task that is not a governor registered by an administrator: '+$task.taskName+' ('+$problem+')')}
             else {
-                $paused=$false;try {$pauseFile=Read-SetupJson (Join-Path $root 'governor.json');$paused=$null -ne $pauseFile -and [bool]$pauseFile.paused} catch {$paused=$true}
-                $rules=Test-SetupRules (Join-Path $root 'rules')
+                $rules='unknown'
+                try {$pauseFile=Read-SetupJson (Join-Path $root 'governor.json');$paused=$null -ne $pauseFile -and [bool]$pauseFile.paused;$rules=Test-SetupRules (Join-Path $root 'rules')} catch {}
                 if($rules -eq 'unknown'){Write-Log ('The rules of governor task '+$task.taskName+' could not be read, so setup leaves the task as it was')}
-                $enabled=$enabled -or (-not $paused -and $rules -eq 'present')
+                $enabled=Test-RooIndustriesGovernorEnabled $enabled $paused $rules
             }
-            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem);rules=$rules}
+            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem);rules=$rules;paused=$paused}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
     }
 }
@@ -385,10 +389,8 @@ if(-not $appRootPath){throw 'The app folder must be a full path on a local drive
 $systemDirectories=@($system,$nativeSystem|Select-Object -Unique)
 $me=(Get-CurrentUser).sid
 $script:RooIndustriesInstallRoot=$appRootPath
-if($full){
-    $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
-    if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
-}else{
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+if($full){$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAppData}else{
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
 }
@@ -418,7 +420,8 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         $failures=0;$resumed=0
         foreach($task in $tasks){
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
-            if(-not ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))){Write-Log ('Left governor task '+$task.taskName+$(if($task.rules -eq 'unknown'){' as it was because its rules could not be read'}else{' disabled because its rules are paused or missing'}));continue}
+            if($task.rules -eq 'unknown'){$failures++}
+            if(-not (Test-RooIndustriesGovernorEnabled $(if($recorded.Count -eq 1){[bool]$recorded[0].enabled}else{-not $task.disabled}) $task.paused $task.rules)){Write-Log ('Left governor task '+$task.taskName+$(if($task.rules -eq 'unknown'){' as it was because its rules could not be read'}else{' disabled because its rules are paused or missing'}));continue}
             $resumed++
             if(-not $task.disabled){continue}
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /ENABLE|Out-Null
@@ -455,22 +458,9 @@ function Wait-HostTask($Task,$Clock,[long]$By){
     try {return $Task.Wait([int][Math]::Max(0,$By-$Clock.ElapsedMilliseconds))} catch {return $true}
 }
 
-function Stop-HostTree($Process,[datetime]$Started,$Reads,$Clock){
-    $ended=$true
-    try {$all=@(Get-CimInstance Win32_Process -OperationTimeoutSec ([Math]::Max(1,[int](($hostDeadlineMilliseconds-$Clock.ElapsedMilliseconds)/1000))) -ErrorAction Stop)} catch {$all=@();$ended=$false}
-    $tree=@();$next=@([pscustomobject]@{ProcessId=$Process.Id;CreationDate=$Started})
-    while($next.Count){
-        $next=@($all|Where-Object {$child=$_;$tree -notcontains $child -and @($next|Where-Object {$child.ParentProcessId -eq $_.ProcessId -and $child.CreationDate -ge $_.CreationDate}).Count})
-        $tree+=$next
-    }
+function Stop-HostProcess($Process,$Clock){
     try {$Process.Kill()} catch {}
-    $ended=$Process.WaitForExit([int][Math]::Max(0,$hostDeadlineMilliseconds-$Clock.ElapsedMilliseconds)) -and $ended
-    foreach($member in $tree){
-        try {$running=[Diagnostics.Process]::GetProcessById([int]$member.ProcessId)} catch {continue}
-        try {if([Math]::Abs(($running.StartTime-$member.CreationDate).TotalSeconds) -lt 1){try {$running.Kill()} catch {};$ended=$running.WaitForExit([int][Math]::Max(0,$hostDeadlineMilliseconds-$Clock.ElapsedMilliseconds)) -and $ended}}
-        catch {$ended=$false} finally {$running.Dispose()}
-    }
-    return (Wait-HostTask ([Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]$Reads)) $Clock $hostDeadlineMilliseconds) -and $ended
+    try {return $Process.WaitForExit([int][Math]::Max(0,$hostDeadlineMilliseconds-$Clock.ElapsedMilliseconds))} catch {return $false}
 }
 
 function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
@@ -479,27 +469,28 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $answerBy=$hostDeadlineMilliseconds-$hostCleanupMilliseconds
-    $started=[DateTime]::Now
     $process=[Diagnostics.Process]::Start($start)
-    $streams=@($process.StandardInput,$process.StandardOutput,$process.StandardError)
+    $answer=[IO.MemoryStream]::new()
+    $streams=@($process.StandardInput,$process.StandardOutput,$process.StandardError,$answer)
     try {
-        $output=$streams[1].ReadToEndAsync();$errors=$streams[2].ReadToEndAsync()
+        $output=$streams[1].BaseStream.CopyToAsync($answer);$errors=$streams[2].ReadToEndAsync()
         $bytes=[Text.UTF8Encoding]::new($false).GetBytes($(if($Path){''}else{$Json}))
         $written=$true
         try {$written=(Wait-HostTask ($streams[0].BaseStream.WriteAsync($bytes,0,$bytes.Length)) $clock $answerBy) -and (Wait-HostTask ($streams[0].BaseStream.FlushAsync()) $clock $answerBy);if($written){$streams[0].Dispose()}} catch {}
         $answered=$written -and (Wait-HostTask $output $clock $answerBy) -and (Wait-HostTask $errors $clock $answerBy) -and $process.WaitForExit([int][Math]::Max(0,$answerBy-$clock.ElapsedMilliseconds)) -and $clock.ElapsedMilliseconds -le $answerBy
         if(-not $answered){
-            $ended=Stop-HostTree $process $started @($output,$errors) $clock
-            return [pscustomobject]@{exitCode=$null;text='';stderr=($HostAction+' gave no answer within '+($answerBy/1000)+' seconds, '+$(if($ended){'so setup ended it'}else{'and setup could not confirm that it and the processes it started ended'}));result=$null}
+            $ended=Stop-HostProcess $process $clock
+            return [pscustomobject]@{exitCode=$null;bytes=[byte[]]@();text='';stderr=($HostAction+' gave no answer within '+($answerBy/1000)+' seconds, '+$(if($ended){'so setup ended it'}else{'and setup could not confirm that it ended'}));result=$null}
         }
-        $text=(($output.Result -split '\r?\n') -join "`n").Trim()
+        $bytes=$answer.ToArray()
+        $text=(($streams[1].CurrentEncoding.GetString($bytes) -split '\r?\n') -join "`n").Trim()
         $result=$null
         if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-        return [pscustomobject]@{exitCode=$process.ExitCode;text=$text;stderr=(@($errors.Result -split '\r?\n'|Where-Object {$_}) -join ' ').Trim();result=$result}
+        return [pscustomobject]@{exitCode=$process.ExitCode;bytes=$bytes;text=$text;stderr=(@($errors.Result -split '\r?\n'|Where-Object {$_}) -join ' ').Trim();result=$result}
     } finally {foreach($item in $streams+$process){try {$item.Dispose()} catch {}}}
 }
 
-function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{},[switch]$Text){
+function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{},[switch]$Raw){
     $request=@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$PolicyRoot;confirm=$true}
     foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
     $json=$request|ConvertTo-Json -Depth 5 -Compress
@@ -516,7 +507,7 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    if($Text){return $run.text}
+    if($Raw){return ,$run.bytes}
     return $run.result.data
 }
 
@@ -623,7 +614,7 @@ function Test-Alive($Identity,[string]$OwnerSid){
 function Stop-Governor($Task){
     if($Task.userSid -ne $me){
         $statePath=Join-Path $Task.policyRoot 'host.json'
-        $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {}
+        $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {Write-Log ('Setup could not check the rules folder of Windows user '+$Task.userSid+': '+$_.Exception.Message)}
         if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return [pscustomobject]@{wasRunning=$false;state=$null}}
         $state=Read-SetupJson $statePath
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
@@ -663,7 +654,7 @@ function Register-OtherGovernor($Record){
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
-    $settings.Enabled=([bool]$Record.enabled -and -not $paused)
+    $settings.Enabled=Test-RooIndustriesGovernorEnabled ([bool]$Record.enabled) $paused ([string]$Record.rules)
     $clock=New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $logon=New-ScheduledTaskTrigger -AtLogOn -User $Record.userSid
     $logon.Repetition=$clock.Repetition
@@ -704,7 +695,7 @@ switch($Action){
                 if($null -eq $item){continue}
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})
                 if($match.Count -ne 1){Write-Log ('Ignoring a setup record that does not match a trusted governor task: '+$item.taskName);continue}
-                $item|Add-Member -NotePropertyName description -NotePropertyValue $match[0].description -Force
+                foreach($field in 'description','rules','paused'){$item|Add-Member -NotePropertyName $field -NotePropertyValue $match[0].$field -Force}
                 $records.Add($item)
             }
         }
@@ -724,6 +715,7 @@ switch($Action){
         foreach($record in $records){
             if($null -eq $record){continue}
             try {
+                if($record.rules -eq 'unknown'){throw 'its rules could not be read, so setup left the task as it was'}
                 if($record.userSid -eq $me){
                     $supportsSync=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")
                     if($supportsSync){

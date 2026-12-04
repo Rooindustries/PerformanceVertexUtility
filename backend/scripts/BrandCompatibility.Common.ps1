@@ -375,13 +375,18 @@ function Get-RooIndustriesOperationState([string]$Path, [string]$ExpectedSha256 
 function Test-RooIndustriesOperationPresent($Record) { return $Record.state -in @('Live', 'Finishing', 'Recoverable') }
 
 function Get-RooIndustriesOperationStates([string]$Folder, [string]$Filter) {
-    if (-not [IO.Directory]::Exists($Folder)) { return @() }
-    $names = @(Get-ChildItem -LiteralPath (Get-RooIndustriesExtendedPath $Folder) -Filter $Filter -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    foreach ($left in @(Get-RooIndustriesFolderTemporaries $Folder)) {
-        $name = Get-RooIndustriesRecordName $left.Name
-        if ($null -ne $name -and $name -like $Filter) { $names += $name }
-    }
+    try { $files = [IO.Directory]::GetFiles((Get-RooIndustriesExtendedPath $Folder)) } catch [IO.DirectoryNotFoundException] { return @() }
+    $names = @(foreach ($file in $files) {
+        $name = [IO.Path]::GetFileName($file)
+        if ($name -like $Filter) { $name }
+        if ($name -like '*.tmp') { $record = Get-RooIndustriesRecordName $name; if ($null -ne $record -and $record -like $Filter) { $record } }
+    })
     return @($names | Sort-Object -Unique | ForEach-Object { Get-RooIndustriesOperationState (Join-Path $Folder $_) })
+}
+
+function Test-RooIndustriesGovernorEnabled([bool]$Saved, [bool]$Paused, [string]$Rules) {
+    if ($Rules -ceq 'unknown') { return $Saved }
+    return ($Saved -or $Rules -ceq 'present') -and -not $Paused
 }
 
 function Get-RooIndustriesOperationListing([string]$Folder, [string]$Filter) {

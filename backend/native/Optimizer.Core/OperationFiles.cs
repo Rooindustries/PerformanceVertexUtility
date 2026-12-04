@@ -227,11 +227,15 @@ public static class OperationFiles
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(full);
 #endif
-        if (!Directory.Exists(full)) return [];
-        var left = Directory.EnumerateFiles(full, "*.tmp").Select(RecordName)
-            .Where(name => name is not null && System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, name));
-        return Directory.EnumerateFiles(full, pattern).Select(Path.GetFileName).Concat(left).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(name => Classify(Path.Combine(full, name!), accept)).OrderBy(record => record.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        string?[] names;
+        try
+        {
+            var left = Directory.EnumerateFiles(full, "*.tmp").Select(RecordName)
+                .Where(name => name is not null && System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, name));
+            names = Directory.EnumerateFiles(full, pattern).Select(Path.GetFileName).Concat(left).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (DirectoryNotFoundException) { return []; }
+        return names.Select(name => Classify(Path.Combine(full, name!), accept)).OrderBy(record => record.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public static RecordFile[] States<T>(string folder, string pattern) => States(folder, pattern, bytes => Accepts<T>(bytes, null));

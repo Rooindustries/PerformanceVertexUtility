@@ -11,7 +11,7 @@ if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndus
 try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $work 'governor-app')) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination $work
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\scripts\Invoke-GovernorSetup.ps1'),(Join-Path $repoRoot 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $work
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
     $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)

@@ -134,12 +134,15 @@ function Sync-Governor {
     if((Test-Path -LiteralPath $PolicyRoot) -and -not (Invoke-Core 'policy-summary').secured -and (Invoke-Core 'policy-status').hostRunning){Stop-Worker}
     Invoke-Core 'policy-secure'|Out-Null
     $summary=Invoke-Core 'policy-summary'
-    if($summary.enabledRules -eq 0 -and -not $summary.rulesError -and @($summary.unreadableRules|Where-Object {$_}).Count -eq 0){
+    $rules=if($summary.rulesError){'unknown'}elseif($summary.enabledRules -gt 0 -or @($summary.unreadableRules|Where-Object {$_}).Count){'present'}else{'none'}
+    if($rules -eq 'unknown'){throw ('The saved rules could not be read, so the governor was left as it was: '+$summary.rulesError)}
+    if($rules -eq 'none'){
         Remove-Governor
         if($summary.rules -eq 0 -and $summary.paused){Invoke-Core 'policy-pause' @{paused=$false}|Out-Null}
         return
     }
-    if($summary.paused){
+    $task=Get-GovernorTask
+    if(-not (Test-RooIndustriesGovernorEnabled ($null -ne $task -and [string]$task.State -ne 'Disabled') ([bool]$summary.paused) $rules)){
         Register-Governor -Disabled
         Stop-Worker
         return
