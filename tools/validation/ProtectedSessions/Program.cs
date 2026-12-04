@@ -45,7 +45,7 @@ void Strand(string record)
  File.SetLastWriteTimeUtc(temporary,DateTime.UtcNow.AddSeconds(-30));
 }
 void Reject(Action action,string text){bool rejected=false;try{action();}catch(InvalidDataException){rejected=true;}catch(InvalidOperationException){rejected=true;}Check(rejected,text);}
-Process Start(string executable,params string[] values){var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true};foreach(var value in values)info.ArgumentList.Add(value);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);var process=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(process,FixtureProcess.Started(process,evidence));return process;}
+Process Start(string executable,params string[] values){var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true};foreach(var value in values)info.ArgumentList.Add(value);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);var process=Process.Start(info)??throw new Exception("Fixture start failed");try{ownedProcesses.Add(process,FixtureProcess.Started(process,evidence));}catch{process.Kill();process.Dispose();throw;}return process;}
 FixtureProcess? holder=null;var holderDir=Path.Combine(Environment.GetEnvironmentVariable("PUBLIC")??@"C:\Users\Public","roo-industries-protected-holder-"+Guid.NewGuid().ToString("N"));
 FixtureProcess StandardHolder(string path){var held=StandardFixtureHolder.Start(dotnet,Path.Combine(bin,"RooIndustriesLaunchPolicyProbe.dll"),path,holderDir,evidence);Check(true,"The process holding the old temp launcher lock name runs without administrator rights");return held;}
 bool HeldElsewhere(string path){try{using var probe=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);return false;}catch(IOException){return true;}}
@@ -70,7 +70,7 @@ void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery
 try{
  fixture.Secure();launcherCopy.Create();
  var stopFailures=new List<string>();
- foreach(var stopStep in new[]{-1,0,1}){
+ foreach(var stopStep in new[]{-1,0}){
   var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
   void End(){actor.Kill();actor.WaitForExit();}
   if(stopStep<0)End();
@@ -81,6 +81,10 @@ try{
   if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
+ FixtureProcess.CommandStatusForTests=unchecked((int)0x8000000D);
+ string? earlyRead=null;
+ try{var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");ownedProcesses[actor].Stop();}catch(Exception error){earlyRead=error.Message;}finally{FixtureProcess.CommandStatusForTests=null;}
+ Check(earlyRead is null,"A fixture it just started is owned and stopped by the line it launched, without reading the process's command line before it runs its own code (every read answers 8000000D here, as Windows can that early): "+earlyRead);
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;

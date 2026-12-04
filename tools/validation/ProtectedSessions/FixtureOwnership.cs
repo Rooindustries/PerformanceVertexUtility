@@ -163,11 +163,11 @@ sealed class FixtureProcess : IDisposable
     bool elevated, tokenElevated;
     internal long Creation { get; }
     internal object Receipt => new {pid,creationTimeFileTimeUtc=Creation.ToString(),image,command,sid,administrator=elevated,tokenElevated};
-    FixtureProcess(SafeProcessHandle handle, int pid, string evidence)
+    FixtureProcess(SafeProcessHandle handle, int pid, string evidence, string? command = null)
     {
         Directory.CreateDirectory(evidence);
         this.pid=pid;this.handle = handle; Check(GetProcessTimes(handle, out var created, out _, out _, out _)); Creation = created;
-        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); command = Command(handle);
+        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); this.command = command ?? Command(handle);
     }
     void Token()
     {
@@ -178,7 +178,7 @@ sealed class FixtureProcess : IDisposable
     internal static FixtureProcess Started(Process process, string evidence, bool persist = true)
     {
         Check(DuplicateHandle(GetCurrentProcess(), process.Handle, GetCurrentProcess(), out var held, 0, false, 2));
-        try { var receipt=new FixtureProcess(held, process.Id, evidence);receipt.Token();if(persist)receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
+        try { var info=process.StartInfo;var receipt=new FixtureProcess(held, process.Id, evidence, Launched(info.FileName,info.ArgumentList)+(info.Arguments.Length==0?"":" "+info.Arguments));receipt.Token();if(persist)receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
     }
     internal static FixtureProcess Create(string executable, string[] args, string? sddl, string evidence)
     {
@@ -186,9 +186,10 @@ sealed class FixtureProcess : IDisposable
         try
         {
             var attributes=new SecurityAttributes{length=Marshal.SizeOf<SecurityAttributes>(),descriptor=descriptor};var startup=new StartupInfo{size=Marshal.SizeOf<StartupInfo>()};
-            Check(CreateProcess(executable,new StringBuilder(string.Join(" ",args.Prepend(executable).Select(arg=>"\""+arg+"\""))),ref attributes,IntPtr.Zero,false,0x08000000,IntPtr.Zero,null,ref startup,out var created));
+            var line=Launched(executable,args);
+            Check(CreateProcess(executable,new StringBuilder(line),ref attributes,IntPtr.Zero,false,0x08000000,IntPtr.Zero,null,ref startup,out var created));
             CloseHandle(created.thread);var held=new SafeProcessHandle(created.process,true);
-            try { var receipt=new FixtureProcess(held,created.id,evidence);receipt.Token();receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
+            try { var receipt=new FixtureProcess(held,created.id,evidence,line);receipt.Token();receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
         }
         finally { if(descriptor!=IntPtr.Zero)LocalFree(descriptor); }
     }
@@ -232,19 +233,19 @@ sealed class FixtureProcess : IDisposable
         try
         {
             StopStepForTests?.Invoke(0);
-            if (Command(handle) != command) throw new InvalidDataException("Held fixture identity changed.");
-            StopStepForTests?.Invoke(1);
             Check(TerminateProcess(handle, 1));
         }
         catch when (Wait(0)) { }
         if (!Wait(10000)) throw new TimeoutException("Owned fixture did not stop.");
     }
+    internal static int? CommandStatusForTests;
     internal static long Created(Process process) { Check(GetProcessTimes(process.SafeHandle, out var created, out _, out _, out _)); return created; }
     static string Command(SafeProcessHandle handle)
     {
         NtQueryInformationProcess(handle, 60, IntPtr.Zero, 0, out var size); if (size < 16 || size > 1 << 20) throw new InvalidDataException("Native fixture command size invalid."); var memory = Marshal.AllocHGlobal(size);
-        try { var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
+        try { var status = CommandStatusForTests ?? NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
     }
+    static string Launched(string executable, IEnumerable<string> args) => string.Join(" ", args.Prepend(executable).Select(arg => "\"" + arg + "\""));
     static string[] Arguments(string command) { var pointer = CommandLineToArgvW(command, out var count); if (pointer == IntPtr.Zero) throw new Win32Exception(); try { return Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); } finally { LocalFree(pointer); } }
     static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
     public void Dispose() => handle.Dispose();
