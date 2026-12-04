@@ -25,7 +25,11 @@ function Write-GovernorSessionState {
 function Save-GovernorFile([object]$Value, [string]$Path) {
     try { $null = Write-RooIndustriesProcessGovernorJsonFile $Value $Path }
     catch {
-        if (-not (Test-RooIndustriesSaveDeferred $_)) { throw }
+        if (Test-RooIndustriesSaveDeferred $_) { return $false }
+        if (-not (Test-RooIndustriesSaveRefused $_)) { throw }
+        $entry = New-RooIndustriesLog $_.Exception.Message 'error'
+        if ($null -ne $logs) { $logs.Add($entry) | Out-Null }
+        Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $Path -Parent) $entry
         return $false
     }
     return $true

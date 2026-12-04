@@ -269,6 +269,9 @@ $cleanupDone = $false
 $busyProbe = $null
 $protectedProbe = $null
 $lockSessionProc = $null
+$crashFirst = $null
+$crashSecond = $null
+$crashSession = $null
 $orderProbe = $null
 $calmProbe = $null
 try {
@@ -463,12 +466,59 @@ try {
     $heldBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($heldFile.FullName))
     $heldStream = [IO.File]::Open($heldFile.FullName, 'Open', 'Read', 'ReadWrite')
     try { Wait-RooIndustriesValidationProcess $lockSessionProc 60 } finally { $heldStream.Dispose() }
-    $heldResult = Get-Content -LiteralPath $heldOutput -Raw
+    $heldResult = Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json
     $heldWhole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($heldFile.FullName)) -eq $heldBefore
-    if (($heldResult | ConvertFrom-Json).status -eq 'failed' -and $heldResult.Contains('Another program kept') -and $heldWhole) {
-        Add-Pass 'Governor session ends with the real error naming the lock when session.json stays held past about 2 s, leaving the saved file whole'
+    $named = 'Another program kept ' + $heldFile.FullName + ' open'
+    $heldLogged = @($heldResult.logs | Where-Object { $_.level -eq 'error' -and $_.message.StartsWith($named) })
+    $events = Join-Path $heldFile.DirectoryName 'events.jsonl'
+    $heldEvents = @(Get-Content -LiteralPath $events | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.message.StartsWith($named) })
+    $heldCount = "logged=$($heldLogged.Count) events=$($heldEvents.Count)"
+    $heldShown = $heldLogged.Count -ge 2 -and $heldEvents.Count -ge $heldLogged.Count
+    if ($heldResult.status -eq 'completed' -and $heldShown -and $heldWhole) {
+        Add-Pass "Governor session keeps polling while session.json stays held and logs the real error for each refused save: $heldCount"
     } else {
-        Add-Failure "Governor session did not report a session.json held past the limit: whole=$heldWhole output=$heldResult"
+        Add-Failure "Governor session under a held session.json: status=$($heldResult.status) whole=$heldWhole $heldCount"
+    }
+
+    $crashProfile = Join-Path $liveRoot 'crash-profile.json'
+    $crashState = Join-Path $liveRoot 'crash-state'
+    Write-GovernorValidationProfile -Path $crashProfile -CandidateNames @('RooIndustriesGovernorBusyProbe.exe') -ProtectedName 'RooIndustriesGovernorProtectedProbe.exe' -MaxDurationSeconds 60
+    $spin = @('-NoProfile','-WindowStyle','Hidden','-Command','while ($true) { [Math]::Sqrt(144) | Out-Null }')
+    $crashFirst = Start-Process -FilePath $busyExe -ArgumentList (Join-RooIndustriesWindowsArguments $spin) -WindowStyle Hidden -PassThru
+    $crashArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'), '-ProfilePath', $crashProfile, '-SampleIntervalMilliseconds', '200', '-PollIntervalSeconds', '1', '-MaxDurationSeconds', '60', '-StateRoot', $crashState, '-ConfirmApply')
+    $crashSession = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList (Join-RooIndustriesWindowsArguments $crashArgs) -WindowStyle Hidden -PassThru
+    $crashClock = [Diagnostics.Stopwatch]::StartNew()
+    $crashFile = $null
+    while (-not $crashFile -and $crashClock.Elapsed.TotalSeconds -lt 60) {
+        $crashFile = Get-ChildItem -LiteralPath $crashState -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $crashFile) { Start-Sleep -Milliseconds 20 }
+    }
+    $crashStream = [IO.File]::Open($crashFile.FullName, 'Open', 'Read', 'ReadWrite')
+    try {
+        $crashProbes = @($crashFirst)
+        foreach ($round in 1, 2) {
+            $restrainedClock = [Diagnostics.Stopwatch]::StartNew()
+            while ($restrainedClock.Elapsed.TotalSeconds -lt 30 -and (Get-RooIndustriesProcessControlState $crashProbes[-1].Id $null).priorityClass -ne 'BelowNormal') {
+                Start-Sleep -Milliseconds 100
+            }
+            if ($round -eq 1) {
+                $crashSecond = Start-Process -FilePath $busyExe -ArgumentList (Join-RooIndustriesWindowsArguments $spin) -WindowStyle Hidden -PassThru
+                $crashProbes += $crashSecond
+            }
+        }
+        $crashChanged = @($crashProbes | ForEach-Object { (Get-RooIndustriesProcessControlState $_.Id $null).priorityClass })
+        Stop-RooIndustriesValidationProcess $crashSession
+    } finally { $crashStream.Dispose() }
+    $crashSaved = Get-Content -LiteralPath $crashFile.FullName -Raw | ConvertFrom-Json
+    $recovered = & (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $crashFile.FullName -ConfirmApply | ConvertFrom-Json
+    $crashUndone = @($crashProbes | ForEach-Object { (Get-RooIndustriesProcessControlState $_.Id $null).priorityClass })
+    $crashSummary = "changed=$($crashChanged -join ',') saved=$(@($crashSaved.activeRestraints).Count) undone=$($crashUndone -join ',') status=$($recovered.status)"
+    $allChanged = @($crashChanged | Where-Object { $_ -ne 'BelowNormal' }).Count -eq 0
+    $allUndone = @($crashUndone | Where-Object { $_ -ne 'Normal' }).Count -eq 0
+    if ($allChanged -and @($crashSaved.activeRestraints).Count -eq 0 -and $allUndone) {
+        Add-Pass "A session that kept restraining while its session.json saves failed, then crashed, is fully undone from its backup: $crashSummary"
+    } else {
+        Add-Failure "A crashed session's changes made while session.json was held were not all undone: $crashSummary"
     }
 
     $orderProbe = Start-Process -FilePath "$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n 300 127.0.0.1' -WindowStyle Hidden -PassThru
@@ -540,7 +590,7 @@ try {
 } catch {
     Add-Failure "Live process governor validation failed: $($_.Exception.Message)"
 } finally {
-    foreach ($probe in @($busyProbe, $protectedProbe, $calmProbe, $lockSessionProc, $orderProbe)) {
+    foreach ($probe in @($busyProbe, $protectedProbe, $calmProbe, $lockSessionProc, $crashSession, $crashFirst, $crashSecond, $orderProbe)) {
         if ($probe -and -not $probe.HasExited) {
             Stop-RooIndustriesValidationProcess $probe
         }

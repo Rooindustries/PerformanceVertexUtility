@@ -724,6 +724,13 @@ function Test-RooIndustriesSaveDeferred($ErrorRecord) {
     return $false
 }
 
+function Test-RooIndustriesSaveRefused($ErrorRecord) {
+    for ($cause = $ErrorRecord.Exception; $cause; $cause = $cause.InnerException) {
+        if ([RooIndustriesFileReplace]::Refused($cause)) { return $true }
+    }
+    return $false
+}
+
 function New-RooIndustriesTemporaryFile([string]$Path) {
     Initialize-RooIndustriesFileTypes
     $full = [IO.Path]::GetFullPath($Path)

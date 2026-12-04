@@ -567,12 +567,15 @@ try {
     $stuckStream = [IO.File]::Open($stuckFile.FullName, 'Open', 'Read', 'ReadWrite')
     try { Wait-RooIndustriesValidationProcess $stuckSessionProc 30 } finally { $stuckStream.Dispose() }
     $stuckSessionProc.Refresh()
-    $stuckResult = Get-Content -LiteralPath $stuckOutput -Raw
+    $stuckResult = Get-Content -LiteralPath $stuckOutput -Raw | ConvertFrom-Json
     $stuckWhole = [Convert]::ToBase64String([IO.File]::ReadAllBytes($stuckFile.FullName)) -eq [Convert]::ToBase64String($stuckBefore)
-    if ($stuckSessionProc.ExitCode -ne 0 -and $stuckResult.Contains('Another program kept') -and $stuckResult.Contains('session.json') -and $stuckWhole) {
-        Add-Pass 'Managed csc worker ends a session whose session.json stays held past about 2 s with the real error naming the lock, leaving the saved file whole'
+    $stuckNamed = 'Another program kept ' + $stuckFile.FullName + ' open'
+    $stuckLogged = @($stuckResult.logs | Where-Object { $_.level -eq 'error' -and $_.message.StartsWith($stuckNamed) }).Count
+    $stuckDone = $stuckSessionProc.ExitCode -eq 0 -and $stuckResult.status -eq 'completed'
+    if ($stuckDone -and $stuckLogged -ge 2 -and $stuckWhole) {
+        Add-Pass "Managed csc worker keeps polling while session.json stays held and logs the real error for each refused save: logged=$stuckLogged"
     } else {
-        Add-Failure "Managed csc worker did not report a session.json held past the limit: exit=$($stuckSessionProc.ExitCode) whole=$stuckWhole output=$stuckResult"
+        Add-Failure "Managed csc worker under a held session.json: exit=$($stuckSessionProc.ExitCode) status=$($stuckResult.status) logged=$stuckLogged whole=$stuckWhole"
     }
 
     $heldPolicy = Join-Path $tempRoot 'held-policy.json'

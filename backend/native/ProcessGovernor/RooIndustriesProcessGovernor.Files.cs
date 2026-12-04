@@ -23,6 +23,16 @@ public sealed partial class RooIndustriesProcessGovernor
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, byte[] information);
 
+    private static void Logged(System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>> logs, Action write)
+    {
+        try { write(); }
+        catch (Exception error)
+        {
+            if (!RooIndustriesFileReplace.Refused(error)) throw;
+            logs.Add(NewLog(error.Message, "error"));
+        }
+    }
+
     private static void WriteJsonFile(object value, string path)
     {
         string directory = Path.GetDirectoryName(Path.GetFullPath(path)), temporary = null, identity = null;

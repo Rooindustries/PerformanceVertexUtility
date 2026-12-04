@@ -328,6 +328,7 @@ public sealed partial class RooIndustriesProcessGovernor
         List<Dictionary<string, object>> restoredItems = new List<Dictionary<string, object>>();
         List<Dictionary<string, object>> polls = new List<Dictionary<string, object>>();
         List<BackupSnapshot> snapshots = new List<BackupSnapshot>();
+        List<Dictionary<string, object>> logs = new List<Dictionary<string, object>>();
         Dictionary<string, BackupSnapshot> active = new Dictionary<string, BackupSnapshot>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> appliedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> skipKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -541,7 +542,7 @@ public sealed partial class RooIndustriesProcessGovernor
 
             if (confirmApply)
             {
-                RooIndustriesFileReplace.Saved(delegate { WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls); });
+                Logged(logs, delegate { RooIndustriesFileReplace.Saved(delegate { WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls); }); });
             }
 
             int remainingMs = (int)Math.Round((maxDurationSeconds - timer.Elapsed.TotalSeconds) * 1000.0);
@@ -569,7 +570,7 @@ public sealed partial class RooIndustriesProcessGovernor
         using (RooIndustriesFileReplace.Wait())
         {
             if (snapshots.Count > 0) WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
-            WriteSession(sessionPath, policy, sessionId, "completed", startedAtUtc, completedAtUtc, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+            Logged(logs, delegate { WriteSession(sessionPath, policy, sessionId, "completed", startedAtUtc, completedAtUtc, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls); });
         }
 
         Dictionary<string, object> footprint = BuildFootprint(measurement, peakWorkingSet, peakPrivateBytes);
@@ -647,10 +648,9 @@ public sealed partial class RooIndustriesProcessGovernor
             ),
             "warnings", NewWarnings(confirmApply, allowLiveApply, requireDisposableTargets, restraint),
             "errors", new List<Dictionary<string, object>>(),
-            "logs", new List<Dictionary<string, object>> {
-                NewLog("Native process governor bounded session completed without service installation or system-tweak changes.", "info")
-            }
+            "logs", logs
         );
+        logs.Add(NewLog("Native process governor bounded session completed without service installation or system-tweak changes.", "info"));
         return result;
     }
 
