@@ -296,16 +296,23 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
     $hostPath=Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
     $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
-    $ErrorActionPreference='Continue'
-    $ask={param($Path,$Request) $PID;$Request|& $Path 'governor-root-verdict' '-' 2>$null}
-    $job=Start-Job -ScriptBlock $ask -ArgumentList $hostPath,$request
-    $done=Wait-Job -Job $job -Timeout 30
-    $lines=@(Receive-Job -Job $job -ErrorAction SilentlyContinue)
-    $taskkill=Join-Path $nativeSystem 'taskkill.exe'
-    if(-not $done -and $lines.Count){& $taskkill /F /T /PID ([string]$lines[0]) 2>$null|Out-Null}
-    Remove-Job -Job $job -Force
-    if(-not $done){return $false}
-    $text=(@($lines|Select-Object -Skip 1) -join "`n").Trim()
+    $work=Join-Path $appRootPath ('setup-verdict-'+(Get-Random))
+    New-Item -ItemType Directory -Path $work -ErrorAction Stop|Out-Null
+    try {
+        $in=Join-Path $work 'request.json'
+        $out=Join-Path $work 'answer.json'
+        Set-Content -LiteralPath $in -Value $request -Encoding UTF8
+        $start=@{FilePath=$hostPath;ArgumentList=@('governor-root-verdict','-');RedirectStandardInput=$in}
+        $start+=@{RedirectStandardOutput=$out;RedirectStandardError=(Join-Path $work 'error.txt')}
+        $process=Start-Process @start -NoNewWindow -PassThru
+        Wait-Process -InputObject $process -Timeout 30 -ErrorAction SilentlyContinue
+        if(-not $process.HasExited){
+            Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+            Wait-Process -InputObject $process -Timeout 10 -ErrorAction SilentlyContinue
+            return $false
+        }
+        $text=Get-Content -LiteralPath $out -Raw
+    } finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     try {$result=$text|ConvertFrom-Json} catch {return $false}
     if($result.status -ceq 'completed'){return $result.data.trusted -eq $true}
     if($result.status -ceq 'failed' -and $result.error.message -ceq 'Unknown optimizer action.'){return $null}
