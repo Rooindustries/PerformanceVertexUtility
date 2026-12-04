@@ -13,7 +13,8 @@ public sealed class ProcessControlEngine
     private readonly TimeSpan _instanceWait;
     private readonly Dictionary<string, Stopwatch> _waited = [];
 #if GOVERNOR_TEST_HOOKS
-    [ThreadStatic] private static Stopwatch? _intentGateClock;
+    internal static TimeProvider GateTime { get; set; } = TimeProvider.System;
+    [ThreadStatic] private static long _intentGateStart;
     [ThreadStatic] private static string? _intentGateTimeout;
 #endif
     public static readonly TimeSpan UserWait = TimeSpan.FromSeconds(3);
@@ -271,7 +272,7 @@ public sealed class ProcessControlEngine
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
     {
 #if GOVERNOR_TEST_HOOKS
-        if (only is null) { _intentGateClock = Stopwatch.StartNew(); _intentGateTimeout = null; }
+        if (only is null) { _intentGateStart = GateTime.GetTimestamp(); _intentGateTimeout = null; }
 #endif
         using var lease = OperationFiles.Lock(journalPath);
         var journal = OperationFiles.Read<ProcessControlJournal>(journalPath);
@@ -361,13 +362,14 @@ public sealed class ProcessControlEngine
                     Save(journalPath, journal);
 #if GOVERNOR_TEST_HOOKS
                     var intentGate = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE");
-                    var gateClock = _intentGateClock ??= Stopwatch.StartNew();
-                    while (_intentGateTimeout is null && !string.IsNullOrEmpty(intentGate) && !File.Exists(intentGate))
+                    while (!string.IsNullOrEmpty(intentGate))
                     {
-                        if (gateClock.ElapsedMilliseconds < 60000) Thread.Sleep(20);
-                        else _intentGateTimeout = $"The test gate {intentGate} did not open within 60 s.";
+                        if (GateTime.GetElapsedTime(_intentGateStart) >= TimeSpan.FromSeconds(60))
+                            _intentGateTimeout ??= $"The test gate {intentGate} did not open within 60 s.";
+                        if (_intentGateTimeout is not null) throw new TimeoutException(_intentGateTimeout);
+                        if (File.Exists(intentGate)) break;
+                        Thread.Sleep(20);
                     }
-                    if (_intentGateTimeout is not null) throw new TimeoutException(_intentGateTimeout);
 #endif
                     if (!overwrite)
                     {
@@ -401,7 +403,6 @@ public sealed class ProcessControlEngine
                 catch (Exception error) { change.Error = error.Message; change.ErrorKind = ProcessFailures.Denied(error) ? "denied" : null; conflicts = true; }
                 Save(journalPath, journal);
 #if GOVERNOR_TEST_HOOKS
-                if (_intentGateTimeout is not null) break;
                 if (!early && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
 #endif
             }

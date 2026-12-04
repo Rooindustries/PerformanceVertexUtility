@@ -364,8 +364,8 @@ function Test-ScenarioClaimsUndoGateDeadline {
     Show-ClaimsUndo 'undo' $undo
     Note 'deadline' ([ordered]@{seconds=$ended;cpu=$cpu;memory=(Read-Field $probe 'memoryPriority')})
     Assert ($null -ne $ended) 'One Undo call ends at its one gate deadline instead of waiting again'
-    $failed=$undo.data.status -eq 'needsReconciliation' -and $named.Count -eq 1
-    Assert $failed 'Undo ends with the error naming the gate'
+    $failed=$undo.data.status -eq 'needsReconciliation' -and $named.Count -eq 2
+    Assert $failed 'Undo ends with the error naming the gate on both settings it did not write'
     Assert $kept 'No setting is written after the deadline, even after the gate opens'
     $again=Core 'process-restore' $request
     $back=(Read-Field $probe 'cpuPriority') -eq 'Normal' -and (Read-Field $probe 'memoryPriority') -eq $memory
