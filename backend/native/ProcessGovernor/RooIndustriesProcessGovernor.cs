@@ -2090,13 +2090,16 @@ public sealed class RooIndustriesProcessGovernor
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
-            published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
+            RooIndustriesFileReplace.Run(delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path)); });
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
             if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
+            RooIndustriesFileReplace.Run(delegate
+            {
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            });
             published = true;
         }
         finally

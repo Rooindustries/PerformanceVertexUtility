@@ -330,9 +330,11 @@ function New-RooIndustriesTemporaryFile([string]$Path) {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 public sealed class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
@@ -371,23 +373,28 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
-            if (Renamed(22, 3)) { published = true; return; }
-            int refused = Marshal.GetLastWin32Error();
-            if (refused != 1 && refused != 50 && refused != 87) Fail();
-            if (Renamed(3, 1)) { published = true; return; }
+            RooIndustriesFileReplace.Run(delegate {
+                if (Renamed(22, 3)) { published = true; return; }
+                int refused = Marshal.GetLastWin32Error();
+                if (refused != 1 && refused != 50 && refused != 87) Fail();
+                published = Renamed(3, 1);
+            });
+            if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
         }
         if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
-        try {
-            if (File.Exists(target)) File.Replace(Name, target, null);
-            else File.Move(Name, target);
-        } catch (IOException error) {
-            int code = error.HResult & 0xffff;
-            if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
-            File.Move(Name, target);
-        }
+        RooIndustriesFileReplace.Run(delegate {
+            try {
+                if (File.Exists(target)) File.Replace(Name, target, null);
+                else File.Move(Name, target);
+            } catch (IOException error) {
+                int code = error.HResult & 0xffff;
+                if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
+                File.Move(Name, target);
+            }
+        });
         published = true;
     }
     public void Dispose() {
@@ -425,6 +432,34 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         return BitConverter.ToString(status, 28, 4) + BitConverter.ToString(status, 44, 8);
     }
     static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
+}
+public static class RooIndustriesFileReplace
+{
+    public static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
+    private const int SharingViolation = unchecked((int)0x80070020);
+
+    public static void Run(Action replace)
+    {
+        Stopwatch held = Stopwatch.StartNew();
+        Run(replace, delegate { return held.Elapsed; }, Thread.Sleep);
+    }
+
+    public static void Run(Action replace, Func<TimeSpan> elapsed, Action<int> sleep)
+    {
+        while (true)
+        {
+            try
+            {
+                replace();
+                return;
+            }
+            catch (Exception error)
+            {
+                if (error.HResult != SharingViolation || elapsed() >= Bound) throw;
+            }
+            sleep(25);
+        }
+    }
 }
 '@
     }
