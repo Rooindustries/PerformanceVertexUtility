@@ -87,7 +87,7 @@ static class HeldHostChecks
             store.Save(rule with { Enabled = false });
             using (new FileStream(store.StatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
-                var held = DateTime.UtcNow.AddSeconds(0.6);
+                var held = DateTime.UtcNow.AddSeconds(1.5);
                 while (DateTime.UtcNow < held)
                 {
                     using (RooIndustriesFileReplace.Defer()) stepping.Tick();
