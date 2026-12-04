@@ -675,18 +675,18 @@ public sealed partial class LiveDataService
             }
             var officialHash = inputs.OfficialSha256;
             var cleanupHash = inputs.CleanupSha256;
-            var args = new List<(string Name, object Value)>
-            {
+            List<(string Name, object Value)> args =
+            [
                 ("-ApprovedAppId", appId),
                 ("-OfficialPreviewSha256", officialHash),
                 ("-CleanupManifestSha256", cleanupHash),
                 ("-OfficialPreviewPath", inputs.OfficialPreviewPath),
                 ("-CleanupManifestPath", inputs.CleanupManifestPath),
-                ("-ExecutorMode", realCleanupApproved ? "Real" : "Preview"),
+                ("-ExecutorMode", realCleanupApproved ? "Real" : "Preview"), .. FixtureRestore, .. FixtureMarkers,
                 ("-ExactTargetAllowlist", cleanupTargets),
                 ("-BackupRoot", Path.Combine(runRoot, "backup")),
                 ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
-            };
+            ];
             if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
