@@ -15,18 +15,27 @@ sealed class DataRootPrivateHive : IDisposable
     [DllImport("advapi32.dll")] private static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);
     [DllImport("advapi32.dll")] private static extern int RegCloseKey(IntPtr key);
     private static readonly IntPtr Machine = new(unchecked((int)0x80000002));
+    private static readonly IntPtr Users = new(unchecked((int)0x80000003));
+    private readonly IntPtr _predefined;
     private IntPtr _key;
-    public DataRootPrivateHive(string path)
+    public DataRootPrivateHive(string path, string? localAppData = null)
     {
-        _ = RooIndustries.Optimizer.RuntimeEnvironment.LocalAppData;
+        _predefined = localAppData is null ? Machine : Users;
+        if (localAppData is null) _ = RooIndustries.Optimizer.RuntimeEnvironment.LocalAppData;
         var code = RegLoadAppKeyW(path, out _key, 0xF003F, 1, 0);
         if (code != 0) throw new Win32Exception(code);
-        code = RegOverridePredefKey(Machine, _key);
+        if (localAppData is not null)
+        {
+            using var hive = RegistryKey.FromHandle(new SafeRegistryHandle(_key, false));
+            using var folders = hive.CreateSubKey(WindowsIdentity.GetCurrent().User!.Value + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+            folders.SetValue("Local AppData", localAppData, RegistryValueKind.String);
+        }
+        code = RegOverridePredefKey(_predefined, _key);
         if (code != 0) { RegCloseKey(_key); throw new Win32Exception(code); }
     }
     public void Dispose()
     {
-        var code = RegOverridePredefKey(Machine, IntPtr.Zero);
+        var code = RegOverridePredefKey(_predefined, IntPtr.Zero);
         RegCloseKey(_key); _key = IntPtr.Zero;
         if (code != 0) throw new Win32Exception(code);
     }
@@ -51,6 +60,62 @@ static partial class DataFolderChecks
         }
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
         Console.WriteLine(JsonSerializer.Serialize(new { root, problem = PolicyRootSecurity.Problem(root, DataFolder.Kind), marker = markers?.GetValue(PolicyRootSecurity.MarkerName(root)), notice = text }, OperationFiles.Json));
+    }
+
+    public static void EnsureChild(string parent, string hive)
+    {
+        using var users = new DataRootPrivateHive(Path.Combine(parent, "users.hive"), parent);
+        using var isolated = new DataRootPrivateHive(hive);
+        var root = DataFolder.Ensure();
+        var unplugged = PolicyRootSecurity.MarkerName(Path.Combine(parent, "unplugged", "process-rules"));
+        var notice = Path.Combine(root, "data-root-recovery.json");
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            root, secured = DataFolder.Secured(root), protectedAt = PolicyRootSecurity.ProtectedAt(root)?.ToFileTimeUtc(), unplugged = PolicyRootSecurity.Marked(unplugged),
+            notice = File.Exists(notice) ? File.ReadAllText(notice) : null, files = H.Names(root),
+        }, OperationFiles.Json));
+    }
+
+    private static void MarkedStartOrder(Action<bool, string> check, string change)
+    {
+        var id = H.Name("start-" + change);
+        var parent = Path.Combine(H.Local, id);
+        var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
+        var other = Path.Combine(parent, "other");
+        var hive = Path.Combine(parent, "machine.hive");
+        Directory.CreateDirectory(parent);
+        try
+        {
+            long before;
+            using (var isolated = new DataRootPrivateHive(hive))
+            {
+                PolicyRootSecurity.Secure(root, DataFolder.Kind);
+                before = PolicyRootSecurity.ProtectedAt(root)!.Value.ToFileTimeUtc();
+                using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!)
+                    key.SetValue(PolicyRootSecurity.MarkerName(Path.Combine(parent, "unplugged", "process-rules")), WindowsIdentity.GetCurrent().User!.Value, RegistryValueKind.String);
+                if (change == "moved-in")
+                {
+                    PolicyRootSecurity.Secure(other, DataFolder.Kind);
+                    File.WriteAllText(Path.Combine(other, "moved-in.json"), "{}");
+                }
+            }
+            Thread.Sleep(100);
+            H.Delete(root);
+            if (change == "moved-in") Directory.Move(other, root);
+            var start = H.Child(["--marked-root-ensure", parent, hive], new() { ["ROO_INDUSTRIES_TEST_DATA_ROOT"] = "" });
+            Console.WriteLine("MEASURE start " + start.Output);
+            check(start.Exit == 0, "The app starts with its data folder " + change + ": " + start.Output);
+            if (start.Exit != 0) return;
+            using var result = JsonDocument.Parse(start.Output);
+            var data = result.RootElement;
+            check(data.GetProperty("root").GetString()!.Equals(root, StringComparison.OrdinalIgnoreCase) && data.GetProperty("secured").GetBoolean() &&
+                data.GetProperty("protectedAt").GetInt64() > before && !data.GetProperty("files").EnumerateArray().Any(name => name.GetString() == "moved-in.json"),
+                "At start the " + change + " data folder is replaced by a fresh protected one with a new identity and protection time, and nothing from before is trusted");
+            check(data.GetProperty("notice").ValueKind == JsonValueKind.String, "The app tells the user it started fresh");
+            check(data.GetProperty("unplugged").GetBoolean(), "A marker whose drive or profile folder isn't there is kept at start");
+            if (change == "moved-in") check(H.Aside(root) is [var kept] && File.Exists(Path.Combine(kept, "moved-in.json")), "The folder that was moved in is kept aside for review");
+        }
+        finally { H.Delete(parent); }
     }
 
     private static void MarkedRootRecovery(Action<bool, string> check, string damage)

@@ -101,6 +101,23 @@ try {
         $refused=Invoke-Host $site.action $site.fields
         Check ((-not $refused.ok) -and $refused.message -like ('*'+$site.refusal+'*')) ($site.label+' does not trust a replaced data folder: '+$refused.message)
     }
+    $unprotected='*not protected yet*'
+    $outside=Join-Path $hostDirectory 'outside'
+    foreach($file in $siteFiles){
+        $path=Join-Path $outside $file
+        [IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null
+        [IO.File]::WriteAllText($path,'{}')
+    }
+    foreach($site in @(Get-Sites $real|Where-Object {$_.refusal -eq $earlier})){
+        $confirmed=Invoke-Host $site.action ($site.fields+@{acceptEarlierVersion=$true})
+        Check ((-not $confirmed.ok) -and $confirmed.message -like $unprotected) ($site.label+' refuses a replaced data folder before reading it, even after the confirmation: '+$confirmed.message)
+    }
+    foreach($site in @(Get-Sites $outside|Where-Object {$_.refusal -eq $earlier})){
+        foreach($accept in @($false,$true)){
+            $refused=Invoke-Host $site.action ($site.fields+@{acceptEarlierVersion=$accept})
+            Check ((-not $refused.ok) -and $refused.message -like $unprotected) ($site.label+' refuses a file outside the protected data folder before reading it (confirmed: '+$accept+'): '+$refused.message)
+        }
+    }
     $secured=Invoke-Host 'operations-secure' @{operationsRoot=$held;confirm=$true}
     Check $secured.ok ('A third data folder is protected: '+$secured.message)
     Start-Sleep -Milliseconds 300

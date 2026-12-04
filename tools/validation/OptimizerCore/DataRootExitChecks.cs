@@ -178,6 +178,8 @@ static partial class DataFolderChecks
         var upgraded = root + "-upgraded";
         var gone = root + "-gone";
         var damaged = root + "-damaged";
+        var unplugged = Path.Combine(root + "-unplugged", "process-rules");
+        var system = root + "-system";
         try
         {
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
@@ -206,10 +208,29 @@ static partial class DataFolderChecks
             var swapped = H.Standard("rename", other, root);
             check(swapped == "RENAMED" && PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is null && !PolicyRootSecurity.WrittenAfterProtection(journal),
                 "Another protected folder moved into the path isn't trusted either (" + swapped + ")");
-            PolicyRootSecurity.Secure(root, DataFolder.Kind);
-            check(Identified(root) && PolicyRootSecurity.SavedBeforeProtection(journal), "Protecting that folder again starts a new protection time, so its older files still need confirmation");
+            Exception? taken = null;
+            try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { taken = error; }
+            check(taken is UnauthorizedAccessException && !DataFolder.Secured(root), "The app doesn't take that folder as its own: " + taken?.Message);
+            var before = PolicyRootSecurity.ProtectedAt(root);
+            PolicyRootSecurity.RepairMarkedDataRoot(root);
+            var aside = H.Aside(root);
+            check(aside.Length == 1 && File.Exists(Path.Combine(aside[0], "journal.json")) && !File.Exists(journal) && DataFolder.Secured(root) && PolicyRootSecurity.ProtectedAt(root) > before,
+                "Its repair moves that folder aside and starts a fresh one with a new identity and protection time, so its contents get no trust");
+
+            PolicyRootSecurity.Secure(system, DataFolder.Kind);
+            using (PrivilegeScope.FilePolicy())
+            {
+                var security = new DirectoryInfo(system).GetAccessControl();
+                security.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                new DirectoryInfo(system).SetAccessControl(security);
+            }
+            var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
+            var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". '" + common + "'; Get-RooIndustriesFolderProblem '" + system + "'\"");
+            check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) is not null && scripted.Trim() == "it is not owned by Administrators",
+                "A protected folder owned by SYSTEM isn't trusted, by the app or by its scripts: " + scripted.Trim());
 
             foreach (var folder in new[] { upgraded, gone, damaged }) PolicyRootSecurity.Secure(folder, DataFolder.Kind);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!) key.SetValue(PolicyRootSecurity.MarkerName(unplugged), WindowsIdentity.GetCurrent().User!.Value, RegistryValueKind.String);
             using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!)
                 foreach (var folder in new[] { upgraded, gone, damaged }) key.DeleteValue(PolicyRootSecurity.MarkerName(folder) + "|identity", false);
             var kept = PolicyRootSecurity.ProtectedAt(upgraded);
@@ -222,6 +243,7 @@ static partial class DataFolderChecks
             H.Api(typeof(PolicyRootSecurity), "SettleMarkers");
             check(Identified(upgraded) && PolicyRootSecurity.ProtectedAt(upgraded) == kept, "A pre-identity marker whose folder passes the check gets its identity and keeps its protection time");
             check(!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(gone)) && PolicyRootSecurity.ProtectedAt(gone) is null, "A marker whose folder is gone is pruned at start");
+            check(PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(unplugged)), "A marker whose drive or profile folder isn't there is kept, since its folder may come back");
             check(PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(damaged)) && !Identified(damaged) && !PolicyRootSecurity.WrittenAfterProtection(Path.Combine(damaged, "journal.json")),
                 "A pre-identity marker whose folder fails the check stays and is never trusted");
             Exception? refused = null;
@@ -230,8 +252,8 @@ static partial class DataFolderChecks
         }
         finally
         {
-            H.Forget(root, other, upgraded, gone, damaged);
-            H.Delete(root, away, other, upgraded, gone, damaged, damaged + "-old"); H.Sweep(id);
+            H.Forget(root, other, upgraded, gone, damaged, unplugged, system);
+            H.Delete(root, away, other, upgraded, gone, damaged, damaged + "-old", system); H.Sweep(id);
         }
     }
 

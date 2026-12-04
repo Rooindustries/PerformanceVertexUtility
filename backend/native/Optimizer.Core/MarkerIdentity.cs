@@ -55,14 +55,43 @@ public static partial class PolicyRootSecurity
         if (!Elevated()) return;
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true);
         if (key is null) return;
-        foreach (var marker in key.GetValueNames().Where(name => !name.Contains('|')).ToArray())
+        foreach (var marker in key.GetValueNames().Where(name => !name.Contains('|')).ToArray()) SettleMarker(key, marker);
+    }
+
+    private static void SettleMarker(RegistryKey key, string marker)
+    {
+        if (key.GetValue(marker + "|repair") is not null) return;
+        try
         {
-            if (key.GetValue(marker + "|repair") is not null) continue;
-            if (!EntryExists(marker)) Forget(key, marker);
+            if (!EntryExists(marker) && Directory.Exists(Path.GetDirectoryName(marker))) Forget(key, marker);
             else if (key.GetValue(marker + IdentitySuffix) is null && Directory.Exists(marker) && Problem(marker, DataFolder.Kind, deep: false) is null)
                 key.SetValue(marker + IdentitySuffix, IdentityOf(marker), RegistryValueKind.String);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
+
+    public static bool TrustedRoot(string root, string userSid)
+    {
+        root = Normalize(root);
+        var marker = MarkerName(root);
+        using (var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true))
+        {
+            if (key?.GetValue(marker) is not string owner || owner != userSid) return false;
+            SettleMarker(key, marker);
+        }
+        using var lease = Verify(root, marker);
+        return lease is not null;
+    }
+
+    private static string? RecordedIdentity(string root)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        return key?.GetValue(MarkerName(root) + IdentitySuffix) as string;
+    }
+
+    public static bool IdentityMatches(string root) => RecordedIdentity(root) is { } recorded && Directory.Exists(root) && IdentityOf(root) == recorded;
+
+    internal static bool IdentityDiffers(string root) => RecordedIdentity(root) is { } recorded && Directory.Exists(root) && IdentityOf(root) != recorded;
 
     public static MarkedHold Hold(string file)
     {
@@ -95,9 +124,7 @@ public static partial class PolicyRootSecurity
 
     private static PolicyRootLease? Verify(string root, string marker)
     {
-        string? recorded;
-        using (var key = Registry.LocalMachine.OpenSubKey(MarkerKey)) recorded = key?.GetValue(marker + IdentitySuffix) as string;
-        if (recorded is null) return null;
+        if (RecordedIdentity(root) is not { } recorded) return null;
         PolicyRootLease lease;
         try { lease = PolicyRootLease.Acquire(root, DataFolder.Kind, deep: false); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
@@ -140,10 +167,18 @@ public static partial class PolicyRootSecurity
     public static MarkedHold HoldConfirmedEarlierVersion(string file, bool confirmed)
     {
         var hold = Hold(file);
+        if (!hold.Verified || hold.Leases.Count == 0)
+        {
+            hold.Dispose();
+            throw new UnauthorizedAccessException(DataFolder.NotProtected);
+        }
         if (confirmed || !SavedBefore(hold, Normalize(file))) return hold;
         hold.Dispose();
         throw new EarlierVersionException(EarlierVersion.Refusal);
     }
 
-    public static void RequireConfirmedEarlierVersion(string file, bool confirmed) => HoldConfirmedEarlierVersion(file, confirmed).Dispose();
+    public static void RequireConfirmedEarlierVersion(string file, bool confirmed)
+    {
+        if (!confirmed && SavedBeforeProtection(file)) throw new EarlierVersionException(EarlierVersion.Refusal);
+    }
 }

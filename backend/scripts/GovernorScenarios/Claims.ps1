@@ -82,6 +82,7 @@ function Initialize-ClaimsRedirect {
         Remove-ClaimsProfile $script:claimsProfile
         $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     })
+    Core 'operations-secure' @{operationsRoot=(Join-Path $script:claimsData 'operations')}|Out-Null
     Note 'claimsIsolation' @{local=$script:claimsLocal;rules=$script:claimsRules;overlay='child-only HKEY_USERS and HKLM PowerShell drive'}
 }
 

@@ -93,7 +93,7 @@ public static partial class PolicyRootSecurity
         }
         if (repair is null)
         {
-            if (Directory.Exists(root) && Problem(root, DataFolder.Kind, deep: false) is null) return false;
+            if (Directory.Exists(root) && Problem(root, DataFolder.Kind, deep: false) is null && !IdentityDiffers(root)) return false;
             var present = EntryExists(root);
             repair = new(user.Value, root, present ? root + ".untrusted-" + Guid.NewGuid().ToString("N") : null, present ? "prepared" : "moved");
             key.SetValue(pendingName, JsonSerializer.Serialize(repair, OperationFiles.Json), RegistryValueKind.String); key.Flush();
@@ -146,7 +146,7 @@ public static partial class PolicyRootSecurity
         if (user != identity.User && Marked(marker))
         {
             using var markers = Registry.LocalMachine.OpenSubKey(MarkerKey);
-            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null)
+            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null || IdentityDiffers(root))
                 throw new UnauthorizedAccessException("The protected folder does not belong to that Windows user or is missing or damaged.");
             return false;
         }
@@ -166,7 +166,7 @@ public static partial class PolicyRootSecurity
         try
         {
             LastReport = null;
-            if (repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
+            if (repairMarked && RepairDataRoot(root, marker, user)) return false;
             if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user, root, false); Tidy(root, parent, name, kind); return false; }
             if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Marked(marker))
                 Directory.Move(root, Path.Combine(parent, name + ".untrusted-" + Guid.NewGuid().ToString("N")));
@@ -179,7 +179,7 @@ public static partial class PolicyRootSecurity
                 Tidy(root, parent, name, kind);
                 return false;
             }
-            if (Problem(root, kind) is null) { Mark(marker, user, root, false); Tidy(root, parent, name, kind); return false; }
+            if (Problem(root, kind) is null && !IdentityDiffers(root)) { Mark(marker, user, root, false); Tidy(root, parent, name, kind); return false; }
             if (Marked(marker))
                 throw new UnauthorizedAccessException("The " + kind.Label + " was changed without administrator rights after it was protected, so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
             if (!kind.KeepUntrusted) RequireMigratable(root, kind);
@@ -749,7 +749,7 @@ public static partial class PolicyRootSecurity
         if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "the folder is a link";
         var security = directory.GetAccessControl();
         if (!security.AreAccessRulesProtected) return "the folder inherits permissions";
-        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return "the folder owner is not Administrators";
+        if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || owner != Administrators) return "the folder owner is not Administrators";
         if (Writers(security) is { } writer) return writer + " can change the folder";
         if (!Limited(security, OwnerRights)) return "the folder does not limit owner rights";
         var deferred = new List<(string Path, Exception Error)>();

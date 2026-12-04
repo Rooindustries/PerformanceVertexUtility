@@ -258,6 +258,9 @@ try
             data = new { migrated = PolicyRootSecurity.Secure(securedRoot, request.UserSid), report = PolicyRootSecurity.LastReport };
             if (request.UserSid is null) ProcessPolicyAdoption.Adopt(securedRoot);
             break;
+        case "governor-root-verdict":
+            data = new { trusted = PolicyRootSecurity.TrustedRoot(Require(request.PolicyRoot, "policy root"), Require(request.UserSid, "Windows user")) };
+            break;
         case "policy-adopt":
             RequireConfirmation(request);
             data = new { adopted = ProcessPolicyAdoption.Adopt(Require(request.PolicyRoot, "policy root")) };
