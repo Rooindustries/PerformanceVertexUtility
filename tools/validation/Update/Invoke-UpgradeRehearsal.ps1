@@ -96,7 +96,7 @@ function PresetUndo([string]$name){
  $path=Join-Path $script:preset.root ($name+'-'+[Guid]::NewGuid().ToString('N')+'.json')
  PresetReviewed $path (Core 'tweak-preview' @{profileId=$script:preset.profileId;selections=@();outputPath=$path})
 }
-function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true;Save-RehearsalPresetLeft $stateEntry}
+function PresetRestore($undo){Core 'tweak-restore' @{previewPath=$undo.path;reviewHash=$undo.hash}|Out-Null;$script:preset.undone=$true}
 function PresetCleanup{
  if($script:preset.undone){return}
  if(-not(Test-HarnessPath $uninstallKey) -or -not(Test-HarnessPath $hostExe)){throw 'No installed version answers.'}
@@ -113,7 +113,7 @@ if($RestoreStateId){
  Assert-HarnessHostLease
  $entry=@(Get-HarnessEntries|Where-Object {$_.id -ceq $RestoreStateId -and $_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error','restored'})
  if($entry.Count -ne 1){throw 'A unique rehearsal state entry is required.'}
- $recovered=@{};$cleanup=[Collections.Generic.List[string]]::new();$writes=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
+ $recovered=@{};$cleanup=[Collections.Generic.List[string]]::new();$writes=[int]$script:RehearsalValueWrites
  try{Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey} $recovered}catch{$cleanup.Add($_.Exception.Message)}
  $persisted=$entry[0];try{$persisted=Get-HarnessEntryById $entry[0].id}catch{$cleanup.Add($_.Exception.Message)}
  $saved=$persisted.metadata.preset;$final=$recovered.final
@@ -121,7 +121,7 @@ if($RestoreStateId){
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $restored=[bool]($persisted.metadata.restored -and $persisted.state -ceq 'restored')
  $status=$(if(-not$cleanup.Count -and $restored){'pass'}else{'fail'})
- $status=Finish $status $cleanup @{installedKey=$installed;restored=$restored;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}})} @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}
+ $status=Finish $status $cleanup @{installedKey=$installed;restored=$restored;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}})} @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}
  if($status -ne 'pass'){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
  return
 }
@@ -138,6 +138,7 @@ if($PreflightOnly){
 }
 if(-not$canInstall -and -not$MoveAsideExistingState){throw 'Existing app state retained. The rehearsal requires an empty installation, data roots, product tasks and shortcuts.'}
 if($asFound.installedVersion -or $asFound.installExists){throw 'An existing installation is never moved or uninstalled; retained.'}
+Assert-RehearsalRecordClear (Get-RehearsalCurrentSid)
 Assert-HarnessHostLease
 Assert-NoForeignInstance $exe
 if(-not$OldUrl -or $OldSha256 -notmatch '^[a-fA-F0-9]{64}$' -or -not$OldVersion -or -not$NewInstaller -or -not$NewVersion -or -not$HandoffProbe -or -not$PayloadHashes -or -not$SignedManifest){throw 'Old release identity, candidate, payload hashes, verification probe and signed manifest are required.'}
@@ -194,7 +195,7 @@ try{
   Check 'owned probe applies and restores its priority' @{original=$originalPriority;applied=$appliedPriority;restored=$restoredPriority} ($appliedPriority -ceq 'BelowNormal' -and $restoredPriority -ceq $originalPriority)
  }finally{Stop-HarnessProcess $process}
  $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$chosen=$null
- $oldStatus=Core 'tweak-status' @{}
+ $oldStatus=Core 'tweak-status' @{};Assert-RehearsalStateClear $oldStatus.state 'The old version''s tweak-status state'
  $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})
  foreach($candidate in 'explorer-details','gaming.show-file-extensions.14.disabled','gaming.show-hidden-files.18.disabled'){
   $preview=Join-Path $presetRoot ($candidate+'.json')
@@ -212,7 +213,7 @@ try{
  Check 'the registry holds the originals the old version reviewed' @{settings=$live} (-not@($live|Where-Object {-not(Test-RehearsalSnapshot $_.reviewed $_.read)}).Count)
  $script:preset=@{id=$chosen.id;profileId=$presetProfile;root=$presetRoot;selections=$chosen.selections;rows=$chosen.rows;rejected=@($rejected);undone=$false;restoredBy=$null}
  Save-RehearsalPreset $stateEntry (New-RehearsalPreset (Get-RehearsalCurrentSid) @(@($chosen.rows)|ForEach-Object {@{address=$_.address;original=$_.original;applied=$_.desired}}))
- Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash};Save-RehearsalPresetLeft $stateEntry}
+ Invoke-RehearsalMutation $stateEntry 'preset-apply' {Core 'tweak-apply' @{previewPath=$chosen.preview;reviewHash=$chosen.hash}}
  foreach($row in @($script:preset.rows)){$row.applied=Read-RehearsalPresetValue $row.address}
  Save 'preset-applied.json' (PresetEvidence)
  Check 'old version applies the preset to current-user values' (PresetEvidence) (-not@(@($script:preset.rows)|Where-Object {-not(Test-RehearsalSnapshot $_.applied $_.desired) -or (Test-RehearsalSnapshot $_.applied $_.original)}).Count)
@@ -267,7 +268,7 @@ try{
  Click 'UpdateCheckButton';$live=WaitStatus 'You have the latest version' 60;Shot 'after-live-check'
  Check 'new version treats the live feed as current' @{status=$live} ($live -ceq 'You have the latest version')
  Save 'app-log.json' @{log=(Read-ShippedLog $script:appLogCursor)}
- $presetStatus=Core 'tweak-status' @{};Save-RehearsalPresetLeft $stateEntry;$kept=@(PresetOwn $presetStatus.state.profiles)
+ $presetStatus=Core 'tweak-status' @{};$kept=@(PresetOwn $presetStatus.state.profiles)
  foreach($row in @($script:preset.rows)){$setting=@(@($presetStatus.settings)|Where-Object {$_ -and $_.id -ceq $row.setting});$seen=@(if($setting.Count -eq 1){PresetAt $setting[0].observations $row.address});$row.reported=@{configured=@(if($setting.Count -eq 1){@($setting[0].configuredChoices)|Where-Object {$_}});value=$(if($seen.Count -eq 1){PresetData $seen[0].value}else{'unreported'});current=(Read-RehearsalPresetValue $row.address)}}
  $undo=PresetUndo 'undo';$offered=Test-PresetUndo $undo.plan
  $reported=-not@(@($script:preset.rows)|Where-Object {@($_.reported.configured) -cnotcontains $_.option -or -not(Test-RehearsalSnapshot $_.reported.value $_.applied) -or -not(Test-RehearsalSnapshot $_.reported.current $_.applied)}).Count
@@ -277,10 +278,10 @@ try{
  Invoke-RehearsalMutation $stateEntry 'preset-undo' {PresetRestore $undo}
  $presetAfter=Core 'tweak-status' @{}
  $asFound=Confirm-RehearsalPreset $stateEntry.metadata.preset;$rows=@($script:preset.rows);for($i=0;$i -lt $rows.Count;$i++){$rows[$i].final=$asFound.values[$i]}
- $held=@(@($script:preset.rows)|Where-Object {@(PresetAt @(@($presetAfter.state.held)|Where-Object {$_}|ForEach-Object {$_.original}) $_.address).Count})
- $left=@(PresetOwn $presetAfter.state.profiles).Count
+ $held=@(@($presetAfter.state.held)+@($presetAfter.state.controls)|Where-Object {$_})
+ $left=@(@($presetAfter.state.profiles)|Where-Object {$_}).Count
  $configured=@(PresetConfigured $presetAfter $script:preset.rows|ForEach-Object setting);$unread=@(PresetUnread $presetAfter $script:preset.rows);$stale=@(PresetStale $presetAfter $script:preset.rows)
- Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;unread=$unread;stale=$stale;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not$unread.Count -and -not$stale.Count -and -not$asFound.valueErrors.Count)
+ Check 'new version Undo restores every original value' @{profiles=$left;held=$held.Count;configured=$configured;unread=$unread;stale=$stale;settings=(PresetEvidence).settings} ($left -eq 0 -and $held.Count -eq 0 -and -not$configured.Count -and -not$unread.Count -and -not$stale.Count -and -not$asFound.errors.Count)
  $status='pass'
 }catch{$runError=$_.Exception.Message;throw}finally{
  $cleanup=[Collections.Generic.List[string]]::new()

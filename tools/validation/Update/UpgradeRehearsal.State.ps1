@@ -265,21 +265,20 @@ function Repair-RehearsalPreset($Entry,$Result){
  Restore-RehearsalPreset $Entry $Result
 }
 function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result,[scriptblock]$ProductUndo={}){
- $start=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites);$mark=$null
+ $start=[int]$script:RehearsalValueWrites;$mark=$null
  try{
   Stop-RehearsalWriters $Entry
   try{& $ProductUndo}catch{$Result.errors.Add('Product Undo was not used: '+$_.Exception.Message)}
   Restore-RehearsalPreset $Entry $Result
-  $mark=@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)
+  $mark=[int]$script:RehearsalValueWrites
   if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
   Repair-RehearsalPreset $Entry $Result
   if(& $Installed){throw 'Test installation remains; keep archives and restore only after it is removed.'}
   Save-RehearsalOutputs (Get-HarnessEntryById $Entry.id)
   Restore-RehearsalState $Entry $Result
  }finally{
-  $early=$(if($null -eq $mark){@([int]$script:RehearsalValueWrites,[int]$script:RehearsalKeyWrites)}else{$mark})
-  $Result.early=$early[0]-$start[0]+$(if($Result.undone){0}else{$early[1]-$start[1]})
-  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$mark[0]-$mark[1]})
+  $Result.early=$(if($null -eq $mark){[int]$script:RehearsalValueWrites}else{$mark})-$start
+  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites-$mark})
   $Result.restoredBy=$(if($Result.early -or $Result.late){'harness'}elseif($Result.undone){'product'}else{'unchanged'})
   if($Result.early){$Result.errors.Add('The harness made '+$Result.early+' restore write(s) before the uninstall; the product Undo did not restore them.')}
   if($Result.late){$Result.errors.Add('The harness made '+$Result.late+' preset repair write(s) after the uninstall.')}
@@ -369,7 +368,7 @@ public static class PerformanceVertexRehearsalRegistry {
   Array.Resize(ref data,(int)size);
   return new object[]{type,data};
  }
- public static bool Replace(RegistryHive hive,string path,string name,bool expectedExists,uint expectedType,byte[] expected,bool exists,uint type,byte[] data){
+ public static bool Replace(RegistryHive hive,string path,string name,uint expectedType,byte[] expected,bool exists,uint type,byte[] data){
   IntPtr transaction=CreateTransaction(IntPtr.Zero,IntPtr.Zero,0,0,0,60000,"Rehearsal preset restore");
   if(transaction==new IntPtr(-1))throw new Win32Exception(Marshal.GetLastWin32Error());
   try{
@@ -379,7 +378,7 @@ public static class PerformanceVertexRehearsalRegistry {
    if(result!=0)throw new Win32Exception(result);
    using(key){
     object[] now=Query(key,name);
-    if(expectedExists?now==null||(uint)now[0]!=expectedType||!Same((byte[])now[1],expected):now!=null)return false;
+    if(now==null||(uint)now[0]!=expectedType||!Same((byte[])now[1],expected))return false;
     result=exists?RegSetValueExW(key,name,0,type,data,(uint)data.Length):RegDeleteValueW(key,name);
     if(result==6800)return false;
     if(result!=0)throw new Win32Exception(result);
@@ -410,13 +409,7 @@ function Read-RehearsalRegistryKey([string]$Hive,[string]$Path){
  }finally{$base.Dispose()}
 }
 function Set-RehearsalRegistryValueIf([string]$Hive,[string]$Path,[string]$Name,$Expected,$Value){
- (Get-RehearsalRegistryNative)::Replace([Microsoft.Win32.RegistryHive]$Hive,$Path,$Name,[bool]$Expected.exists,[uint32]$Expected.type,[Convert]::FromBase64String([string]$Expected.data),[bool]$Value.exists,[uint32]$Value.type,[Convert]::FromBase64String([string]$Value.data))
-}
-function Remove-RehearsalRegistryKey([string]$Hive,[string]$Path){
- $key=Read-RehearsalRegistryKey $Hive $Path
- if(-not$key -or @($key.values).Count -or @($key.subkeys).Count){return}
- $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
- try{$base.DeleteSubKey($Path,$false)}finally{$base.Dispose()}
+ (Get-RehearsalRegistryNative)::Replace([Microsoft.Win32.RegistryHive]$Hive,$Path,$Name,[uint32]$Expected.type,[Convert]::FromBase64String([string]$Expected.data),[bool]$Value.exists,[uint32]$Value.type,[Convert]::FromBase64String([string]$Value.data))
 }
 function Get-RehearsalKeyValue($Key,[string]$Name){
  $value=@(@($Key.values)|Where-Object {$_ -and $_.name -ieq $Name})
@@ -424,69 +417,50 @@ function Get-RehearsalKeyValue($Key,[string]$Name){
  @{exists=$true;type=[int]$value[0].type;data=[string]$value[0].data}
 }
 function Read-RehearsalPresetValue($Address){Get-RehearsalKeyValue (Read-RehearsalRegistryKey $Address.hive $Address.keyPath) $Address.valueName}
-function Get-RehearsalPresetKey([string]$Sid){
- $product='SOFTWARE\RooIndustriesOptimizationSuite';$tweaks=$product+'\Tweaks';$path=$tweaks+'\'+$Sid
- $key=Read-RehearsalRegistryKey 'LocalMachine' $path
- @{sid=$Sid;path=$path;parents=@(foreach($name in $product,$tweaks,$path){@{path=$name;exists=($null -ne (Read-RehearsalRegistryKey 'LocalMachine' $name))}});subkeys=@(@($key.subkeys)|Where-Object {$_});values=@(@($key.values)|Where-Object {$_})}
+function Get-RehearsalRecord([string]$Sid){
+ $path='SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\'+$Sid
+ try{$key=Read-RehearsalRegistryKey 'LocalMachine' $path}catch{throw ('The Windows settings record HKLM\'+$path+' could not be read: '+$_.Exception.Message)}
+ @{path=$path;exists=($null -ne $key);values=@(@($key.values)|Where-Object {$_})}
 }
-function Get-RehearsalKeyRefusal($Key){'The Windows settings recovery key HKLM\'+$Key.path+' holds neither its as-found value nor what this run last journaled, so it was left as it is. Before putting it back, compare it with preset.key and preset.left in the journal, check that every preset value is at its original or at its applied value, and confirm no other PVU run used this PC since the interruption.'}
-function Get-RehearsalPresetKeyWrites($Preset){
- $found=$Preset.key;$left=$(if($Preset.left){$Preset.left}else{$found})
- $now=Get-RehearsalPresetKey $found.sid
- if(-not(Test-RehearsalSnapshot @($found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
- @{now=$now;values=@(foreach($name in @(@($found.values)+@($left.values)+@($now.values)|Where-Object {$_}|ForEach-Object {$_.name}|Sort-Object -Unique)){
-  $was=Get-RehearsalKeyValue $found $name;$current=Get-RehearsalKeyValue $now $name
-  if(Test-RehearsalSnapshot $was $current){continue}
-  $expected=Get-RehearsalKeyValue $left $name
-  if(-not(Test-RehearsalSnapshot $expected $current)){throw (Get-RehearsalKeyRefusal $found)}
-  @{name=$name;expected=$expected;value=$was}
- })}
+function Assert-RehearsalStateClear($State,[string]$Where){
+ $profiles=@(@($State.profiles)|Where-Object {$_}|ForEach-Object {$_.id});$held=@(@($State.held)+@($State.controls)|Where-Object {$_}).Count
+ if($profiles.Count -or $held){throw ($Where+' lists profiles ['+($profiles -join ', ')+'] and '+$held+' held values from an earlier run; undo them in the app first. Refused.')}
 }
-function Restore-RehearsalPresetKey($Found,$Writes,$Pending){
- if(Test-RehearsalSnapshot $Found $Writes.now){return}
- $errors=@()
- try{
-  foreach($change in $Writes.values){if(-not(Set-RehearsalRegistryValueIf 'LocalMachine' $Found.path $change.name $change.expected $change.value)){$errors+=Get-RehearsalKeyRefusal $Found;break}}
-  if(-not$errors.Count){$parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}}
- }catch{$errors+='The Windows settings recovery key could not be written back: '+$_.Exception.Message}
- try{if(-not(Test-RehearsalSnapshot $Writes.now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}catch{$Pending.key=$true;$errors+='The Windows settings recovery key could not be read back: '+$_.Exception.Message}
- if($errors.Count){throw ($errors -join ' ')}
+function Assert-RehearsalRecordClear([string]$Sid){
+ $record=Get-RehearsalRecord $Sid;$where='The Windows settings record HKLM\'+$record.path
+ if((Get-RehearsalKeyValue $record 'Pending').exists){throw ($where+' holds Pending, an interrupted Windows settings operation from an earlier run; recover it in the app first. Refused before any change.')}
+ $state=Get-RehearsalKeyValue $record 'State';if(-not$state.exists){return}
+ try{$saved=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($state.data))|ConvertFrom-Json;if($null -eq $saved.profiles -or $null -eq $saved.held){throw 'it has no profiles or held list.'}}catch{throw ($where+' State could not be parsed: '+$_.Exception.Message+' Refused before any change.')}
+ Assert-RehearsalStateClear $saved ($where+' State')
 }
-function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
+function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=$(try{Get-RehearsalRecord $Sid}catch{'not read: '+$_.Exception.Message});restored=$false}}
 function Save-RehearsalPreset($Entry,$Preset){
  $state=$Entry.metadata
  if($state -is [Collections.IDictionary]){$state['preset']=$Preset}else{$state|Add-Member -Force preset $Preset}
  Set-RehearsalJournal $Entry $state
 }
-function Save-RehearsalPresetLeft($Entry){
- $preset=$Entry.metadata.preset;$left=Get-RehearsalPresetKey $preset.key.sid
- if($preset -is [Collections.IDictionary]){$preset['left']=$left}else{$preset|Add-Member -Force left $left}
- Save-RehearsalPreset $Entry $preset
-}
 function ConvertTo-RehearsalKeyEvidence($Key){
  if($Key -is [string] -or -not$Key){return $Key}
  $sha=[Security.Cryptography.SHA256]::Create()
- try{@{parents=$Key.parents;subkeys=$Key.subkeys;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$value=$_;try{$bytes=[Convert]::FromBase64String($value.data);@{name=$value.name;type=$value.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}}catch{@{name=$value.name;type=$value.type;unread=('not read: '+$_.Exception.Message)}}})}}finally{$sha.Dispose()}
+ try{@{exists=$Key.exists;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$value=$_;try{$bytes=[Convert]::FromBase64String($value.data);@{name=$value.name;type=$value.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}}catch{@{name=$value.name;type=$value.type;unread=('not read: '+$_.Exception.Message)}}})}}finally{$sha.Dispose()}
 }
 function Confirm-RehearsalPreset($Preset){
- $read=@{values=@();key=$null;errors=@();valueErrors=@()}
+ $read=@{values=@();key=$null;errors=@()}
  if(-not$Preset){return $read}
  $unread=$(try{if((Get-RehearsalCurrentSid) -cne $Preset.sid){'not read: this account is not '+$Preset.sid+'.'}}catch{'not read: the account could not be confirmed: '+$_.Exception.Message})
  foreach($target in @($Preset.targets)){
-  if($unread){$read.valueErrors+='Preset value '+$target.address.valueName+' was '+$unread;$read.values+=,$unread;continue}
-  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.valueErrors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.valueErrors+='Preset value '+$target.address.valueName+' could not be read: '+$value}
+  if($unread){$read.errors+='Preset value '+$target.address.valueName+' was '+$unread;$read.values+=,$unread;continue}
+  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read: '+$value}
   $read.values+=,$value
  }
- $read.errors=@($read.valueErrors)
- try{$read.key=Get-RehearsalPresetKey $Preset.key.sid;if(-not(Test-RehearsalSnapshot $Preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read: '+$read.key}
+ $read.key=$(try{Get-RehearsalRecord $Preset.sid}catch{'not read: '+$_.Exception.Message})
  $read
 }
 function Restore-RehearsalPreset($Entry,$Result=@{}){
  $preset=$Entry.metadata.preset
  if(-not$preset){return}
- $targets=@($preset.targets);$failure=@();$pending=@{}
+ $targets=@($preset.targets);$failure=@()
  try{
-  $keyWrites=Get-RehearsalPresetKeyWrites $preset
   for($i=0;$i -lt $targets.Count;$i++){
    $target=$targets[$i];$address=$target.address
    if(-not(Test-RehearsalSnapshot $target.applied (Read-RehearsalPresetValue $address))){continue}
@@ -494,9 +468,7 @@ function Restore-RehearsalPreset($Entry,$Result=@{}){
    try{if(Set-RehearsalRegistryValueIf $address.hive $address.keyPath $address.valueName $target.applied $target.original){$script:RehearsalValueWrites++}}catch{throw ('Preset value '+$address.valueName+' could not be written back: '+$_.Exception.Message)}
    Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
   }
-  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key $keyWrites $pending;Invoke-HarnessCheckpoint 'preset-key:after-write'
  }catch{$failure=@($_.Exception.Message)}
  $read=Confirm-RehearsalPreset $preset
- if($pending.key -and (Test-RehearsalSnapshot $preset.key $read.key)){$script:RehearsalKeyWrites++}
  if($failure.Count -or $read.errors.Count){$Result.final=$read;throw (((@($failure)+@($read.errors)) -join ' ')+' Retained.')}
 }
