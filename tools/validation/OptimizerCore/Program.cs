@@ -64,12 +64,18 @@ if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerC
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
 if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
+#if GOVERNOR_TEST_HOOKS
+if (args is ["--undo-claims"]) { UndoClaimChecks.Run(Check); return; }
+#endif
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
 if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
 DataFolderChecks.Run(Check, []);
+#if GOVERNOR_TEST_HOOKS
+UndoClaimChecks.Run(Check);
+#endif
 using (var self = Process.GetCurrentProcess())
 {
     for (var index = 0; index < 64; index++) OperationOwner.Current();
