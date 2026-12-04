@@ -354,7 +354,9 @@ function ConvertFrom-HelperJson([string]$Text){
 }
 
 function Format-HelperText($Value){
-    return (ConvertTo-Json -InputObject $Value -Compress)
+    $text=ConvertTo-Json -InputObject $Value -Compress
+    foreach($code in @(0x7F..0x9F)+@(0x2028,0x2029)){$text=$text.Replace([string][char]$code,'\u'+$code.ToString('x4'))}
+    return $text
 }
 
 function Get-HostAnswerData($Answer){

@@ -50,6 +50,20 @@ public static class FakeHost {
         if (mode == "name-surrogate") { Console.WriteLine(completed + "false,\"\\ud800\":1,\"\\ufffd\":2}}"); return 0; }
         if (mode == "space-nbsp") { Console.WriteLine("\u00a0" + completed + "true}}\u00a0"); return 0; }
         if (mode == "space-vtab") { Console.WriteLine("\v" + completed + "true}}\v"); return 0; }
+        if (mode == "plain") { Console.WriteLine(completed + "true}}"); return 0; }
+        if (mode == "crlf") { Console.WriteLine((completed + "true}}").Replace(",", ",\r\n")); return 0; }
+        if (mode == "crlf-bom") {
+            var output = Console.OpenStandardOutput();
+            output.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
+            output.Flush();
+            Console.WriteLine((completed + "true}}").Replace(",", ",\r\n"));
+            return 0;
+        }
+        if (mode == "line-break") { Console.WriteLine(completed.Replace("fake reply", "fake\r\nreply") + "true}}"); return 0; }
+        if (mode == "diagnostic") {
+            Console.WriteLine("{\"schemaVersion\":1,\"status\":\"failed\",\"error\":{\"message\":\"host \\u009b and \\u007f\"}}");
+            return 1;
+        }
         var listed = completed.Replace("{\"note", "[{\"note") + "true}]}";
         if (mode == "data-list") { Console.WriteLine(listed); return 0; }
         if (mode == "answer-list") { Console.WriteLine("[" + completed + "true}}]"); return 0; }
@@ -120,18 +134,27 @@ function Remove-Identity {
     $key=(Get-RooIndustriesMachineHive).OpenSubKey($appMarkers,$true)
     try {$key.DeleteValue($marker+'|identity',$false)} finally {$key.Dispose()}
 }
-$tree=[Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$null)
-$commands=$tree.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst]},$true)
-$calls=@($commands|ForEach-Object {
-    $owner=$_.Parent
-    while($owner -and $owner -isnot [Management.Automation.Language.FunctionDefinitionAst]){$owner=$owner.Parent}
-    $name=$_.GetCommandName()
-    if(-not $name){'computed '+$owner.Name+':'+$_.CommandElements[0].Extent.Text}
-    elseif(($name -split '\\')[-1] -in 'ConvertFrom-Json','Invoke-Expression','iex'){'converts '+$owner.Name}
-}|Sort-Object -Unique)
+function Get-SetupCalls([string]$Source){
+    $tree=[Management.Automation.Language.Parser]::ParseInput($Source,[ref]$null,[ref]$null)
+    $commands=$tree.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst]},$true)
+    return @($commands|ForEach-Object {
+        $owner=$_.Parent
+        while($owner -and $owner -isnot [Management.Automation.Language.FunctionDefinitionAst]){$owner=$owner.Parent}
+        $name=$_.GetCommandName()
+        if(-not $name){'computed '+$owner.Name+':'+$_.CommandElements[0].Extent.Text}
+        elseif(($name -split '\\')[-1] -in 'ConvertFrom-Json','Invoke-Expression','iex'){'converts '+$owner.Name}
+    }|Sort-Object)
+}
+$source=[IO.File]::ReadAllText($fullSetup)
+$calls=Get-SetupCalls $source
+$approved='converts Read-SetupJson,converts Test-GovernorDotNet'
 $conversions=@($calls|Where-Object {$_ -like 'converts *'})
 $message='Setup converts JSON only in its own saved files, never a helper reply: '+($conversions -join ', ')
-Check (($conversions -join ',') -eq 'converts Read-SetupJson,converts Test-GovernorDotNet') $message
+Check (($conversions -join ',') -eq $approved) $message
+$reader='function Read-SetupJson([string]$Path){'
+$planted=Get-SetupCalls ($source.Replace($reader,$reader+"`n    `$null='{}'|ConvertFrom-Json"))
+$planted=@($planted|Where-Object {$_ -like 'converts *'}) -join ','
+Check ($source.Contains($reader) -and $planted -ne $approved) 'The audit notices a second conversion inside an approved function'
 $tools=@(
     ':$common'
     ':$workerScript'
@@ -143,7 +166,8 @@ $tools=@(
     'Register-OtherGovernor:(Join-Path $AppRoot ''backend\scripts\BrandCompatibility.Common.ps1'')'
     'Save-SetupFileByMove:(Join-Path $nativeSystem ''cmd.exe'')'
     'Start-HostProcess:$hostExe'
-)|ForEach-Object {'computed '+$_}|Sort-Object -Unique
+    'Start-HostProcess:$hostExe'
+)|ForEach-Object {'computed '+$_}|Sort-Object
 $computed=@($calls|Where-Object {$_ -like 'computed *'})
 $message='Setup runs no command by a computed name except its own tools: '+($computed -join ', ')
 Check (($computed -join '|') -ceq ($tools -join '|')) $message
@@ -224,11 +248,12 @@ try {
         }
     }
     [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-reply.txt'),'not json')
-    [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-diagnostic.txt'),"first diagnostic line`nsecond diagnostic line")
+    [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-diagnostic.txt'),("first diagnostic line`n"+[char]0x9B+'second diagnostic line'+[char]0x7F))
     Invoke-Setup 'full-sync-diagnostic-suspend' $fullSetup 'Suspend'|Out-Null
     $synced=Invoke-Setup 'full-sync-diagnostic-resume' $fullSetup 'Resume'
-    $escaped=$synced.log -match 'Sync failed: "first diagnostic line\\nsecond diagnostic line"'
-    Check ($synced.exit -eq 2 -and $escaped) ('Full setup logs a two-line worker diagnostic as one escaped line: '+$synced.log)
+    $escaped=$synced.log -match 'Sync failed: "first diagnostic line\\n\\u009bsecond diagnostic line\\u007f"'
+    $message='Full setup logs a worker diagnostic with line breaks and control characters as one escaped line: '
+    Check ($synced.exit -eq 2 -and $escaped) ($message+$synced.log)
     Remove-Item -LiteralPath $worker
     $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
     $catalog=Join-Path $app 'backend\profiles\protected-processes.json'
@@ -271,6 +296,7 @@ try {
         'name-surrogate'='answers with a repeated name that differs only by an unpaired surrogate'
         'space-nbsp'='answers inside non-breaking spaces'
         'space-vtab'='answers inside vertical tabs'
+        'line-break'='answers with a line break inside a text value'
         'data-list'='answers with a list where its answer belongs'
         'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
@@ -287,9 +313,34 @@ try {
             Test-Refused ('clm-'+$mode) $fullSetup ('In Constrained Language Mode too: '+$label) $clm -Unread:$unread
         }
     }
+    foreach($mode in 'plain','crlf-bom'){
+        [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
+        $suspended=Invoke-Setup ('verdict-'+$mode+'-suspend') $alone 'Suspend'
+        $disabled=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
+        $resumed=Invoke-Setup ('verdict-'+$mode+'-resume') $alone 'Resume'
+        $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+        $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+        $message='Setup takes the helper''s trusted answer in its '+$mode+' form: '+$suspended.log
+        Check ($suspended.exit -eq 0 -and $disabled -and $resumed.exit -eq 0 -and $enabled -and -not $recovery) $message
+    }
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
-    foreach($mode in 'version-twice','name-quote','name-bare','name-date','name-surrogate','space-nbsp','space-vtab'){
+    foreach($mode in 'plain','crlf'){
+        [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
+        $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
+        $resumed=Invoke-Setup ('direct-'+$mode+'-resume') $fullSetup 'Resume' '' $incoming
+        $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+        $read=$suspended.log -match 'Governor was not running' -and $resumed.log -match 'Timer startup: '
+        $message='Full setup reads the installed helper''s answer in its '+$mode+' form: '
+        Check ($read -and $resumed.exit -eq 0 -and $enabled) ($message+$suspended.log+' / '+$resumed.log)
+    }
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'diagnostic')
+    $suspended=Invoke-Setup 'direct-diagnostic-suspend' $fullSetup 'Suspend' '' $incoming
+    Invoke-Setup 'direct-diagnostic-resume' $fullSetup 'Resume' '' $incoming|Out-Null
+    $escaped=$suspended.log -match 'policy-status failed \(exit 1\): "host \\u009b and \\u007f"'
+    Check $escaped ('Full setup logs the installed helper''s control characters escaped: '+$suspended.log)
+    $refusals='version-twice','name-quote','name-bare','name-date','name-surrogate','space-nbsp','space-vtab','line-break'
+    foreach($mode in $refusals){
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
         $resumed=Invoke-Setup ('direct-'+$mode+'-resume') $fullSetup 'Resume' '' $incoming
