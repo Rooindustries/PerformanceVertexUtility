@@ -447,3 +447,14 @@ function Read-RooIndustriesSharedText([string]$Path) {
     $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
+
+function Get-RooIndustriesPowerShellStart {
+    param([Parameter(Mandatory = $true)][string]$Script, [string[]]$Arguments = @())
+    if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
+    $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
+    return @{
+        filePath = Join-Path $PSHOME 'powershell.exe'
+        arguments = $all
+        commandLine = (@($all | ForEach-Object { if ($_ -match '[\s"]') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+    }
+}

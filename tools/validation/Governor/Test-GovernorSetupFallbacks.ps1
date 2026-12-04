@@ -256,15 +256,14 @@ end;
     Check ($running -eq 'Running' -and $run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $run.log -match 'ConstrainedLanguage') 'Constrained Language Mode with a governor: setup disables and ends it through Task Scheduler' ("before="+$running+" exit="+$run.exit+" state="+$task.State+" "+$run.log)
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     $wait=if($recovery){[string]@($recovery.Actions)[0].Arguments}else{''}
-    Check ($null -ne $recovery -and $wait -match ('Get-Process -Id '+$setup.Id+'\b') -and $wait -match [regex]::Escape([string]$setupCreated)) 'The recovery task waits on the setup process ID and its creation time' $wait
+    Check ($null -ne $recovery -and $wait -match '-File "?[^"]+\\Invoke-GovernorSetup\.ps1"? -Action Wait ' -and $wait -match ('-SetupProcessId '+$setup.Id+'\b') -and $wait -match ('-SetupStarted '+[regex]::Escape([string]$setupCreated)+'\b') -and $wait -notmatch '-(Encoded)?Command') 'The recovery task runs the setup script by full path to wait on the setup process ID and its creation time' $wait
     $run=Invoke-Setup 'clm-resume' 'Resume' $clm $setup.Id
     Check ($run.exit -eq 0 -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Constrained Language Mode resume turns the governor back on and removes the recovery task' ("exit="+$run.exit+" "+$run.log)
 
     if($wait){
-        $command=($wait -replace '^-NoProfile -NonInteractive -Command "','') -replace '"$',''
-        $live=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru
-        $other=$command.Replace([string]$setupCreated,[string]($setupCreated-10000000))
-        $reused=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($other))) -WindowStyle Hidden -PassThru
+        $live=Start-Process -FilePath $powershell -ArgumentList $wait -WindowStyle Hidden -PassThru
+        $other=$wait.Replace('-SetupStarted '+$setupCreated,'-SetupStarted '+($setupCreated-10000000))
+        $reused=Start-Process -FilePath $powershell -ArgumentList $other -WindowStyle Hidden -PassThru
         $reusedDone=$reused.WaitForExit(20000)
         Start-Sleep -Seconds 2
         $liveWaiting=-not $live.HasExited

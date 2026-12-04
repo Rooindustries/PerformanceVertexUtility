@@ -217,10 +217,9 @@ begin
   LogPath := SetupFolder + '\governor-setup.log';
   Code := 1;
   try
-    Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
+    Result := RunPowerShellFile(SetupFolder + '\Invoke-GovernorSetup.ps1', '-Action ' + Action +
       ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
-      SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
+      SetupFolder, '', GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
@@ -233,19 +232,19 @@ end;
 // Setup ends that copy before it replaces them and starts it again afterwards.
 function CloseSavedSettingsCopy(): Boolean;
 begin
-  Result := CloseWindowlessCopy(ExpandConstant('{app}\app\{#AppExe}'));
+  Result := CloseWindowlessCopy(ExpandConstant('{app}\app\{#AppExe}'), SetupFolder + '\Invoke-GovernorSetup.ps1');
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin
     Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
     exit;
   end;
+  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not RunGovernorSetup('Suspend') then
   begin
     if SetupFolderRefusal <> '' then
@@ -320,9 +319,8 @@ begin
   begin
     Code := 1;
     try
-      RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1') + '" -Action RemoveAll -ConfirmApply',
-        ExpandConstant('{app}'), GovernorSetupTimeout, Code);
+      RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1'), '-Action RemoveAll -ConfirmApply',
+        ExpandConstant('{app}'), '', GovernorSetupTimeout, Code);
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
@@ -335,9 +333,8 @@ begin
     LogPath := Folder + '\governor-uninstall.log';
     Code := 1;
     try
-      RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, GovernorSetupTimeout, Code);
+      RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1'), '-Action Remove -AppRoot "' +
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, '', GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;

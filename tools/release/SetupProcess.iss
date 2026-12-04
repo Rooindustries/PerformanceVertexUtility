@@ -356,7 +356,13 @@ begin
   Result := RunProcess(FileName, Parameters, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
 
-function CloseWindowlessCopy(const AppPath: String): Boolean;
+function RunPowerShellFile(const Script, Arguments, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
+begin
+  Result := RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
+end;
+
+function CloseWindowlessCopy(const AppPath, SetupScript: String): Boolean;
 var
   Code: DWORD;
 begin
@@ -364,18 +370,8 @@ begin
   if not FileExists(AppPath) then exit;
   Code := 0;
   try
-    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
-    RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
-      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
-      'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
-      'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
-      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
-      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
-      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
-      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
-      ExpandConstant('{tmp}'),
-      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
+    RunPowerShellFile(SetupScript, '-Action CloseSavedSettings -AppRoot "' + ExtractFileDir(ExtractFileDir(AppPath)) + '"', ExpandConstant('{tmp}'),
+      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExtractFileDir(SetupScript) + '\RooIndustriesProcessStop.cs'),
       60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);

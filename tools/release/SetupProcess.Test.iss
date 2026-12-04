@@ -48,7 +48,7 @@ begin
   Work := ExpandConstant('{param:work}');
   if ExpandConstant('{param:close}') <> '' then
   begin
-    Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}')))));
+    Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}'), Work + '\Invoke-GovernorSetup.ps1'))));
     SaveStringsToFile(Work + '\close-report.txt', Report, False);
     Result := False;
     exit;

@@ -251,16 +251,8 @@ public sealed partial class OptimizerService
         if (confirmed) await EnsureStorageAsync().ConfigureAwait(false);
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            WorkingDirectory = _locator.RepoRoot!,
-        };
-        RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
-        var command = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " +
-            RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(start, scriptPath, arguments));
-        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(argument);
+        var start = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, arguments);
+        start.WorkingDirectory = _locator.RepoRoot!;
         using var process = new Process { StartInfo = start };
         if (!process.Start())
         {

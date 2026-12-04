@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -26,7 +25,7 @@ public sealed class ScewinProvider : IFirmwareProvider
     }
     public static FirmwareIdentity CurrentIdentity()
     {
-        var output = PowerShell("$ErrorActionPreference='Stop'; $c=Get-CimInstance Win32_ComputerSystemProduct; $b=Get-CimInstance Win32_BaseBoard; $f=Get-CimInstance Win32_BIOS; $o=Get-CimInstance Win32_OperatingSystem; [ordered]@{machineId=([string]$c.UUID);board=($b.Manufacturer+' '+$b.Product+' '+$b.Version);bios=($f.Manufacturer+' '+$f.SMBIOSBIOSVersion+' '+$f.ReleaseDate.ToUniversalTime().ToString('o'));boot=$o.LastBootUpTime.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress");
+        var output = PowerShell("identity");
         var identity = JsonSerializer.Deserialize<FirmwareIdentity>(output, OperationFiles.Json) ?? throw new InvalidDataException("The firmware identity is empty.");
         identity.Validate();
         if (!Guid.TryParse(identity.MachineId, out var id) || id == Guid.Empty || id == new Guid("ffffffff-ffff-ffff-ffff-ffffffffffff"))
@@ -64,7 +63,7 @@ public sealed class ScewinProvider : IFirmwareProvider
         var version = FileVersionInfo.GetVersionInfo(executable);
         var files = Directory.GetFiles(directory).Where(p => p.Equals(executable, StringComparison.OrdinalIgnoreCase)
             || Path.GetExtension(p).Equals(".sys", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(p).Equals(".dll", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        var info = JsonSerializer.Deserialize<SignatureInfo[]>(PowerShell("$ErrorActionPreference='Stop'; $files=$rooIndustriesValues; ConvertTo-Json -InputObject @($files|ForEach-Object{$s=Get-AuthenticodeSignature -LiteralPath $_; [ordered]@{name=[IO.Path]::GetFileName($_); status=[string]$s.Status; publisher=[string]$s.SignerCertificate.Subject}}) -Compress", files), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var info = JsonSerializer.Deserialize<SignatureInfo[]>(PowerShell("signatures", files), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
         foreach (var driver in info.Where(f => f.Name.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)))
             if (driver.Status != "Valid") throw new InvalidDataException(driver.Name + " has signature status " + driver.Status + ". Obtain the matching signed driver package from your motherboard vendor.");
         var signature = info.Single(f => f.Name == Path.GetFileName(executable));
@@ -124,22 +123,27 @@ public sealed class ScewinProvider : IFirmwareProvider
         {
             foreach (var file in _package.Files) leases.Add(new FileStream(Path.Combine(_directory, file.Name), FileMode.Open, FileAccess.Read, FileShare.Read));
             _ = PackageFingerprint;
-            return Command(Path.Combine(_directory, _package.Executable), _ => arguments, _directory);
+            return Command(Path.Combine(_directory, _package.Executable), arguments, _directory);
         }
         finally { foreach (var lease in leases) lease.Dispose(); }
     }
-    private static string PowerShell(string script, params string[] values)
+    private static string PowerShell(string read, params string[] files)
     {
-        var result = Command(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
-            start => ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RuntimeEnvironment.PowerShellPrelude + RuntimeEnvironment.PowerShellValues(start, values, script)))], Environment.GetFolderPath(Environment.SpecialFolder.System));
+        var start = RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("ScewinFacts.ps1"), [("-Read", read), ("-Files", files)]);
+        start.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var result = Command(start);
         if (result.ExitCode != 0) throw new InvalidOperationException("Firmware inspection exited " + result.ExitCode + ": " + result.Error.Trim());
         return result.Output;
     }
-    private static FirmwareCommandResult Command(string executable, Func<ProcessStartInfo, string[]> arguments, string directory)
+    private static FirmwareCommandResult Command(string executable, string[] arguments, string directory)
     {
         var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         RuntimeEnvironment.Apply(start);
-        foreach (var argument in arguments(start)) start.ArgumentList.Add(argument);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return Command(start);
+    }
+    private static FirmwareCommandResult Command(ProcessStartInfo start)
+    {
         try
         {
             using var process = Process.Start(start) ?? throw new InvalidOperationException("The firmware helper did not start.");
@@ -151,7 +155,7 @@ public sealed class ScewinProvider : IFirmwareProvider
         {
             using var identity = WindowsIdentity.GetCurrent();
             var admin = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-            throw new InvalidOperationException(Path.GetFileName(executable) + " could not start: Win32 " + ex.NativeErrorCode + " (0x" + ex.NativeErrorCode.ToString("X") + "), admin token=" + admin + ". " + ex.Message, ex);
+            throw new InvalidOperationException(Path.GetFileName(start.FileName) + " could not start: Win32 " + ex.NativeErrorCode + " (0x" + ex.NativeErrorCode.ToString("X") + "), admin token=" + admin + ". " + ex.Message, ex);
         }
     }
 }

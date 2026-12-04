@@ -67,63 +67,64 @@ public static class RuntimeEnvironment
     private static string ModulePath => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules") + ";" +
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsPowerShell", "Modules");
 
-    // Windows PowerShell writes progress (such as "Preparing modules for first use") to a redirected error stream as a
-    // CLIXML block. Nothing here shows progress, so it stays out of the stream the app reads errors from.
-    public static string PowerShellPrelude => "$ProgressPreference='SilentlyContinue'; $env:PSModulePath=" + PowerShellLiteral(ModulePath) + "; "
-#if ROO_INDUSTRIES_TEST_HOOKS
-        + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES") is { Length: > 0 } modules
-            ? "Import-Module " + string.Join(",", modules.Split(';').Select(PowerShellLiteral)) + "; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" +
-                PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
-#endif
-        ;
-
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
     private static readonly Regex ParameterName = new(@"^-[A-Za-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant);
     private const string ValuePrefix = "ROO_INDUSTRIES_VALUE_";
 
     public static string PowerShellLiteral(string value) => "'" + SingleQuotes.Replace(value, "$0$0") + "'";
 
-    public static string PowerShellValues(ProcessStartInfo start, IReadOnlyList<string> values, string body)
-    {
-        for (var index = 0; index < values.Count; index++)
-            if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
-                throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
-        for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
-        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +
-            "[string][Environment]::GetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex); [Environment]::SetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex,[NullString]::Value)}); " +
-            "$env:" + ValuePrefix + "COUNT=$null; " + body;
-    }
+    public static string HelperScript(string name) => Path.Combine(AppContext.BaseDirectory, name);
 
-    public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
+    public static ProcessStartInfo PowerShell(string script, IEnumerable<(string Name, object Value)> parameters)
     {
+        var shim = HelperScript("Invoke-RooIndustriesScript.ps1");
+        RequireProtectedScript(shim);
+        RequireProtectedScript(script);
         var values = new List<string> { script };
-        string Value(string value) { values.Add(value); return "$rooIndustriesValues[" + (values.Count - 1) + "]"; }
-        string Range(string[] items)
-        {
-            if (items.Length == 0) return "";
-            var first = values.Count;
-            values.AddRange(items);
-            return "$rooIndustriesValues[" + first + ".." + (values.Count - 1) + "]";
-        }
-        var call = "& $rooIndustriesValues[0]";
+        var layout = new System.Text.StringBuilder();
         foreach (var (name, value) in parameters)
         {
             if (!ParameterName.IsMatch(name)) throw new InvalidDataException("Invalid PowerShell parameter name.");
-            call += " " + name + value switch
+            switch (value)
             {
-                true => "",
-                string text => " " + Value(text),
-                string[] items => " @(" + Range(items) + ")",
-                _ => throw new InvalidDataException("Unsupported PowerShell parameter value."),
-            };
+                case true: layout.Append("s ").Append(name[1..]).Append('\n'); break;
+                case string text: values.Add(text); layout.Append("v ").Append(name[1..]).Append('\n'); break;
+                case string[] items: values.AddRange(items); layout.Append("a ").Append(name[1..]).Append(' ').Append(items.Length).Append('\n'); break;
+                default: throw new InvalidDataException("Unsupported PowerShell parameter value.");
+            }
         }
-        return PowerShellValues(start, values, call);
+        for (var index = 0; index < values.Count; index++)
+            if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
+                throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new System.Text.UTF8Encoding(false), StandardErrorEncoding = new System.Text.UTF8Encoding(false),
+        };
+        Apply(start);
+        for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
+        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        start.Environment["ROO_INDUSTRIES_PARAMETERS"] = layout.ToString();
+#if ROO_INDUSTRIES_TEST_HOOKS
+        if (start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULES") && !start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULE_PATH"))
+            start.Environment["ROO_INDUSTRIES_TEST_MODULE_PATH"] = Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"));
+#endif
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", shim }) start.ArgumentList.Add(argument);
+        return start;
     }
 
-    // Runs a script so that its terminating error reaches the caller as the plain message on the error stream. Windows
-    // PowerShell would write it as a CLIXML block, wrapped at the console width, and the app could only say something went wrong.
-    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
+    internal static void RequireProtectedScript(string script)
+    {
+        if (!Release) return;
+        var entry = Path.GetFullPath(script);
+        for (var directory = false; Path.GetDirectoryName(entry) is { } parent; entry = parent, directory = true)
+        {
+            bool trusted;
+            try { trusted = PolicyRootSecurity.AdministratorOnlyEntry(entry, directory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { trusted = false; }
+            if (!trusted) throw new UnauthorizedAccessException("The app's PowerShell helper " + script + " is not in an administrator-only folder, so it was not run. Install the app again.");
+        }
+    }
 
     private static readonly Lazy<string> TokenProfile = new(() =>
     {

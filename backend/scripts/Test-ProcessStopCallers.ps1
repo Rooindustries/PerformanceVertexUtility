@@ -117,10 +117,8 @@ try{
         Copy-Item -LiteralPath $copyExe -Destination $elsewhere
         $visibleExe=Join-Path $base 'visible-stand-in.exe'
         Copy-Item -LiteralPath $copyExe -Destination $visibleExe
-        $issPath=Join-Path $PSScriptRoot '..\..\tools\release\SetupProcess.iss'
-        $installer=[IO.File]::ReadAllText($issPath)
-        $command=[regex]::Match($installer,'(?s)function CloseWindowlessCopy.*?-Command "(.*?)"'',').Groups[1].Value
-        $command=[regex]::Replace($command,"'\s*\+\s*\r?\n\s*'",'').Replace("''","'")
+        $setupScript=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'))
+        $command=[regex]::Match($setupScript,"(?s)if\(\`$Action -eq 'CloseSavedSettings'\)\{\r?\n(.*?)\r?\n\}").Groups[1].Value
         $savedScript=Join-Path $base 'saved-copy.ps1'
         $savedParameters='param([string]$Order,[int]$Target,[int]$Other,[string]$StopSource,[string]$StopHooks,'+
             '[string]$Fixture)'

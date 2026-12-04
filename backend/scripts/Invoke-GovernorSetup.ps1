@@ -1,9 +1,10 @@
 ﻿param(
-    [Parameter(Mandatory=$true)][ValidateSet('Suspend','Resume','Remove')][string]$Action,
+    [Parameter(Mandatory=$true)][ValidateSet('Suspend','Resume','Remove','Wait','CloseSavedSettings')][string]$Action,
     [Parameter(Mandatory=$true)][string]$AppRoot,
     [string]$StatePath='',
     [string]$LogPath='',
-    [int]$SetupProcessId=0
+    [int]$SetupProcessId=0,
+    [long]$SetupStarted=0
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
@@ -12,7 +13,6 @@ $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $schtasks=Join-Path $system 'schtasks.exe'
-$powershell=Join-Path $PSHOME 'powershell.exe'
 $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
@@ -20,6 +20,23 @@ $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
 $env:SystemRoot=Split-Path $nativeSystem -Parent
 $env:windir=$env:SystemRoot
+if($Action -eq 'Wait'){
+    $p=Get-Process -Id $SetupProcessId -ErrorAction SilentlyContinue
+    if($p -and $p.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $SetupStarted){Wait-Process -InputObject $p -ErrorAction SilentlyContinue}
+    exit 0
+}
+if($Action -eq 'CloseSavedSettings'){
+    $ErrorActionPreference='Stop'
+    $a=$env:ROO_INDUSTRIES_SETUP_APP;$t='RooIndustries.Optimization.ProcessOutput.ProcessStop';$n=0
+    foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){
+        if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type]
+        try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0
+        if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne 'Running'){continue}
+        if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in 'Stopped','Gone'){$n++}
+        $h.Dispose()
+    }
+    exit (4096+[int]($n -gt 0))
+}
 
 function Write-Log([string]$Text){
     $line=[DateTime]::UtcNow.ToString('o')+' '+$Action+' '+$Text
@@ -333,8 +350,9 @@ function Register-Watchdog($Tasks){
     $triggers='<BootTrigger><Enabled>true</Enabled></BootTrigger>'
     if($setup){
         $created=$setup.StartTime.ToUniversalTime().ToFileTimeUtc()
-        $wait='$p=Get-Process -Id '+$setupId+' -ErrorAction SilentlyContinue;if($p -and $p.StartTime.ToUniversalTime().ToFileTimeUtc() -eq '+$created+'){Wait-Process -InputObject $p -ErrorAction SilentlyContinue}'
-        $actions+='<Exec><Command>'+(ConvertTo-XmlText $powershell)+'</Command><Arguments>'+(ConvertTo-XmlText ('-NoProfile -NonInteractive -Command "'+$wait+'"'))+'</Arguments></Exec>'
+        if(-not (Get-Command Get-RooIndustriesPowerShellStart -ErrorAction SilentlyContinue)){. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')}
+        $wait=Get-RooIndustriesPowerShellStart $PSCommandPath @('-Action','Wait','-AppRoot',$appRootPath,'-SetupProcessId',[string]$setupId,'-SetupStarted',[string]$created)
+        $actions+='<Exec><Command>'+(ConvertTo-XmlText $wait.filePath)+'</Command><Arguments>'+(ConvertTo-XmlText $wait.commandLine)+'</Arguments></Exec>'
         $triggers+='<TimeTrigger><StartBoundary>'+[DateTime]::Now.AddMinutes(2).ToString('s')+'</StartBoundary><Enabled>true</Enabled></TimeTrigger>'
     } else {Write-Log 'The setup process could not be identified, so setup recovery waits for the next restart'}
     foreach($task in @($Tasks|Where-Object {$_.enabled})){$actions+='<Exec><Command>'+(ConvertTo-XmlText $schtasks)+'</Command><Arguments>'+(ConvertTo-XmlText ('/Change /TN "'+$task.taskPath+$task.taskName+'" /ENABLE'))+'</Arguments></Exec>'}
