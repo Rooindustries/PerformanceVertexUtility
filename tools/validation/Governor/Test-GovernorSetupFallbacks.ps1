@@ -326,7 +326,7 @@ end;
         $enables=Get-RecoveryEnables
         $resume=Invoke-Setup ($mode.name+'-left-disabled-resume') 'Resume' $mode.prefix $setup.Id
         $taskState=[string](Get-ScheduledTask -TaskName $taskName).State
-        Check ($suspend.exit -eq 0 -and $enables -eq 1 -and $resume.exit -eq 0 -and $taskState -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) ('A governor task left disabled by an earlier killed setup, with saved rules and no pause, is protected by the recovery task and enabled again by resume ('+$mode.name+' mode)') ("suspend="+$suspend.exit+" recoveryEnables="+$enables+" resume="+$resume.exit+" state="+$taskState+" "+$suspend.log+" "+$resume.log)
+        Check ($suspend.exit -eq 0 -and $enables -eq 0 -and $resume.exit -eq 0 -and $taskState -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) ('A governor task left disabled by an earlier killed setup, with saved rules and no pause, is not turned on by the recovery task, since setup found it off, and is enabled again by resume ('+$mode.name+' mode)') ("suspend="+$suspend.exit+" recoveryEnables="+$enables+" resume="+$resume.exit+" state="+$taskState+" "+$suspend.log+" "+$resume.log)
         Set-Fixture $true $true $true
         $suspend=Invoke-Setup ($mode.name+'-paused-suspend') 'Suspend' $mode.prefix $setup.Id
         $enables=Get-RecoveryEnables
