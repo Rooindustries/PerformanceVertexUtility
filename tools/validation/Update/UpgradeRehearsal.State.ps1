@@ -39,6 +39,49 @@ function Get-RehearsalAccountSid([string]$User){
  try{return [Security.Principal.SecurityIdentifier]::new($User).Value}catch [ArgumentException]{return ([Security.Principal.NTAccount]::new($User).Translate([Security.Principal.SecurityIdentifier])).Value}
 }
 function Get-RehearsalCurrentSid{[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+function ConvertTo-RehearsalAclView([string]$Text,[switch]$Ordered){
+ $flags=[Text.StringBuilder]::new();$aces=[Collections.Generic.List[string]]::new();$depth=0;$quoted=$false;$start=0
+ for($i=0;$i -lt $Text.Length;$i++){
+  $c=$Text[$i]
+  if($quoted){if($c -eq '"'){$quoted=$false};continue}
+  if($c -eq '"'){if($depth -eq 0){return $null};$quoted=$true}
+  elseif($c -eq '('){if($depth -eq 0){$start=$i};$depth++}
+  elseif($c -eq ')'){$depth--;if($depth -lt 0){return $null};if($depth -eq 0){$aces.Add($Text.Substring($start,$i-$start+1))}}
+  elseif($depth -eq 0){if($aces.Count){return $null};$null=$flags.Append($c)}
+ }
+ if($depth -or $quoted){return $null}
+ $list=$aces.ToArray()
+ if(-not$Ordered -or -not@($list|Where-Object {$_.Substring(1).Split(';')[0] -cin 'D','OD','XD'}).Count){[Array]::Sort($list,[StringComparer]::Ordinal)}
+ @{flags=($flags.ToString() -creplace 'AI','');aces=$list}
+}
+function ConvertTo-RehearsalSecurityView([string]$Sddl){
+ $parts=@{};$key=$null;$depth=0;$quoted=$false;$text=[Text.StringBuilder]::new()
+ for($i=0;$i -lt $Sddl.Length;$i++){
+  $c=$Sddl[$i]
+  if(-not$quoted -and $depth -eq 0 -and $i+1 -lt $Sddl.Length -and $Sddl[$i+1] -eq ':' -and 'O','G','D','S' -ccontains [string]$c -and -not$parts.ContainsKey([string]$c)){if($key){$parts[$key]=$text.ToString()}elseif($text.Length){return @{raw=$Sddl}};$key=[string]$c;$parts[$key]='';$null=$text.Clear();$i++;continue}
+  if($quoted){if($c -eq '"'){$quoted=$false}}elseif($c -eq '"'){$quoted=$true}elseif($c -eq '('){$depth++}elseif($c -eq ')'){$depth--}
+  $null=$text.Append($c)
+ }
+ if(-not$key){return @{raw=$Sddl}}
+ $parts[$key]=$text.ToString()
+ $view=@{owner=$parts['O'];group=$parts['G'];dacl=$(if($parts.ContainsKey('D')){ConvertTo-RehearsalAclView $parts['D'] -Ordered});sacl=$(if($parts.ContainsKey('S')){ConvertTo-RehearsalAclView $parts['S']})}
+ if(($parts.ContainsKey('D') -and -not$view.dacl) -or ($parts.ContainsKey('S') -and -not$view.sacl)){return @{raw=$Sddl}}
+ $view
+}
+function ConvertTo-RehearsalTaskView($Row){
+ $document=[xml]::new();$document.PreserveWhitespace=$true;$document.LoadXml($Row.xml)
+ foreach($node in @($document.SelectNodes('//*'))+@(,$document)){if($node.SelectSingleNode('*')){foreach($space in @($node.ChildNodes|Where-Object {'Whitespace','SignificantWhitespace' -contains [string]$_.NodeType})){$null=$node.RemoveChild($space)}}}
+ $names=[Xml.XmlNamespaceManager]::new($document.NameTable);$names.AddNamespace('t','http://schemas.microsoft.com/windows/2004/02/mit/task')
+ $registration=@($document.SelectNodes('/t:Task/t:RegistrationInfo/t:SecurityDescriptor',$names));$read=ConvertTo-RehearsalSecurityView $Row.security
+ if($registration.Count -eq 1){$descriptor=ConvertTo-RehearsalSecurityView $registration[0].InnerText;$null=$registration[0].ParentNode.RemoveChild($registration[0])}else{$descriptor=$read}
+ foreach($element in @($document.SelectNodes('//*'))){if(-not$element.HasChildNodes){$element.IsEmpty=$true}}
+ @{name=$Row.name;folder=$Row.folder;xml=$document.OuterXml;security=$read;registration=$descriptor;enabled=[bool]$Row.enabled;user=$Row.user;logonType=$Row.logonType}
+}
+function Test-RehearsalTasks($Expected,$Actual){
+ $view={@(@($args[0])|Where-Object {$_}|Sort-Object {$_.folder},{$_.name}|ForEach-Object {ConvertTo-RehearsalTaskView $_})}
+ Test-RehearsalSnapshot (& $view $Expected) (& $view $Actual)
+}
+function Get-RehearsalTaskRow($Saved,$Current){@{name=$Saved.name;folder=$Saved.folder;xml=$Current.Xml;security=$Current.GetSecurityDescriptor(7);enabled=$Current.Enabled;user=$Saved.user;logonType=$Saved.logonType}}
 function Get-RehearsalTasks{
  $service=Get-RehearsalTaskService
  @(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.'}|ForEach-Object {
@@ -122,7 +165,7 @@ function Save-RehearsalState([string[]]$Paths,[string[]]$Roots,[string]$Image){
 function Suspend-RehearsalState($Entry){
  $state=$Entry.metadata
  Assert-RehearsalBoundary $state.roots
- if(-not(Test-RehearsalSnapshot @($state.tasks|Sort-Object {$_.folder},{$_.name}) @((Get-RehearsalTasks)|Sort-Object {$_.folder},{$_.name})) -or -not(Test-RehearsalSnapshot $state.markers (Get-RehearsalMarkers $state.roots))){throw 'Product state changed before suspension; retained.'}
+ if(-not(Test-RehearsalTasks $state.tasks (Get-RehearsalTasks)) -or -not(Test-RehearsalSnapshot $state.markers (Get-RehearsalMarkers $state.roots))){throw 'Product state changed before suspension; retained.'}
  foreach($row in $state.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $state.started=$true;Set-RehearsalJournal $Entry $state
  $service=Get-RehearsalTaskService
@@ -130,7 +173,7 @@ function Suspend-RehearsalState($Entry){
  for($i=0;$i -lt $state.tasks.Count;$i++){
   $task=$state.tasks[$i];$backupName='original-'+$i;$folder=$service.GetFolder($task.folder)
   $current=$folder.GetTask($task.name)
-  if($current.State -in 2,4 -or $current.Xml -cne $task.xml -or $current.GetSecurityDescriptor(7) -cne $task.security -or $current.Enabled -ne $task.enabled){throw 'Product task changed after review; retained.'}
+  if($current.State -in 2,4 -or -not(Test-RehearsalTasks @($task) @(Get-RehearsalTaskRow $task $current))){throw 'Product task changed after review; retained.'}
   Invoke-RehearsalMutation $Entry ('task-backup:'+ $i) {
    $backup=$service.GetFolder($state.taskFolder);$null=$backup.RegisterTask($backupName,$task.xml,58,$task.user,$null,$task.logonType,$task.security)
    if($backup.GetTask($backupName).Enabled){throw 'Task archive is enabled; retained.'}
@@ -184,7 +227,7 @@ function Stop-RehearsalWriters($Entry){
   }
  }
  foreach($process in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.nonce -ceq $Entry.nonce -and $_.lifetime -ne 'runner' -and $_.state -in 'active','error' -and $_.identity.pid -ne $PID})){
-  Invoke-RehearsalMutation $Entry ('writer-stop:'+ $process.id) {Remove-HarnessEntry $process}
+  try{Invoke-RehearsalMutation $Entry ('writer-stop:'+ $process.id) {Remove-HarnessEntry $process}}catch{throw ('Owned '+$process.purpose+' writer (process '+$process.identity.pid+') may still be running: '+$_.Exception.Message+' Teardown stopped; retained.')}
  }
  if($state.image -and @(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $state.image).Count){throw 'An app writer remains; retained.'}
 }
@@ -201,17 +244,60 @@ function Save-RehearsalOutputs($Entry){
   $Entry.metadata.outputsReady=$true
  }
 }
-function Assert-RehearsalRestored($Entry){
+function Assert-RehearsalRestored($Entry,$Result=@{}){
  foreach($row in $Entry.metadata.paths){Assert-RehearsalPathState $row.before $row.before.path}
  $saved=$Entry.metadata.markers
  if(-not(Test-RehearsalSnapshot @{parents=$saved.parents;values=@($saved.values|Sort-Object {$_.name})} (Get-RehearsalMarkers $Entry.metadata.roots))){throw 'Protected-folder registration restore differs; retained.'}
- if(-not(Test-RehearsalSnapshot @($Entry.metadata.tasks|Sort-Object {$_.folder},{$_.name}) @((Get-RehearsalTasks)|Sort-Object {$_.folder},{$_.name}))){throw 'Restored product tasks differ; retained.'}
+ if(-not(Test-RehearsalTasks $Entry.metadata.tasks (Get-RehearsalTasks))){throw 'Restored product tasks differ; retained.'}
+ if($Entry.metadata.preset){
+  Invoke-HarnessCheckpoint 'preset-final:before-read'
+  $Result.final=Confirm-RehearsalPreset $Entry.metadata.preset
+  if($Result.final.errors.Count){throw (($Result.final.errors -join ' ')+' Retained.')}
+ }
 }
-function Restore-RehearsalState($Entry){
- $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
- if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry;return}
- if($state.started){
+function Assert-RehearsalAccount($Entry){
+ $preset=$Entry.metadata.preset
+ if($preset -and (Get-RehearsalCurrentSid) -cne $preset.sid){throw ('The rehearsal changed Windows settings for account '+$preset.sid+'. Run recovery as that account; nothing was changed.')}
+}
+function Repair-RehearsalPreset($Entry,$Result){
+ $Entry=Get-HarnessEntryById $Entry.id;Assert-RehearsalAccount $Entry
+ Stop-RehearsalWriters $Entry
+ Restore-RehearsalPreset $Entry $Result
+}
+function Invoke-RehearsalTeardown($Entry,[scriptblock]$Installed,[scriptblock]$Uninstall,$Result,[scriptblock]$ProductUndo={}){
+ $start=[int]$script:RehearsalValueWrites;$mark=$null
+ try{
   Stop-RehearsalWriters $Entry
+  try{& $ProductUndo}catch{$Result.errors.Add('Product Undo was not used: '+$_.Exception.Message)}
+  Stop-RehearsalWriters $Entry
+  Restore-RehearsalPreset $Entry $Result
+  $mark=[int]$script:RehearsalValueWrites
+  if(& $Installed){try{& $Uninstall}catch{$Result.errors.Add($_.Exception.Message)}}
+  Repair-RehearsalPreset $Entry $Result
+  if(& $Installed){throw 'Test installation remains; keep archives and restore only after it is removed.'}
+  Save-RehearsalOutputs (Get-HarnessEntryById $Entry.id)
+  Restore-RehearsalState $Entry $Result
+ }finally{
+  $Result.early=$(if($null -eq $mark){[int]$script:RehearsalValueWrites}else{$mark})-$start
+  $Result.late=$(if($null -eq $mark){0}else{[int]$script:RehearsalValueWrites-$mark})
+  $Result.restoredBy=$(if($Result.early -or $Result.late){'harness'}elseif($Result.undone){'product'}else{'unchanged'})
+  if($Result.early){$Result.errors.Add('The harness made '+$Result.early+' restore write(s) before the uninstall; the product Undo did not restore them.')}
+  if($Result.late){$Result.errors.Add('The harness made '+$Result.late+' preset repair write(s) after the uninstall.')}
+ }
+}
+function Restore-RehearsalRecovery($Entry,[scriptblock]$Installed,$Result=@{}){
+ $Entry=Get-HarnessEntryById $Entry.id
+ if($Entry.metadata.preset -and -not($Entry.metadata.restored -and $Entry.state -eq 'restored')){Repair-RehearsalPreset $Entry $Result}
+ if(& $Installed){throw 'Remove only the ledger-owned test installation before restoring; retained.'}
+ Restore-RehearsalState $Entry $Result
+}
+function Restore-RehearsalState($Entry,$Result=@{}){
+ $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
+ Assert-RehearsalAccount $Entry
+ if($state.restored -and $Entry.state -eq 'restored'){Assert-RehearsalRestored $Entry $Result;return}
+ if($state.started){
+  Repair-RehearsalPreset $Entry $Result
+  $Entry=Get-HarnessEntryById $Entry.id;$state=$Entry.metadata
   Restore-RehearsalPaths $Entry
   if(-not$state.generatedMarkers){$state.generatedMarkers=Get-RehearsalMarkers $state.roots;Set-RehearsalJournal $Entry $state}
   for($i=0;$i -lt $state.generatedMarkers.values.Count;$i++){$value=$state.generatedMarkers.values[$i];Invoke-RehearsalMutation $Entry ('marker-remove:'+ $i) {Remove-RehearsalMarker $value.name}}
@@ -222,12 +308,12 @@ function Restore-RehearsalState($Entry){
   for($i=0;$i -lt $state.tasks.Count;$i++){
    $task=$state.tasks[$i];$folder=$service.GetFolder($task.folder)
    $found=@($folder.GetTasks(1)|Where-Object Name -CEQ $task.name)
-   if($found.Count -and ($found[0].Xml -cne $task.xml -or $found[0].GetSecurityDescriptor(7) -cne $task.security -or $found[0].Enabled -ne $task.enabled)){throw 'Product task restore destination changed; retained.'}
+   if($found.Count -and -not(Test-RehearsalTasks @($task) @(Get-RehearsalTaskRow $task $found[0]))){throw 'Product task restore destination changed; retained.'}
    if(-not$found.Count){Invoke-RehearsalMutation $Entry ('task-restore:'+ $i) {$null=$folder.RegisterTask($task.name,$task.xml,50,$task.user,$null,$task.logonType,$task.security)}}
   }
  }
- Assert-RehearsalRestored $Entry
- $state.restored=$true;Set-RehearsalJournal $Entry $state -Restored
+ Assert-RehearsalRestored $Entry $Result
+ $state.restored=$true;if($state.preset){$state.preset.restored=$true};Set-RehearsalJournal $Entry $state -Restored
  $persisted=Get-HarnessEntryById $Entry.id
  if(-not$persisted.metadata.restored -or $persisted.state -cne 'restored'){throw 'Rehearsal completion was not persisted; retained.'}
 }
@@ -255,4 +341,140 @@ function Restore-RehearsalPaths($Entry){
   Assert-RehearsalPathState $row.before $path
  }
  foreach($row in $state.paths){if($row.archivePlanned){Assert-RehearsalPathState $row.output $row.generated}}
+}
+function Get-RehearsalRegistryNative{
+ if(-not('PerformanceVertexRehearsalRegistry' -as [type])){Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+public static class PerformanceVertexRehearsalRegistry {
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out uint type,byte[] data,ref uint size);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegSetValueExW(SafeRegistryHandle key,string name,int reserved,uint type,byte[] data,uint size);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegDeleteValueW(SafeRegistryHandle key,string name);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegOpenKeyTransactedW(SafeRegistryHandle parent,string path,uint options,uint access,out SafeRegistryHandle key,IntPtr transaction,IntPtr extended);
+ [DllImport("ktmw32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateTransaction(IntPtr attributes,IntPtr unitOfWork,uint options,uint isolation,uint isolationFlags,uint timeout,string description);
+ [DllImport("ktmw32.dll",SetLastError=true)] static extern bool CommitTransaction(IntPtr transaction);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
+ public static object[] Read(RegistryKey key,string name){return Query(key.Handle,name);}
+ static object[] Query(SafeRegistryHandle key,string name){
+  uint type;uint size=0;
+  int result=RegQueryValueExW(key,name,IntPtr.Zero,out type,null,ref size);
+  if(result==2)return null;
+  if(result!=0)throw new Win32Exception(result);
+  byte[] data=new byte[size];
+  result=RegQueryValueExW(key,name,IntPtr.Zero,out type,data,ref size);
+  if(result!=0)throw new Win32Exception(result);
+  Array.Resize(ref data,(int)size);
+  return new object[]{type,data};
+ }
+ public static bool Replace(RegistryHive hive,string path,string name,uint expectedType,byte[] expected,bool exists,uint type,byte[] data){
+  IntPtr transaction=CreateTransaction(IntPtr.Zero,IntPtr.Zero,0,0,0,60000,"Rehearsal preset restore");
+  if(transaction==new IntPtr(-1))throw new Win32Exception(Marshal.GetLastWin32Error());
+  try{
+   SafeRegistryHandle key;int result;
+   using(RegistryKey root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64)){result=RegOpenKeyTransactedW(root.Handle,path,0,0x103,out key,transaction,IntPtr.Zero);}
+   if(result==2||result==6800)return false;
+   if(result!=0)throw new Win32Exception(result);
+   using(key){
+    object[] now=Query(key,name);
+    if(now==null||(uint)now[0]!=expectedType||!Same((byte[])now[1],expected))return false;
+    result=exists?RegSetValueExW(key,name,0,type,data,(uint)data.Length):RegDeleteValueW(key,name);
+    if(result==6800)return false;
+    if(result!=0)throw new Win32Exception(result);
+   }
+   if(CommitTransaction(transaction))return true;
+   int error=Marshal.GetLastWin32Error();
+   if(error==6800)return false;
+   throw new Win32Exception(error);
+  }finally{CloseHandle(transaction);}
+ }
+ static bool Same(byte[] left,byte[] right){
+  if(left.Length!=right.Length)return false;
+  for(int i=0;i<left.Length;i++){if(left[i]!=right[i])return false;}
+  return true;
+ }
+}
+'@}
+ [PerformanceVertexRehearsalRegistry]
+}
+function Read-RehearsalRegistryKey([string]$Hive,[string]$Path){
+ $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
+ try{
+  $key=$base.OpenSubKey($Path);if(-not$key){return $null}
+  try{
+   $native=Get-RehearsalRegistryNative
+   @{values=@(foreach($name in @($key.GetValueNames()|Sort-Object)){$raw=$native::Read($key,$name);if($null -ne $raw){@{name=$name;type=[int]$raw[0];data=[Convert]::ToBase64String([byte[]]$raw[1])}}});subkeys=@($key.GetSubKeyNames()|Sort-Object)}
+  }finally{$key.Dispose()}
+ }finally{$base.Dispose()}
+}
+function Set-RehearsalRegistryValueIf([string]$Hive,[string]$Path,[string]$Name,$Expected,$Value){
+ (Get-RehearsalRegistryNative)::Replace([Microsoft.Win32.RegistryHive]$Hive,$Path,$Name,[uint32]$Expected.type,[Convert]::FromBase64String([string]$Expected.data),[bool]$Value.exists,[uint32]$Value.type,[Convert]::FromBase64String([string]$Value.data))
+}
+function Get-RehearsalKeyValue($Key,[string]$Name){
+ $value=@(@($Key.values)|Where-Object {$_ -and $_.name -ieq $Name})
+ if($value.Count -ne 1){return @{exists=$false;type=$null;data=$null}}
+ @{exists=$true;type=[int]$value[0].type;data=[string]$value[0].data}
+}
+function Read-RehearsalPresetValue($Address){Get-RehearsalKeyValue (Read-RehearsalRegistryKey $Address.hive $Address.keyPath) $Address.valueName}
+function Get-RehearsalRecord([string]$Sid){
+ $path='SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\'+$Sid
+ try{$key=Read-RehearsalRegistryKey 'LocalMachine' $path}catch{throw ('The Windows settings record HKLM\'+$path+' could not be read: '+$_.Exception.Message)}
+ @{path=$path;exists=($null -ne $key);values=@(@($key.values)|Where-Object {$_})}
+}
+function Assert-RehearsalStateClear($State,[string]$Where){
+ $profiles=@(@($State.profiles)|Where-Object {$_}|ForEach-Object {$_.id});$held=@(@($State.held)+@($State.controls)|Where-Object {$_}).Count
+ if($profiles.Count -or $held){throw ($Where+' lists profiles ['+($profiles -join ', ')+'] and '+$held+' held values from an earlier run; undo them in the app first. Refused.')}
+}
+function Assert-RehearsalRecordClear([string]$Sid){
+ $record=Get-RehearsalRecord $Sid;$where='The Windows settings record HKLM\'+$record.path
+ if((Get-RehearsalKeyValue $record 'Pending').exists){throw ($where+' holds Pending, an interrupted Windows settings operation from an earlier run; recover it in the app first. Refused.')}
+ $state=Get-RehearsalKeyValue $record 'State';if(-not$state.exists){return}
+ try{
+  if($state.type -ne 3){throw ('it has registry type '+$state.type+'; the app reads only REG_BINARY (3).')}
+  $saved=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($state.data))|ConvertFrom-Json
+  $missing=@('schemaVersion','context','revision','profiles','held','createdKeys','history','notices'|Where-Object {$_ -cnotin @($saved.PSObject.Properties.Name) -or $null -eq $saved.$_})
+  if($missing.Count){throw ('it lacks '+($missing -join ', ')+'.')}
+ }catch{throw ($where+' State could not be parsed: '+$_.Exception.Message+' Refused.')}
+ Assert-RehearsalStateClear $saved ($where+' State')
+}
+function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=$(try{Get-RehearsalRecord $Sid}catch{'not read: '+$_.Exception.Message});restored=$false}}
+function Save-RehearsalPreset($Entry,$Preset){
+ $state=$Entry.metadata
+ if($state -is [Collections.IDictionary]){$state['preset']=$Preset}else{$state|Add-Member -Force preset $Preset}
+ Set-RehearsalJournal $Entry $state
+}
+function ConvertTo-RehearsalKeyEvidence($Key){
+ if($Key -is [string] -or -not$Key){return $Key}
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{@{exists=$Key.exists;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$value=$_;try{$bytes=[Convert]::FromBase64String($value.data);@{name=$value.name;type=$value.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}}catch{@{name=$value.name;type=$value.type;unread=('not read: '+$_.Exception.Message)}}})}}finally{$sha.Dispose()}
+}
+function Confirm-RehearsalPreset($Preset){
+ $read=@{values=@();key=$null;errors=@()}
+ if(-not$Preset){return $read}
+ $unread=$(try{if((Get-RehearsalCurrentSid) -cne $Preset.sid){'not read: this account is not '+$Preset.sid+'.'}}catch{'not read: the account could not be confirmed: '+$_.Exception.Message})
+ foreach($target in @($Preset.targets)){
+  if($unread){$read.errors+='Preset value '+$target.address.valueName+' was '+$unread;$read.values+=,$unread;continue}
+  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read: '+$value}
+  $read.values+=,$value
+ }
+ $read.key=$(try{Get-RehearsalRecord $Preset.sid}catch{'not read: '+$_.Exception.Message})
+ $read
+}
+function Restore-RehearsalPreset($Entry,$Result=@{}){
+ $preset=$Entry.metadata.preset
+ if(-not$preset){return}
+ $targets=@($preset.targets);$failure=@()
+ try{
+  for($i=0;$i -lt $targets.Count;$i++){
+   $target=$targets[$i];$address=$target.address
+   if(-not(Test-RehearsalSnapshot $target.applied (Read-RehearsalPresetValue $address))){continue}
+   Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
+   try{if(Set-RehearsalRegistryValueIf $address.hive $address.keyPath $address.valueName $target.applied $target.original){$script:RehearsalValueWrites++}}catch{throw ('Preset value '+$address.valueName+' could not be written back: '+$_.Exception.Message)}
+   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
+  }
+ }catch{$failure=@($_.Exception.Message)}
+ $read=Confirm-RehearsalPreset $preset
+ if($failure.Count -or $read.errors.Count){$Result.final=$read;throw (((@($failure)+@($read.errors)) -join ' ')+' Retained.')}
 }
