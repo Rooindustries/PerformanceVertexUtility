@@ -197,6 +197,9 @@ static class GameSessionChecks
                     catch (ArgumentException) { }
                 }
             }
+            using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true))
+                foreach (var name in markers?.GetValueNames().Where(name => name.StartsWith(PolicyRootSecurity.MarkerName(root) + @"\", StringComparison.Ordinal)) ?? [])
+                    markers!.DeleteValue(name);
             Directory.Delete(root, true);
         }
     }

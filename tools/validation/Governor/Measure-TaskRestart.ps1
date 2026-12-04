@@ -17,7 +17,9 @@ try {
         $action=New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+(Join-Path $dir $case.exe)+'" -n 3600 127.0.0.1')
         $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
         $settings=if($case.restart){New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)}else{New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew}
-        $trigger=if($case.repeat){New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)}else{New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddDays(1))}
+        $settings.DeleteExpiredTaskAfter='PT0S'
+        $trigger=if($case.repeat){New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)}else{New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(-1))}
+        $trigger.EndBoundary=[DateTime]::Now.AddMinutes(10).ToString('s')
         Register-ScheduledTask -TaskName $case.name -Action $action -Principal $principal -Settings $settings -Trigger $trigger|Out-Null
         Start-ScheduledTask -TaskName $case.name
     }
@@ -46,12 +48,16 @@ try {
             triggerRepetition=@($task.Triggers|ForEach-Object {[ordered]@{interval=$_.Repetition.Interval;duration=$_.Repetition.Duration;stopAtDurationEnd=$_.Repetition.StopAtDurationEnd}});restartCount=$task.Settings.RestartCount;restartInterval=$task.Settings.RestartInterval}
     }
 } finally {
+    $cleanupErrors=@()
     foreach($case in $cases){
-        if(Get-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $case.name -Confirm:$false}
-        Get-CaseProcess $case|Stop-Process -Force
+        try{
+            if(Get-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $case.name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $case.name -Confirm:$false}
+            Get-CaseProcess $case|Stop-Process -Force
+        }catch{$cleanupErrors+=$case.name+': '+$_.Exception.Message}
     }
     Start-Sleep -Seconds 1
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    if($cleanupErrors.Count){throw ('Task cleanup failed: '+($cleanupErrors -join '; '))}
 }
 $result.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
 $result|ConvertTo-Json -Depth 6
