@@ -20,6 +20,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public bool Missing { get; set; } = true;
         public bool FailRead { get; set; }
         public bool FailApply { get; set; }
+        public TweakFixture? Held { get; set; }
         public Func<RegistryAddress, Exception?>? RegistryReadError { get; set; }
         public Func<ControlAddress, Exception?>? ControlReadError { get; set; }
         public Func<RegistryAddress, RegistryValueData, bool>? WriteRefused { get; set; }
@@ -50,6 +51,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public TweakEngine EngineFor(TweakCatalog catalog) => new(catalog, new FaultingStore(Path.Combine(_root, "windows.json"), this));
         sealed class FaultingStore(string path, Fixture fixture) : FileTweakStore(path), ITweakStore
         {
+            protected override TweakFixture Load() => fixture?.Held ?? base.Load();
             public new TweakRead Read(RegistryAddress address) => fixture.RegistryReadError?.Invoke(address) is { } error ? throw error : base.Read(address);
             public new TweakControlRead ReadControl(ControlAddress address) => fixture.ControlReadError?.Invoke(address) is { } error ? throw error : base.ReadControl(address);
             protected override void Write(TweakFixture data, TweakRead before, RegistryValueData? after, List<TweakCreatedKey> created)

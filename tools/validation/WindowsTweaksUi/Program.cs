@@ -100,7 +100,7 @@ if (args is ["--offer-snapshot", var offerRepo])
 }
 if (args is ["--offer-snapshot", var recordRepo, var recordPath])
 {
-    try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, OfferSnapshotChecks.Catalog(recordRepo))); }
+    try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, Path.GetFullPath(recordRepo), OfferSnapshotChecks.Catalog(recordRepo))); }
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
@@ -123,7 +123,6 @@ try
         await PolicyProfileChecks.Run(root, catalog, Check);
         await NoWayBackChecks.Run(root, catalog, Check);
         await NewerBuildChecks.Run(root, catalog, Check);
-        await OfferSnapshotChecks.Run(root, Path.GetFullPath(catalogRepo), Check);
         await EditionLimitedChecks.Run(root, catalog, Check);
         IconChecks.Run(catalogRepo, catalog, Check);
         if (catalog.Presets.SingleOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId) is { } fpsPreset)

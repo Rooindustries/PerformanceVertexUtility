@@ -14,12 +14,14 @@ public sealed record TweakFixture
     public uint? InstalledMemoryKiB { get; init; }
     public int? OfficeMajor { get; init; }
     public bool? Office16 { get; init; }
+    public bool? OfficeUserSettings { get; init; }
     public int? EdgeMajor { get; init; }
     public int? EdgeProfileMajor { get; init; }
     public bool RemoteSession { get; init; }
     public string? MenuExecutable { get; init; }
     public string[] PrimaryInterfaces { get; init; } = [];
     public Dictionary<string, TweakControlRead> Controls { get; init; } = [];
+    public Dictionary<string, string> ControlErrors { get; init; } = [];
 }
 
 public class FileTweakStore : ITweakStore
@@ -42,7 +44,7 @@ public class FileTweakStore : ITweakStore
         OperationFiles.Write(path, new TweakFixture { Format = "RooIndustriesTweakFixture/v1", Context = new(OperationOwner.Current(), "fixture:" + path, build, edition), State = null, Keys = [], Writes = 0 });
         return new(path);
     }
-    private TweakFixture Load()
+    protected virtual TweakFixture Load()
     {
         var result = OperationFiles.Read<TweakFixture>(_path);
         if (result.Format != "RooIndustriesTweakFixture/v1" || result.Keys is null || result.Context is null) throw new InvalidDataException("Not a tweak fixture.");
@@ -57,6 +59,7 @@ public class FileTweakStore : ITweakStore
         if (requirement == "office16") { if (!(fixture.Office16 ?? fixture.OfficeMajor == 16)) throw new InvalidDataException("Office16 is not installed in the fixture."); return; }
         if (requirement != "office") throw new InvalidDataException("Unknown installed-product requirement: " + requirement);
         if (fixture.OfficeMajor is not (> 0 and < 100)) throw new InvalidDataException("A supported Microsoft Office installation could not be identified.");
+        if (fixture.OfficeUserSettings == false) throw new InvalidDataException("Microsoft Office has no settings for the current Windows user.");
     }
     public TweakRead Read(RegistryAddress address)
     {
@@ -78,7 +81,12 @@ public class FileTweakStore : ITweakStore
         }
         return RegistrySelections.Resolve(TweakHardwareValues.Resolve(assignment, () => fixture.InstalledMemoryKiB ?? throw new InvalidDataException("Fixture physical memory is missing."), name => "\"" + (fixture.MenuExecutable ?? throw new InvalidDataException("Fixture menu executable is missing.")) + "\" " + name), Children, address => Read(fixture, address), () => fixture.PrimaryInterfaces);
     }
-    public TweakControlRead ReadControl(ControlAddress address) => Load().Controls.GetValueOrDefault(address.Key) ?? throw new FileNotFoundException("Fixture control is unavailable: " + address.Target);
+    public TweakControlRead ReadControl(ControlAddress address)
+    {
+        var fixture = Load();
+        if (fixture.ControlErrors.TryGetValue(address.Key, out var error)) throw new InvalidDataException(error);
+        return fixture.Controls.GetValueOrDefault(address.Key) ?? throw new FileNotFoundException("Fixture control is unavailable: " + address.Target);
+    }
     private static string Native(TweakContext context, RegistryAddress address, string path) =>
         (address.Hive == "CurrentUser" ? "\\REGISTRY\\USER\\" + context.Owner.UserSid : address.Hive == "Users" ? "\\REGISTRY\\USER" : "\\REGISTRY\\MACHINE") + "\\" +
         (address.View == "Registry32" && address.Hive == "LocalMachine" ? path.Replace("Software\\", "Software\\WOW6432Node\\", StringComparison.OrdinalIgnoreCase) : path);

@@ -393,7 +393,7 @@ public sealed class TweakEngine
     internal static TimeProvider Clock { get; set; } = TimeProvider.System;
     private static bool Unexpired(TweakOption option) => option.ValidUntilUtc is not { } until ||
         Clock.GetUtcNow().UtcDateTime < (until.Kind == DateTimeKind.Local ? until.ToUniversalTime() : until);
-    private static bool WindowsRange(int minimum, int? maximum, string[] editions, TweakContext context) => context.WindowsBuild >= minimum && context.WindowsBuild <= (maximum ?? int.MaxValue) &&
+    internal static bool WindowsRange(int minimum, int? maximum, string[] editions, TweakContext context) => context.WindowsBuild >= minimum && context.WindowsBuild <= (maximum ?? int.MaxValue) &&
         editions.Any(edition => edition.EndsWith('*') ? context.Edition.StartsWith(edition[..^1], StringComparison.OrdinalIgnoreCase) : string.Equals(edition, context.Edition, StringComparison.OrdinalIgnoreCase));
     private bool RequirementAvailable(string requirement)
     {

@@ -7,12 +7,22 @@ using RooIndustries.Optimizer;
 static class CatalogSeed
 {
     private const string Interface = "12345678-1234-1234-1234-123456789ABC";
-    public static TweakFixture Seed(TweakFixture fixture, TweakCatalog catalog, bool values = true)
+    private static readonly string[] CapturedKinds = ["service", "scheduled-task", "file-acl", "windows-features"];
+    private sealed record Captured(ControlAddress Address, TweakControlRead? Read, string? Error);
+    public static TweakFixture Seed(TweakFixture fixture, TweakCatalog catalog, bool values = true, string? inventory = null)
     {
         fixture = fixture with { InstalledMemoryKiB = 33554432, PrimaryInterfaces = [Interface], MenuExecutable = @"C:\Program Files\Roo Industries\app.exe" };
         foreach (var change in catalog.Settings.SelectMany(definition => definition.Options).SelectMany(item => item.Changes).Where(change => values || change.Selector is not null)) SeedRegistry(fixture, change);
+        var captured = inventory is null ? null : File.ReadLines(inventory).Skip(1)
+            .Select(line => JsonSerializer.Deserialize<Captured>(line, OperationFiles.Json)!).ToDictionary(item => item.Address.Key);
         foreach (var control in catalog.Settings.SelectMany(definition => definition.Options).SelectMany(item => item.Controls ?? []).DistinctBy(item => item.Address.Key))
-            fixture.Controls[control.Address.Key] = SeedControl(control, catalog);
+        {
+            var key = control.Address.Key;
+            if (captured is null || !CapturedKinds.Contains(control.Address.Kind)) fixture.Controls[key] = SeedControl(control, catalog);
+            else if (captured.GetValueOrDefault(key) is { Read: { } read }) fixture.Controls[key] = read with { Address = control.Address };
+            else fixture.ControlErrors[key] = captured.GetValueOrDefault(key)?.Error
+                ?? throw new InvalidDataException(Path.GetFileName(inventory) + " has no entry for " + key + ". Capture the Windows inventory again.");
+        }
         var sysMain = new ControlAddress("service", "SysMain", "startup");
         fixture.Controls.TryAdd(sysMain.Key, new(sysMain, sysMain.Key, "fixture", ControlValues.From(3)));
         return fixture;
