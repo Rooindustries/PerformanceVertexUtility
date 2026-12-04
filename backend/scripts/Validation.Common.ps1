@@ -3,10 +3,88 @@
 
 $script:RooIndustriesSuiteLedgers = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'RooIndustriesBaselineLedgers'
 
+function Initialize-RooIndustriesFolderIdentity {
+    if ('RooIndustriesFolderIdentity' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesFolderIdentity
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileIdInfo { public ulong Volume; public ulong Low; public ulong High; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct FileIdDescriptor
+    {
+        [FieldOffset(0)] public uint Size;
+        [FieldOffset(4)] public int Type;
+        [FieldOffset(8)] public ulong Low;
+        [FieldOffset(16)] public ulong High;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeFileHandle OpenFileById(SafeFileHandle hint, ref FileIdDescriptor id, uint access, uint share, IntPtr security, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass, out FileIdInfo info, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+    const uint ReadAttributes = 0x80;
+    const uint ShareAll = 7;
+    const uint BackupSemantics = 0x02000000;
+    const uint OpenReparsePoint = 0x00200000;
+    static string Read(SafeFileHandle handle)
+    {
+        FileIdInfo info;
+        if (!GetFileInformationByHandleEx(handle, 18, out info, (uint)Marshal.SizeOf(typeof(FileIdInfo)))) throw new Win32Exception();
+        return info.Volume.ToString("x16") + ":" + info.High.ToString("x16") + info.Low.ToString("x16");
+    }
+    static SafeFileHandle Open(string path, uint flags)
+    {
+        var handle = CreateFileW(path, ReadAttributes, ShareAll, IntPtr.Zero, 3, flags, IntPtr.Zero);
+        if (handle.IsInvalid) throw new Win32Exception();
+        return handle;
+    }
+    public static string Of(string path)
+    {
+        using (var handle = Open(path, BackupSemantics | OpenReparsePoint)) return Read(handle);
+    }
+    public static string Find(string root, string id)
+    {
+        var parts = id.Split(':');
+        using (var hint = Open(root, BackupSemantics))
+        {
+            if (Read(hint).Split(':')[0] != parts[0]) throw new IOException(root + " is not the volume the folder was made on.");
+            var descriptor = new FileIdDescriptor();
+            descriptor.Size = 24;
+            descriptor.Type = 2;
+            descriptor.High = Convert.ToUInt64(parts[1].Substring(0, 16), 16);
+            descriptor.Low = Convert.ToUInt64(parts[1].Substring(16), 16);
+            using (var file = OpenFileById(hint, ref descriptor, ReadAttributes, ShareAll, IntPtr.Zero, BackupSemantics | OpenReparsePoint))
+            {
+                if (file.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 2 || error == 87) return null;
+                    throw new Win32Exception(error);
+                }
+                var path = new StringBuilder(32768);
+                uint length = GetFinalPathNameByHandleW(file, path, (uint)path.Capacity, 0);
+                if (length == 0 || length >= path.Capacity) throw new Win32Exception();
+                return path.ToString();
+            }
+        }
+    }
+}
+'@
+}
+
 function Get-RooIndustriesFolderId([string]$Path) {
-    $text = (& fsutil.exe file queryFileID $Path 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $text -notmatch '0x[0-9a-fA-F]+') { throw ('Could not read the file ID of ' + $Path + ': ' + $text) }
-    return $Matches[0].ToLowerInvariant()
+    Initialize-RooIndustriesFolderIdentity
+    return [RooIndustriesFolderIdentity]::Of($Path)
 }
 
 function New-RooIndustriesFixtureFolder([string]$Path) {
