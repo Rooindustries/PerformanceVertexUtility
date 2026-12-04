@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','FailedWrite','TaskWhitespace','UndoAfterGate','LegacyImage','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','UndoKeyKept','UndoValueLeft','HealthyRecord','CommittedRecord','RecordPending','RecordProfile','RecordUnparsed','RecordClear','StatusHeld','CleanupHost','CatalogOffered','CatalogUnsupported','CatalogNone','CatalogDataLoss','RecordKind','RecordFields','LatePending')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','FailedWrite','TaskWhitespace','UndoAfterGate','LegacyImage','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','UndoKeyKept','UndoValueLeft','HealthyRecord','CommittedRecord','RecordPending','RecordProfile','RecordUnparsed','RecordClear','StatusHeld','ScopeNames','CleanupHost','CatalogOffered','CatalogUnsupported','CatalogNone','CatalogDataLoss','RecordKind','RecordFields','LatePending')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -184,7 +184,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','FailedWrite','TaskWhitespace','UndoAfterGate','LegacyImage','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','UndoKeyKept','UndoValueLeft','HealthyRecord','CommittedRecord','RecordPending','RecordProfile','RecordUnparsed','RecordClear','StatusHeld','CleanupHost','CatalogOffered','CatalogUnsupported','CatalogNone','CatalogDataLoss','RecordKind','RecordFields','LatePending'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','FailedWrite','TaskWhitespace','UndoAfterGate','LegacyImage','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','UndoKeyKept','UndoValueLeft','HealthyRecord','CommittedRecord','RecordPending','RecordProfile','RecordUnparsed','RecordClear','StatusHeld','ScopeNames','CleanupHost','CatalogOffered','CatalogUnsupported','CatalogNone','CatalogDataLoss','RecordKind','RecordFields','LatePending'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -768,6 +768,72 @@ switch($Case){
   $persisted=Get-HarnessEntryById $entry.id
   if($halted -cne 'Fixture disk fault.' -or $persisted.state -cne 'active' -or $persisted.metadata.restored -or $persisted.metadata.preset.restored){throw ('An interrupted completion write left the journal marked restored: '+$halted+' state='+$persisted.state)}
   $script:FixtureAt=$null;Restore-RehearsalRecovery $entry {$script:FixtureInstalled};Assert-FixtureRestored
+ }
+ 'ScopeNames'{
+  $repo=Join-Path $ToolRoot '../../..';$scanned=@{}
+  $automatic=@('_','PSItem','args','this','input','true','false','null','PSScriptRoot','PSCommandPath','MyInvocation','PSBoundParameters','Error','LASTEXITCODE','Matches','PID','PSHOME','HOME','Host','ExecutionContext','ErrorActionPreference','ProgressPreference','VerbosePreference','WarningPreference','InformationPreference','DebugPreference','ConfirmPreference','WhatIfPreference','PSVersionTable','IsWindows','IsLinux','IsMacOS','IsCoreCLR','OFS','PSCulture','PSUICulture','ShellId','StackTrace','PSDefaultParameterValues','PSEdition','PSCmdlet','NestedPromptLevel','foreach','switch','sender','EventArgs','Event','EventSubscriber','PWD','OutputEncoding')
+  function Get-ScopeBounds($Node){
+   for($p=$Node.Parent;$p;$p=$p.Parent){
+    if($p -is [Management.Automation.Language.FunctionDefinitionAst] -or $p -is [Management.Automation.Language.FunctionMemberAst]){$p}
+    elseif($p -is [Management.Automation.Language.ScriptBlockExpressionAst]){
+     $up=$p.Parent
+     if(-not(($up -is [Management.Automation.Language.CommandAst] -and (($up.InvocationOperator -eq 'Dot' -and [object]::ReferenceEquals($up.CommandElements[0],$p)) -or $up.GetCommandName() -in 'ForEach-Object','%','foreach','Where-Object','?','where')) -or ($up -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $up.Member.Extent.Text -in 'ForEach','Where'))){$p}
+    }
+   }
+  }
+  function Test-ScopeTarget($Variable){
+   $c=$Variable;$p=$Variable.Parent
+   while($p -is [Management.Automation.Language.ConvertExpressionAst] -or $p -is [Management.Automation.Language.AttributedExpressionAst] -or $p -is [Management.Automation.Language.ArrayLiteralAst]){$c=$p;$p=$p.Parent}
+   ($p -is [Management.Automation.Language.AssignmentStatementAst] -and [object]::ReferenceEquals($p.Left,$c)) -or ($p -is [Management.Automation.Language.ForEachStatementAst] -and [object]::ReferenceEquals($p.Variable,$Variable)) -or $Variable.Parent -is [Management.Automation.Language.ParameterAst]
+  }
+  function Get-ScopeName($Variable){$Variable.VariablePath.UserPath -replace '^(script|global|local|private):',''}
+  function Read-ScopeNames([string]$File){
+   if($scanned.ContainsKey($File)){return $scanned[$File]}
+   $root=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo $File),[ref]$null,[ref]$null)
+   $variables=@($root.FindAll({param($n) $n -is [Management.Automation.Language.VariableExpressionAst]},$true))
+   $targets=@{};foreach($v in $variables){if(Test-ScopeTarget $v){$targets[$v]=$true}}
+   $locals=@{}
+   $names=[Collections.Generic.List[object]]::new()
+   foreach($v in $variables){
+    $path=$v.VariablePath;$name=Get-ScopeName $v
+    if($path.IsDriveQualified -or $v.Parent -is [Management.Automation.Language.UsingExpressionAst] -or $name -in $automatic){continue}
+    $bounds=@(Get-ScopeBounds $v);$assigned=$targets.ContainsKey($v)
+    if($bounds.Count -and -not($path.IsScript -or $path.IsGlobal)){
+     if($assigned){continue}
+     $shadowed=$false
+     foreach($bound in $bounds){
+      if(-not$locals.ContainsKey($bound)){$own=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);foreach($inner in $bound.FindAll({param($n) $n -is [Management.Automation.Language.VariableExpressionAst]},$true)){if($targets.ContainsKey($inner) -and -not($inner.VariablePath.IsScript -or $inner.VariablePath.IsGlobal)){$own.Add((Get-ScopeName $inner))|Out-Null}};$locals[$bound]=$own}
+      if($locals[$bound].Contains($name)){$shadowed=$true;break}
+     }
+     if($shadowed){continue}
+    }
+    $names.Add([pscustomobject]@{name=$name;line=$v.Extent.StartLineNumber;file=$File;assigned=$assigned})
+   }
+   $dots=@(foreach($command in $root.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Dot'},$true)){
+    $text=@($command.CommandElements[0].FindAll({param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like '*.ps1'},$true))
+    if(-not$text.Count){continue}
+    $relative=$text[-1].Value.Replace('\','/')
+    foreach($base in [IO.Path]::GetDirectoryName($File),''){$found=[IO.Path]::GetRelativePath($repo,(Join-Path (Join-Path $repo $base) $relative));if([IO.File]::Exists((Join-Path $repo $found))){$found;break}}
+   })
+   $scanned[$File]=@{names=$names;dots=$dots};$scanned[$File]
+  }
+  $twins=[ordered]@{}
+  foreach($start in @([IO.Directory]::GetFiles($ToolRoot,'*.ps1')|ForEach-Object {[IO.Path]::GetRelativePath($repo,$_)}|Sort-Object)){
+   $group=[Collections.Generic.List[string]]::new();$queue=[Collections.Generic.Queue[string]]::new();$queue.Enqueue($start)
+   while($queue.Count){$next=$queue.Dequeue();if($group.Contains($next)){continue};$group.Add($next);foreach($dot in (Read-ScopeNames $next).dots){$queue.Enqueue($dot)}}
+   if($group.Count -lt 2){continue}
+   foreach($same in @(@(foreach($member in $group){(Read-ScopeNames $member).names})|Group-Object {$_.name.ToLowerInvariant()}|Where-Object {@($_.Group|ForEach-Object name|Sort-Object -Unique -CaseSensitive).Count -gt 1})){
+    $spellings=@($same.Group|Group-Object name -CaseSensitive)
+    for($i=0;$i -lt $spellings.Count;$i++){for($j=$i+1;$j -lt $spellings.Count;$j++){
+     $pair=@(foreach($one in @($spellings[$i].Group|Sort-Object {-not$_.assigned},line)){foreach($two in @($spellings[$j].Group|Sort-Object {-not$_.assigned},line)){if($one.file -cne $two.file){,@($one,$two)}}})|Select-Object -First 1
+     if(-not$pair){continue}
+     $text=@(foreach($at in $pair){'$'+$at.name+' at '+$at.file+':'+$at.line})
+     $key=(@($text|ForEach-Object {$_ -replace ':\d+$',''})|Sort-Object) -join '|'
+     if(-not$twins.Contains($key)){$twins[$key]=$text -join ' and '}
+    }}
+   }
+  }
+  if($twins.Count){throw ('Script-scope variables differ only in case across dot-sourced scripts: '+(@($twins.Values) -join '; '))}
  }
  'KeyDigest'{
   $found=ConvertTo-RehearsalKeyEvidence (Get-RehearsalRecord 'fixture-user')
