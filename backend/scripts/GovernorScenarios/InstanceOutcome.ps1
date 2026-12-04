@@ -172,10 +172,11 @@ Add-Type -TypeDefinition $patched
     $values=@{profilePath=(New-ClaimsProfile $name 'background');stateRoot=$base.state;adapter=$adapter}
     $result=Invoke-OutcomeChild $base 'Apply-ProcessProfile.ps1' '-ProfilePath $profilePath -StateRoot $stateRoot -ConfirmApply' $values $preamble
     $cpu=Read-Field $probe 'cpuPriority'
-    $reasons=@($result.skippedItems|ForEach-Object {[string]$_.reason})
-    Note 'waitFailed' ([ordered]@{cpu=$cpu;reasons=$reasons;changed=@($result.changedItems).Count})
+    $reasons=@($result.result.skippedItems|ForEach-Object {[string]$_.reason})
+    $changed=@($result.result.changedItems|Where-Object {$_}).Count
+    Note 'waitFailed' ([ordered]@{cpu=$cpu;reasons=$reasons;changed=$changed})
     $unchecked='This process could not be checked: Windows could not tell whether it is still running.'
-    Assert ($cpu -eq 'Normal' -and @($result.changedItems).Count -eq 0 -and $reasons -contains $unchecked) ('A failed'+
+    Assert ($cpu -eq 'Normal' -and $changed -eq 0 -and $reasons -contains $unchecked) ('A failed'+
         ' liveness wait counts as could not check, so the app is skipped and nothing is written')
 }
 
