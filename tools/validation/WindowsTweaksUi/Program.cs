@@ -106,7 +106,9 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
 }
 if (args is ["--canonicalize-inventory", var inventoryRepo, var inventoryIn, var inventoryOut])
 {
-    File.WriteAllText(inventoryOut, InventoryCapture.Canonicalize(Path.GetFullPath(inventoryRepo), File.ReadAllLines(inventoryIn)));
+    var inventoryRoot = Path.GetFullPath(inventoryRepo);
+    File.WriteAllText(inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
+        InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
     return;
 }
 if (args is ["--freshness"])

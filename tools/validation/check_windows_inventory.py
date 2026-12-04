@@ -16,7 +16,10 @@ CAPTURED_KINDS = {'service', 'scheduled-task', 'file-acl'}
 NUMBER = r'(0|[1-9][0-9]{0,9})'
 BUILD = re.compile(NUMBER + r'\.' + NUMBER)
 WIN32 = re.compile(r'(.+) failed \(Win32 (0|-?[1-9][0-9]{0,9})\)\.')
-ACCOUNT = re.compile(r'S-1-5-21-0-0-0-' + NUMBER)
+ACCOUNT = 'S-1-5-21-0-0-0-'
+CONTROL_BITS = 0xBF3F
+ACE_FLAGS = 0x1F
+ACCESS_MASK = 0xF01F01FF
 FEATURE_STATES = {'Enabled', 'Disabled', 'DisabledWithPayloadRemoved'}
 HYPER_V = {'Microsoft-Hyper-V', 'Microsoft-Hyper-V-Hypervisor', 'Microsoft-Hyper-V-Management-Clients',
            'Microsoft-Hyper-V-Management-PowerShell', 'Microsoft-Hyper-V-Services', 'Microsoft-Hyper-V-Tools-All'}
@@ -78,10 +81,6 @@ def sid_text(data, start):
     return 'S-1-' + str(authority) + ''.join('-' + str(sub) for sub in subs), 8 + 4 * count
 
 
-def allowed_sid(text):
-    return isinstance(text, str) and (text in SIDS or (ACCOUNT.fullmatch(text) is not None and int(text.rsplit('-', 1)[1]) < 2 ** 32))
-
-
 def acl_sids(text):
     data = base64.b64decode(text, validate=True)
     if base64.b64encode(data).decode() != text or len(data) < 8 or data[0] not in (2, 4) or data[1] != 0 \
@@ -89,7 +88,8 @@ def acl_sids(text):
         raise Refused('an ACL header')
     sids, offset = [], 8
     for _ in range(int.from_bytes(data[4:6], 'little')):
-        if offset + 8 > len(data) or data[offset] not in (0, 1):
+        if offset + 8 > len(data) or data[offset] not in (0, 1) or data[offset + 1] & ~ACE_FLAGS \
+                or int.from_bytes(data[offset + 4:offset + 8], 'little') & ~ACCESS_MASK:
             raise Refused('an access entry')
         sid, length = sid_text(data, offset + 8)
         if int.from_bytes(data[offset + 2:offset + 4], 'little') != 8 + length:
@@ -102,8 +102,11 @@ def acl_sids(text):
 
 
 def permissions(value):
-    return isinstance(value, dict) and list(value) == ['owner', 'group', 'flags', 'dacl'] and is_int(value['flags'], 0, 65535) \
-        and isinstance(value['dacl'], str) and all(allowed_sid(sid) for sid in acl_sids(value['dacl']) + [value['owner'], value['group']])
+    if not isinstance(value, dict) or list(value) != ['owner', 'group', 'flags', 'dacl'] or not is_int(value['flags'], 0, CONTROL_BITS) \
+            or value['flags'] & ~CONTROL_BITS or not value['flags'] & 4 or not isinstance(value['dacl'], str):
+        return False
+    accounts = list(dict.fromkeys(sid for sid in [value['owner'], value['group']] + acl_sids(value['dacl']) if sid not in SIDS))
+    return accounts == [ACCOUNT + str(1000 + index) for index in range(len(accounts))]
 
 
 def features(read, requested):
@@ -178,7 +181,7 @@ def known_error(address, error):
                                            'QueryServiceConfig2(delayed start)', 'QueryServiceStatus'} and -2 ** 31 <= int(failed.group(2)) < 2 ** 31)
     if kind == 'scheduled-task':
         return error in TASK_ERRORS
-    return error in FILE_ERRORS or target in FILES and error == FILES[target] + ' is not installed on this PC.'
+    return kind == 'file-acl' and (error in FILE_ERRORS or target in FILES and error == FILES[target] + ' is not installed on this PC.')
 
 
 def header_failures(line, bands, editions):
@@ -201,9 +204,11 @@ def header_failures(line, bands, editions):
 
 def check_file(path, bands, expected, requested, editions):
     try:
-        lines = path.read_bytes().decode('utf-8').splitlines()
+        lines = path.read_bytes().decode('utf-8').split('\n')
     except UnicodeDecodeError:
         return [f'{path.name} is not UTF-8']
+    if lines.pop():
+        return [f'{path.name} does not end with a line feed']
     if not lines:
         return [f'{path.name} is empty']
     failures = [f'{path.name} {failure} is not an allowed value' for failure in header_failures(lines[0], bands, editions)]

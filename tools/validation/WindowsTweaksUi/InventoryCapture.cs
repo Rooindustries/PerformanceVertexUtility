@@ -1,6 +1,5 @@
+using System.Buffers.Binary;
 using System.Globalization;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,6 +8,8 @@ using RooIndustries.Optimizer;
 static class InventoryCapture
 {
     public const int ClientBand = 26200;
+    const int ControlBits = 0xBF3F;
+    const uint MaskBits = 0xF01F01FF;
     static readonly JsonSerializerOptions Json = new(OperationFiles.Json) { WriteIndented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     static readonly ControlAddress Features = new("windows-features", "system", "features");
     static readonly string[] HyperV = ["Microsoft-Hyper-V", "Microsoft-Hyper-V-Hypervisor", "Microsoft-Hyper-V-Management-Clients",
@@ -35,14 +36,20 @@ static class InventoryCapture
         .Select(control => control.Address).Where(address => address.Kind is "service" or "scheduled-task" or "file-acl").DistinctBy(address => address.Key)
         .OrderBy(address => address.Key, StringComparer.Ordinal).Prepend(Features).ToArray();
 
-    public static string Canonicalize(string repo, string[] lines)
+    public static string[] Editions(string repo)
     {
-        var catalog = OperationFiles.Read<TweakCatalog>(Path.Combine(repo, "backend/catalogs/windows-tweaks.json"));
         using var known = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo, "backend/catalogs/windows-policy-editions.json")));
-        var header = JsonSerializer.Deserialize<Header>(lines[0], OperationFiles.Json) ?? throw Refuse(0, "header");
-        var text = Write(catalog, known.RootElement.GetProperty("knownEditions").EnumerateArray().Select(edition => edition.GetString()!).ToArray(), header.Edition, header.Build,
-            lines.Skip(1).Select(line => JsonSerializer.Deserialize<Captured>(line, OperationFiles.Json)!).Select(item => (item.Address, item.Read, item.Error)));
-        return text.StartsWith(JsonSerializer.Serialize(header, Json) + "\n", StringComparison.Ordinal) ? text : throw Refuse(0, "band");
+        return known.RootElement.GetProperty("knownEditions").EnumerateArray().Select(edition => edition.GetString()!).ToArray();
+    }
+
+    public static string Canonicalize(TweakCatalog catalog, string[] editions, string text)
+    {
+        var lines = text.Split('\n');
+        if (lines[^1].Length == 0) lines = lines[..^1];
+        if (lines.Length == 0 || Parse<Header>(lines[0], 0) is not { Band: not null, Edition: not null, Build: not null } header) throw Refuse(0, "header");
+        var written = Write(catalog, editions, header.Edition, header.Build, lines.Skip(1).Select((line, index) =>
+            Parse<Captured>(line, index + 1) is { Address: { Kind: not null, Target: not null, Property: not null } } item ? (item.Address, item.Read, item.Error) : throw Refuse(index + 1, "address")));
+        return written.StartsWith(JsonSerializer.Serialize(header, Json) + "\n", StringComparison.Ordinal) ? written : throw Refuse(0, "band");
     }
 
     public static string Write(TweakCatalog catalog, string[] editions, string edition, string build,
@@ -61,10 +68,22 @@ static class InventoryCapture
         foreach (var (address, index) in Addresses(catalog).Select((address, index) => (address, index + 1)))
         {
             if (!found.TryGetValue(address.Key, out var item) || (item.Read is null) == (item.Error is null)) throw Refuse(index, "address");
-            lines.Add(item.Read is { } read ? JsonSerializer.Serialize(new { address, read = Read(address, read, requested, index) }, Json)
-                : JsonSerializer.Serialize(new { address, error = Error(address, item.Error!, index) }, Json));
+            try
+            {
+                lines.Add(item.Read is { } read ? JsonSerializer.Serialize(new { address, read = Read(address, read, requested, index) }, Json)
+                    : JsonSerializer.Serialize(new { address, error = Error(address, item.Error!, index) }, Json));
+            }
+            catch (Exception error) when (error is not InvalidDataException) { throw Refuse(index, item.Read is null ? "error" : "read"); }
         }
+        foreach (var (line, index) in lines.Select((line, index) => (line, index)))
+            if (line.Any(character => character is < ' ' or > '~')) throw Refuse(index, "text");
         return string.Join("\n", lines) + "\n";
+    }
+
+    static T? Parse<T>(string line, int index)
+    {
+        try { return JsonSerializer.Deserialize<T>(line, OperationFiles.Json); }
+        catch (JsonException) { throw Refuse(index, "entry"); }
     }
 
     static TweakControlRead Read(ControlAddress address, TweakControlRead read, string[] requested, int index)
@@ -108,6 +127,7 @@ static class InventoryCapture
         foreach (var feature in read.Value.EnumerateObject())
             if (feature.Value.ValueKind != JsonValueKind.String || feature.Value.GetString() is not ("Enabled" or "Disabled" or "DisabledWithPayloadRemoved")
                 || !states.TryAdd(feature.Name, feature.Value.GetString()!)) throw Refuse(index, "value");
+        if (read.Parents.Any(item => !states.ContainsKey(item.Key) || item.Value is null || item.Value.Any(parent => parent is null))) throw Refuse(index, "parents");
         var next = new Queue<string>(requested.Where(states.ContainsKey));
         if (next.Contains("Microsoft-Hyper-V-All"))
             foreach (var name in read.Parents.Keys.Where(name => name.StartsWith("Microsoft-Hyper-V", StringComparison.Ordinal))) next.Enqueue(name);
@@ -121,33 +141,53 @@ static class InventoryCapture
 
     static JsonElement Permissions(JsonElement value, int index)
     {
-        try
+        if (value.ValueKind != JsonValueKind.Object || !value.EnumerateObject().Select(item => item.Name).Order(StringComparer.Ordinal).SequenceEqual(["dacl", "flags", "group", "owner"]))
+            throw Refuse(index, "value");
+        var flags = value.GetProperty("flags").GetUInt16();
+        if ((flags & ~ControlBits) != 0 || (flags & 4) == 0) throw Refuse(index, "value");
+        var accounts = new Dictionary<string, string>(StringComparer.Ordinal);
+        var owner = Sid(value.GetProperty("owner").GetString()!, accounts, index);
+        var group = Sid(value.GetProperty("group").GetString()!, accounts, index);
+        var data = Convert.FromBase64String(value.GetProperty("dacl").GetString()!);
+        var size = data.Length < 8 ? 0 : BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(2));
+        if (size < 8 || size > data.Length || data[0] is not (2 or 4)) throw Refuse(index, "value");
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(4));
+        var aces = new List<byte>();
+        for (int remaining = count, offset = 8; remaining > 0; remaining--)
         {
-            if (value.ValueKind != JsonValueKind.Object || !value.EnumerateObject().Select(item => item.Name).Order(StringComparer.Ordinal).SequenceEqual(["dacl", "flags", "group", "owner"]))
-                throw Refuse(index, "value");
-            var flags = value.GetProperty("flags").GetUInt16();
-            var source = new RawAcl(Convert.FromBase64String(value.GetProperty("dacl").GetString()!), 0);
-            if (source.Revision is not (2 or 4)) throw Refuse(index, "value");
-            var acl = new RawAcl(source.Revision, source.Count);
-            for (var position = 0; position < source.Count; position++)
-            {
-                if (source[position] is not CommonAce { IsCallback: false, OpaqueLength: 0, AceQualifier: AceQualifier.AccessAllowed or AceQualifier.AccessDenied } ace)
-                    throw Refuse(index, "value");
-                acl.InsertAce(position, new CommonAce(ace.AceFlags, ace.AceQualifier, ace.AccessMask, new SecurityIdentifier(Sid(ace.SecurityIdentifier.Value, index)), false, null));
-            }
-            var bytes = new byte[acl.BinaryLength];
-            acl.GetBinaryForm(bytes, 0);
-            return ControlValues.From(new { owner = Sid(value.GetProperty("owner").GetString()!, index), group = Sid(value.GetProperty("group").GetString()!, index),
-                flags, dacl = Convert.ToBase64String(bytes) });
+            var length = offset + 8 > size ? 0 : BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset + 2));
+            if (length < 16 || offset + length > size || data[offset] > 1 || (data[offset + 1] & ~0x1F) != 0
+                || (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4)) & ~MaskBits) != 0) throw Refuse(index, "value");
+            var sid = SidBytes(Sid(SidText(data, offset + 8, offset + length, index), accounts, index));
+            aces.AddRange([data[offset], data[offset + 1], .. BitConverter.GetBytes((ushort)(8 + sid.Length)), .. data.AsSpan(offset + 4, 4).ToArray(), .. sid]);
+            offset += length;
         }
-        catch (Exception error) when (error is not InvalidDataException) { throw Refuse(index, "value"); }
+        byte[] acl = [data[0], 0, .. BitConverter.GetBytes((ushort)(8 + aces.Count)), .. BitConverter.GetBytes(count), 0, 0, .. aces];
+        return ControlValues.From(new { owner, group, flags, dacl = Convert.ToBase64String(acl) });
     }
 
-    static string Sid(string value, int index)
+    static string SidText(byte[] data, int start, int end, int index)
     {
-        var sid = new SecurityIdentifier(value).Value;
-        var text = sid.StartsWith("S-1-12-", StringComparison.Ordinal) || new SecurityIdentifier(sid).IsAccountSid() ? "S-1-5-21-0-0-0-" + sid[(sid.LastIndexOf('-') + 1)..] : sid;
-        return Sids.Contains(text) || Regex.IsMatch(text, "^S-1-5-21-0-0-0-(0|[1-9][0-9]{0,9})$") ? text : throw Refuse(index, "value");
+        if (end - start < 8 || data[start] != 1 || data[start + 1] is 0 or > 15 || end - start < 8 + 4 * data[start + 1]) throw Refuse(index, "value");
+        var authority = data.Skip(start + 2).Take(6).Aggregate(0UL, (total, item) => total << 8 | item);
+        return "S-1-" + authority + string.Concat(Enumerable.Range(0, data[start + 1]).Select(item => "-" + BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(start + 8 + 4 * item))));
+    }
+
+    static byte[] SidBytes(string text)
+    {
+        var numbers = text.Split('-').Skip(2).Select(part => ulong.Parse(part, CultureInfo.InvariantCulture)).ToArray();
+        return [1, (byte)(numbers.Length - 1), .. BitConverter.GetBytes(numbers[0]).Take(6).Reverse(), .. numbers.Skip(1).SelectMany(sub => BitConverter.GetBytes((uint)sub))];
+    }
+
+    static string Sid(string text, Dictionary<string, string> accounts, int index)
+    {
+        var parts = text.Split('-');
+        var numbers = parts.Skip(2).Select(part => ulong.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            && number.ToString(CultureInfo.InvariantCulture) == part ? number : ulong.MaxValue).ToArray();
+        if (parts is not ["S", "1", ..] || numbers.Length is < 2 or > 16 || numbers[0] > 0xFFFFFFFFFFFF || numbers.Skip(1).Any(sub => sub > uint.MaxValue)) throw Refuse(index, "value");
+        if (numbers is not ([5UL, 21UL, _, _, _, _] or [12UL, 1UL, _, _, _, _])) return Sids.Contains(text) ? text : throw Refuse(index, "value");
+        if (!accounts.TryGetValue(text, out var placeholder)) accounts[text] = placeholder = "S-1-5-21-0-0-0-" + (1000 + accounts.Count);
+        return placeholder;
     }
 
     static string Error(ControlAddress address, string error, int index)
@@ -164,7 +204,7 @@ static class InventoryCapture
         };
         if (known.Contains(error, StringComparer.Ordinal)) return error;
         string[] operations = ["OpenSCManager", "OpenService(" + target + ")", "QueryServiceConfig(size)", "QueryServiceConfig", "QueryServiceConfig2(delayed start)", "QueryServiceStatus"];
-        var failed = Regex.Match(error, @"^(.+) failed \(Win32 (-?[0-9]{1,10})\)\.$");
+        var failed = Regex.Match(error, @"^(.+) failed \(Win32 (-?[0-9]{1,10})\)\.\z");
         return address.Kind == "service" && failed.Success && operations.Contains(failed.Groups[1].Value, StringComparer.Ordinal)
             && int.TryParse(failed.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var code)
             ? failed.Groups[1].Value + " failed (Win32 " + code.ToString(CultureInfo.InvariantCulture) + ")." : throw Refuse(index, "error");
