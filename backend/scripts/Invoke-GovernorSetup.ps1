@@ -389,7 +389,7 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
             return $null
         }
         if($process.ExitCode -ne 0){return $null}
-        $answer=Get-Content -LiteralPath $out -Raw
+        $answer=Get-Content -LiteralPath $out -Raw -Encoding UTF8
     } catch {return $null}
     finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     $data=Get-HostAnswerData (ConvertFrom-HelperJson $answer)

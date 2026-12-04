@@ -30,8 +30,14 @@ $fullSetup=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
 $fakeHost=@'
 using System;
 using System.IO;
+using System.Text;
 using System.Threading;
 public static class FakeHost {
+    static int Raw(string text) {
+        var bytes = new UTF8Encoding(false).GetBytes(text + "\r\n");
+        Console.OpenStandardOutput().Write(bytes, 0, bytes.Length);
+        return 0;
+    }
     public static int Main(string[] args) {
         var mode = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fake-mode.txt")).Trim();
         Console.In.ReadToEnd();
@@ -59,6 +65,12 @@ public static class FakeHost {
             Console.WriteLine((completed + "true}}").Replace(",", ",\r\n"));
             return 0;
         }
+        var names = completed + "true,\"\u00e9\":1,\"\\u00c3\\u00a9\":2}}";
+        if (mode == "utf8") { return Raw(names); }
+        if (mode == "utf8-bom") { return Raw("\ufeff" + names); }
+        if (mode == "bom-twice") { return Raw("\ufeff\ufeff" + completed + "true}}"); }
+        if (mode == "bom-inside") { return Raw(completed.Replace("{\"note", "\ufeff{\"note") + "true}}"); }
+        if (mode == "cr-alone") { return Raw((completed + "true}}").Replace(",", ",\r")); }
         if (mode == "line-break") { Console.WriteLine(completed.Replace("fake reply", "fake\r\nreply") + "true}}"); return 0; }
         if (mode == "diagnostic") {
             Console.WriteLine("{\"schemaVersion\":1,\"status\":\"failed\",\"error\":{\"message\":\"host \\u009b and \\u007f\"}}");
@@ -337,6 +349,8 @@ try {
         'space-nbsp'='answers inside non-breaking spaces'
         'space-vtab'='answers inside vertical tabs'
         'line-break'='answers with a line break inside a text value'
+        'bom-twice'='answers after two byte order marks'
+        'bom-inside'='answers with a byte order mark between its values'
         'data-list'='answers with a list where its answer belongs'
         'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
@@ -353,7 +367,7 @@ try {
             Test-Refused ('clm-'+$mode) $fullSetup ('In Constrained Language Mode too: '+$label) $clm -Unread:$unread
         }
     }
-    foreach($mode in 'plain','crlf-bom'){
+    foreach($mode in 'plain','crlf-bom','cr-alone','utf8','utf8-bom'){
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         $suspended=Invoke-Setup ('verdict-'+$mode+'-suspend') $alone 'Suspend'
         $disabled=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
@@ -365,7 +379,7 @@ try {
     }
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
-    foreach($mode in 'plain','crlf'){
+    foreach($mode in 'plain','crlf','cr-alone'){
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
         $resumed=Invoke-Setup ('direct-'+$mode+'-resume') $fullSetup 'Resume' '' $incoming
@@ -379,7 +393,7 @@ try {
     Invoke-Setup 'direct-diagnostic-resume' $fullSetup 'Resume' '' $incoming|Out-Null
     $escaped=$suspended.log -match 'policy-status failed \(exit 1\): "host \\u009b and \\u007f"'
     Check $escaped ('Full setup logs the installed helper''s control characters escaped: '+$suspended.log)
-    $refusals='version-twice','name-quote','name-bare','name-date','name-surrogate','space-nbsp','space-vtab','line-break'
+    $refusals='version-twice','name-quote','name-bare','name-date','name-surrogate','space-nbsp','space-vtab','line-break','bom-twice','bom-inside'
     foreach($mode in $refusals){
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
