@@ -30,10 +30,6 @@ $baselineProcess = [Diagnostics.Process]::GetCurrentProcess()
 $baselineProcess.PriorityClass = [Diagnostics.ProcessPriorityClass]::Normal
 Set-RooIndustriesProcessIoPriority $baselineProcess 'Normal'
 $baselineProcess.Dispose()
-. (Join-Path $PSScriptRoot 'Baseline.Ownership.ps1')
-Enter-BaselineLock
-$abandonedLeftovers = @(Clear-AbandonedSuites)
-$tempBefore = @(Get-ValidationTempPaths)
 $results = New-Object System.Collections.Generic.List[object]
 $outputReaderFailure = $false
 $suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700 }
@@ -79,6 +75,10 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
+. (Join-Path $PSScriptRoot 'Baseline.Ownership.ps1')
+Enter-BaselineLock
+$abandonedLeftovers = @(Clear-AbandonedSuites)
+$tempBefore = @(Get-ValidationTempPaths)
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')

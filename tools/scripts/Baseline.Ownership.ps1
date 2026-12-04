@@ -180,8 +180,9 @@ function Get-SuiteFolders($Record) {
         $id = $Matches[2]
         $path = $Matches[3]
         $folder = [IO.DirectoryInfo]::new($path)
+        if ($token -ceq $Record.token -and -not $folder.Exists) { continue }
         $owned = $false
-        if ($token -ceq $Record.token -and $folder.Exists -and -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if ($token -ceq $Record.token -and -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             try { $owned = (Get-RooIndustriesFolderId $path) -ceq $id } catch { $owned = $false }
         }
         $marker = if ($owned) { Get-RooIndustriesDataRootMarkerName $path } else { $null }
