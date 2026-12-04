@@ -9,14 +9,19 @@ INVENTORIES = {
     'tools/validation/WindowsTweaksUi/windows-inventory-server.jsonl': {'server'},
     'tools/validation/WindowsTweaksUi/windows-inventory-client.jsonl': {'client above 26200'},
 }
-PATTERNS = {
-    'an account SID': re.compile(r'S-1-5-21-(?!0-0-0-\d+\b)\d|S-1-12-\d'),
-    'a MAC address': re.compile(r'\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b', re.I),
-    'a GUID': re.compile(r'[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}', re.I),
-    'a user profile path': re.compile(r'(?:^|[\\/:])Users[\\/]', re.I),
-    'a serial number': re.compile(r'(?<![0-9A-F])[0-9A-F]{12,}(?![0-9A-F])', re.I),
-}
 HASH = re.compile(r'[0-9A-F]{64}')
+BUILD = re.compile(r'\d+\.\d+')
+WORD = r'\(?[A-Za-z]+(?:[-/][A-Za-z]+)*\)?'
+DISPLAY_NAME = re.compile(rf'{WORD}(?: (?:{WORD}|-))*')
+FEATURE = re.compile(r'[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)*')
+FEATURE_STATES = {'Enabled', 'Disabled', 'DisabledWithPayloadRemoved'}
+WELL_KNOWN_SID = re.compile(r'S-1-(?:[1-3]-\d|5-(?:\d|1\d|20|32-\d+|(?:80|83|84|87|90|96)(?:-\d+)+|21-0-0-0-\d+)|15-[23](?:-\d+)+|16-\d+)')
+SERVICE_OPERATIONS = {'OpenSCManager', 'QueryServiceConfig(size)'}
+TASK_ERRORS = {'The system cannot find the file specified. (0x80070002)'}
+FILE_ERRORS = {'Hard-linked file permissions require a separate review.', 'File permission controls currently require NTFS.',
+               'A complete, non-null file DACL is required.'}
+MISSING_FILE = re.compile(r'[A-Za-z]+\.(?:exe|db) is not installed on this PC\.')
+READ_FIELDS = {'address', 'identity', 'binding', 'value', 'displayName', 'allowedValues', 'parents', 'restartPending', 'lostLease', 'evidenceHash'}
 
 
 def acl_sids(text):
@@ -35,66 +40,113 @@ def acl_sids(text):
     return sids
 
 
-def strings(value, catalog_text, where, failures):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            strings(key, catalog_text, where, failures)
-            strings(item, catalog_text, where, failures)
-    elif isinstance(value, list):
-        for item in value:
-            strings(item, catalog_text, where, failures)
-    elif isinstance(value, str):
-        for label, pattern in PATTERNS.items():
-            for match in pattern.finditer(value):
-                if label == 'a GUID' and match.group(0).lower() in catalog_text:
-                    continue
-                failures.append(f'{where} contains {label}')
+def text(value, pattern):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def check_file(path, bands, catalog_text):
+def permissions(value):
+    if not isinstance(value, dict) or set(value) != {'owner', 'group', 'flags', 'dacl'} or type(value['flags']) is not int:
+        return False
+    try:
+        sids = acl_sids(value['dacl'])
+    except (TypeError, ValueError, IndexError):
+        return False
+    return all(text(sid, WELL_KNOWN_SID) for sid in sids + [value['owner'], value['group']])
+
+
+def features(value):
+    return isinstance(value, dict) and all(text(name, FEATURE) and state in FEATURE_STATES for name, state in value.items())
+
+
+def control_value(kind, prop, value):
+    if kind == 'service':
+        return type(value) is int and 0 <= value <= 4 if prop == 'startup' else type(value) is bool
+    return {'scheduled-task': type(value) is bool, 'file-acl': permissions(value), 'windows-features': features(value)}[kind]
+
+
+def display_name(kind, target, prop, value):
+    if kind == 'service':
+        suffix = ': ' + prop.replace('-', ' ')
+        return isinstance(value, str) and value.endswith(suffix) and (value[:-len(suffix)] == target or text(value[:-len(suffix)], DISPLAY_NAME))
+    return value == 'Windows optional features' if kind == 'windows-features' else value is None
+
+
+def parents(kind, value, read_value):
+    if kind != 'windows-features':
+        return value is None
+    return value is None or isinstance(value, dict) and isinstance(read_value, dict) and all(
+        name in read_value and isinstance(items, list) and all(isinstance(item, str) and item in read_value for item in items) for name, items in value.items())
+
+
+def read_failures(address, read):
+    if not isinstance(read, dict) or set(read) != READ_FIELDS:
+        return ['read']
+    kind, target, prop = address['kind'], address['target'], address['property']
+    identity = {'service': f'service:{target.upper()}:{prop}', 'scheduled-task': f'scheduled-task:{target.upper()}',
+                'file-acl': f'file-acl:{target}', 'windows-features': 'WINDOWS-FEATURES|SYSTEM|FEATURES'}[kind]
+    checks = {
+        'address': read['address'] == address,
+        'identity': read['identity'] == identity,
+        'binding': read['binding'] == 'captured' if kind == 'file-acl' else text(read['binding'], HASH),
+        'value': control_value(kind, prop, read['value']),
+        'displayName': display_name(kind, target, prop, read['displayName']),
+        'allowedValues': read['allowedValues'] is None or isinstance(read['allowedValues'], list) and all(
+            type(item) is int and 0 <= item <= 4 for item in read['allowedValues']),
+        'parents': parents(kind, read['parents'], read['value']),
+        'restartPending': type(read['restartPending']) is bool,
+        'lostLease': type(read['lostLease']) is bool,
+        'evidenceHash': read['evidenceHash'] is None or text(read['evidenceHash'], HASH),
+    }
+    return ['read.' + field for field, passed in checks.items() if not passed]
+
+
+def known_error(address, error):
+    kind, target, prop = address['kind'], address['target'], address['property']
+    if not isinstance(error, str):
+        return False
+    if kind == 'service':
+        failed = re.fullmatch(r'(.+) failed \(Win32 \d+\)\.', error)
+        return bool(failed and failed.group(1) in SERVICE_OPERATIONS | {f'OpenService({target})'}) or error in {
+            'This is a Windows driver. It cannot be started or stopped while Windows is running: ' + target,
+            "Windows doesn't let administrators change the " + prop.replace('-', ' ') + ' of this service: ' + target}
+    if kind == 'scheduled-task':
+        return error in TASK_ERRORS
+    return kind == 'file-acl' and (error in FILE_ERRORS or text(error, MISSING_FILE))
+
+
+def check_file(path, bands, addresses, editions):
     failures = []
     lines = path.read_text(encoding='utf-8').splitlines()
     if not lines:
         return [f'{path.name} is empty']
-    header = json.loads(lines[0])
-    if set(header) != {'band', 'edition', 'build'} or header['band'] not in bands or not re.fullmatch(r'[A-Za-z]+', header['edition']) \
-            or not re.fullmatch(r'\d+\.\d+', header['build']):
-        failures.append(f'{path.name} line 1 is not a band, edition and build header for {", ".join(sorted(bands))}')
-    for number, line in enumerate(lines[1:], 2):
-        where = f'{path.name} line {number}'
-        entry = json.loads(line)
-        address = entry.get('address') or {}
-        kind, target, prop = address.get('kind'), address.get('target'), address.get('property')
-        if set(entry) not in ({'address', 'read'}, {'address', 'error'}) or kind not in ('service', 'scheduled-task', 'file-acl', 'windows-features'):
-            failures.append(f'{where} is not a captured control')
+    try:
+        header = json.loads(lines[0])
+    except json.JSONDecodeError:
+        header = None
+    if not isinstance(header, dict) or set(header) != {'band', 'edition', 'build'} or header['band'] not in bands \
+            or header['edition'] not in editions or not text(header['build'], BUILD):
+        failures.append(f'{path.name} line 1 is not a band, known edition and build header for {", ".join(sorted(bands))}')
+    for number, line in enumerate(lines[1:], 1):
+        where = f'{path.name} entry {number}'
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            entry = None
+        address = entry.get('address') if isinstance(entry, dict) else None
+        if not isinstance(address, dict) or set(address) != {'kind', 'target', 'property'} \
+                or (address['kind'], address['target'], address['property']) not in addresses or set(entry) not in ({'address', 'read'}, {'address', 'error'}):
+            failures.append(f'{where} is not a captured catalog control')
             continue
-        read = entry.get('read')
-        if read is not None:
-            identity = {'service': f'service:{str(target).upper()}:{prop}', 'scheduled-task': f'scheduled-task:{str(target).upper()}',
-                        'file-acl': f'file-acl:{target}', 'windows-features': 'WINDOWS-FEATURES|SYSTEM|FEATURES'}[kind]
-            if read.get('identity') != identity:
-                failures.append(f'{where} has an identity other than its address')
-            binding = read.get('binding')
-            if not (binding == 'captured' if kind == 'file-acl' else isinstance(binding, str) and HASH.fullmatch(binding)):
-                failures.append(f'{where} has a binding other than a hash')
-            if kind == 'file-acl':
-                try:
-                    sids = acl_sids(read['value']['dacl']) + [read['value']['owner'], read['value']['group']]
-                except (KeyError, TypeError, ValueError) as error:
-                    failures.append(f'{where} has a file permission list the check cannot read: {error}')
-                    sids = []
-                if any(PATTERNS['an account SID'].search(sid) for sid in sids):
-                    failures.append(f'{where} contains an account SID')
-            strings({key: item for key, item in read.items() if key not in ('binding', 'evidenceHash') and not (key == 'value' and kind == 'file-acl')},
-                    catalog_text, where, failures)
-        else:
-            strings(entry['error'], catalog_text, where, failures)
-        strings(address, catalog_text, where, failures)
+        bad = read_failures(address, entry['read']) if 'read' in entry else [] if known_error(address, entry['error']) else ['error']
+        failures.extend(f'{where} field {field} is not an allowed value' for field in bad)
     return failures
 
 
 def check(root, paths=None):
-    catalog_text = (root / 'backend/catalogs/windows-tweaks.json').read_text(encoding='utf-8').lower()
+    catalog = json.loads((root / 'backend/catalogs/windows-tweaks.json').read_text(encoding='utf-8'))
+    addresses = {(control['address']['kind'], control['address']['target'], control['address']['property'])
+                 for setting in catalog['settings'] for option in setting['options'] for control in option.get('controls') or []}
+    editions = set(json.loads((root / 'backend/catalogs/windows-policy-editions.json').read_text(encoding='utf-8'))['knownEditions'])
     failures = []
     for relative, bands in INVENTORIES.items():
         path = root / relative
@@ -103,15 +155,15 @@ def check(root, paths=None):
         if not path.exists():
             failures.append(f'{relative} is missing')
             continue
-        failures.extend(check_file(path, bands, catalog_text))
+        failures.extend(check_file(path, bands, addresses, editions))
     for path in paths or []:
         if all(path != (root / relative).resolve() for relative in INVENTORIES):
-            failures.extend(check_file(path, {'server', 'client above 26200', 'client at or below 26200'}, catalog_text))
+            failures.extend(check_file(path, {'server', 'client above 26200', 'client at or below 26200'}, addresses, editions))
     return failures
 
 
 if __name__ == '__main__':
     files = {Path(item).resolve() for item in sys.argv[1:]} or None
     failures = check(ROOT, files)
-    print('\n'.join(failures) or 'The Windows inventories name no PC, account or hardware.')
+    print('\n'.join(failures) or 'Every Windows inventory value has the shape of a Windows product value.')
     sys.exit(bool(failures))
