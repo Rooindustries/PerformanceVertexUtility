@@ -164,42 +164,33 @@ static class JournalSaveChecks
     static void RunRestorePointFrequency(Action<bool, string> check)
     {
         var directory = TestFixtures.InheritingRoot("journal-save-restore-frequency");
-        var recovery = @"Software\RooIndustriesTweakTests\" + Guid.NewGuid().ToString("N") + @"\Recovery";
-        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-        OwnedRegistryKey? owned = null;
         try
         {
-            owned = OwnedRegistryKey.Create(hive, recovery);
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_RECOVERY", recovery);
+            var settings = Path.Combine(directory, "settings.json");
+            var store = FileTweakStore.Create(settings);
             var id = Guid.NewGuid().ToString("N");
-            var frequency = (TweakEngine)typeof(RestorePoints).GetMethod("FrequencyEngine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, null)!;
-            var plan = new RestorePointPreview(OperationOwner.Current(), id, "Roo Industries settings " + id, [], frequency.Preview("restore-point-" + id, [new("restore-point-frequency", "allow")]));
+            var plan = new RestorePointPreview(OperationOwner.Current(), id, "Roo Industries settings " + id, [], RestorePoints.FrequencyEngine(store).Preview("restore-point-" + id, [new("restore-point-frequency", "allow")]));
             var preview = Path.Combine(directory, "preview.json");
             var journal = Path.Combine(directory, "journal.json");
             OperationFiles.Write(preview, plan);
-            using (var key = hive.OpenSubKey(recovery, true)!) key.SetValue("State", "unreadable");
             var denied = new UnauthorizedAccessException("Access to the frequency review is denied.");
             OperationFiles.Writing = (path, _) =>
             {
-                if (Path.GetFileName(path) == "frequency-review.json") throw denied;
-                if (Path.GetFileName(path) == "frequency-restore.json") throw new IOException("Saving the frequency restore also failed.");
+                if (Path.GetFileName(path) != "frequency-review.json") return;
+                File.WriteAllText(settings, "unreadable");
+                throw denied;
             };
             Exception? thrown = null;
-            try { RestorePoints.Create(preview, OperationFiles.HashFile(preview), journal); }
+            try { RestorePoints.Create(preview, OperationFiles.HashFile(preview), journal, () => new FileTweakStore(settings)); }
             catch (Exception error) { thrown = error; }
             finally { OperationFiles.Writing = null; }
             var saved = OperationFiles.Read<RestorePointJournal>(journal);
-            check(plan.Frequency is not null && ReferenceEquals(thrown, denied) && saved is { Phase: "prepared", Sequence: 0 },
+            check(plan.Frequency is not null && ReferenceEquals(thrown, denied) && thrown.Data.Contains("RooIndustries.LaterError") && saved is { Phase: "prepared", Sequence: 0 },
                 "A restore point whose frequency step fails and whose frequency cleanup then fails stops with the first error, before asking Windows | got: "
                 + thrown?.GetType().Name + " " + thrown?.Message + " " + saved.Phase);
         }
-        finally
-        {
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_RECOVERY", null);
-            owned?.Dispose();
-            Directory.Delete(directory, true);
-        }
-        check(!Directory.Exists(directory) && hive.OpenSubKey(recovery) is null, "Journal save validation removes its restore point frequency records and test settings key");
+        finally { Directory.Delete(directory, true); }
+        check(!Directory.Exists(directory), "Journal save validation removes its restore point frequency records");
     }
 
     static void RunFirmware(Action<bool, string> check)

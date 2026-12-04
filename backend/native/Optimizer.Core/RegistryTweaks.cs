@@ -14,7 +14,7 @@ public sealed class RegistryTweakStore : ITweakStore
     public RegistryTweakStore(RegistryAddress? fixtureState = null, IControlStore? fixtureControls = null, DismServicing? fixtureDism = null)
     {
         var owner = OperationOwner.Current();
-#if ROO_INDUSTRIES_TEST_HOOKS || GOVERNOR_TEST_HOOKS
+#if ROO_INDUSTRIES_TEST_HOOKS
         if (fixtureState is null && Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_RECOVERY") is { Length: > 0 } testRecovery) fixtureState = new("CurrentUser", "Registry64", testRecovery, "value", "State");
 #endif
         _stateAddress = fixtureState ?? new("LocalMachine", "Registry64", @"Software\RooIndustriesOptimizationSuite\Tweaks\" + owner.UserSid, "value", "State");
