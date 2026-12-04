@@ -134,6 +134,15 @@ static class TemporaryRecordChecks
                 "After the PC is renamed, a rule left only under its temporary name is kept for this Windows user");
             store.Delete(listed.RuleId);
             store.Delete(renamed.RuleId);
+            var exclusions = Path.Combine(parent, "exclusions", "cleanup-exclusions.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(exclusions)!);
+            var exclusionsTemporary = OperationFiles.TemporaryPath(exclusions);
+            File.WriteAllText(exclusionsTemporary, "{}");
+            File.SetLastWriteTimeUtc(exclusionsTemporary, DateTime.UtcNow.AddSeconds(600));
+            string? exclusionsRead;
+            try { exclusionsRead = new CleanupExclusionStore(exclusions).Read().Revision ?? "none saved"; }
+            catch (FileNotFoundException error) { exclusionsRead = error.Message; }
+            check(exclusionsRead == OperationFiles.Finishing, "Cleanup exclusions still being written are reported as still finishing, not read as none saved | got: " + exclusionsRead);
             var gpuSession = Path.Combine(parent, "gpu-session");
             using (var handles = new LaunchGpuHandles(gpuSession, null!, new RunningProcess(1, "1", Environment.ProcessPath!)))
             {

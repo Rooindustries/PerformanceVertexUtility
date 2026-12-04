@@ -395,14 +395,13 @@ public static class CleanupRecoveries
     {
         var found = new List<CleanupRecovery>();
         if (!System.IO.Directory.Exists(runsRoot)) return found;
-        foreach (var manifest in System.IO.Directory.EnumerateDirectories(runsRoot).Select(run => System.IO.Path.Combine(run, "rollback-manifest.json"))
-                     .Where(System.IO.File.Exists).OrderByDescending(System.IO.File.GetLastWriteTimeUtc))
+        foreach (var manifest in System.IO.Directory.EnumerateDirectories(runsRoot).Select(run => RooIndustries.Optimizer.OperationFiles.Classify<System.Text.Json.JsonElement>(System.IO.Path.Combine(run, "rollback-manifest.json")))
+                     .Where(record => record.Source is not null).OrderByDescending(record => record.Time).Select(record => record.Path))
         {
             if (System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(manifest)!, RestoredMarker))) continue;
             try
             {
-                using var document = System.Text.Json.JsonDocument.Parse(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(manifest));
-                var root = document.RootElement;
+                var root = RooIndustries.Optimizer.OperationFiles.Read<System.Text.Json.JsonElement>(manifest);
                 if (root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty("appId", out var id)
                     && id.ValueKind == System.Text.Json.JsonValueKind.String && id.GetString() is { Length: > 0 } appId
                     && found.All(recovery => recovery.AppId != appId)

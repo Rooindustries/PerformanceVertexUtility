@@ -132,7 +132,7 @@ function Remove-RooIndustriesBulkOwnedClaim {
     $path=Get-RooIndustriesBulkClaimPath $Entry $FixtureRoot
     $lease=Lock-RooIndustriesOperation $path
     try {
-        if(Test-Path -LiteralPath $path){$claim=(Read-RooIndustriesOperationJson $path).data;if($claim.queueId -ceq $Plan.queueId){Remove-Item -LiteralPath $path -Force}}
+        if($found=Read-RooIndustriesOperationJson $path -Lease $lease -Optional){$claim=$found.data;if($claim.queueId -ceq $Plan.queueId){Remove-RooIndustriesOperationRecord $path $lease}}
     } finally {$lease.Dispose()}
 }
 
@@ -291,11 +291,11 @@ function Invoke-RooIndustriesBulkEntry {
         Import-RooIndustriesBulkProcessTypes
         $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
         try {$claimLease=Lock-RooIndustriesOperation $claimPath} catch [IO.IOException] {throw 'Another removal of this app is running right now. Let it finish, then try again.'}
-        if(Test-Path -LiteralPath $claimPath) {
-            $claim=(Read-RooIndustriesOperationJson $claimPath).data
+        if($found=Read-RooIndustriesOperationJson $claimPath -Lease $claimLease -Optional) {
+            $claim=$found.data
             if([string](Get-RooIndustriesUninstallPropertyValue $claim 'kind' '') -eq 'cleanup-apply') {
                 if(Test-RooIndustriesBulkClaimLive $claim){throw 'An earlier removal of this app from Leftover cleanup is still running or can''t be checked. Let it finish, then try again.'}
-                Remove-Item -LiteralPath $claimPath -Force
+                Remove-RooIndustriesOperationRecord $claimPath $claimLease
             } elseif($claim.queueId -cne $Journal.plan.queueId -or $claim.entryId -cne $Entry.entryId){throw 'Another queue has an unresolved removal claim for this app. Reconcile that queue before starting a new one.'}
         }
         $uninstallKey=[string]$Journal.plan.fixtureUninstallKey

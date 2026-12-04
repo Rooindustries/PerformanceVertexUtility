@@ -63,7 +63,7 @@ try {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
         else {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
-            $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+            $journal=(Read-RooIndustriesOperationJson $JournalPath -Lease $lease).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
             $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
             $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
@@ -87,8 +87,8 @@ try {
     } elseif(-not $ConfirmApply) {$result.status='preview';$result.data=$plan}
     else {
         $lease=Lock-RooIndustriesOperation $JournalPath
-        if(Test-Path -LiteralPath $JournalPath) {
-            $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+        if($found=Read-RooIndustriesOperationJson $JournalPath -Lease $lease -Optional) {
+            $journal=$found.data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
@@ -107,9 +107,10 @@ try {
             if($entry.protected -or ($entry.reviewRequired -and -not $ManualReviewApproved -and $Action -eq 'Apply')){throw 'This selection requires dependency review or contains a protected app.'}
         }
         $result.dryRun=$false
-        if($Action -eq 'Apply' -and $journal.status -eq 'canceled' -and (Test-Path $cancelPath)) {
+        if($Action -eq 'Apply' -and $journal.status -eq 'canceled' -and (Test-RooIndustriesOperationWriteStarted $cancelPath)) {
             # A new confirmed Apply resumes only entries that were never attempted.
-            Remove-Item -LiteralPath $cancelPath -Force
+            $cancelLease=Lock-RooIndustriesOperation $cancelPath
+            try {Remove-RooIndustriesOperationRecord $cancelPath $cancelLease} finally {$cancelLease.Dispose()}
         }
         Write-RooIndustriesOperationJson $journal $JournalPath
         foreach($entry in $plan.entries) {
@@ -128,7 +129,7 @@ try {
                 continue
             }
             if($state.attemptCount -gt 0){$journal.status='needs-reconciliation';break}
-            if(Test-Path -LiteralPath $cancelPath){$journal.status='canceled';break}
+            if(Test-RooIndustriesOperationWriteStarted $cancelPath){$journal.status='canceled';break}
             if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){
                 $state.state='already-absent';$state.registrationAbsent=$true;Write-RooIndustriesOperationJson $journal $JournalPath;continue
             }
@@ -154,6 +155,6 @@ try {
 } catch {$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
 finally {if($null -ne $lease){$lease.Dispose()}}
 if($null -ne $attemptsBefore -and $null -ne $journal){$result.changed=(($journal.entries|Measure-Object -Property attemptCount -Sum).Sum -gt $attemptsBefore)}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
+if($OutputPath -and $outputSafe){Write-RooIndustriesOperationResult $result $OutputPath}
 $result|ConvertTo-Json -Depth 32
 if($result.status -eq 'failed'){exit 1}

@@ -76,6 +76,13 @@ static class ExclusionChecks
             Reject(() => store.Save(CleanupExclusions.Empty, null), "A stale policy editor cannot overwrite existing exclusions");
             var second = store.Save(registry, first.Revision);
             check(second.Revision != first.Revision && store.Read().Exclusions.Registry.Single().ValueName == "", "Exclusions persist exact default-value identity with a new revision");
+            var carriedExclusions = OperationFiles.TemporaryPath(storePath);
+            File.Move(storePath, carriedExclusions);
+            File.SetLastWriteTimeUtc(carriedExclusions, DateTime.UtcNow.AddSeconds(-30));
+            var carried = store.Read();
+            check(carried.Revision == second.Revision && carried.Exclusions.Registry.Count() == 1 && !File.Exists(storePath),
+                "Exclusions left under their temporary name are read where they lie, with the revision of the bytes read");
+            File.Move(carriedExclusions, storePath);
             using (var barrier = new Barrier(2))
             {
                 var writers = new[] { paths, CleanupExclusions.Empty }.Select(proposed => Task.Run(() =>

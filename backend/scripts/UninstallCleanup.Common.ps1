@@ -88,11 +88,16 @@ function Get-RooIndustriesLongPath {
 }
 
 function Read-RooIndustriesUninstallJsonFile {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) {
+    param([string]$Path, [switch]$Optional)
+    $ErrorActionPreference = 'Stop'
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    try { $text = Read-RooIndustriesSharedText $Path }
+    catch [Management.Automation.ItemNotFoundException], [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        $read = Read-RooIndustriesOperationJson $full -Optional
+        if ($null -ne $read) { return $read.data }
+        if ($Optional) { return }
         throw "JSON file not found: $Path"
     }
-    $text = Read-RooIndustriesSharedText $Path
     if ([string]::IsNullOrWhiteSpace($text)) { throw "JSON file is empty: $Path" }
     return $text | ConvertFrom-Json
 }
@@ -186,7 +191,8 @@ function Write-RooIndustriesUninstallJsonOutput {
     if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
         $resolved = Resolve-RooIndustriesUninstallPath $OutputPath (Join-Path (Get-Location) $OutputPath)
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolved -Parent)
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
+        $outputLease = Lock-RooIndustriesOperation $resolved
+        try { $json | Set-Content -LiteralPath $resolved -Encoding UTF8 } finally { $outputLease.Dispose() }
     }
     return $json
 }
@@ -708,10 +714,8 @@ function Assert-RooIndustriesCleanupExclusions {
     if(@($Targets).Count -eq 0){return}
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
-    try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}
-    catch [System.Management.Automation.ItemNotFoundException] {return}
     $saved=$null
-    try {$saved=Read-RooIndustriesSharedText $policy|ConvertFrom-Json} catch {$saved=$null}
+    try {$found=Read-RooIndustriesOperationJson $policy -Optional;if($null -eq $found){return};$saved=$found.data} catch {$saved=$null}
     if($null -ne $saved -and $saved.schemaVersion -eq 1 -and $null -ne $saved.owner -and [string]$saved.owner.userSid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and [string]$saved.owner.machine -ieq $env:COMPUTERNAME -and $null -ne $saved.exclusions -and $null -ne $saved.exclusions.paths -and $null -ne $saved.exclusions.registry -and @($saved.exclusions.paths).Count -eq 0 -and @($saved.exclusions.registry).Count -eq 0){return}
     & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
 }

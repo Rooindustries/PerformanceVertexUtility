@@ -51,7 +51,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         };
         Validate(preview);
         ValidateStorage(preview, outputPath);
-        OperationFiles.Write(outputPath, preview);
+        OperationFiles.WriteResult(outputPath, preview);
         return preview;
     }
 
@@ -62,7 +62,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         Validate(preview);
         ValidateStorage(preview, previewPath, journalPath);
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Batch review and journal paths must be separate.");
-        var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new CleanupBatchJournal
+        var journal = OperationFiles.TryRead<CleanupBatchJournal>(journalPath, out var saved) ? Checked(saved) : new CleanupBatchJournal
         {
             SchemaVersion = 1, PreviewPath = Path.GetFullPath(previewPath), ReviewHash = reviewHash, Preview = preview,
             RestoreStarted = false, Status = "prepared", UpdatedAtUtc = DateTime.UtcNow,
@@ -174,10 +174,9 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
 
     private static string? OwnStatus(CleanupPart operation)
     {
-        if (!OperationFiles.WriteStarted<ApplicationCleanupJournal>(operation.JournalPath)) return null;
         try
         {
-            var saved = OperationFiles.Read<ApplicationCleanupJournal>(operation.JournalPath);
+            if (!OperationFiles.TryRead<ApplicationCleanupJournal>(operation.JournalPath, out var saved)) return null;
             return saved.ReviewHash == operation.ReviewHash ? saved.Status : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
@@ -189,8 +188,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
 
     private static CleanupBatchCancellation? Cancellation(string path, string batchId)
     {
-        if (!File.Exists(path + ".cancel")) return null;
-        var cancellation = OperationFiles.Read<CleanupBatchCancellation>(path + ".cancel");
+        if (!OperationFiles.TryRead<CleanupBatchCancellation>(path + ".cancel", out var cancellation)) return null;
         cancellation.Owner.Verify();
         if (cancellation.BatchId != batchId || !Guid.TryParseExact(cancellation.CancellationId, "N", out _)) throw new InvalidDataException("The cancellation belongs to another cleanup batch.");
         return cancellation;
@@ -201,7 +199,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         if (acknowledgedId is null) return;
         using var lease = OperationFiles.Lock(path + ".cancel");
         var current = Cancellation(path, batchId);
-        if (current?.CancellationId == acknowledgedId) File.Delete(path + ".cancel");
+        if (current?.CancellationId == acknowledgedId) OperationFiles.Delete(path + ".cancel", lease);
     }
 
     private static void Validate(CleanupBatchPreview preview)
@@ -243,9 +241,10 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         }
     }
 
-    public static CleanupBatchJournal ReadJournal(string path)
+    public static CleanupBatchJournal ReadJournal(string path) => Checked(OperationFiles.Read<CleanupBatchJournal>(path));
+
+    private static CleanupBatchJournal Checked(CleanupBatchJournal journal)
     {
-        var journal = OperationFiles.Read<CleanupBatchJournal>(path);
         Validate(journal.Preview);
         var original = OperationFiles.Read<CleanupBatchPreview>(journal.PreviewPath, journal.ReviewHash);
         if (journal.SchemaVersion != 1 || JsonSerializer.Serialize(original, OperationFiles.Json) != JsonSerializer.Serialize(journal.Preview, OperationFiles.Json) ||

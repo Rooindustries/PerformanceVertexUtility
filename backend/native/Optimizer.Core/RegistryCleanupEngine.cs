@@ -40,15 +40,15 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
         ValidatePreview(preview);
         currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
         using var lease = OperationFiles.Lock(journalPath);
-        if (File.Exists(journalPath))
+        if (OperationFiles.TryRead<RegistryCleanupJournal>(journalPath, out var saved))
         {
-            var saved = ReadJournal(journalPath);
+            saved = Checked(saved);
             if (saved.Preview.OperationId != preview.OperationId || saved.ReviewHash != reviewHash)
                 throw new InvalidDataException("The registry journal belongs to another review.");
             return ReconcileReceipt(saved, journalPath);
         }
         var backupPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "registry-backup-" + preview.OperationId + ".json");
-        if (File.Exists(backupPath)) throw new IOException("Registry backup path already exists.");
+        if (OperationFiles.WriteStarted<JsonElement>(backupPath)) throw new IOException("Registry backup path already exists.");
         OperationFiles.Write(backupPath, preview.Targets);
         var backupHash = OperationFiles.HashFile(backupPath);
         _ = OperationFiles.Read<RegistrySnapshot[]>(backupPath, backupHash);
@@ -159,9 +159,10 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
         return journal;
     }
 
-    private static RegistryCleanupJournal ReadJournal(string path)
+    private static RegistryCleanupJournal ReadJournal(string path) => Checked(OperationFiles.Read<RegistryCleanupJournal>(path));
+
+    private static RegistryCleanupJournal Checked(RegistryCleanupJournal journal)
     {
-        var journal = OperationFiles.Read<RegistryCleanupJournal>(path);
         if (journal.SchemaVersion != 1) throw new InvalidDataException("Unsupported registry recovery version.");
         ValidatePreview(journal.Preview);
         var reviewed = OperationFiles.Read<RegistryCleanupPreview>(journal.PreviewPath, journal.ReviewHash);

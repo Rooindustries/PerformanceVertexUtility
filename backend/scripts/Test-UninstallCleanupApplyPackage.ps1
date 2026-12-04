@@ -495,9 +495,11 @@ public class RooIndustriesHandoffFixture {
     $msiRun=Invoke-RooIndustriesObservedRemover $msiexec $msiArgs $tempRoot 60 $null (Get-RooIndustriesUninstallCommandLine $msiexec $msiArgs)
     Assert ($msiRun.processStarted -and $msiRun.exitCode -eq 1605) "msiexec starts suspended, resumes and reports an unknown product ($($msiRun.exitCode) $($msiRun.startError))"
     $rootProcess.Kill(); Assert ($rootProcess.WaitForExit(10000)) 'Disposable hung remover is explicitly stopped and its exit verified'
+    $staleClaim=New-RooIndustriesTemporaryPath $claimPath
+    [IO.File]::Move($claimPath,$staleClaim); [IO.File]::SetLastWriteTimeUtc($staleClaim,[DateTime]::UtcNow.AddSeconds(-30))
     $second=New-HandoffCase 'after-stale-claim' 'handoff'; $secondArgs=$second.args
     $afterStale=Read-Result (& $applyScript @secondArgs)
-    Assert ($afterStale.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($second.remover+'.done')) -and -not (Test-Path -LiteralPath $claimPath)) 'An exited earlier remover no longer blocks the app and a completed removal releases its claim'
+    Assert ($afterStale.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($second.remover+'.done')) -and -not (Test-RooIndustriesOperationWriteStarted $claimPath)) 'An exited earlier remover whose claim was left under its temporary name no longer blocks the app, and a completed removal releases its claim'
     foreach ($scenario in @('changed-command-line','missing-command-line')) {
         $case=New-HandoffCase $scenario 'handoff'; $a=$case.args
         if ($scenario -eq 'changed-command-line') { $case.official.commands[0].commandLine = $case.official.commands[0].commandLine + ' /extra' } else { $case.official.commands[0].commandLine = $null }

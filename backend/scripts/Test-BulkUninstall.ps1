@@ -264,16 +264,39 @@ public class RooIndustriesBulkFixture {
     $case=New-Case 'cancel' 'cancel';$a=$case.args
     $canceled=Read-Result (& $runScript @a)
     Assert ($canceled.status -eq 'canceled' -and -not(Test-Path $case.markers[0]) -and (Test-Path $case.markers[1]) -and $canceled.data.entries[1].attemptCount -eq 0) 'Cancellation between entries leaves untouched applications installed'
+    $cancelMarker=$a.JournalPath+'.cancel'
+    if(Test-Path -LiteralPath $cancelMarker){Remove-Item -LiteralPath $cancelMarker -Force}
+    Write-RooIndustriesOperationJson ([pscustomobject]@{canceled=$true}) $cancelMarker
+    $carriedCancel=New-RooIndustriesTemporaryPath $cancelMarker
+    [IO.File]::Move($cancelMarker,$carriedCancel);[IO.File]::SetLastWriteTimeUtc($carriedCancel,[DateTime]::UtcNow.AddSeconds(-30))
     $resume=Read-Result (& $runScript @a)
-    Assert ($resume.status -eq 'cleanup-review-required' -and (Get-Content $case.counter).Count -eq 2) 'A confirmed resume executes only the untouched remainder'
+    Assert ($resume.status -eq 'cleanup-review-required' -and (Get-Content $case.counter).Count -eq 2 -and -not(Test-RooIndustriesOperationWriteStarted $cancelMarker)) 'A confirmed resume retires a cancel marker left under its temporary name and executes only the untouched remainder'
     $case=New-Case 'contradictory-success' 'keep';$a=$case.args
     $uncertain=Read-Result (& $runScript @a)
     Assert ($uncertain.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0]) -and $uncertain.data.entries[1].attemptCount -eq 0) 'Exit zero with the exact registration still present does not prove removal'
     $again=Read-Result (& $runScript @a)
     Assert ($again.status -eq 'needs-reconciliation' -and @(Get-Content $case.counter).Count -eq 1) 'An uncertain earlier invocation is never retried automatically'
     Remove-Item -LiteralPath $case.markers[0]
+    $carried=New-RooIndustriesTemporaryPath $a.JournalPath
+    [IO.File]::Move($a.JournalPath,$carried);[IO.File]::SetLastWriteTimeUtc($carried,[DateTime]::UtcNow.AddSeconds(-30))
+    $carriedEntry=[pscustomobject]@{appId='carried-claim'}
+    $carriedClaim=Get-RooIndustriesBulkClaimPath $carriedEntry $root
+    Write-RooIndustriesOperationJson ([pscustomobject]@{queueId='superseded-queue'}) $carriedClaim
+    $supersededClaim=New-RooIndustriesTemporaryPath $carriedClaim
+    [IO.File]::Move($carriedClaim,$supersededClaim);[IO.File]::SetLastWriteTimeUtc($supersededClaim,[DateTime]::UtcNow.AddSeconds(-60))
+    Write-RooIndustriesOperationJson ([pscustomobject]@{queueId='carried-queue'}) $carriedClaim
+    $carriedClaimTemporary=New-RooIndustriesTemporaryPath $carriedClaim
+    [IO.File]::Move($carriedClaim,$carriedClaimTemporary);[IO.File]::SetLastWriteTimeUtc($carriedClaimTemporary,[DateTime]::UtcNow.AddSeconds(-30))
+    Remove-RooIndustriesBulkOwnedClaim $carriedEntry ([pscustomobject]@{queueId='carried-queue'}) $root
+    Assert (-not(Test-RooIndustriesOperationWriteStarted $carriedClaim)) 'A removal claim left under its temporary name is released by the list that owns it'
+    Write-RooIndustriesOperationJson ([pscustomobject]@{queueId='old-queue'}) $carriedClaim
+    [IO.File]::Move($carriedClaim,(New-RooIndustriesTemporaryPath $carriedClaim))
+    Write-RooIndustriesOperationJson ([pscustomobject]@{queueId='carried-queue'}) $carriedClaim
+    Remove-RooIndustriesBulkOwnedClaim $carriedEntry ([pscustomobject]@{queueId='carried-queue'}) $root
+    foreach($left in @(Get-RooIndustriesOperationTemporaries ([IO.Path]::GetFullPath($carriedClaim)))){[IO.File]::SetLastWriteTimeUtc($left.FullName,[DateTime]::UtcNow.AddSeconds(-30))}
+    Assert (-not(Test-RooIndustriesOperationWriteStarted $carriedClaim)) 'A released claim never comes back, even when a crashed write of an older claim was still fresh at the release'
     $reconciled=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
-    Assert ($reconciled.status -eq 'ready' -and $reconciled.data.entries[0].registrationAbsent -and $reconciled.data.entries[1].attemptCount -eq 0) 'Reconciliation uses observed registration absence without dispatching another command'
+    Assert ($reconciled.status -eq 'ready' -and $reconciled.data.entries[0].registrationAbsent -and $reconciled.data.entries[1].attemptCount -eq 0) 'Reconciliation of a list left under its temporary name uses observed registration absence without dispatching another command'
     $resumed=Read-Result (& $runScript @a)
     Assert ($resumed.status -eq 'cleanup-review-required' -and @(Get-Content $case.counter).Count -eq 2) 'Reconciled completion permits only previously untouched queue entries'
     $case=New-Case 'generic-msi-code' 'remove' 3010;$a=$case.args
