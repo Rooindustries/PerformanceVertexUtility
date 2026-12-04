@@ -298,8 +298,10 @@ try {
         $heldManifest = Join-Path $heldRoot 'rollback.json'
         $heldCases = @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))
         foreach ($case in $heldCases) {
+            $unsaved = @{ itemId = 'read'; type = 'file'; source = (Join-Path $plainRoot 'target.txt'); copied = $true }
+            $unsaved.backupPath = Join-Path $plainRoot 'never-saved.txt'
             $saved = [pscustomobject]@{
-                manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @()
+                manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @($unsaved)
             }
             ($saved | ConvertTo-Json) | Set-Content -LiteralPath $heldManifest -Encoding UTF8
             $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
@@ -309,6 +311,9 @@ try {
             $earlierReason = 'Fixture restore root must be under the OS temp path.'
             $earlierRestore = $earlierRestore -and $restoreGate[0].reason -eq $earlierReason
             $earlierRestore = $earlierRestore -and $restoreGate[0].satisfied -eq $case[2]
+            $earlierRestore = $earlierRestore -and $restoreGate[0].evidence.fixtureRoot -ceq $case[1]
+            $present = @($heldRestore.gates | Where-Object { $_.gateId -eq 'backup-files-present' })
+            $earlierRestore = $earlierRestore -and $present.Count -eq 1 -and $present[0].evidence.missingBackupCount -eq 1
             $label = 'In a protected folder, without the disposable fixture switch, cleanup restore '
             if ($heldRestore.status -eq 'blocked' -and $earlierRestore) {
                 Add-Pass ($label + 'keeps its earlier root gate for ' + $case[0] + ' root')
