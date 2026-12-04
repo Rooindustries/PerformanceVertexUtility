@@ -40,6 +40,12 @@ public static class FakeHost {
         var completed = "{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"trusted\":";
         if (mode == "fields") { Console.WriteLine(completed + "\"yes\"}}"); return 0; }
         if (mode == "after") { Console.WriteLine(completed + "true}}"); return 1; }
+        var rest = ",\"status\":\"completed\",\"data\":{\"trusted\":true}}";
+        if (mode == "version-text") { Console.WriteLine("{\"schemaVersion\":\"1\"" + rest); return 0; }
+        if (mode == "version-flag") { Console.WriteLine("{\"schemaVersion\":true" + rest); return 0; }
+        var listed = completed.Replace("{\"trusted", "[{\"trusted") + "true}]}";
+        if (mode == "data-list") { Console.WriteLine(listed); return 0; }
+        if (mode == "answer-list") { Console.WriteLine("[" + completed + "true}}]"); return 0; }
         if (mode == "older") {
             Console.Write("{\"schemaVersion\":1,\"status\":\"failed\",");
             Console.WriteLine("\"error\":{\"message\":\"Unknown optimizer action.\"}}");
@@ -131,6 +137,19 @@ try {
         $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
         Check ($resumed.exit -eq 0 -and $enabled -and -not $recovery) ('In '+$run.label+', setup turns the same governor back on: '+$resumed.log)
     }
+    $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
+    $catalog=Join-Path $app 'backend\profiles\protected-processes.json'
+    Remove-Item -LiteralPath $catalog
+    $suspended=Invoke-Setup 'repair-suspend' $fullSetup 'Suspend' $clm $incoming
+    $disabled=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
+    $message='A repair over an install that lost its protected process list still suspends the governor: '
+    Check ($suspended.exit -eq 0 -and $disabled) ($message+$suspended.log)
+    $resumed=Invoke-Setup 'repair-resume' $fullSetup 'Resume' $clm $incoming
+    $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+    $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+    $message='After that repair, setup turns the governor back on: '
+    Check ($resumed.exit -eq 0 -and $enabled -and -not $recovery) ($message+$resumed.log)
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $catalog
     $acl=(Get-Item -LiteralPath $policy).GetAccessControl()
     Rename-Item -LiteralPath $policy -NewName (Split-Path $away -Leaf)
     [IO.Directory]::CreateDirectory((Join-Path $policy 'rules'))|Out-Null
@@ -150,6 +169,10 @@ try {
         hang='never answers'
         fields='answers without a yes or no'
         after='answers and then fails'
+        'version-text'='answers with its version as text'
+        'version-flag'='answers with its version as a yes or no'
+        'data-list'='answers with a list where its answer belongs'
+        'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
     }
     foreach($mode in $failures.Keys){
@@ -168,7 +191,6 @@ try {
     }
     $label='In Constrained Language Mode, over an older helper and with no new one, setup stops before skipping a governor'
     Test-Refused 'upgrade-alone' $fullSetup $label $clm
-    $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
     $suspended=Invoke-Setup 'upgrade-suspend' $fullSetup 'Suspend' $clm $incoming
     $disabled=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
     $message='In Constrained Language Mode, an upgrade over an older helper asks the new one and suspends the governor: '
