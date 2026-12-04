@@ -56,7 +56,7 @@ try {
         }catch{$cleanupErrors+=$case.name+': '+$_.Exception.Message}
     }
     Start-Sleep -Seconds 1
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    try{Remove-Item -LiteralPath $dir -Recurse -Force}catch{$cleanupErrors+=$dir+': '+$_.Exception.Message}
     if($cleanupErrors.Count){throw ('Task cleanup failed: '+($cleanupErrors -join '; '))}
 }
 $result.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
