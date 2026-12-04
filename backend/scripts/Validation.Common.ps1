@@ -71,15 +71,12 @@ function Publish-RooIndustriesValidationHost {
     if($git -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))){
         $gitArguments=@('-C',$RepoRoot,'ls-files','-z','--cached','--others','--exclude-standard','--')+$inputs
         $listing=New-Object Diagnostics.ProcessStartInfo $git.Source,(Join-RooIndustriesWindowsArguments $gitArguments)
-        $listing.UseShellExecute=$false
         $listing.RedirectStandardOutput=$true
         $listing.StandardOutputEncoding=New-Object Text.UTF8Encoding $false
-        $lister=[Diagnostics.Process]::Start($listing)
-        $listed=$lister.StandardOutput.ReadToEnd().Split([char[]]@([char]0),[StringSplitOptions]::RemoveEmptyEntries)
-        $lister.WaitForExit()
-        $listedCode=$lister.ExitCode
-        $lister.Dispose()
-        if($listedCode -ne 0){throw 'The build files could not be listed.'}
+        $lister=[RooIndustriesJobChild]::Start($listing)
+        try {$lister.Finish(60000,'Listing the build files')} finally {$lister.Dispose();$lister.Release()}
+        if($lister.ExitCode -ne 0){throw 'The build files could not be listed.'}
+        $listed=$lister.Output.Split([char[]]@([char]0),[StringSplitOptions]::RemoveEmptyEntries)
         $files=@($listed|Where-Object {-not @($_.Split('/')|Where-Object {$_ -in 'bin','obj'}).Count})
     } else {
         $manifest=Join-Path $RepoRoot 'source-verification.json'
@@ -127,13 +124,10 @@ function Publish-RooIndustriesValidationHost {
         if($value){$start.EnvironmentVariables[$name]=$value}
     }
     $start.EnvironmentVariables['DOTNET_CLI_TELEMETRY_OPTOUT']='1'
-    $process=[Diagnostics.Process]::Start($start)
-    $stdout=$process.StandardOutput.ReadToEndAsync()
-    $stderr=$process.StandardError.ReadToEndAsync()
-    $process.WaitForExit()
-    $code=$process.ExitCode
-    $log=$stdout.Result+$stderr.Result
-    $process.Dispose()
+    $publish=[RooIndustriesJobChild]::Start($start)
+    try {$publish.Finish(600000,'The optimizer host publish')} finally {$publish.Dispose();$publish.Release()}
+    $code=$publish.ExitCode
+    $log=$publish.Output+$publish.Error
     if($code -ne 0){throw ('The optimizer host publish failed: '+$log.Substring([Math]::Max(0,$log.Length-2000)))}
 }
 

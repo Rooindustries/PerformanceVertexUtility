@@ -1,5 +1,4 @@
 #if GOVERNOR_TEST_HOOKS
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -198,16 +197,10 @@ static class TestStorageExitChecks
 
     private static bool Stopped(string data, string policy, string mode = "--log-link-child")
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath!);
-        start.RedirectStandardOutput = true;
-        start.ArgumentList.Add(mode);
-        start.ArgumentList.Add(policy);
-        start.Environment["ROO_INDUSTRIES_TEST_DATA_ROOT"] = data;
-        start.Environment["ROO_INDUSTRIES_TEST_REGISTRY_ROOT"] = Markers;
-        using var child = Process.Start(start)!;
-        var output = child.StandardOutput.ReadToEnd();
-        child.WaitForExit();
-        return child.ExitCode == 1 && !output.Contains("continued") && output.Contains("marked test fixture folder");
+        var environment = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_DATA_ROOT"] = data };
+        environment["ROO_INDUSTRIES_TEST_REGISTRY_ROOT"] = Markers;
+        var (exit, output) = DataRootHarness.Child([mode, policy], environment);
+        return exit == 1 && !output.Contains("continued") && output.Contains("marked test fixture folder");
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
