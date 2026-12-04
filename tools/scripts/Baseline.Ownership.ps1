@@ -168,25 +168,36 @@ function New-Outcome([string]$State, [string]$Text) {
     [pscustomobject]@{ state = $State; text = $Text }
 }
 
-function Test-TaskStillTied($Trace, $Owned) {
-    try { $fresh = Get-ScheduledTask -TaskPath $Trace.task.TaskPath -TaskName $Trace.task.TaskName -ErrorAction Stop }
-    catch {
-        if ($_.CategoryInfo.Category -eq [Management.Automation.ErrorCategory]::ObjectNotFound) { return New-Outcome 'done' '(gone before removal)' }
-        return New-Outcome 'unchecked' ('(kept: could not check it before removal: ' + $_.Exception.Message + ')')
-    }
-    $Trace.task = $fresh
-    if (-not (Test-SuiteTrace $Trace $Owned)) { return New-Outcome 'kept' '(kept: its action changed before removal)' }
+function Get-TaskAction($Task) {
+    ConvertTo-Json -Compress -InputObject @($Task.Actions | ForEach-Object { [string]$_.Execute; [string]$_.Arguments; [string]$_.WorkingDirectory })
+}
+
+function Find-SuiteTask($Task) {
+    try { return Get-ScheduledTask -TaskPath $Task.TaskPath -TaskName $Task.TaskName -ErrorAction Stop }
+    catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_Task*,Get-ScheduledTask') { throw } }
+    $listed = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -eq $Task.TaskPath -and $_.TaskName -eq $Task.TaskName })
+    if ($listed.Count) { throw 'the scheduler reported it missing but still lists it' }
     return $null
 }
 
-function Remove-SuiteTrace($Trace, $Owned) {
+function Remove-SuiteTrace($Trace) {
     if ($Trace.task) {
-        $changed = Test-TaskStillTied $Trace $Owned
-        if ($changed) { return $changed }
-        $Trace.task | Stop-ScheduledTask -ErrorAction SilentlyContinue
-        $changed = Test-TaskStillTied $Trace $Owned
-        if ($changed) { return $changed }
-        $Trace.task | Unregister-ScheduledTask -Confirm:$false
+        $action = Get-TaskAction $Trace.task
+        foreach ($step in 'stopped', 'removed') {
+            try { $task = Find-SuiteTask $Trace.task }
+            catch { return New-Outcome 'unchecked' ('(kept: could not check it before removal: ' + $_.Exception.Message + ')') }
+            if (-not $task) { return New-Outcome 'done' '(gone before removal)' }
+            if ((Get-TaskAction $task) -cne $action) { return New-Outcome 'kept' '(kept: its action changed before removal)' }
+            try {
+                if ($step -eq 'stopped') { $task | Stop-ScheduledTask -ErrorAction Stop }
+                else { $task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop }
+            } catch {
+                $failure = $_.Exception.Message
+                try { if (-not (Find-SuiteTask $Trace.task)) { return New-Outcome 'done' '(gone before removal)' } }
+                catch { $failure += '; could not check it afterwards: ' + $_.Exception.Message }
+                return New-Outcome 'failed' ('(could not be ' + $step + ': ' + $failure + ')')
+            }
+        }
         return New-Outcome 'done' '(removed)'
     }
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Trace.key, $true)
@@ -217,9 +228,11 @@ function Get-FolderFate([string]$Path, [string]$Id) {
 }
 
 function Get-SuiteFolders($Record) {
-    try { $lines = [IO.File]::ReadAllLines($Record.fixtures) }
-    catch [IO.FileNotFoundException] { return }
-    catch {
+    try {
+        try { [void][IO.File]::GetAttributes($Record.fixtures) }
+        catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
+        $lines = [IO.File]::ReadAllLines($Record.fixtures)
+    } catch {
         [pscustomobject]@{ path = $Record.fixtures; marker = $null; fate = New-Outcome 'unchecked' ('(kept: its list of test folders could not be read: ' + $_.Exception.Message + ')') }
         return
     }
@@ -247,7 +260,7 @@ function Clear-SuiteRecord($Record) {
             $outcomes.Add((New-Outcome 'kept' ($trace.id + ' (kept: not tied to a test folder this suite made)')))
             continue
         }
-        try { $removal = Remove-SuiteTrace $trace $owned }
+        try { $removal = Remove-SuiteTrace $trace }
         catch { $removal = New-Outcome 'failed' ('(could not be removed: ' + $_.Exception.Message + ')') }
         $outcomes.Add((New-Outcome $removal.state ($trace.id + ' ' + $removal.text)))
     }
@@ -267,13 +280,14 @@ function Read-SuiteRecord($File) {
     if ((@($data.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'before,pid,run,started,suite,token') {
         return 'its fields are not the ones a runner writes'
     }
-    if (-not ($data.run -is [string] -and $data.run -cmatch '^[0-9a-f]{32}$')) { return 'its run ID is not valid' }
-    if (-not ($data.token -is [string] -and $data.token -cmatch '^[0-9a-f]{32}$')) { return 'its token is not valid' }
+    if (-not ($data.run -is [string] -and $data.run -cmatch '^[0-9a-f]{32}\z')) { return 'its run ID is not valid' }
+    if (-not ($data.token -is [string] -and $data.token -cmatch '^[0-9a-f]{32}\z')) { return 'its token is not valid' }
     if ($File.Name -cne ($data.token + '.json')) { return 'its file name does not match its token' }
     if (-not (($data.pid -is [int] -or $data.pid -is [long]) -and $data.pid -gt 0)) { return 'its runner process ID is not valid' }
     $started = 0L
-    if (-not ($data.started -is [string] -and $data.started -cmatch '^[1-9][0-9]{0,18}$' -and [long]::TryParse($data.started, [ref]$started))) { return 'its start time is not valid' }
-    if (-not ($data.suite -is [string] -and $data.suite -cmatch '^Test-[A-Za-z0-9.-]+\.ps1$')) { return 'its suite is not valid' }
+    $digits = [Globalization.NumberStyles]::None
+    if (-not ($data.started -is [string] -and $data.started -cmatch '^[1-9][0-9]{0,18}\z' -and [long]::TryParse($data.started, $digits, [Globalization.CultureInfo]::InvariantCulture, [ref]$started))) { return 'its start time is not valid' }
+    if (-not ($data.suite -is [string] -and $data.suite -cmatch '^Test-[A-Za-z0-9.-]+\.ps1\z')) { return 'its suite is not valid' }
     $before = @($data.before)
     $strange = @($before | Where-Object { -not ($_ -is [string] -and $_ -match '^(value|task) ') })
     if (-not ($data.before -is [array]) -or $strange.Count) { return 'its list of earlier values and tasks is not valid' }
@@ -283,12 +297,9 @@ function Read-SuiteRecord($File) {
     }
 }
 
-function Test-RunnerAlive($Record) {
-    $process = Get-Process -Id $Record.pid -ErrorAction SilentlyContinue
-    if (-not $process) { return $false }
-    try { return [string]$process.StartTime.ToFileTimeUtc() -eq $Record.started }
-    catch { return $true }
-    finally { $process.Dispose() }
+function Test-RunActive($Record) {
+    if (-not $script:BaselineLock) { throw 'Only a run that holds the Baseline lock can tell which runs ended.' }
+    return $Record.run -ceq $script:SuiteRun
 }
 
 function Clear-AbandonedSuites {
@@ -300,8 +311,8 @@ function Clear-AbandonedSuites {
             $messages.Add('Baseline record ' + $file.FullName + ' was kept and used for nothing: ' + $record)
             continue
         }
-        if (Test-RunnerAlive $record) {
-            $messages.Add('Baseline record ' + $file.FullName + ' was kept: runner process ' + $record.pid + ' is still running')
+        if (Test-RunActive $record) {
+            $messages.Add('Baseline record ' + $file.FullName + ' was kept: its run is still active')
             continue
         }
         Write-Host ('CLEARING what a stopped run recorded in ' + $file.Name)
