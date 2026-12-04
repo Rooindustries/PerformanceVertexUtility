@@ -12,14 +12,20 @@ function Add-DnsClientDohServerAddress {
  $script:entry
 }
 '@
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+trap {
+ $said=[RooIndustriesJobChild]::Report()
+ if($said){Write-Output ('Child output:'+$said)}
+ break
+}
 function Run-Helper([string]$body,[int]$timeout=15000){
  $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
  $start.Arguments='-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ROO_INDUSTRIES_OUTPUT_TEST)); & ([ScriptBlock]::Create($body))'))
  $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
- $process=[Diagnostics.Process]::new();$process.StartInfo=$start
- try{$process.Start()|Out-Null;$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync();if(-not $process.WaitForExit($timeout)){$process.Kill();$process.WaitForExit();throw 'Helper fixture timed out'};[Threading.Tasks.Task]::WaitAll(@($stdout,$stderr));if($process.ExitCode -ne 0){throw $stderr.Result};return $stdout.Result}finally{$process.Dispose()}
+ $process=[RooIndustriesJobChild]::Start($start)
+ try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json
@@ -28,7 +34,8 @@ Write-Host 'PASS native setter output cannot contaminate the structured readback
 $wrong=$source.Replace('$null=Write-Control $request.address $request.after','Write-Control $request.address $request.after')
 if($wrong -ceq $source){throw 'Negative control did not modify the output boundary'}
 $rejected=$false
-try{$null=(Run-Helper $wrong)|ConvertFrom-Json}catch{$rejected=$true}
+$mixed=Run-Helper $wrong
+try{$null=$mixed|ConvertFrom-Json}catch{$rejected=$true}
 if(-not $rejected){throw 'Negative control accepted mixed formatter output and JSON'}
 Write-Host 'PASS the original mixed-output behavior fails the same JSON boundary'
 $providers=@'
@@ -46,7 +53,7 @@ $stray=@($lines | Where-Object { $_ -notmatch '^ROO_INDUSTRIES_CONTROL \d+ ' })
 if($stray.Count -lt 1){throw ('The fixture output line did not reach standard output: '+($lines -join ' | '))}
 if(@($stray | Where-Object { [array]::IndexOf($lines,$_) -lt $firstIndex -or [array]::IndexOf($lines,$_) -gt $secondIndex }).Count){throw ('Output from one batch read leaked next to another address: '+($lines -join ' | '))}
 Write-Host ('PASS batched reads keep request order and keep each read''s stray output before its own result ('+$stray.Count+' stray lines before the second result)')
-function Modules([string]$path){'Import-Module Microsoft.PowerShell.Utility,CimCmdlets; $global:PSModuleAutoLoadingPreference=''None''; $env:PSModulePath='''+$path.Replace("'","''")+''''}
+function Modules([string]$path){'Import-Module Microsoft.PowerShell.Utility,CimCmdlets; $global:PSModuleAutoLoadingPreference=''None''; $env:PSModulePath='''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($path)+''''}
 $hidden=Modules (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-no-modules-'+[guid]::NewGuid().ToString('N')))
 $guarded=[ordered]@{
  'Windows Firewall'=[ordered]@{kind='firewall-profile';target='Public';property='enabled'}

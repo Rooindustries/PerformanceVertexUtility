@@ -103,7 +103,7 @@ function Start-UndoWhileHeld([Diagnostics.Process]$Process,[string]$Script,[hash
         $clock=[Diagnostics.Stopwatch]::StartNew();$entered=$null;$enteredAt=$null
         while($null -eq $entered -or $clock.Elapsed.TotalMilliseconds-$entered -lt $HoldMilliseconds){
             if($null -eq $entered -and -not (Test-MutexFree $gate)){$entered=$clock.Elapsed.TotalMilliseconds;$enteredAt=[DateTime]::Now}
-            if($null -eq $entered -and $child.process.HasExited){throw 'The undo finished without reaching the app lock.'}
+            if($null -eq $entered -and ($child.process.HasExited -or $clock.Elapsed.TotalSeconds -gt 60)){Wait-ClaimsChild $child 5|Out-Null;throw ('The undo finished without reaching the app lock: '+$child.job.Output+$child.job.Error)}
             [Threading.Thread]::Sleep(5)
         }
         $mutex.ReleaseMutex();$owned=$false

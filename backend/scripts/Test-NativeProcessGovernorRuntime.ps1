@@ -16,7 +16,7 @@ function Add-Pass {
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
+    Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
 }
 
 function Test-RequiredFile {
@@ -490,8 +490,6 @@ try {
         Add-Failure "Managed csc worker CPU overhead regressed versus previous baseline: CPU seconds per second $cscCpuRate > $baselineCpuRate or cpuDelta $($nativeMeasure.footprint.cpuTimeDeltaSeconds) > $($previousManagedCscBaseline.cpuTimeDeltaSeconds)"
     }
 
-    $residentOut = Join-Path $tempRoot 'powershell-resident-output.json'
-    $residentErr = Join-Path $tempRoot 'powershell-resident-error.txt'
     $residentArgs = @(
         '-NoProfile',
         '-ExecutionPolicy',
@@ -503,12 +501,16 @@ try {
         '-PollIntervalMilliseconds',
         '1000'
     )
-    $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -Wait -PassThru
-    $resident = Get-Content -LiteralPath $residentOut -Raw | ConvertFrom-Json
+    $residentStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments $residentArgs))
+    $residentStart.RedirectStandardOutput = $true
+    $residentStart.RedirectStandardError = $true
+    $residentProc = [RooIndustriesJobChild]::Start($residentStart)
+    try { $residentProc.Finish(120000, 'The PowerShell resident host') } finally { $residentProc.Dispose() }
+    $resident = $residentProc.Output | ConvertFrom-Json
     if ($residentProc.ExitCode -eq 0 -and $resident.actionId -eq 'backend.residentHost.start' -and $resident.footprint.privateBytes -gt 0 -and $resident.footprint.workingSetBytes -gt 0 -and $resident.footprint.cpuTimeDeltaSeconds -ge 0 -and $resident.footprint.averageCpuPercent -ge 0 -and $resident.footprint.handleCount -ge 0 -and $resident.footprint.processCount.after -gt 0 -and $resident.footprint.elapsedRuntimeSeconds -gt 0) {
         Add-Pass "PowerShell resident host footprint measured private=$($resident.footprint.privateBytes), workingSet=$($resident.footprint.workingSetBytes), cpuDelta=$($resident.footprint.cpuTimeDeltaSeconds), avgCpu=$($resident.footprint.averageCpuPercent), handles=$($resident.footprint.handleCount), processCount=$($resident.footprint.processCount.after), elapsed=$($resident.footprint.elapsedRuntimeSeconds)"
     } else {
-        $errText = if (Test-Path -LiteralPath $residentErr) { Get-Content -LiteralPath $residentErr -Raw } else { '' }
+        $errText = $residentProc.Error
         Add-Failure "PowerShell resident host footprint comparison failed: exit=$($residentProc.ExitCode) $errText"
     }
     if ($nativeMeasure.footprint.privateBytes -lt $resident.footprint.privateBytes -and $nativeMeasure.footprint.workingSetBytes -lt $resident.footprint.workingSetBytes) {

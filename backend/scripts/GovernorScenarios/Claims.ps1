@@ -93,7 +93,7 @@ function Start-ClaimsChild([string]$Body,[hashtable]$Values=@{}){
     if($redirect){$Values['fixtureLocal']=$script:claimsLocal;$Values['fixtureRoot']=$script:claimsData;$Values['fixtureHive']=Join-Path $script:claimsProfile ('hku-'+$id+'.dat')}
     $Values['resultPath']=Join-Path $script:scenarioRoot ('child-'+$id+'.json')
     $text="`$ErrorActionPreference='Stop'`r`n`$ProgressPreference='SilentlyContinue'`r`n"
-    foreach($key in $Values.Keys){$text+='$'+$key+"='"+([string]$Values[$key]).Replace("'","''")+"'`r`n"}
+    foreach($key in $Values.Keys){$text+='$'+$key+"='"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Values[$key])+"'`r`n"}
     $text+="function Wait-Signal([string]`$Path,[double]`$Seconds){`$clock=[Diagnostics.Stopwatch]::StartNew();while(-not (Test-Path -LiteralPath `$Path)){if(`$clock.Elapsed.TotalSeconds -gt `$Seconds){throw ('No signal '+`$Path)};Start-Sleep -Milliseconds 10}}`r`n"
     $setup=if($redirect){@'
 Add-Type -Path (Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs')
@@ -110,15 +110,14 @@ if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]:
     $file=Join-Path $script:scenarioRoot ('child-'+$id+'.ps1')
     [IO.File]::WriteAllText($file,$text,[Text.UTF8Encoding]::new($true))
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$file+'"'))
-    $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
-    $process=[Diagnostics.Process]::Start($info)
-    $script:probes.Add($process)
-    return [pscustomobject]@{process=$process;resultPath=$Values['resultPath'];output=$process.StandardOutput.ReadToEndAsync();error=$process.StandardError.ReadToEndAsync()}
+    $job=[RooIndustriesJobChild]::Start($info)
+    $script:probes.Add($job)
+    return [pscustomobject]@{process=$job.Process;job=$job;resultPath=$Values['resultPath']}
 }
 
 function Wait-ClaimsChild($Child,[int]$Seconds=240){
-    if(-not $Child.process.WaitForExit($Seconds*1000)){throw 'The child PowerShell did not finish in time.'}
-    if(-not (Test-Path -LiteralPath $Child.resultPath)){throw ('The child PowerShell wrote no result (exit '+$Child.process.ExitCode+'): '+$Child.error.Result+' '+$Child.output.Result)}
+    $Child.job.Finish($Seconds*1000,'The child PowerShell')
+    if($Child.job.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Child.resultPath)){$Child.job.Stop('The child PowerShell exited '+$Child.job.ExitCode+$(if(Test-Path -LiteralPath $Child.resultPath){''}else{' without a result'}))}
     $result=[IO.File]::ReadAllText($Child.resultPath)|ConvertFrom-Json
     if($result.error -is [string]){throw ('Child failed: '+$result.error)}
     return $result
@@ -939,8 +938,8 @@ $mutex.ReleaseMutex()
 '@
     $child=Start-ClaimsChild $body @{heldPath=$held;releasedPath=$released;hold=$Milliseconds}
     $null=Wait-Until {(Test-Path -LiteralPath $held) -or $child.process.HasExited} 30 20
-    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child|Out-Null;throw 'The gate holder did not take the governor gate.'}
-    return [pscustomobject]@{child=$child;held=$held;released=$released}
+    if(-not (Test-Path -LiteralPath $held)){Wait-ClaimsChild $child 5|Out-Null;throw ('The gate holder did not take the governor gate: '+$child.job.Output+$child.job.Error)}
+    return [pscustomobject]@{child=$child;held=$held;released=$released;deadline=[DateTime]::UtcNow.AddMilliseconds($Milliseconds+60000)}
 }
 
 function Get-ClaimsReleasedAt($Holder){return [DateTime]::Parse([IO.File]::ReadAllText($Holder.released),[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)}
@@ -949,7 +948,7 @@ function Watch-ClaimsDuringHold($Holder,[Diagnostics.Process]$Probe,[string]$Fie
     $seen=New-Object System.Collections.Generic.List[string]
     while(-not (Test-Path -LiteralPath $Holder.released)){
         $seen.Add([string](Read-Field $Probe $Field))
-        Start-Sleep -Milliseconds 200
+        if(-not (Test-Path -LiteralPath $Holder.released) -and (-not $Holder.child.job.Running -or [DateTime]::UtcNow -gt $Holder.deadline)){Wait-ClaimsChild $Holder.child 5|Out-Null;throw ('The gate holder ended before it released the governor gate: '+$Holder.child.job.Output+$Holder.child.job.Error)}else{Start-Sleep -Milliseconds 200}
     }
     return @($seen|Select-Object -Unique)
 }
@@ -1103,7 +1102,7 @@ function Test-ScenarioClaimsGameUndoLateField {
     $rule=New-Rule $path @{ioPriority=1}
     Save-ClaimsRule $rule $script:claimsRules $repo|Out-Null
     $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 24 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
-    Assert ($null -ne (Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 20 100)) 'Game priority raised the CPU priority while a rule owned the I/O priority'
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 20 100;Assert ($null -ne $raised) ('Game priority raised the CPU priority while a rule owned the I/O priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
     Start-Sleep -Milliseconds 2500
     $holder=Start-ClaimsGateHolder 5000
     Assert ((Read-Field $probe 'ioPriority') -eq 1) 'The rule-owned I/O priority was left alone'

@@ -14,8 +14,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')
+. (Join-Path $repoRoot 'backend\scripts\Validation.Common.Process.ps1')
 if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repoRoot ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
 New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
+$ResultsRoot = (Resolve-Path -LiteralPath $ResultsRoot).ProviderPath
+$invocation = [Guid]::NewGuid().ToString('N')
 function Get-ValidationTempPaths {
     $paths = @()
     foreach ($pattern in @('roo-industries-*','RooIndustriesBackend*','RooIndustriesNvidia*','RooIndustriesStutter*')) {
@@ -76,6 +79,9 @@ if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' 
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
+    $recordName = $test.BaseName + '.' + $invocation + '.deadline'
+    $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
+    $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
     Write-Host "RUN $($test.Name)"
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -90,16 +96,22 @@ foreach ($test in $testScripts) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $start
-    [void]$process.Start()
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
+    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $ResultsRoot $recordName
+    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
+    $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
+    $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
+    $job = [RooIndustriesJobChild]::Start($start, $true)
+    $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
-    $timedOut = -not $process.WaitForExit($timeoutSeconds * 1000)
+    $testNotes = New-Object System.Collections.Generic.List[string]
+    $timedOut = $false
+    try { $timedOut = -not $job.TryFinish($timeoutSeconds * 1000) }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add($_.Exception.Message)
+    }
     $exitCode = $null
     $leftoverProcesses = @()
-    $testNotes = New-Object System.Collections.Generic.List[string]
     if ($timedOut) {
         $tree = New-Object System.Collections.Generic.List[object]
         $snapshot = @()
@@ -150,28 +162,50 @@ foreach ($test in $testScripts) {
                 }
             })
         } catch { $testNotes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
-    } else { $exitCode = $process.ExitCode }
-    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 60000) }
-    catch { $testNotes.Add('Output reader wait failed: ' + $_.Exception.Message) }
-    $readers = @($stdout, $stderr)
-    $output = @('', '')
-    for ($index = 0; $index -lt $readers.Count; $index++) {
-        if ($readers[$index].Status -eq [Threading.Tasks.TaskStatus]::RanToCompletion) { $output[$index] = $readers[$index].GetAwaiter().GetResult() }
-        else {
-            $outputReaderFailure = $true
-            if ($readers[$index].IsFaulted -or $readers[$index].IsCanceled) { $output[$index] = '[output unavailable: reader failed]' }
-            else { $output[$index] = '[output unavailable: reader did not finish]' }
-        }
+    } else { $exitCode = $job.ExitCode }
+    try { $job.Dispose() }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
-    [IO.File]::WriteAllText($log, [string]$output[0])
-    $errorOutput = [string]$output[1]
-    if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
-    [IO.File]::WriteAllText($errorLog, $errorOutput)
-    $process.Dispose()
     $watch.Stop()
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $fired = $true
+    try { $fired = $signal.WaitOne(0) }
+    catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
+    $signal.Dispose()
+    try { [IO.File]::WriteAllText($log, $job.get_Output()) }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
+    }
+    $errorOutput = ''
+    try { $errorOutput = $job.get_Error() }
+    catch {
+        $outputReaderFailure = $true
+        $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message)
+    }
+    if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
+    try { [IO.File]::WriteAllText($errorLog, $errorOutput) }
+    catch {
+        $outputReaderFailure = $true
+        Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
+    }
+    $job.Release()
+    $report = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
+    $shown = $report.shown
+    foreach ($problem in $report.problems) {
+        $outputReaderFailure = $true
+        Write-Host "The deadline records for $($test.Name) could not be read: $problem"
+    }
+    if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
+    $missedDeadline = $fired -or $shown.Count -ne 0
     if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
+    if ($missedDeadline) {
+        Write-Host "DEADLINE $($test.Name) missed a child deadline:"
+        foreach ($item in $shown) { Write-Host $item }
+    }
+    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
 $buildExit = $null
 if ($BuildFrontend) {
@@ -193,7 +227,7 @@ if ($BuildFrontend) {
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }
 $newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
-$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
+$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut -or $_.missedDeadline}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
 Write-Host "Summary: $ResultsRoot\summary.json"
 if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 }).Count -gt 0 -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }

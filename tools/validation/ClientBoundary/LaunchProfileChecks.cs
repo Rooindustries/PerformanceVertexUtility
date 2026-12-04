@@ -77,9 +77,9 @@ static class LaunchProfileChecks
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var schtasks = Process.Start(start)!;
-        var output = schtasks.StandardOutput.ReadToEnd(); schtasks.StandardError.ReadToEnd(); schtasks.WaitForExit();
-        return (schtasks.ExitCode, output);
+        using var schtasks = RooIndustriesJobChild.Start(start);
+        schtasks.Finish(60000, "schtasks");
+        return (schtasks.ExitCode, schtasks.Output);
     }
     static Task<string?> UpdateBlocker(OptimizerService app) => new InstallGate(app.RecoverAndReadGameSessionsAsync,
         () => Task.FromResult(new LiveDataResult<string>("{\"active\":false}", null)), () => false, () => ("C:", long.MaxValue)).ReasonAsync();
@@ -87,8 +87,8 @@ static class LaunchProfileChecks
     {
         if (link.Contains('"') || target.Contains('"')) throw new ArgumentException("A junction path can't contain quotes.");
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        using var cmd = Process.Start(start)!;
-        cmd.StandardOutput.ReadToEnd(); cmd.StandardError.ReadToEnd(); cmd.WaitForExit();
+        using var cmd = RooIndustriesJobChild.Start(start);
+        cmd.Finish(60000, "mklink");
         return cmd.ExitCode;
     }
     static bool TaskExists(string sessionRoot) => Schtasks("/Query", "/TN", TaskName(sessionRoot)).Exit == 0;
@@ -214,7 +214,7 @@ static class LaunchProfileChecks
             var script = Path.Combine(repo, "backend", "scripts", "Invoke-ProtectedGameSession.ps1");
             if (failTaskDiscovery)
             {
-                var command = "function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & '" + script.Replace("'", "''") + "' -Action RemoveAll -OperationsRoot '" + (operationsRoot ?? operations).Replace("'", "''") + "' -ConfirmApply";
+                var command = "function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & " + RooIndustriesPowerShellText.Literal(script) + " -Action RemoveAll -OperationsRoot " + RooIndustriesPowerShellText.Literal(operationsRoot ?? operations) + " -ConfirmApply";
                 start.ArgumentList.Add("-EncodedCommand"); start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
             }
             else

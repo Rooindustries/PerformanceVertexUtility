@@ -80,7 +80,8 @@ static class GovernorRestoreChecks
             ExecutablePath = Environment.ProcessPath!, CpuSelection = null,
             Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") },
         };
-        using var probe = H.Start(["--probe-ready"]);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
         ProcessPolicyHost Governor() => new(store, process =>
             !string.Equals(Path.GetFileName(process.ExecutablePath), program, StringComparison.OrdinalIgnoreCase));
         PolicyHostState Restore() => Governor().Run(CancellationToken.None, TimeSpan.Zero);
@@ -96,7 +97,7 @@ static class GovernorRestoreChecks
             => " (got " + Priority() + ": " + string.Join(", ", Mine(state).Select(Shown)) + ")";
         try
         {
-            probe.StandardOutput.ReadLine();
+            probeJob.ReadLine(60000, "The ready probe");
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Governor().Tick();

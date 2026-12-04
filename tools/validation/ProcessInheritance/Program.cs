@@ -69,16 +69,16 @@ static class Fixture
         finally
         {
             exit.Set();
-            if (!launcher.WaitForExit(10000)) { launcher.Kill(); launcher.WaitForExit(); }
+            if (!launcher.WaitForExit(10000)) launcher.Kill();
             Directory.Delete(root, true);
         }
-        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up");
+        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + launcher.Output + launcher.Error));
     }
 
     public static void Launcher(string root, string eventName)
     {
         using var exit = EventWaitHandle.OpenExisting(eventName);
-        var children = new List<Process>();
+        var children = new List<RooIndustriesJobChild>();
         try
         {
             OperationFiles.Write(Path.Combine(root, "launcher-ready.json"), Environment.ProcessId);
@@ -100,8 +100,8 @@ static class Fixture
                 {
                     using (child)
                     {
-                        if (!child.WaitForExit(5000)) { child.Kill(); child.WaitForExit(); }
-                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + child.StandardError.ReadToEnd());
+                        if (!child.WaitForExit(5000)) child.Kill();
+                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + Said(child, "The inheritance child"));
                     }
                 }
                 catch (Exception error) { failures.Add(error); }
@@ -119,19 +119,24 @@ static class Fixture
         if (!exit.WaitOne(TimeSpan.FromMinutes(2))) throw new TimeoutException("Inheritance fixture was not released.");
     }
 
-    static Process Start(params string[] arguments)
+    static RooIndustriesJobChild Start(params string[] arguments)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        return Process.Start(start) ?? throw new InvalidOperationException("Inheritance fixture did not start.");
+        return RooIndustriesJobChild.Start(start);
     }
-    static void WaitFor(string path, Process launcher)
+    static string Said(RooIndustriesJobChild process, string label)
+    {
+        process.Finish(10000, label);
+        return process.Output + process.Error;
+    }
+    static void WaitFor(string path, RooIndustriesJobChild launcher)
     {
         var clock = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
-            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + launcher.StandardError.ReadToEnd());
-            if (clock.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("The inheritance fixture did not report readiness.");
+            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + Said(launcher, "The launcher"));
+            if (clock.Elapsed > TimeSpan.FromSeconds(10)) launcher.Stop("The inheritance fixture did not report readiness");
             Thread.Sleep(20);
         }
     }

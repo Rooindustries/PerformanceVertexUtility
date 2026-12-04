@@ -7,7 +7,7 @@ using RooIndustries.Optimizer;
 
 static class MissingCommandChecks
 {
-    static string Hidden(string modules) => "Import-Module Microsoft.PowerShell.Utility,CimCmdlets; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath='" + modules.Replace("'", "''") + "'\n";
+    static string Hidden(string modules) => "Import-Module Microsoft.PowerShell.Utility,CimCmdlets; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" + RooIndustriesPowerShellText.Literal(modules) + "\n";
     const string Provider = """
 function Get-CimInstance {
  param([string]$Namespace,[string]$ClassName,[string]$Filter)
@@ -175,11 +175,10 @@ function Invoke-CimMethod {
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command }) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new IOException("Could not start Windows PowerShell.");
-        var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(120000)) { process.Kill(true); throw new IOException("Windows PowerShell timed out: " + command); }
-        if (process.ExitCode != 0) throw new IOException("Windows PowerShell failed: " + command + ": " + errors.Result.Trim());
-        return output.Result.Trim();
+        using var process = RooIndustriesJobChild.Start(start);
+        process.Finish(120000, "Windows PowerShell running " + command);
+        if (process.ExitCode != 0) throw new IOException("Windows PowerShell failed: " + command + ": " + process.Error.Trim());
+        return process.Output.Trim();
     }
 
     public static void RunReal(Action<bool, string> check, string repo, string evidence)
@@ -198,7 +197,7 @@ function Invoke-CimMethod {
         {
             check(rows.Length > 0, "The catalog has Defender rows to apply and undo");
             var broken = BrokenModule(folder.FullName, "BrokenDefender", LoadFailure, "Get-MpPreference", "Set-MpPreference");
-            var import = WindowsPowerShell("$env:PSModulePath='" + broken.Replace("'", "''") + "'; try { Import-Module BrokenDefender; 'loaded' } catch { $_.Exception.Message }");
+            var import = WindowsPowerShell("$env:PSModulePath=" + RooIndustriesPowerShellText.Literal(broken) + "; try { Import-Module BrokenDefender; 'loaded' } catch { $_.Exception.Message }");
             check(import.Contains(LoadFailure, StringComparison.Ordinal), "The failing-to-load fixture's Defender commands really fail to import: " + import);
             (string Commands, Func<object, Process> Launcher)[] states =
             [

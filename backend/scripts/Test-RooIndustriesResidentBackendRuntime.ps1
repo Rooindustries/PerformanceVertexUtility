@@ -17,7 +17,7 @@ function Add-Pass {
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
+    Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
 }
 
 function Test-RequiredFile {
@@ -141,23 +141,22 @@ function Invoke-Footprint {
         '-PollIntervalMilliseconds', '1000', '-BudgetProfilePath', $budgetProfilePath
     )
     $arguments = Join-RooIndustriesWindowsArguments $arguments
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden `
-        -RedirectStandardOutput $footprintOut -RedirectStandardError $footprintErr -PassThru
-    $null = $proc.Handle
-    $readySeen = $false
-    if ($Ready) {
-        $readySeen = Wait-Ready $Ready $proc
+    $sampler = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
+        RedirectStandardError = $true; Arguments = $arguments }
+    $proc = [RooIndustriesJobChild]::Start($sampler)
+    try {
+        $readySeen = $Ready -and (Wait-Ready $Ready $proc.Process)
         if ($readySeen -and $script:onReady) { & $script:onReady }
-    }
-    $proc.WaitForExit()
-    $footprint = Get-Content -LiteralPath $footprintOut -Raw | ConvertFrom-Json
+        $proc.Finish(($Seconds + 120) * 1000, 'The footprint sampler')
+    } finally { $proc.Dispose() }
+    $footprint = $proc.Output | ConvertFrom-Json
     $missing = @($footprintRequired | Where-Object { $footprint.PSObject.Properties.Name -notcontains $_ })
     if ($missing.Count -eq 0) {
         Add-Pass "A $($footprint.status) footprint result carries every field the contract requires"
     } else {
         Add-Failure "A $($footprint.status) footprint result is missing required fields: $($missing -join ', ')"
     }
-    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen }
+    return [pscustomobject]@{ exitCode = $proc.ExitCode; result = $footprint; readySeen = $readySeen; said = $proc.Output + $proc.Error }
 }
 
 function Wait-Ready {
@@ -176,7 +175,7 @@ function Measure-Governor {
     $run = Invoke-Footprint $policyRoot $id $window ([string]$script:governor.CreationFileTime)
     $footprint = $run.result
     if ($run.exitCode -ne 0) {
-        $errorText = if (Test-Path -LiteralPath $footprintErr) { Get-Content -LiteralPath $footprintErr -Raw } else { '' }
+        $errorText = $run.said
         Add-Failure "Footprint measurement host exited with code $($run.exitCode): $errorText"
     }
     $measured = $footprint.residentProcess
@@ -490,8 +489,6 @@ try {
     $window = [int](Read-RooIndustriesJsonFile $budgetProfilePath).measurement.idleSampleDurationSeconds
     $schemaPath = Join-Path $repoRoot 'backend\contracts\roo-industries-backend-contracts.schema.json'
     $footprintRequired = @((Read-RooIndustriesJsonFile $schemaPath).'$defs'.backendFootprintResult.required)
-    $footprintOut = Join-Path $tempRoot 'footprint-output.json'
-    $footprintErr = Join-Path $tempRoot 'footprint-error.txt'
 
     $decoyRoot = Join-Path $tempRoot 'other-rules'
     $null = New-Item -ItemType Directory -Path $decoyRoot -Force
@@ -637,24 +634,26 @@ try {
     $suspended.Add($denied)
     $denied.DenyTermination()
     $limitedOut = Join-Path $tempRoot 'limited-open.txt'
-    $limitedScript = @(
+    $limitedScript = Format-RooIndustriesScript (@(
         '$signature = ''[DllImport("kernel32.dll", SetLastError = true)]'''
         '$signature += '' public static extern IntPtr OpenProcess(uint a, bool i, int p);'''
         'Add-Type -MemberDefinition $signature -Name Opener -Namespace Limited'
         ('$handle = [Limited.Opener]::OpenProcess(0x20, $false, ' + $denied.Id + ')')
         '$code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()'
         '$result = if ($handle -eq [IntPtr]::Zero) { "refused $code" } else { "opened" }'
-        ('[IO.File]::WriteAllText(''' + $limitedOut + ''', $result)')
-    ) -join "`n"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($limitedScript))
-    $console = Join-Path $env:SystemRoot 'System32\conhost.exe'
-    $limitedLine = '/trustlevel:0x20000 "' + $console + ' --headless powershell.exe -NoProfile -NonInteractive'
-    $limitedLine += ' -ExecutionPolicy Bypass -EncodedCommand ' + $encoded + '"'
-    $runas = Join-Path $env:SystemRoot 'System32\runas.exe'
-    $null = Start-Process -FilePath $runas -ArgumentList $limitedLine -WindowStyle Hidden -PassThru -Wait
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) } else { 'no answer' }
+        '[IO.File]::WriteAllText(''OUT.tmp'', $result)'
+        '[IO.File]::Move(''OUT.tmp'', ''OUT'')'
+    ) -join "`n") @{ OUT = $limitedOut }
+    $limitedLaunches = New-Object System.Collections.Generic.List[object]
+    try {
+        $launch = Start-RooIndustriesLimited $tempRoot $limitedScript $limitedLaunches
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not (Test-Path -LiteralPath $limitedOut) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        $limitedResult = if (Test-Path -LiteralPath $limitedOut) { [IO.File]::ReadAllText($limitedOut) }
+        else { 'no answer: ' + (Get-RooIndustriesLimitedSaid $launch) }
+    } finally {
+        foreach ($problem in @(Close-RooIndustriesLimited $limitedLaunches 30)) { Add-Failure "The limited check's cleanup: $problem" }
+    }
     if ($limitedResult -like 'refused*') {
         Add-Pass "A user without administrator rights cannot open the fixture to write its memory: $limitedResult"
     } else {
@@ -973,7 +972,7 @@ try {
     if (-not $silent.readySeen -and -not $runner.HasExited -and $silent.result.status -eq 'failed') {
         Add-Pass 'When the sampler never signals a first reading, the governor is not stopped and the case fails'
     } else {
-        $seen = "signal=$($silent.readySeen) ended=$($runner.HasExited)"
+        $seen = "signal=$($silent.readySeen) ended=$($runner.HasExited) sampler: $($silent.said)"
         Add-Failure "The governor was stopped without a first-reading signal: $seen"
     }
     if ($runner.HasExited) { $runner = Start-ManualGovernor }
@@ -989,13 +988,11 @@ try {
     if ($failed.readySeen -and $exited -and $null -eq $failed.result.budgetEvaluation) {
         Add-Pass 'A governor that exits after the first reading fails the measurement instead of passing it'
     } else {
-        Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message"
+        Add-Failure "A governor that exited after the first reading was not reported: $($failed.result.status) $message $($failed.said)"
     }
     Assert-Clean (Remove-Governor)
     foreach ($decoy in $decoys) { Stop-RooIndustriesValidationProcess $decoy }
 
-    $residentOut = Join-Path $tempRoot 'resident-output.json'
-    $residentErr = Join-Path $tempRoot 'resident-error.txt'
     $residentArgs = @(
         '-NoProfile',
         '-ExecutionPolicy',
@@ -1007,14 +1004,17 @@ try {
         '-PollIntervalMilliseconds',
         '1000'
     )
-    $residentProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $residentArgs) -WindowStyle Hidden -RedirectStandardOutput $residentOut -RedirectStandardError $residentErr -Wait -PassThru
-    if ($null -eq $residentProc.ExitCode -or $residentProc.ExitCode -eq 0) {
+    $residentStart = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
+        RedirectStandardError = $true; Arguments = (Join-RooIndustriesWindowsArguments $residentArgs) }
+    $residentProc = [RooIndustriesJobChild]::Start($residentStart)
+    try { $residentProc.Finish(120000, 'The bounded resident host') } finally { $residentProc.Dispose() }
+    if ($residentProc.ExitCode -eq 0) {
         Add-Pass "Bounded resident host process exited cleanly: pid=$($residentProc.Id)"
     } else {
-        $errText = if (Test-Path -LiteralPath $residentErr) { Get-Content -LiteralPath $residentErr -Raw } else { '' }
+        $errText = $residentProc.Error
         Add-Failure "Bounded resident host exited with code $($residentProc.ExitCode): $errText"
     }
-    $resident = Get-Content -LiteralPath $residentOut -Raw | ConvertFrom-Json
+    $resident = $residentProc.Output | ConvertFrom-Json
     if ($resident.actionId -eq 'backend.residentHost.start' -and $resident.status -eq 'completed' -and $resident.bounds.boundedForegroundSession -eq $true -and $resident.bounds.unboundedLoop -eq $false -and $resident.pollCount -gt 0) {
         Add-Pass "Resident host completed bounded foreground session with $($resident.pollCount) poll(s)"
     } else {

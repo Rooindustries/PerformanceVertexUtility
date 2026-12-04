@@ -268,9 +268,8 @@ static class NativeControlChecks
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), name)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(30000)) { process.Kill(true); throw new IOException("Fixture command timed out."); }
-        Task.WaitAll(output, errors); return (process.ExitCode, output.Result + errors.Result);
+        using var process = RooIndustriesJobChild.Start(start);
+        process.Finish(30000, "Fixture command " + name);
+        return (process.ExitCode, process.Output + process.Error);
     }
 }

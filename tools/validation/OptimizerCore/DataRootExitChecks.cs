@@ -25,8 +25,9 @@ static partial class DataFolderChecks
 
     private static void TimerState(Action<bool, string> check)
     {
-        using var probe = H.Start(["--probe-ready"]);
-        probe.StandardOutput.ReadLine();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        probeJob.ReadLine(60000, "The ready probe");
         using var lookalike = H.Start(["--timer-worker-fake"]);
         using var fake = H.Start(["--timer-worker-fake", "--timer-worker"]);
         var csrss = Process.GetProcessesByName("csrss").FirstOrDefault()?.Id ?? 4;
@@ -145,14 +146,15 @@ static partial class DataFolderChecks
         {
             Legacy(strayRoot, ("A.txt", "A"), ("B.txt", "B"));
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "5000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached", ["ROO_INDUSTRIES_TEST_MIGRATION_STRAY_PAUSE_MS"] = "250" };
-            using var child = H.Start(["--child-secure-data", strayRoot], env);
+            using var child = H.Job(["--child-secure-data", strayRoot], env);
             var clock = Stopwatch.StartNew();
             while (Directory.Exists(strayRoot) && clock.Elapsed < TimeSpan.FromSeconds(40)) Thread.Sleep(50);
-            using var writer = H.Start(["--child-writer", strayRoot, "9000", "6"]);
-            var childOutput = child.StandardOutput.ReadToEnd() + child.StandardError.ReadToEnd();
-            child.WaitForExit(60000);
-            var writerOutput = writer.StandardOutput.ReadToEnd();
-            writer.WaitForExit(30000);
+            using var writer = H.Job(["--child-writer", strayRoot, "9000", "6"]);
+            child.Finish(60000, "The data folder protection");
+            writer.Finish(30000, "The folder writer");
+            if (writer.ExitCode != 0) throw new InvalidOperationException("The folder writer failed: " + writer.Output + writer.Error);
+            var childOutput = child.Output + child.Error;
+            var writerOutput = writer.Output;
             check(child.ExitCode == 0 && childOutput.Contains("SECURED"), "A writer that recreates the data folder six times while it is being protected does not stop the migration: " + childOutput.Trim() + " / " + writerOutput.Trim());
             check(PolicyRootSecurity.Problem(strayRoot, DataFolder.Kind) is null && H.Read(Path.Combine(strayRoot, "A.txt")) == "A" && H.Read(Path.Combine(strayRoot, "B.txt")) == "B", "The protected data folder keeps the original data after the writer interfered");
             var count = int.Parse(System.Text.RegularExpressions.Regex.Match(writerOutput, @"recreated (\d+)").Groups[1].Value);

@@ -6,6 +6,7 @@ param(
     [string]$BaseHarnessSha256 = $env:ROO_INDUSTRIES_LEGACY_BASE_HARNESS_SHA256
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 # Each suite run takes the harness's own Enter-ChangeLock under a lock name of its own, so suites and real harness runs on one PC
 # don't wait on each other. The alias that selects it is set only inside the suite's own scopes and child processes.
 $testChangeLock = 'Global\RooIndustries.LeanClientOptimizer.Changes.Test.' + [guid]::NewGuid().ToString('N')
@@ -1392,9 +1393,7 @@ if (-not $restored.success) { exit 1 }
 '@
         Set-Content -LiteralPath $processScript -Value $processBody -Encoding UTF8
         function Start-DependentProcess([string]$Arguments) {
-            $start=[Diagnostics.ProcessStartInfo]::new([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName,$Arguments)
-            $start.UseShellExecute=$false
-            [Diagnostics.Process]::Start($start)
+            [RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName,$Arguments))
         }
         function Invoke-DependentProcess([switch]$Interrupt,[switch]$CompletionInterrupt) {
             $state=Join-Path $DataRoot 'service-state.xml'
@@ -1404,10 +1403,11 @@ if (-not $restored.success) { exit 1 }
             $arguments='-NoProfile -File "'+$processScript+'" -Harness "'+$HarnessPath+'" -FixtureManifest "'+$ManifestPath+'" -Root "'+$DataRoot+'" -Backup "'+$BackupPath+'" -State "'+$state+'" -Result "'+$result+'"'
             if ($Interrupt) { $arguments+=' -Interrupt' }
             if ($CompletionInterrupt) { $arguments+=' -CompletionInterrupt' }
-            $process=Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+            $process=Start-DependentProcess $arguments
+            try { $process.Finish(120000,'The restarted Undo') } finally { $process.Dispose() }
             $script:fakeServices=Import-Clixml -LiteralPath $state
             if ($Interrupt -or $CompletionInterrupt) { return $process.ExitCode }
-            Assert ($process.ExitCode -eq 0) 'The restarted Undo process completes'
+            Assert ($process.ExitCode -eq 0) ('The restarted Undo process completes ('+$process.Output+$process.Error+')')
             Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
         }
         $restoredState='Probe=Automatic/Running ProbeDep=Manual/Running ProbeDepChild=Manual/Running ProbeIdle=Manual/Stopped'
@@ -1427,7 +1427,7 @@ if (-not $restored.success) { exit 1 }
             try {
                 $clock=[Diagnostics.Stopwatch]::StartNew()
                 while (-not (Test-Path -LiteralPath ($firstResult+'.ready'))) {
-                    if ($first.HasExited -or $clock.Elapsed.TotalSeconds -gt 15) { throw 'First Undo did not reach the read barrier' }
+                    if ($first.HasExited -or $clock.Elapsed.TotalSeconds -gt 15) { $first.Stop('First Undo did not reach the read barrier') }
                     Start-Sleep -Milliseconds 20
                 }
                 $hash=(Get-FileHash -LiteralPath $BackupPath).Hash
@@ -1457,17 +1457,17 @@ if (-not $restored.success) { exit 1 }
                 $clock.Restart()
                 $second=Start-DependentProcess ($arguments+' -Result "'+$secondResult+'" -Barrier AfterRead'+$latestArgument)
                 while (-not $second.HasExited -and -not (Test-Path -LiteralPath ($secondResult+'.ready'))) {
-                    if ($clock.Elapsed.TotalSeconds -gt 10) { throw 'Competing Undo neither refused nor reached the read barrier' }
+                    if ($clock.Elapsed.TotalSeconds -gt 10) { $second.Stop('Competing Undo neither refused nor reached the read barrier') }
                     Start-Sleep -Milliseconds 20
                 }
                 $staleRead=Test-Path -LiteralPath ($secondResult+'.ready')
                 if (-not $staleRead) {
-                    $second.WaitForExit()
+                    $second.Finish(60000,'The competing Undo')
                     $busy=Get-Content -LiteralPath $secondResult -Raw|ConvertFrom-Json
                     Test-DependentCase ($second.ExitCode -eq 2 -and $busy.error -like '*Apply or Undo is running*' -and @($busy.calls).Count -eq 0 -and $busy.backupReads -eq 0 -and $clock.Elapsed.TotalSeconds -lt 10 -and (Get-FileHash -LiteralPath $BackupPath).Hash -ceq $hash) 'A competing confirmed Undo refuses as busy before selecting or reading a backup or any service write'
                 }
                 [IO.File]::WriteAllText(($firstResult+'.release'),'continue')
-                if (-not $first.WaitForExit(20000)) { throw 'First Undo did not finish' }
+                if (-not $first.WaitForExit(20000)) { $first.Stop('First Undo did not finish') }
                 $firstOutput=Get-Content -LiteralPath $firstResult -Raw|ConvertFrom-Json
                 $saved=Get-Content -LiteralPath $BackupPath -Raw|ConvertFrom-Json
                 Test-DependentCase ($first.ExitCode -eq 0 -and $firstOutput.result.success -and -not $firstOutput.markerRegressed -and @($saved.services[0].dependents|Where-Object restoreComplete -EQ $true).Count -eq 2) 'The lock holder completes both dependents across atomic backup replacements'
@@ -1478,7 +1478,7 @@ if (-not $restored.success) { exit 1 }
                 Test-DependentCase ($script:fakeServices.ProbeDep.status -ceq 'Running' -and $script:fakeServices.ProbeDepChild.status -ceq 'Stopped') 'The external stop affects only the child after both completions are saved'
                 if ($staleRead) {
                     [IO.File]::WriteAllText(($secondResult+'.release'),'continue')
-                    if (-not $second.WaitForExit(20000)) { throw 'Delayed Undo did not finish' }
+                    if (-not $second.WaitForExit(20000) -or $second.ExitCode -ne 0) { $second.Stop('Delayed Undo did not finish with exit 0') }
                     $script:fakeServices=Import-Clixml -LiteralPath $state
                     $replayed=Get-Content -LiteralPath $secondResult -Raw|ConvertFrom-Json
                 } else { $replayed=Invoke-DependentProcess }
@@ -1487,7 +1487,6 @@ if (-not $restored.success) { exit 1 }
             } finally {
                 foreach ($process in @($first,$second)) {
                     if ($null -eq $process) { continue }
-                    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
                     $process.Dispose()
                 }
             }
@@ -1506,22 +1505,21 @@ if (-not $restored.success) { exit 1 }
             try {
                 $clock=[Diagnostics.Stopwatch]::StartNew()
                 while (-not (Test-Path -LiteralPath ($result+'.ready'))) {
-                    if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 15) { throw 'Undo did not reach the completion barrier' }
+                    if ($process.HasExited -or $clock.Elapsed.TotalSeconds -gt 15) { $process.Stop('Undo did not reach the completion barrier') }
                     Start-Sleep -Milliseconds 20
                 }
                 $saved=Get-Content -LiteralPath $BackupPath -Raw|ConvertFrom-Json
                 Test-DependentCase (@($saved.services[0].dependents|Where-Object {$_.name -ceq 'ProbeDep' -and $_.restoreComplete -eq $true}).Count -eq 1 -and @($saved.services[0].dependents|Where-Object {$_.name -ceq 'ProbeDepChild' -and $_.restoreAttempted -eq $true}).Count -eq 0) 'The process is paused after durable completion and before its child is attempted'
                 $hash=(Get-FileHash -LiteralPath $BackupPath).Hash
                 $busyResult=Join-Path $DataRoot 'crash-busy-result.json'
-                $contender=Start-Process -FilePath $exe -ArgumentList ($arguments+' -Result "'+$busyResult+'"') -Wait -PassThru -NoNewWindow
+                $contender=Start-DependentProcess ($arguments+' -Result "'+$busyResult+'"')
                 try {
+                    $contender.Finish(120000,'The contending Undo')
                     $busy=Get-Content -LiteralPath $busyResult -Raw|ConvertFrom-Json
                     Test-DependentCase ($contender.ExitCode -eq 2 -and $busy.error -like '*Apply or Undo is running*' -and @($busy.calls).Count -eq 0 -and $busy.backupReads -eq 0 -and (Get-FileHash -LiteralPath $BackupPath).Hash -ceq $hash) 'The same lock stays exclusive after atomic attempt and completion saves'
                 } finally { $contender.Dispose() }
-                Stop-Process -Id $process.Id -Force
-                $process.WaitForExit()
+                $process.Kill()
             } finally {
-                if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
                 $process.Dispose()
             }
             $script:fakeServices=Import-Clixml -LiteralPath $state
@@ -1832,8 +1830,8 @@ if (-not $restored.success) { exit 1 }
                     $arguments='-NoProfile -File "'+$processScript+'" -Harness "'+$HarnessPath+'" -FixtureManifest "'+$ManifestPath+'" -Root "'+$DataRoot+'" -Backup "'+$Path+'" -State "'+$state+'" -Result "'+$result+'"'
                     if ($Latest) { $arguments+=' -Latest' }
                     $published=(Get-FileHash -LiteralPath $Path).Hash
-                    $early=Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow
-                    try { $script:raced=@{exit=$early.ExitCode;output=(Get-Content -LiteralPath $result -Raw|ConvertFrom-Json);unchanged=(Get-FileHash -LiteralPath $Path).Hash -ceq $published} } finally { $early.Dispose() }
+                    $early=[RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($exe,$arguments))
+                    try { $early.Finish(120000,'The racing Undo'); $script:raced=@{exit=$early.ExitCode;output=(Get-Content -LiteralPath $result -Raw|ConvertFrom-Json);unchanged=(Get-FileHash -LiteralPath $Path).Hash -ceq $published} } finally { $early.Dispose() }
                     $script:fakeServices=Import-Clixml -LiteralPath $state
                 }
             }
@@ -2040,24 +2038,21 @@ $undoError=$null
 try { . $Harness -Action RollbackModule -ModuleId fixture -ManifestPath $LockManifest -DataRoot $LockRoot -ConfirmApply | Out-Null } catch { $undoError=$_.Exception.Message }
 ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -LiteralPath alias:Enter-ChangeLock);undo=$undoError}
 '@
-            $sessionOutput=& $exe -NoProfile -File $session -SuitePath $PSCommandPath -Harness $HarnessPath -LockManifest $lockManifest -LockRoot $lockRoot
-            $dotted=($sessionOutput|Select-Object -Last 1)|ConvertFrom-Json
-            Assert ($dotted.suite -in 'The base/new apply comparison requires Windows.','The exact base harness source receipt is required.' -and -not $dotted.alias -and $dotted.undo -ceq $busy) ('A dot-sourced Undo after a dot-sourced suite run uses the machine-wide change lock ('+($sessionOutput -join ' ')+')')
+            $sessionArguments='-NoProfile -File "'+$session+'" -SuitePath "'+$PSCommandPath+'" -Harness "'+$HarnessPath+'" -LockManifest "'+$lockManifest+'" -LockRoot "'+$lockRoot+'"'
+            $sessionChild=[RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]@{FileName=$exe;Arguments=$sessionArguments;RedirectStandardOutput=$true;RedirectStandardError=$true})
+            try { $sessionChild.Finish(180000,'The change-lock session') } finally { $sessionChild.Dispose() }
+            $dotted=(($sessionChild.Output.Trim() -split "`r?`n")|Select-Object -Last 1)|ConvertFrom-Json
+            Assert ($sessionChild.ExitCode -eq 0 -and $dotted.suite -in 'The base/new apply comparison requires Windows.','The exact base harness source receipt is required.' -and -not $dotted.alias -and $dotted.undo -ceq $busy) ('A dot-sourced Undo after a dot-sourced suite run uses the machine-wide change lock ('+$sessionChild.Output+' '+$sessionChild.Error+')')
             foreach ($name in 'Apply','Undo') {
                 $arguments=(@($runs[$name].GetEnumerator()|ForEach-Object {'-'+$_.Key+' "'+$_.Value+'"'})+'-ConfirmApply') -join ' '
-                $run=[Diagnostics.ProcessStartInfo]::new($exe,('-NoProfile -File "'+$HarnessPath+'" '+$arguments))
-                $run.UseShellExecute=$false
-                $run.RedirectStandardOutput=$true
-                $run.RedirectStandardError=$true
-                $child=[Diagnostics.Process]::Start($run)
+                $run=[Diagnostics.ProcessStartInfo]@{FileName=$exe;Arguments=('-NoProfile -File "'+$HarnessPath+'" '+$arguments);RedirectStandardOutput=$true;RedirectStandardError=$true}
+                $child=[RooIndustriesJobChild]::Start($run)
                 try {
-                    $output=$child.StandardOutput.ReadToEndAsync()
-                    $errors=$child.StandardError.ReadToEnd()
-                    $child.WaitForExit()
-                    $exit=$child.ExitCode
+                    $child.Finish(180000,('The -File '+$name))
+                    $output,$errors,$exit=$child.Output,$child.Error,$child.ExitCode
                 } finally { $child.Dispose() }
                 $fileRefused=$exit -ne 0 -and ($errors -replace "\x1b\[[0-9;]*m",'' -replace '[^A-Za-z]','') -clike ('*'+($busy -replace '[^A-Za-z]','')+'*') -and $errors -notlike '*No backups found*'
-                if (-not $fileRefused) { Write-Host ('-File run exited '+$exit+': '+$errors+$output.Result) }
+                if (-not $fileRefused) { Write-Host ('-File run exited '+$exit+': '+$errors+$output) }
                 Assert $fileRefused ('A confirmed '+$name+' started with -File refuses while another process holds the machine-wide change lock')
                 $refused=$null
                 $hashArgs=$runs[$name]
@@ -2951,6 +2946,6 @@ public static class RooIndustriesLegacyFixtureRaw {
         } finally { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($comparisonSubkey,$false) }
         Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($comparisonSubkey)) 'The apply-comparison fixture is removed'
     } }
-} finally {
+} catch {$said=[RooIndustriesJobChild]::Report();if($said){Write-Output ('Child output:'+$said)};throw} finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

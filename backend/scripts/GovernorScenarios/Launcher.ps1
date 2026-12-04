@@ -421,7 +421,7 @@ function Test-ScenarioLauncherOwnEnvironment {
     $local=$script:claimsLocal
     $marker=Join-Path $script:scenarioRoot 'env-markers'
     [IO.Directory]::CreateDirectory($marker)|Out-Null
-    $body=". '"+(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1').Replace("'","''")+"'; @{root=(Get-RooIndustriesLocalDataRoot);profile=`$env:USERPROFILE;local=`$env:LOCALAPPDATA;temp=`$env:TEMP}|ConvertTo-Json -Compress"
+    $body=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'))+"'; @{root=(Get-RooIndustriesLocalDataRoot);profile=`$env:USERPROFILE;local=`$env:LOCALAPPDATA;temp=`$env:TEMP}|ConvertTo-Json -Compress"
     $project=Join-Path $script:scenarioRoot 'launcher-fixture'
     [IO.Directory]::CreateDirectory($project)|Out-Null
     Copy-Item -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios\Launcher.Fixture.cs') -Destination (Join-Path $project 'Program.cs')
@@ -446,8 +446,8 @@ function Test-ScenarioLauncherOwnEnvironment {
             $info=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))))
             $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.CreateNoWindow=$true
             foreach($name in @('USERPROFILE','LOCALAPPDATA')){if($null -eq $poison[$name]){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$poison[$name]}}
-            $child=[Diagnostics.Process]::Start($info);$script:probes.Add($child)
-            $answer=$child.StandardOutput.ReadToEnd();$problem=$child.StandardError.ReadToEnd();$child.WaitForExit()
+            $child=[RooIndustriesJobChild]::Start($info);$script:probes.Add($child)
+            $child.Finish(120000,'The launcher child');$answer=$child.Output;$problem=$child.Error
             $resolved=if($child.ExitCode -eq 0){$answer|ConvertFrom-Json}else{$null}
             Note ('direct-'+$poison.label) @{exitCode=$child.ExitCode;result=$resolved;error=$problem}
             Assert ($child.ExitCode -eq 0 -and (Test-SamePath $resolved.root $realRoot)) ('A direct script ignores '+$poison.label+' process folder values')
@@ -457,8 +457,8 @@ function Test-ScenarioLauncherOwnEnvironment {
         $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.CreateNoWindow=$true
         foreach($name in @('USERPROFILE','LOCALAPPDATA')){$value=if(Test-SameText $name 'USERPROFILE'){$productProfile}else{$poison[$name]};if($null -eq $value){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$value}}
         foreach($name in @('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP')){$info.EnvironmentVariables[$name]=Join-Path $marker $name}
-        $child=[Diagnostics.Process]::Start($info);$script:probes.Add($child)
-        $answer=$child.StandardOutput.ReadToEnd();$problem=$child.StandardError.ReadToEnd();$child.WaitForExit()
+        $child=[RooIndustriesJobChild]::Start($info);$script:probes.Add($child)
+        $child.Finish(120000,'The launcher child');$answer=$child.Output;$problem=$child.Error
         Assert ($child.ExitCode -eq 0) ('The actual Windows control launcher starts PowerShell with '+$poison.label+' input: '+$problem)
         $result=$answer|ConvertFrom-Json;$values=$result.variables
         Note ('product-launch-'+$poison.label) $result

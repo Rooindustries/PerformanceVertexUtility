@@ -11,7 +11,6 @@ static class DataRootHarness
 
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
 
-    public static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
     public static void Junction(string link, string target)
     {
@@ -21,10 +20,9 @@ static class DataRootHarness
 
     public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000)
     {
-        using var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(timeout)) { process.Kill(true); throw new TimeoutException(file + " did not finish."); }
-        return (process.ExitCode, output.Result + error.Result);
+        using var child = RooIndustriesJobChild.Start(new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true });
+        child.Finish(timeout, file);
+        return (child.ExitCode, child.Output + child.Error);
     }
 
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
@@ -88,20 +86,23 @@ static class DataRootHarness
 
     public static bool IsLink(string path) => Directory.Exists(path) && new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint);
 
-    public static Process Start(string[] args, Dictionary<string, string>? env = null)
+    public static Process Start(string[] args, Dictionary<string, string>? env = null) => Process.Start(StartInfo(args, env))!;
+
+    public static RooIndustriesJobChild Job(string[] args, Dictionary<string, string>? env = null) => RooIndustriesJobChild.Start(StartInfo(args, env));
+
+    private static ProcessStartInfo StartInfo(string[] args, Dictionary<string, string>? env)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in args) start.ArgumentList.Add(argument);
         foreach (var pair in env ?? []) start.Environment[pair.Key] = pair.Value;
-        return Process.Start(start)!;
+        return start;
     }
 
     public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = 180000)
     {
-        using var process = Start(args, env);
-        var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(timeout)) { process.Kill(true); throw new TimeoutException("The child process did not finish: " + string.Join(" ", args)); }
-        return (process.ExitCode, (output.Result + error.Result).Trim());
+        using var child = Job(args, env);
+        child.Finish(timeout, "The child process " + string.Join(" ", args));
+        return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
     public static string Standard(params string[] args)
@@ -109,7 +110,7 @@ static class DataRootHarness
         var result = Path.Combine(Local, "RooIndustriesDataFix-std-" + Guid.NewGuid().ToString("N") + ".txt");
         var dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.GetDirectoryName(Environment.ProcessPath)!, "dotnet.exe");
         var dll = System.Reflection.Assembly.GetEntryAssembly()!.Location;
-        var script = "$env:DOTNET_ROOT=" + Quote(Path.GetDirectoryName(dotnet)!) + "; & " + Quote(dotnet) + " " + Quote(dll) + " --child-standard " + string.Join(" ", args.Select(Quote)) + " *> " + Quote(result);
+        var script = "$env:DOTNET_ROOT=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(dotnet)!) + "; & " + RooIndustriesPowerShellText.Literal(dotnet) + " " + RooIndustriesPowerShellText.Literal(dll) + " --child-standard " + string.Join(" ", args.Select(RooIndustriesPowerShellText.Literal)) + " *> " + RooIndustriesPowerShellText.Literal(result);
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var system = Environment.SystemDirectory;
         var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);

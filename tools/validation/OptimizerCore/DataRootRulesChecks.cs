@@ -465,8 +465,8 @@ static partial class DataFolderChecks
             }
             var script = Path.Combine(control, "startup.ps1");
             var receipt = Path.Combine(control, "startup.json");
-            var fixture = "$env:ROO_INDUSTRIES_TEST_TIMER_CONTROL=" + H.Quote(control) + "\n" +
-                "$env:ROO_INDUSTRIES_TEST_TIMER_STATE=" + H.Quote(state) + "\n";
+            var fixture = "$env:ROO_INDUSTRIES_TEST_TIMER_CONTROL=" + RooIndustriesPowerShellText.Literal(control) + "\n" +
+                "$env:ROO_INDUSTRIES_TEST_TIMER_STATE=" + RooIndustriesPowerShellText.Literal(state) + "\n";
             File.WriteAllText(script, fixture + File.ReadAllText(script), new System.Text.UTF8Encoding(false));
             var receiptBefore = OperationFiles.Read<TimerStartupReceipt>(receipt);
             OperationFiles.Write(receipt, receiptBefore with { ScriptHash = OperationFiles.HashFile(script) });

@@ -149,11 +149,9 @@ static class NativeCoverageChecks
         var script = "$ErrorActionPreference='Stop';$pc=@(Get-CimInstance Win32_ComputerSystem);if($pc.Count -ne 1 -or $pc[0].PartOfDomain -isnot [bool]){throw 'Domain membership is unknown'};if($pc[0].PartOfDomain -or @(Get-NetConnectionProfile|Where-Object {$_.NetworkCategory -eq 2}).Count){throw 'The Domain firewall profile may be active'}";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new IOException("Could not inspect Domain firewall applicability.");
-        var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(15000)) { process.Kill(); process.WaitForExit(); throw new TimeoutException("Domain profile inspection did not finish."); }
-        Task.WaitAll(output, errors);
-        if (process.ExitCode != 0) throw new InvalidDataException("Domain profile test refused: " + errors.Result + output.Result);
+        using var process = RooIndustriesJobChild.Start(start);
+        process.Finish(15000, "Domain profile inspection");
+        if (process.ExitCode != 0) throw new InvalidDataException("Domain profile test refused: " + process.Error + process.Output);
     }
     private static void DnsRegistry(string root, Guid wifi, Action<bool, string> check)
     {

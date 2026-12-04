@@ -2,6 +2,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
 $writer=$null;$holder=$null;$watcher=$null
@@ -11,7 +12,7 @@ try {
     Write-RooIndustriesOperationJson @{value=0} $path
     $readers=@('Read-RooIndustriesOperationJson','Read-RooIndustriesJsonFile')
     $readers+='Read-RooIndustriesUninstallJsonFile','Read-SetupJson'
-    $operations=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
+    $common=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
     $setupPath=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
     $setup=[Management.Automation.Language.Parser]::ParseFile($setupPath,[ref]$null,[ref]$null)
     $functions='Read-SetupJson','Read-SetupCopy'
@@ -27,19 +28,20 @@ try {
     $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     foreach($reader in $readers){
         $ready=Join-Path $root ($reader+'.ready')
-        $writer=Start-Job -ArgumentList $operations,$path,$ready -ScriptBlock {
-            param($Common,$Target,$Ready)
-            . $Common
-            [IO.File]::WriteAllText($Ready,'ready')
-            $end=(Get-Date).AddSeconds(4);$count=0;$refused=0;$why=''
-            while((Get-Date) -lt $end){
-                $count++
-                try{Write-RooIndustriesOperationJson @{value=$count} $Target}catch{$refused++;$why=$_.Exception.Message}
-            }
-            [pscustomobject]@{writes=$count;refused=$refused;why=$why}
-        }
+        $race="`$ErrorActionPreference='Stop'; . `$env:ROO_INDUSTRIES_STATE_COMMON; [IO.File]::WriteAllText(`$env:ROO_INDUSTRIES_STATE_READY,'ready')"
+        $race+="; `$end=(Get-Date).AddSeconds(4); `$count=0; `$refused=0; `$why=''; while((Get-Date) -lt `$end){`$count++"
+        $race+="; try{Write-RooIndustriesOperationJson @{value=`$count} `$env:ROO_INDUSTRIES_STATE_TARGET}"
+        $race+="catch{`$refused++; `$why=`$_.Exception.Message}}; [string]`$count+'|'+`$refused+'|'+`$why"
+        $raceStart=[Diagnostics.ProcessStartInfo]::new($shell,'-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($race)))
+        $raceStart.RedirectStandardOutput=$true
+        $raceStart.RedirectStandardError=$true
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_COMMON']=$common
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_READY']=$ready
+        $raceStart.EnvironmentVariables['ROO_INDUSTRIES_STATE_TARGET']=$path
+        $writer=[RooIndustriesJobChild]::Start($raceStart)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while(-not(Test-Path -LiteralPath $ready) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 50}
+        if(-not (Test-Path -LiteralPath $ready)){$writer.Stop("The concurrent writer for $reader did not start")}
         Assert (Test-Path -LiteralPath $ready) "The concurrent writer started for $reader"
         $reads=0;$failures=0;$failure=''
         if($reader -eq 'Read-SetupJson'){
@@ -47,35 +49,36 @@ try {
             Assert ($language -eq 'ConstrainedLanguage') 'The setup reader runs in Constrained Language Mode'
             $reads=[int]$reads;$failures=[int]$failures
         }
-        while($reader -ne 'Read-SetupJson' -and $writer.State -eq 'Running' -and $clock.Elapsed.TotalSeconds -lt 40){
+        while($reader -ne 'Read-SetupJson' -and $writer.Running -and $clock.Elapsed.TotalSeconds -lt 40){
             try{$null=& $reader $path;$reads++}catch{$failures++;$failure=$_.Exception.Message}
         }
-        $written=Receive-Job -Job $writer -Wait
-        Remove-Job -Job $writer -Force
+        $writer.Finish(60000,"The concurrent writer for $reader")
+        if($writer.ExitCode -ne 0){throw ("The concurrent writer for $reader failed: "+$writer.Output+$writer.Error)}
+        $writes,$refused,$why=$writer.Output.Trim() -split '\|',3
+        $writer.Dispose()
         $writer=$null
-        $counts='writes='+$written.writes+' refused='+$written.refused+' reads='+$reads+' failures='+$failures
-        Write-Output ("Operation-state race, ${reader}: $counts $failure $($written.why)")
-        $steady=$written.writes -gt 50 -and $written.refused -eq 0 -and $reads -gt 50 -and $failures -eq 0
+        $counts='writes='+$writes+' refused='+$refused+' reads='+$reads+' failures='+$failures
+        Write-Output ("Operation-state race, ${reader}: $counts $failure $why")
+        $steady=[int]$writes -gt 50 -and [int]$refused -eq 0 -and $reads -gt 50 -and $failures -eq 0
         Assert $steady "$reader never fails or blocks a writer atomically replacing the same file"
     }
     $killed=Join-Path $root 'killed.json'
     Write-RooIndustriesOperationJson @{generation=0;check=0} $killed
-    $common=(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")
-    $target=$killed.Replace("'","''")
-    $write="Write-RooIndustriesOperationJson @{generation=`$n;check=`$n} '$target'"
-    $loop=". '$common'; for(`$n=1;;`$n++){$write; if(`$n -eq 1){[Console]::Out.WriteLine('ready')}}"
+    $write="Write-RooIndustriesOperationJson @{generation=`$n;check=`$n} `$env:ROO_INDUSTRIES_STATE_TARGET"
+    $loop=". `$env:ROO_INDUSTRIES_STATE_COMMON; for(`$n=1;;`$n++){$write; if(`$n -eq 1){[Console]::Out.WriteLine('ready')}}"
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($loop))
     $samples=0;$absent=0;$kills=0;$unreadable=0;$lost=''
     for($attempt=0;$attempt -lt 60;$attempt++){
-        $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
         $start=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -EncodedCommand $encoded")
-        $start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.CreateNoWindow=$true
-        $child=[Diagnostics.Process]::Start($start)
+        $start.RedirectStandardOutput=$true
+        $start.EnvironmentVariables['ROO_INDUSTRIES_STATE_COMMON']=$common
+        $start.EnvironmentVariables['ROO_INDUSTRIES_STATE_TARGET']=$killed
+        $child=[RooIndustriesJobChild]::Start($start)
         try {
-            if($child.StandardOutput.ReadLine() -ne 'ready'){throw 'The killed writer never reached its loop'}
+            if($child.ReadLine(30000,'The killed writer') -ne 'ready'){$child.Stop('The killed writer never reached its loop')}
             $until=[DateTime]::UtcNow.AddMilliseconds((Get-Random -Minimum 1 -Maximum 200))
             while([DateTime]::UtcNow -lt $until){$samples++;if(-not [IO.File]::Exists($killed)){$absent++}}
-        } finally {if(-not $child.HasExited){$child.Kill()};$child.WaitForExit();$child.Dispose()}
+        } finally {$child.Dispose()}
         $kills++
         try {
             $text=[IO.File]::ReadAllText($killed)
@@ -142,8 +145,12 @@ try {
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
     Assert ((Read-RooIndustriesJsonFile $named).name -ceq $name) 'A saved file with non-English text reads back unchanged'
+} catch {
+    $said=[RooIndustriesJobChild]::Report()
+    if($said){Write-Output ('Child output:'+$said)}
+    throw
 } finally {
-    if($writer){Remove-Job -Job $writer -Force}
+    if($writer){$writer.Dispose()}
     foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }

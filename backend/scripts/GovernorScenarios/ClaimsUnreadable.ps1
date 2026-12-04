@@ -231,7 +231,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     try {& (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $child.process.Id /T /F 2>&1|Out-Null} catch {}
     $null=$child.process.WaitForExit(15000)
     $sessionFile=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0].FullName
-    Assert ($null -ne $ready -and $child.process.HasExited) 'The session recorded itself as restorable and the PowerShell tree was then killed during the apply pause'
+    Assert ($null -ne $ready -and $child.process.HasExited) ('The session recorded itself as restorable and the PowerShell tree was then killed during the apply pause'+$(if($null -eq $ready){': '+$child.job.Output+$child.job.Error}))
     Assert ($cpuAtRecord -eq 'Normal' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'No change had landed on the probe when the session first recorded itself, nor when it was killed'
     $session=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
     $backup=[IO.File]::ReadAllText($session.backupManifestPath)|ConvertFrom-Json
@@ -265,7 +265,7 @@ function Test-ScenarioClaimsProductionPause {
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $child=Start-ClaimsChild '$scriptsRoot=$fixtureScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;fixtureScripts=$fixtureScripts}
     $finished=$child.process.WaitForExit(15000)
-    Assert $finished 'A script without the hooks marker ignores the 60-second pause file'
+    Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error}))
     $result=Wait-ClaimsChild $child 1
     Note 'productionSession' @{seconds=$clock.Elapsed.TotalSeconds;status=$result.status}
     Assert ($result.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The production session applies its real probe within the normal bound'

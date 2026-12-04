@@ -432,13 +432,15 @@ static class PathSpellingChecks
         foreach (var path in paths) start.ArgumentList.Add(path);
         start.Environment["TMP"] = temp;
         start.Environment["TEMP"] = temp;
-        using var child = Process.Start(start)!;
-        var output = child.StandardOutput.ReadToEndAsync();
-        var errors = child.StandardError.ReadToEndAsync();
-        var exited = child.WaitForExit(30000);
-        if (!exited) { child.Kill(true); child.WaitForExit(); }
-        check(exited && child.ExitCode == 0, name + ": the protected-root probe finishes: " + errors.GetAwaiter().GetResult());
-        return output.GetAwaiter().GetResult();
+        using var child = RooIndustriesJobChild.Start(start);
+        var exited = child.TryFinish(30000);
+        if (!exited)
+        {
+            try { child.Stop(name + ": the protected-root probe did not finish within 30 s"); }
+            catch (TimeoutException) { }
+        }
+        check(exited && child.ExitCode == 0, name + ": the protected-root probe finishes: " + child.Output + child.Error);
+        return child.Output;
     }
 
     static void RealRoots(Action<bool, string> check)
