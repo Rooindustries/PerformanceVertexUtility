@@ -364,6 +364,24 @@ offer notjson 'this is not JSON "name": "AI-generated"' "$credit" src/offer.js
 expect "Can't read $tweaks as a tweak catalog." "a catalog that is not JSON fails closed"
 offer truncated "{\"settings\": [$edge" 'AI-generated themes in Edge'
 expect "Can't read $tweaks as a tweak catalog." "a cut-off catalog fails closed"
+offer nan "{\"settings\": [$edge], \"size\": NaN}" 'AI-generated themes in Edge'
+expect "Can't read $tweaks as a tweak catalog." "a catalog with NaN fails closed"
+offer infinity "{\"settings\": [{\"name\": \"AI-generated themes in Edge\", \"maximumBuild\": -Infinity}]}" 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "a catalog with Infinity fails closed"
+offer settingsobject '{"settings": {"key": {"name": "AI-generated"}}}' 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "settings as an object fails closed"
+offer settingsstring '{"settings": "items"}' 'plain offer'
+expect "Can't read $tweaks as a tweak catalog." "settings as a string fails closed"
+
+offer longline "{\"settings\": [$edge]}" "$(printf 'AI-generated themes in Edge | %.0s' {1..20000})"
+SECONDS=0
+expect pass "a long line of catalog quotes passes"
+((SECONDS < 10)) || { echo "FAIL: a long line of catalog quotes took ${SECONDS}s"; failed=1; }
+printf 'Generated with AI | %.0s' {1..20000} >"$snap"
+commit "test: pin the offers"
+SECONDS=0
+expect "$label" "a long line of labels fails"
+((SECONDS < 10)) || { echo "FAIL: a long line of labels took ${SECONDS}s"; failed=1; }
 
 offer snowman "{\"settings\": [{\"name\": \"AI-generated ${bs}u2603\"}]}" 'AI-generated ☃'
 expect pass "a name decoded from a unicode escape passes"

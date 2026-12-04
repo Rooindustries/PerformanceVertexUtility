@@ -399,7 +399,12 @@ tweaks=backend/catalogs/windows-tweaks.json
 if git cat-file -e "$head:$tweaks" 2>/dev/null; then
   git cat-file -p "$head:$tweaks" | python3 -I -c '
 import json, sys
-for item in json.loads(sys.stdin.buffer.read())["settings"]:
+def constant(word):
+    raise ValueError(word)
+settings = json.loads(sys.stdin.buffer.read(), parse_constant=constant)["settings"]
+if not isinstance(settings, list):
+    raise ValueError("settings")
+for item in settings:
     name = item.get("name") if isinstance(item, dict) else None
     if isinstance(name, str) and name and "\n" not in name:
         sys.stdout.buffer.write(name.encode() + b"\n")
@@ -459,35 +464,49 @@ function named(s, path,   t, k, hit) {
     if (word(t, nm[k]) && !((path SUBSEP nm[k]) in ex) && !((path SUBSEP "*") in ex)) hit = hit (hit == "" ? "" : ", ") nm[k]
   return hit
 }
-function finds(t, re, at, from,   m, cs, ce) {
+function finds(t, re, at, from,   ce) {
   while (match(t, re)) {
-    m = substr(t, RSTART, RLENGTH); cs = RSTART; ce = RSTART + RLENGTH - 1
-    if (substr(m, 1, 1) !~ /[a-z0-9_]/) cs++
-    if (substr(m, RLENGTH, 1) !~ /[a-z0-9_]/) ce--
-    ls[++nl] = from ? from : at + cs - 1; le[nl] = at + ce - 1
+    ce = RSTART + RLENGTH - 1
+    if (substr(t, ce, 1) !~ /[a-z0-9_]/) ce--
+    ls[++nl] = from; le[nl] = at + ce - 1
     t = substr(t, ce + 1); at += ce
   }
 }
-function labels(s,   t, r, k, at, g, b) {
+function each(t, re,   f, n, k, p) {
+  n = split(t, f, re); p = 1
+  for (k = 1; k < n; k++) {
+    p += length(f[k]); match(substr(t, p, 20), "^(" re ")")
+    hs[k] = p; he[k] = p + RLENGTH - 1; p += RLENGTH
+  }
+  return n > 1 ? n - 1 : 0
+}
+function labels(s,   t, r, n, k, j, at, b) {
   t = tolower(s); nl = 0; b = "([^a-z0-9_]|$)"
-  finds(t, "(^|[^a-z0-9_])ai[- ](generated|assisted|authored|written)" b, 1, 0)
-  at = 1
-  while (match(substr(t, at), /generated (with|by)/)) {
-    g = at + RSTART - 1; at = g + RLENGTH; r = substr(t, at, 63)
-    finds(r, "(^|[^a-z0-9_])(ai|t3)" b, at, g)
-    for (k = 1; k <= nn; k++) finds(r, "(^|[^a-z0-9_])" nm[k] b, at, g)
-    for (k = 1; k <= nc; k++) finds(r, "(^|[^a-z0-9_])" cn[k] b, at, g)
+  n = each(t, "ai[- ](generated|assisted|authored|written)")
+  for (k = 1; k <= n; k++)
+    if ((hs[k] == 1 || substr(t, hs[k] - 1, 1) !~ /[a-z0-9_]/) && substr(t, he[k] + 1, 1) !~ /[a-z0-9_]/) {
+      ls[++nl] = hs[k]; le[nl] = he[k]
+    }
+  n = each(t, "generated (with|by)")
+  for (k = 1; k <= n; k++) {
+    at = he[k] + 1; r = substr(t, at, 63)
+    finds(r, "(^|[^a-z0-9_])(ai|t3)" b, at, hs[k])
+    for (j = 1; j <= nn; j++) finds(r, "(^|[^a-z0-9_])" nm[j] b, at, hs[k])
+    for (j = 1; j <= nc; j++) finds(r, "(^|[^a-z0-9_])" cn[j] b, at, hs[k])
   }
   return nl
 }
 function labelled(s) { return labels(s) > 0 }
-function quoted(s,   i, k, j, p, ok) {
+function quoted(s,   i, k, a, m, hit) {
+  m = 0
+  for (k = 1; k <= ncat; k++) if (index(s, cat[k])) hit[++m] = cat[k]
   for (i = labels(s); i > 0; i--) {
-    ok = 0
-    for (k = 1; k <= ncat && !ok; k++)
-      for (p = 0; !ok && (j = index(substr(s, p + 1), cat[k])); p += j)
-        ok = p + j <= ls[i] && le[i] < p + j + length(cat[k])
-    if (!ok) return 0
+    for (k = 1; k <= m; k++) {
+      a = le[i] - length(hit[k]) + 1
+      if (a < 1) a = 1
+      if (a <= ls[i] && index(substr(s, a, ls[i] - a + length(hit[k])), hit[k])) break
+    }
+    if (k > m) return 0
   }
   return 1
 }
