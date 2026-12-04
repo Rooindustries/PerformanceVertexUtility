@@ -9,16 +9,31 @@ static class UndoClaimChecks
     private const string Gate = "ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE";
     private const string Feature = "Background priorities";
 
-    private sealed class Steps(int open, int deadline, string gate) : TimeProvider
+    private static readonly Dictionary<string, string> StepNames = new()
     {
-        private int _reads;
+        ["clock"] = "clock read", ["gate"] = "gate-file check", ["read"] = "process read", ["write"] = "setter call",
+    };
+
+    private sealed class Steps(string gate, int opensAt, int deadline) : TimeProvider
+    {
+        private long _now;
+        private int _gateChecks;
+        public List<string> Kinds { get; } = [];
+        public List<int> LateWrites { get; } = [];
         public override long TimestampFrequency => 1000;
 
         public override long GetTimestamp()
         {
-            _reads++;
-            if (_reads == open) File.WriteAllText(gate, "open");
-            return _reads >= deadline ? 60000 : 0;
+            Step("clock");
+            return _now;
+        }
+
+        public void Step(string kind)
+        {
+            Kinds.Add(kind);
+            if (kind == "write" && Kinds.Count > deadline) LateWrites.Add(Kinds.Count);
+            if (kind == "gate" && ++_gateChecks == opensAt) File.WriteAllText(gate, "open");
+            if (Kinds.Count == deadline) _now = 61000;
         }
     }
 
@@ -58,14 +73,13 @@ static class UndoClaimChecks
             foreach (var inFlight in new[] { true, false })
                 foreach (var outcome in new[] { "pending", "applyIntent", "applied" })
                     Attempted(check, engine, root, probe, inFlight, outcome);
-            for (var deadline = 2; deadline <= 7; deadline++)
-                foreach (var open in new[] { 1, 2, 3, 4, 5, 6, 7, int.MaxValue })
-                    Deadline(check, engine, root, probe, open, deadline);
+            Deadlines(check, engine, root, probe);
         }
         finally
         {
             GovernorClaims.Reading = null;
             ProcessControlEngine.GateTime = TimeProvider.System;
+            ProcessTarget.Waiting = null;
             Environment.SetEnvironmentVariable(Gate, null);
             if (!probe.HasExited) probe.Kill();
             probe.WaitForExit();
@@ -134,8 +148,30 @@ static class UndoClaimChecks
             + " | got: " + change.Status + " " + probe.PriorityClass);
     }
 
-    private static void Deadline(Action<bool, string> check, ProcessControlEngine engine, string root, Process probe,
-        int open, int deadline)
+    private static void Deadlines(Action<bool, string> check, ProcessControlEngine engine, string root, Process probe)
+    {
+        var order = new List<string>();
+        foreach (var opensAt in new[] { 1, 2, 3 })
+        {
+            var kinds = Deadline(check, engine, root, probe, opensAt, int.MaxValue, null);
+            if (opensAt == 1) order = kinds;
+            for (var deadline = 2; deadline <= kinds.Count; deadline++)
+                Deadline(check, engine, root, probe, opensAt, deadline, null);
+        }
+        for (var deadline = 2; deadline <= 12; deadline++)
+            Deadline(check, engine, root, probe, int.MaxValue, deadline, null);
+        var gateCheck = order.IndexOf("gate") + 1;
+        var finalRead = order.IndexOf("read", gateCheck) + 1;
+        var lateGate = "The poll samples the clock in time, then its gate check returns after the deadline"
+            + " and finds the gate newly open";
+        var lateRead = "The poll sees the gate open in time, then the final process read before the write"
+            + " returns after the deadline";
+        Deadline(check, engine, root, probe, 1, gateCheck, lateGate);
+        Deadline(check, engine, root, probe, 1, finalRead, lateRead);
+    }
+
+    private static List<string> Deadline(Action<bool, string> check, ProcessControlEngine engine, string root,
+        Process probe, int opensAt, int deadline, string? name)
     {
         var data = Path.Combine(root, Guid.NewGuid().ToString("N"));
         var gate = Path.Combine(data, "gate");
@@ -146,17 +182,18 @@ static class UndoClaimChecks
         };
         probe.PriorityClass = ProcessPriorityClass.Normal;
         var journal = ApplyOnce(engine, data, probe, desired);
+        var steps = new Steps(gate, opensAt, deadline);
         ProcessControlJournal undone;
         Environment.SetEnvironmentVariable(Gate, gate);
-        ProcessControlEngine.GateTime = new Steps(open, deadline, gate);
+        ProcessControlEngine.GateTime = steps;
+        ProcessTarget.Waiting = steps.Step;
         try { undone = engine.RestoreApplyOnce(journal, data, null); }
         finally
         {
             Environment.SetEnvironmentVariable(Gate, null);
             ProcessControlEngine.GateTime = TimeProvider.System;
+            ProcessTarget.Waiting = null;
         }
-        var first = Math.Max(2, open);
-        var expected = first >= deadline ? 0 : first + 1 < deadline ? 2 : 1;
         var named = gate + " did not open within 60 s.";
         using var target = new ProcessTarget(probe.Id);
         var written = 0;
@@ -170,15 +207,22 @@ static class UndoClaimChecks
             if (restored) written++;
             consistent &= restored || refused;
         }
-        var status = expected == 2 ? "restored" : "needsReconciliation";
-        var opened = open == int.MaxValue ? "never opens" : "opens at clock read " + open;
-        check(consistent && written == expected && undone.Status == status,
-            "A two-setting Undo whose gate " + opened + " and whose deadline passes at read " + deadline
-            + " writes " + expected + " setting(s), none after the deadline, and names the gate on every one it left"
-            + " | got: " + written + " written, " + undone.Status + ", "
+        var never = opensAt == int.MaxValue;
+        var open = deadline == int.MaxValue;
+        var finished = (!open || written == 2) && (!never || written == 0);
+        var status = written == 2 ? "restored" : "needsReconciliation";
+        var passed = steps.LateWrites.Count == 0 && consistent && finished && undone.Status == status;
+        var gateText = never ? "never opens" : "opens at gate check " + opensAt;
+        var deadlineText = open ? "no deadline" : "the deadline passing during step " + deadline + " of "
+            + steps.Kinds.Count + " (" + StepNames[steps.Kinds[Math.Min(deadline, steps.Kinds.Count) - 1]] + ")";
+        check(passed, (name is null ? "A two-setting Undo whose gate " + gateText + ", with " + deadlineText : name)
+            + ", starts no write after the deadline and names the gate on every setting it left"
+            + " | got: " + written + " written, late writes at steps [" + string.Join(", ", steps.LateWrites) + "], "
+            + undone.Status + ", "
             + string.Join("; ", undone.Changes.Select(item => item.Name + " " + item.Status + " " + item.Error)));
         var again = engine.RestoreApplyOnce(journal, data, null);
         check(again.Status == "restored", "A later Undo with no gate puts both settings back after that order");
+        return steps.Kinds;
     }
 
     private static Fixture Prepare(ProcessControlEngine engine, string root, Process probe, string lowered,
