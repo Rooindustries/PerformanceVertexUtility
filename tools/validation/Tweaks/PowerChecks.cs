@@ -19,7 +19,7 @@ static class PowerChecks
             new("full", "Full", [], Controls: [new(address, ControlValues.From(new { mode = "Full", enabled = 1, configuredType = 2 }), true)]),
             new("reduced", "Reduced", [], Controls: [new(address, ControlValues.From(new { mode = "Reduced", enabled = 1, configuredType = 1, sizePercent = 0 }), true)]),
         };
-        var catalog = new TweakCatalog(1, "power-fixture", [new("hibernation", "Hibernation", "Fixture", "Configuration round trip", 26200, 26200, ["*"], "none", options, [new("Roo Industries", "approved fixture", "powercfg round trip")])], []);
+        var catalog = new TweakCatalog(1, "power-fixture", [new("hibernation", "Hibernation", "Fixture", "Configuration round trip", 26200, null, ["*"], "none", options, [new("Roo Industries", "approved fixture", "powercfg round trip")])], []);
         var store = new RegistryTweakStore(recovery); var engine = new TweakEngine(catalog, store);
         void Apply(params TweakSelection[] choices)
         {

@@ -197,9 +197,9 @@ function Get-HelperEnvironment {
 }
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 try {
-    New-RooIndustriesFixtureFolder $root
     $guarded=@{CurrentUserKeys=@($registrationRoot,$dataRoot);MachineKeys=@($dataRoot);Folders=@($root,$unmarked)}
     Start-RooIndustriesFixtureGuard @guarded -Packages $storePattern
+    New-RooIndustriesFixtureFolder $root
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$dataRoot
     $rootSecurity=[Security.AccessControl.DirectorySecurity]::new()

@@ -134,7 +134,7 @@ static class RegistryTweakChecks
         var address = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Settings", "value", "Enabled");
         var other = address with { ValueName = "Other" };
         var recovery = address with { KeyPath = Root + @"\Recovery", ValueName = "State" };
-        TweakDefinition Definition(string id, RegistryAddress target) => new(id, id, "Fixture", "Disposable registry setting", 10240, 26200, ["*"], "none",
+        TweakDefinition Definition(string id, RegistryAddress target) => new(id, id, "Fixture", "Disposable registry setting", 10240, null, ["*"], "none",
             [new("zero", "Zero", [new(target, 0)]), new("one", "One", [new(target, 1)])], [new("Roo Industries", "native fixture", "disposable registry execution")]);
         var catalog = new TweakCatalog(1, "fixture", [Definition("first", address), Definition("alias", address with { View = "Registry32", ValueName = "ENABLED" }), Definition("other", other)], []);
         var store = new RegistryTweakStore(recovery); var engine = new TweakEngine(catalog, store);

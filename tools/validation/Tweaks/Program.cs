@@ -364,7 +364,7 @@ try
     var home = FileTweakStore.Create(Path.Combine(root, "home.json"), 26200, "Core");
     Reject(() => new TweakEngine(catalog, home).Preview("one", [new("privacy.advertising-id-policy", "blocked")]), "Unsupported policy edition does not appear executable");
     var future = FileTweakStore.Create(Path.Combine(root, "future.json"), 99999);
-    Reject(() => new TweakEngine(catalog, future).Preview("one", Show()), "An unreviewed future Windows build requires catalog verification");
+    Check(new TweakEngine(catalog, future).Preview("one", Show()).Changes.Length == 1, "A Windows build newer than the catalog's checked build is offered its settings");
 
     foreach (var property in new[] { "context", "expected", "held", "selections", "beforeRevision" })
     {
@@ -426,6 +426,7 @@ try
     SavedChoiceChecks.Run(root, catalog, Check, Reject);
     MitigationChecks.Run(Check, Reject);
     RestorePointChecks.Layout(Check);
+    RestorePointChecks.NewerBuild(root, Check);
     Console.WriteLine($"Completed {count} tweak checks.");
 }
 finally { Directory.Delete(root, true); }

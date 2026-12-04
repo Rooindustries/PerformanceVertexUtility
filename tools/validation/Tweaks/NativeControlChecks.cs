@@ -65,7 +65,7 @@ static class NativeControlChecks
             var address = new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State");
             var store = new RegistryTweakStore(address);
             var blocked = ControlValues.From(new { enabled = true, addresses = new[] { "203.0.113.254" } });
-            var catalog = new TweakCatalog(1, "native-recovery", [new("block", "Block", "Fixture", "Disposable firewall rule", 10240, 26200, ["*"], "none",
+            var catalog = new TweakCatalog(1, "native-recovery", [new("block", "Block", "Fixture", "Disposable firewall rule", 10240, null, ["*"], "none",
                 [new("set", "Set", [], Controls: [new(firewall, blocked)])], [new("Roo Industries", "native fixture", "isolated Windows execution")])], []);
             var plan = new TweakEngine(catalog, store).Preview("interrupted", [new("block", "set")]);
             using (var key = hive.CreateSubKey(address.KeyPath))
@@ -150,11 +150,11 @@ static class NativeControlChecks
             var recovery = new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State");
             var store = new RegistryTweakStore(recovery);
             var machineAddress = new RegistryAddress("LocalMachine", "Registry64", RegistryTweakChecks.Root + @"\Machine", "value", "Enabled");
-            TweakDefinition Setting(string id, ControlAddress address, object? value) => new(id, id, "Fixture", "Disposable native Windows setting", 10240, 26200, ["*"], "none",
+            TweakDefinition Setting(string id, ControlAddress address, object? value) => new(id, id, "Fixture", "Disposable native Windows setting", 10240, null, ["*"], "none",
                 [new("set", "Set", [], Controls: [new(address, ControlValues.From(value))])], [new("Roo Industries", "native fixture", "isolated Windows execution")]);
             var catalog = new TweakCatalog(1, "native-fixture", [Setting("automatic", startup, 2), Setting("disabled", startup, 4), Setting("run", running, true), Setting("stop", running, false),
                 Setting("task", task, true), Setting("block", firewall, new { enabled = true, addresses = new[] { "203.0.113.254" } }),
-                new("machine", "Machine fixture", "Fixture", "Disposable HKLM write", 10240, 26200, ["*"], "none", [new("set", "Set", [new(machineAddress, 1)])], [new("Roo Industries", "fixture", "isolated HKLM write")])], []);
+                new("machine", "Machine fixture", "Fixture", "Disposable HKLM write", 10240, null, ["*"], "none", [new("set", "Set", [new(machineAddress, 1)])], [new("Roo Industries", "fixture", "isolated HKLM write")])], []);
             var engine = new TweakEngine(catalog, store);
             TweakState Apply(string profile, params TweakSelection[] choices)
             {

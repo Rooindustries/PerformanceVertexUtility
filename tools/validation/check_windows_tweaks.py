@@ -17,7 +17,7 @@ def edition_overlap_failures(catalog, exceptions):
             overlaps = any(
                 '*' in wildcard['editions'] and '*' not in restricted['editions'] and
                 max(setting['minimumBuild'], wildcard['minimumBuild'], restricted['minimumBuild']) <=
-                min(setting['maximumBuild'], wildcard['maximumBuild'], restricted['maximumBuild'])
+                min((build for build in (setting['maximumBuild'], wildcard['maximumBuild'], restricted['maximumBuild']) if build is not None), default=float('inf'))
                 for wildcard in gates for restricted in gates
             )
             if overlaps and (setting['id'], option['id']) not in exceptions:
@@ -190,13 +190,15 @@ def windows_default_failures(catalog, values):
 
 def check(root):
     failures = []
-    catalog = json.loads((root / 'backend/catalogs/windows-tweaks.json').read_text())
-    schema = json.loads((root / 'backend/contracts/roo-industries-backend-contracts.schema.json').read_text())
+    catalog = json.loads((root / 'backend/catalogs/windows-tweaks.json').read_text(encoding='utf-8'))
+    schema = json.loads((root / 'backend/contracts/roo-industries-backend-contracts.schema.json').read_text(encoding='utf-8'))
     validator = Draft202012Validator({'$defs': schema['$defs'], '$ref': '#/$defs/windowsTweaksCatalog'})
     settings = catalog['settings']
-    policy_editions = json.loads((root / 'backend/catalogs/windows-policy-editions.json').read_text())
+    policy_editions = json.loads((root / 'backend/catalogs/windows-policy-editions.json').read_text(encoding='utf-8'))
     exceptions = {(item['settingId'], item['optionId']) for item in policy_editions['allowedOverlaps'] if item.get('reference') and item.get('quote') and item.get('reason')}
     failures.extend(edition_overlap_failures(catalog, exceptions))
+    failures.extend('A removal limit must be below the checked-through build: ' + setting['id'] for setting in settings
+                    if any(build is not None and build >= catalog['checkedThroughBuild'] for build in [setting['maximumBuild']] + [gate['maximumBuild'] for option in setting['options'] for gate in option.get('availability', [])]))
     wildcard = {'minimumBuild': 10240, 'maximumBuild': 26100, 'editions': ['*']}
     restricted = {'minimumBuild': 26100, 'maximumBuild': 26200, 'editions': ['Enterprise']}
     fixture = {'settings': [{'id': 'fixture', 'minimumBuild': 10240, 'maximumBuild': 26200, 'options': [{'id': 'blocked', 'availability': [wildcard, restricted]}]}]}
@@ -334,7 +336,7 @@ def check(root):
         failures.append('Reset coverage check must reject a narrower Windows default that nothing replaces.')
     if reset_coverage_failures(resettable({'id': 'on', 'name': 'On', 'changes': [{'address': tips, 'dword': 1}]}), known):
         failures.append('Reset coverage check must accept a Windows default that clears the value the row writes.')
-    windows_defaults = json.loads((root / 'backend/catalogs/windows-default-values.json').read_text())['values']
+    windows_defaults = json.loads((root / 'backend/catalogs/windows-default-values.json').read_text(encoding='utf-8'))['values']
     failures.extend(windows_default_failures(catalog, windows_defaults))
     kept = {'hive': 'LocalMachine', 'keyPath': 'Fixture', 'valueName': 'value', 'dword': 0}
     def stock(*options):
@@ -375,14 +377,14 @@ def check(root):
     for name, invalid in bad_cases:
         if validator.is_valid(invalid):
             failures.append('Catalog negative control accepted ' + name)
-    coverage = json.loads((root / 'backend/catalogs/windows-tweak-coverage.json').read_text())
+    coverage = json.loads((root / 'backend/catalogs/windows-tweak-coverage.json').read_text(encoding='utf-8'))
     expected = {'O&O ShutUp10': 376, 'WPD': 110, 'Gaming toggles': 79, 'Chris Titus Tech WinUtil': 67}
     actual = {product: sum(record['product'] == product for record in coverage['records']) for product in expected}
     if actual != expected:
         failures.append('Pinned source inventory coverage changed: ' + str(actual))
     if any(option['status'] == 'implemented' and option['remainingEffects'] for record in coverage['records'] for option in record['options']):
         failures.append('A source control with unresolved effects cannot be marked implemented.')
-    feature_facts = json.loads((root / 'backend/catalogs/windows-source-features.json').read_text())
+    feature_facts = json.loads((root / 'backend/catalogs/windows-source-features.json').read_text(encoding='utf-8'))
     expected_features = {item['id'] for item in feature_facts['linkedEffects'] + feature_facts['features']}
     if {item['id'] for item in coverage['features']} != expected_features:
         failures.append('Linked effects and additional source features must remain in the coverage inventory.')
@@ -393,7 +395,7 @@ def check(root):
     if fps_source.exists() != (fps is not None):
         failures.append('The fps-boost preset must exist exactly when backend/catalogs/fps-preset.json does.')
     if fps is not None:
-        measured = json.loads(fps_source.read_text())['selections']
+        measured = json.loads(fps_source.read_text(encoding='utf-8'))['selections']
         if [(item['settingId'], item['optionId']) for item in measured] != [(item['settingId'], item['optionId']) for item in fps['selections']]:
             failures.append('The fps-boost preset must list exactly the measured winners.')
         if any(item['settingId'] in NEVER_IN_FPS_PRESET for item in measured):
@@ -407,7 +409,7 @@ def check(root):
             failures.append('A shared source feature must reference real setting resources: ' + feature['id'])
         if feature['status'] == 'shared-preset' and feature.get('implementation') not in preset_ids:
             failures.append('A grouped source feature must reference a real preset: ' + feature['id'])
-    windows_types = json.loads((root / 'backend/catalogs/windows-value-types.json').read_text())['values']
+    windows_types = json.loads((root / 'backend/catalogs/windows-value-types.json').read_text(encoding='utf-8'))['values']
     failures.extend(windows_type_failures(catalog, windows_types))
     text = {'hive': 'CurrentUser', 'keyPath': 'Fixture', 'valueName': 'Delay', 'type': 'REG_SZ'}
     def typed(*options, presets=()):
@@ -428,7 +430,7 @@ def check(root):
     if not windows_type_failures(typed(('text', one, {}), ('twin', one, {'sameAs': 'text'}), presets=[('picks-twin', 'twin')]), [text]):
         failures.append('Windows type check must reject a preset that picks a hidden choice.')
     failures.extend(label_failures(root, catalog))
-    stated = re.search(r'catalog contains ([\d,]+) setting resources and ([\d,]+) presets derived from ([\d,]+)\s+version/control records', (root / 'docs/windows-tweaks.md').read_text())
+    stated = re.search(r'catalog contains ([\d,]+) setting resources and ([\d,]+) presets derived from ([\d,]+)\s+version/control records', (root / 'docs/windows-tweaks.md').read_text(encoding='utf-8'))
     actual_counts = (len(settings), len(catalog['presets']), len(coverage['records']))
     if stated and tuple(int(value.replace(',', '')) for value in stated.groups()) != actual_counts:
         failures.append('docs/windows-tweaks.md states catalog counts ' + ', '.join(stated.groups()) + ' but the catalog has ' + ', '.join(format(value, ',') for value in actual_counts))
@@ -466,7 +468,7 @@ def windows_type_failures(catalog, values):
 
 
 def label_failures(root, catalog):
-    presentation = json.loads((root / 'docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/presentation.json').read_text())
+    presentation = json.loads((root / 'docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/presentation.json').read_text(encoding='utf-8'))
     unreadable, numbered, sections = [], [], {}
     for setting in catalog['settings']:
         entry = presentation.get(setting['id'], {})

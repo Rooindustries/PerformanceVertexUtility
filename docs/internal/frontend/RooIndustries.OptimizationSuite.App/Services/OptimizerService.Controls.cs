@@ -181,8 +181,16 @@ public sealed partial class OptimizerService
     private static readonly AsyncLocal<BackgroundPriority?> HostPriority = new();
     public TimeSpan HostReadTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
+#if ROO_INDUSTRIES_TEST_HOOKS
+    private static string? TweakFixturePath =>
+        Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_TWEAK_FIXTURE") is { Length: > 0 } path ? path : null;
+#endif
     private async Task<T> RunCoreAsync<T>(string action, Dictionary<string, object?> request, CancellationToken cancellationToken = default, TimeSpan? timeout = null, Action<ReadOnlyMemory<byte>>? partial = null)
     {
+#if ROO_INDUSTRIES_TEST_HOOKS
+        var tweakAction = action.StartsWith("tweak-", StringComparison.Ordinal) || action.StartsWith("restore-point-", StringComparison.Ordinal);
+        if (tweakAction && TweakFixturePath is { } fixture) request["fixturePath"] = fixture;
+#endif
         var elapsed = Stopwatch.StartNew();
         var outcome = "failed";
         try

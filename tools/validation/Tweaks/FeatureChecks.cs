@@ -115,7 +115,7 @@ static class FeatureChecks
             fixture.Controls.Add(Features.Key, FeatureRead(new() { ["HypervisorPlatform"] = "Disabled" }));
             fixture.Controls.Add(service.Key, new(service, service.Key, "fixture-service-binary", ControlValues.From(false)));
             OperationFiles.Write(path, fixture);
-            TweakDefinition Setting(string id, ControlAddress address, object value, bool patch) => new(id, id, "Fixture", "Fixture", 10240, 26200, ["*"], "none",
+            TweakDefinition Setting(string id, ControlAddress address, object value, bool patch) => new(id, id, "Fixture", "Fixture", 10240, null, ["*"], "none",
                 [new("set", "Set", [], Controls: [new(address, ControlValues.From(value), patch)])], [new("Roo Industries", "fixture", "feature ordering")]);
             var engine = new TweakEngine(new(1, "feature-order", [Setting("feature", Features, new Dictionary<string, string> { ["HypervisorPlatform"] = "Enabled" }, true), Setting("start", service, true, false)], []), store);
             var plan = engine.Preview("order", [new("feature", "set"), new("start", "set")]);

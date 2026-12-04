@@ -106,10 +106,10 @@ void Walk(TweakCatalog source, TweakDefinition definition, KnownStates known, So
     if (missing.Length > 0) states.AddRange(states.ToArray().Select(state => (state.Name + " missing-keys", state.Values, state.Controls, missing)));
     var background = known.Controls.GroupBy(entry => entry.Address).ToDictionary(group => group.Key, group => group.First());
     var types = known.Registry.Where(item => item.SettingId == definition.Id).SelectMany(item => item.Values).GroupBy(value => Recorded(value.Address)).ToDictionary(group => group.Key, group => group.First().Type);
-    var versions = contexts.Any(context => context.WindowsBuild >= definition.MinimumBuild && context.WindowsBuild <= definition.MaximumBuild) ? contexts.ToList() : [.. contexts, contexts[1] with { WindowsBuild = definition.MaximumBuild }];
+    var versions = contexts.Any(context => context.WindowsBuild >= definition.MinimumBuild && context.WindowsBuild <= (definition.MaximumBuild ?? int.MaxValue)) ? contexts.ToList() : [.. contexts, contexts[1] with { WindowsBuild = definition.MaximumBuild ?? Math.Max(definition.MinimumBuild, contexts[1].WindowsBuild) }];
     foreach (var option in definition.Options.Where(option => !versions.Any(context => TweakEngine.SupportsWindows(definition, option, context))))
         foreach (var gate in option.Availability ?? [])
-            if (contexts[1] with { WindowsBuild = Math.Min(gate.MaximumBuild, definition.MaximumBuild), Edition = gate.Editions[0].TrimEnd('*') is { Length: > 0 } edition ? edition : "Professional" } is var gated && TweakEngine.SupportsWindows(definition, option, gated)) { versions.Add(gated); break; }
+            if (contexts[1] with { WindowsBuild = Math.Min(gate.MaximumBuild ?? int.MaxValue, definition.MaximumBuild ?? int.MaxValue) is var top && top < int.MaxValue ? top : Math.Max(Math.Max(gate.MinimumBuild, definition.MinimumBuild), contexts[1].WindowsBuild), Edition = gate.Editions[0].TrimEnd('*') is { Length: > 0 } edition ? edition : "Professional" } is var gated && TweakEngine.SupportsWindows(definition, option, gated)) { versions.Add(gated); break; }
     foreach (var context in versions)
     {
         foreach (var (name, values, controls, absent) in states)

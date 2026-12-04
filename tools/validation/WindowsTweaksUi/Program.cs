@@ -3,6 +3,18 @@ using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
 using RooIndustries.Optimizer;
 
+if (args is ["--canonicalize-inventory", ..])
+{
+    Environment.ExitCode = InventoryCapture.Publish(() =>
+    {
+        if (args is not [_, var inventoryRepo, var inventoryIn, var inventoryOut])
+            throw new ArgumentException("Usage: WindowsTweaksUi --canonicalize-inventory <repo> <input.jsonl> <output.jsonl>");
+        var inventoryRoot = Path.GetFullPath(inventoryRepo);
+        return (inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
+            InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
+    });
+    return;
+}
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-tweak-ui-" + Guid.NewGuid().ToString("N"));
 var count = 0;
 void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); count++; Console.WriteLine("PASS " + message); }
@@ -92,6 +104,18 @@ if (args is ["--policy-editions", var policyRepo])
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
+if (args is ["--offer-snapshot", var offerRepo])
+{
+    try { await OfferSnapshotChecks.Run(root, Path.GetFullPath(offerRepo), Check); Console.WriteLine($"Completed {count} offer snapshot checks."); }
+    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    return;
+}
+if (args is ["--offer-snapshot", var recordRepo, var recordPath])
+{
+    try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, Path.GetFullPath(recordRepo), OfferSnapshotChecks.Catalog(recordRepo))); }
+    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    return;
+}
 if (args is ["--freshness"])
 {
     try { await FreshnessChecks.Run(root, Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
@@ -110,6 +134,7 @@ try
         ActionChecks.Run(catalog, Check);
         await PolicyProfileChecks.Run(root, catalog, Check);
         await NoWayBackChecks.Run(root, catalog, Check);
+        await NewerBuildChecks.Run(root, catalog, Check);
         await EditionLimitedChecks.Run(root, catalog, Check);
         IconChecks.Run(catalogRepo, catalog, Check);
         if (catalog.Presets.SingleOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId) is { } fpsPreset)

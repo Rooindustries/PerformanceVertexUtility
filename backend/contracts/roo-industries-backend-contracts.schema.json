@@ -7172,7 +7172,10 @@
           "minimum": 10240
         },
         "maximumBuild": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 10240
         },
         "editions": {
@@ -7251,6 +7254,7 @@
       "required": [
         "schemaVersion",
         "version",
+        "checkedThroughBuild",
         "settings",
         "presets"
       ],
@@ -7261,6 +7265,10 @@
         "version": {
           "type": "string",
           "minLength": 1
+        },
+        "checkedThroughBuild": {
+          "type": "integer",
+          "minimum": 10240
         },
         "settings": {
           "type": "array",
@@ -7364,7 +7372,10 @@
           "minimum": 10240
         },
         "maximumBuild": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 10240
         },
         "editions": {

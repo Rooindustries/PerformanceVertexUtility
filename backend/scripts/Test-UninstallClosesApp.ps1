@@ -6,7 +6,8 @@ function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};
 # helper, a helper inside the install folder and a tool outside it.
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Uninstall cleanup needs administrator rights';return}
 $hostDirectory=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'
-if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll'))){Write-Output 'SKIP The native helper is not built; run Build-OptimizerHost.ps1 first';return}
+& (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -OutputPath $hostDirectory
+if($LASTEXITCODE -ne 0){throw 'The optimizer helper did not build'}
 $base=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-uninstall-close-'+[Guid]::NewGuid().ToString('N'))
 $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=Join-Path $base 'operations'
 # Each process is held open while the check runs, so its number can't go to another program before cleanup.

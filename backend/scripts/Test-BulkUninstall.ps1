@@ -117,9 +117,9 @@ function Set-FixtureProtection([string]$Root){
 }
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
-    New-RooIndustriesFixtureFolder $root
     $guarded=@($root,$outside,$ordinary,$unmarked)
     Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders $guarded
+    New-RooIndustriesFixtureFolder $root
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
     Add-Type -TypeDefinition @'

@@ -163,7 +163,7 @@ static class NativeCoverageChecks
         using (var exists = user.OpenSubKey(RegistryTweakChecks.Root)) if (exists is not null) throw new InvalidDataException("The approved recovery fixture root must be absent.");
         var store = new RegistryTweakStore(recovery); var before = store.Read(address);
         var option = new TweakOption("test", "Temporary DNS", [new(address, null, new("NameServer", 1, Encoding.Unicode.GetBytes("203.0.113.253\0")))]);
-        var catalog = new TweakCatalog(1, "dns-fixture", [new("dns", "Disconnected Wi-Fi DNS", "Fixture", "Fixture", 10240, 26200, ["*"], "none", [option], [new("Roo Industries", "fixture", "captured interface")])], []);
+        var catalog = new TweakCatalog(1, "dns-fixture", [new("dns", "Disconnected Wi-Fi DNS", "Fixture", "Fixture", 10240, null, ["*"], "none", [option], [new("Roo Industries", "fixture", "captured interface")])], []);
         var engine = new TweakEngine(catalog, store);
         void Apply(TweakSelection[] choices)
         {

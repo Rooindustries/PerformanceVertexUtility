@@ -3,8 +3,8 @@ from pathlib import Path
 
 
 def sources(root):
-    originals = {name: json.loads((root / 'backend/catalogs/sources' / (name + '.json')).read_text()) for name in ('oosu', 'wpd')}
-    availability = [{'minimumBuild': 10240, 'maximumBuild': 26200, 'editions': ['*']}]
+    originals = {name: json.loads((root / 'backend/catalogs/sources' / (name + '.json')).read_text(encoding='utf-8')) for name in ('oosu', 'wpd')}
+    availability = [{'minimumBuild': 10240, 'maximumBuild': None, 'editions': ['*']}]
     records = []
     for profile in ('Domain', 'Private', 'Public'):
         records.append({'id': 'firewall-' + profile.lower(), 'name': profile + ' network firewall', 'category': 'Security', 'refresh': 'none', 'availability': availability,
@@ -21,7 +21,7 @@ def sources(root):
 
 
 def feature_coverage(root, coverage, extra, catalog):
-    facts = json.loads((root / 'backend/catalogs/windows-source-features.json').read_text())
+    facts = json.loads((root / 'backend/catalogs/windows-source-features.json').read_text(encoding='utf-8'))
     features = []
     routes = {'copilot-app-removal': 'installed-apps:copilot', 'recall-data-erasure': 'windows:recall-data', 'installed-app-removal': 'installed-apps:all', 'custom-switches': 'tweak-custom-import',
               'restorePoint': 'restore-point-create', 'app-settings-and-cli': 'existing-app-settings-and-profile-state'}
@@ -50,7 +50,7 @@ def feature_coverage(root, coverage, extra, catalog):
         unique = {(item['settingId'], item['optionId']): item for item in choices}
         if unique: catalog['presets'].append({'id': identifier, 'name': name, 'selections': list(unique.values()), 'availableOnly': True})
     add('oosu.ai-settings', 'O&O ShutUp10 · AI settings available on this PC', selections)
-    source = json.loads((root / 'backend/catalogs/sources/wpd.json').read_text())
+    source = json.loads((root / 'backend/catalogs/sources/wpd.json').read_text(encoding='utf-8'))
     basic = {record['id'] for record in source['records'] if record['category'] in ('Local Group Policy', 'Services', 'Task Scheduler') and not record.get('sourceConstraints', {}).get('requiresExperimentalMode')}
     basic.add('bTelemetry')
     add('wpd.recommended', 'WPD · Recommended settings available on this PC', [choice for item in coverage if item['product'] == 'WPD' and item['sourceId'] in basic for option in item['options'] if option['id'] == 'apply' for choice in option['selections']])

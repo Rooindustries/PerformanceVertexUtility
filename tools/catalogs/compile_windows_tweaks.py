@@ -17,6 +17,85 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 
+def ceiling(*builds):
+    return None if None in builds else max(builds)
+
+
+def reachable(gate):
+    return gate['maximumBuild'] is None or gate['minimumBuild'] <= gate['maximumBuild']
+
+
+WINDOWS_RELEASES = {'Win10': (10240, 21999), 'Win11': (22000, None)}
+
+
+def excluded_windows(record):
+    fields = [record.get(key) for key in ('sourceAvailability', 'sourceConstraints')]
+    return {name for field in fields if isinstance(field, dict) for name in field.get('excludedWindows', [])}
+
+
+def outside(gates, names):
+    for name in sorted(names):
+        if name not in WINDOWS_RELEASES:
+            raise ValueError('Unknown excluded Windows release: ' + name)
+        low, high = WINDOWS_RELEASES[name]
+        kept = []
+        for gate in gates:
+            if gate['minimumBuild'] < low:
+                end = low - 1 if gate['maximumBuild'] is None else min(low - 1, gate['maximumBuild'])
+                kept.append(dict(gate, maximumBuild=end))
+            if high is not None and (gate['maximumBuild'] is None or gate['maximumBuild'] > high):
+                kept.append(dict(gate, minimumBuild=max(gate['minimumBuild'], high + 1)))
+        gates = kept
+    return [gate for gate in gates if reachable(gate)]
+
+
+def inside(gates, names):
+    pieces = []
+    for low, high in (WINDOWS_RELEASES[name] for name in sorted(names)):
+        for gate in gates:
+            tops = [build for build in (gate['maximumBuild'], high) if build is not None]
+            piece = dict(gate, minimumBuild=max(gate['minimumBuild'], low), maximumBuild=min(tops) if tops else None)
+            if reachable(piece):
+                pieces.append(piece)
+    return pieces
+
+
+def covers(wide, gate):
+    top = wide['maximumBuild']
+    if top is not None and (gate['maximumBuild'] is None or gate['maximumBuild'] > top):
+        return False
+    editions = '*' in wide['editions'] or set(gate['editions']) <= set(wide['editions'])
+    needs = set(wide.get('requirements', [])) <= set(gate.get('requirements', []))
+    return wide['minimumBuild'] <= gate['minimumBuild'] and editions and needs
+
+
+def narrowest(gates):
+    kept = []
+    for index, gate in enumerate(gates):
+        others = gates[:index] + [other for other in gates[index + 1:] if not covers(gate, other)]
+        if not any(covers(other, gate) for other in others):
+            kept.append(gate)
+    return kept
+
+
+def source_inputs(root):
+    files = [file for file in sorted((root / 'backend/catalogs/sources').glob('*.json')) if file.name != 'verified-settings.json']
+    return [(file, json.loads(file.read_text(encoding='utf-8'))) for file in files] + extra_windows_tweaks.sources(root)
+
+
+def without_tags(settings):
+    for setting in settings:
+        for option in setting['options']:
+            if 'availability' not in option:
+                continue
+            gates = []
+            for gate in option['availability']:
+                gate.pop('excludedWindows', None)
+                if gate not in gates:
+                    gates.append(gate)
+            option['availability'] = gates
+
+
 def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()[:16]
 
@@ -118,10 +197,16 @@ def apply_windows_types(catalog, coverage):
                          and other['changes'] == option['changes'] and other.get('controls') == option.get('controls')), None)
             if twin is None:
                 continue
-            if twin.get('availability') != option.get('availability'):
-                raise ValueError('A converted choice matches another choice with different availability: ' + setting['id'] + '/' + option['id'])
             option['sameAs'] = twin['id']
             twins[(setting['id'], option['id'])] = twin['id']
+        for twin in setting['options']:
+            group = [twin] + [option for option in setting['options'] if option.get('sameAs') == twin['id']]
+            if len(group) > 1 and all('availability' in option for option in group):
+                union = []
+                for option in group:
+                    union += [gate for gate in option['availability'] if gate not in union]
+                for option in group:
+                    option['availability'] = copy.deepcopy(union)
     for record in coverage:
         selections = [selection for option in record['options'] for selection in option['selections']]
         if any((selection['settingId'], selection['optionId']) in converted for selection in selections):
@@ -155,15 +240,28 @@ def apply_availability(settings):
                     gate['requirements'] = [text for text in gate.get('requirements', []) if not text.startswith('edge:')] + ['edge:122:999']
             if path.endswith('policies\\microsoft\\dsh') and name == 'allownewsandinterests':
                 setting['minimumBuild'] = 22000
-                for gate in option.get('availability', []):
-                    gate['minimumBuild'] = 22000
+                if 'availability' in option:
+                    lifted = [dict(gate, minimumBuild=22000) for gate in option['availability']]
+                    option['availability'] = [gate for gate in lifted if reachable(gate)]
             if not option.get('controls') and all(not any(change.get(key) is not None for key in ('dword', 'value', 'token', 'bits', 'formula', 'selector')) and '{' not in change['address']['keyPath'] for change in changes):
                 for other in setting['options']:
                     other.setdefault('availability', [copy.deepcopy(original_gate)])
-                option['availability'] = [{'minimumBuild': 10240, 'maximumBuild': 26200, 'editions': ['*']}]
-                setting['minimumBuild'] = 10240
-                setting['maximumBuild'] = 26200
+                names = set().union(*(gate.get('excludedWindows', []) for gate in option['availability']))
+                every = {'minimumBuild': 10240, 'maximumBuild': None, 'editions': ['*']}
+                widened = outside([dict(every, excludedWindows=sorted(names)) if names else every], names)
+                option['availability'] = narrowest(inside(option['availability'], names) + widened)
+                gates = option['availability']
+                setting['minimumBuild'] = min([setting['minimumBuild']] + [gate['minimumBuild'] for gate in gates])
+                setting['maximumBuild'] = ceiling(setting['maximumBuild'], *(gate['maximumBuild'] for gate in gates))
                 setting['editions'] = ['*']
+
+
+def edited(gates, editions):
+    result = []
+    for gate in gates:
+        if dict(gate, editions=editions) not in result:
+            result.append(dict(copy.deepcopy(gate), editions=editions))
+    return result
 
 
 def apply_policy_editions(catalog):
@@ -173,6 +271,7 @@ def apply_policy_editions(catalog):
     for setting in catalog['settings']:
         for option in setting['options']:
             gates = copy.deepcopy(option.get('availability', [{'minimumBuild': setting['minimumBuild'], 'maximumBuild': setting['maximumBuild'], 'editions': setting['editions']}]))
+            sourced = copy.deepcopy(gates)
             matched = False
             for change in option['changes']:
                 if not any(change.get(field) is not None for field in ('dword', 'value', 'token', 'bits', 'formula')):
@@ -183,17 +282,17 @@ def apply_policy_editions(catalog):
                         continue
                     matched = True
                     if 'equivalentChoice' in policy:
-                        equivalents.append((setting, option, change, policy['equivalentChoice']))
+                        equivalents.append((setting, option, sourced, change, policy['equivalentChoice']))
                     for gate in gates:
                         gate['editions'] = policy['editions'] if '*' in gate['editions'] else sorted(edition for edition in gate['editions'] if any(edition.casefold().startswith(allowed[:-1].casefold()) if allowed.endswith('*') else edition.casefold() == allowed.casefold() for allowed in policy['editions']))
                         gate['minimumBuild'] = max(gate['minimumBuild'], policy.get('minimumBuild', 0))
-                    gates = [gate for gate in gates if gate['editions'] and gate['minimumBuild'] <= gate['maximumBuild']]
+                    gates = [gate for gate in gates if gate['editions'] and reachable(gate)]
             if matched:
                 if not gates:
                     raise ValueError('A registry policy edition constraint excludes every source gate: ' + setting['id'] + '/' + option['id'])
                 option['availability'] = gates
                 constrained.add((setting['id'], option['id']))
-    for setting, limited, change, equivalent in equivalents:
+    for setting, limited, sourced, change, equivalent in equivalents:
         if 'changes' in equivalent:
             replacement = [{'address': {'hive': item['hive'], 'view': 'Registry64', 'keyPath': item['keyPath'], 'kind': 'value', 'valueName': item['valueName']}, 'dword': item['dword']} for item in equivalent['changes']]
             identifier = digest(replacement)
@@ -202,15 +301,20 @@ def apply_policy_editions(catalog):
             identifier = digest(desired(replacement[0]))
         if any(option['changes'] == replacement for option in setting['options']):
             continue
-        gates = [{'minimumBuild': setting['minimumBuild'], 'maximumBuild': setting['maximumBuild'], 'editions': equivalent.get('editions', ['*'])}]
-        setting['options'].insert(setting['options'].index(limited) + 1, {'id': 'choice-' + identifier, 'name': equivalent['name'], 'changes': replacement, 'replaces': limited['id'], 'availability': copy.deepcopy(gates)})
+        gates = edited(sourced, equivalent.get('editions', ['*']))
+        added = {'id': 'choice-' + identifier, 'name': equivalent['name'], 'changes': replacement,
+                 'replaces': limited['id'], 'availability': gates}
+        setting['options'].insert(setting['options'].index(limited) + 1, added)
         if 'changes' not in equivalent:
             continue
         remover = next((option for option in setting['options'] if option['changes'] == [{'address': change['address'], 'dword': None}]), None)
         if remover is None:
             raise ValueError('A per-user equivalent needs the row to have a choice that removes the policy: ' + setting['id'])
         reset = [{'address': change['address'], 'dword': None}] + [{'address': item['address'], 'dword': declared.get('windowsDefault')} for item, declared in zip(replacement, equivalent['changes'])]
-        setting['options'].insert(setting['options'].index(remover) + 1, {'id': 'choice-' + digest(reset), 'name': remover['name'], 'changes': reset, 'replaces': remover['id'], 'availability': copy.deepcopy(gates)})
+        gates = edited(remover['availability'], equivalent.get('editions', ['*']))
+        added = {'id': 'choice-' + digest(reset), 'name': remover['name'], 'changes': reset,
+                 'replaces': remover['id'], 'availability': gates}
+        setting['options'].insert(setting['options'].index(remover) + 1, added)
     for preset in catalog['presets']:
         optional = [item for item in preset['selections'] if (item['settingId'], item['optionId']) in constrained]
         if optional and not preset.get('availableOnly', False):
@@ -619,10 +723,11 @@ def compile_catalog():
     coverage, extra_coverage = [], []
     actions = json.loads((ROOT / 'backend/catalogs/windows-tweak-actions.json').read_text())['actions']
     auxiliary = json.loads((ROOT / 'backend/catalogs/windows-source-features.json').read_text())
-    inputs = [(file, json.loads(file.read_text())) for file in sorted(SOURCE.glob('*.json')) if file.name != 'verified-settings.json'] + extra_windows_tweaks.sources(ROOT)
-    for file, source in inputs:
+    for file, source in source_inputs(ROOT):
         for record_index, record in enumerate(source['records']):
-            gates = [gate for gate in record['availability'] if gate['maximumBuild'] >= gate['minimumBuild']]
+            names = excluded_windows(record)
+            gates = outside([gate for gate in record['availability'] if reachable(gate)], names)
+            gates = [dict(gate, excludedWindows=sorted(names)) for gate in gates] if names else gates
             covered = {'product': source['product'], 'version': source['version'], 'sourceId': record['id'], 'name': record['name'], 'variant': record_index, 'options': []}
             if record.get('feature'): covered['feature'] = record['feature']
             for direction, effects in record['effects'].items():
@@ -664,7 +769,7 @@ def compile_catalog():
                     if key not in known:
                         setting = {'id': 'windows.' + digest(key), 'name': name, 'category': category(record, change),
                                    'description': 'Changes ' + name[:1].lower() + name[1:] + ('. Applies to this user.' if change['address'].get('hive') == 'CurrentUser' else '. Applies to this PC.'),
-                                   'minimumBuild': min(gate['minimumBuild'] for gate in gates), 'maximumBuild': max(gate['maximumBuild'] for gate in gates),
+                                   'minimumBuild': min(gate['minimumBuild'] for gate in gates), 'maximumBuild': ceiling(*(gate['maximumBuild'] for gate in gates)),
                                    'editions': sorted({edition for gate in gates for edition in gate['editions']}), 'refresh': record['refresh'], 'options': [], 'sources': []}
                         settings.append(setting)
                         known[key] = setting
@@ -705,7 +810,7 @@ def compile_catalog():
                                 option['availability'].append(copy.deepcopy(gate))
                     if setting['id'].startswith('windows.'):
                         setting['minimumBuild'] = min(setting['minimumBuild'], min(gate['minimumBuild'] for gate in gates))
-                        setting['maximumBuild'] = max(setting['maximumBuild'], max(gate['maximumBuild'] for gate in gates))
+                        setting['maximumBuild'] = ceiling(setting['maximumBuild'], *(gate['maximumBuild'] for gate in gates))
                         setting['editions'] = sorted(set(setting['editions']).union(*(gate['editions'] for gate in gates)))
                     if record['id'] == 'WPFchangedns' and direction.startswith('Mullvad'):
                         option['validUntilUtc'] = '2026-11-02T00:00:00Z'
@@ -824,6 +929,12 @@ def compile_catalog():
             raise ValueError('The FPS preset combines settings that cannot be used together')
         catalog['presets'].append({'id': 'fps-boost', 'name': source['name'], 'selections': selections, 'availableOnly': True})
     apply_policy_editions(catalog)
+    without_tags(settings)
+    for setting in settings:
+        for option in setting['options']:
+            twin = next((other for other in setting['options'] if other['id'] == option.get('sameAs')), option)
+            if twin.get('availability') != option.get('availability'):
+                raise ValueError('A converted choice matches another choice with different availability: ' + setting['id'] + '/' + option['id'])
     return catalog, {'schemaVersion': 1, 'version': catalog['version'], 'records': coverage, 'additionalSettings': extra_coverage, 'features': features}
 
 
