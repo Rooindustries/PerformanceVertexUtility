@@ -451,27 +451,34 @@ function Get-GovernorRuns([string]$Request){
     })
 }
 
-function Wait-TaskOccurrence([string]$Task,[double]$Seconds){
+function Wait-TaskOccurrence([string]$Task,[double]$Seconds,$Clock=[Diagnostics.Stopwatch]::new()){
     $service=New-Object -ComObject Schedule.Service
     $service.Connect()
     $registered=$service.GetFolder('\').GetTask($Task)
-    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $Clock.Restart()
+    $read={if($Clock.Elapsed.TotalSeconds -lt $Seconds){,@($registered.GetInstances(0))}}
     $seen=$null
-    while($clock.Elapsed.TotalSeconds -lt $Seconds){
-        $running=@($registered.GetInstances(0))
+    while($null -ne ($running=& $read)){
         if(-not $seen -and $running.Count -gt 0){
-            $instance=$running[0]
-            $seen=[pscustomobject]@{instance=[string]$instance.InstanceGuid;enginePid=[int]$instance.EnginePID;engineCreated=$null;ended=$false}
+            $seen=[pscustomobject]@{instance=[string]$running[0].InstanceGuid;enginePid=0;engineCreated=$null}
+        }
+        $mine=@($running|Where-Object {$seen -and (Test-Exact $_.InstanceGuid $seen.instance)})
+        if($seen -and $mine.Count -eq 0){return $seen}
+        if($seen -and $null -eq $seen.engineCreated -and [int]$mine[0].EnginePID -ne 0){
+            $seen.enginePid=[int]$mine[0].EnginePID
             $engine=Get-Process -Id $seen.enginePid -ErrorAction SilentlyContinue
             try {$created=[RooIndustriesGovernorScenarioOracle]::Created($engine.Handle)} catch {$created=$null}
-            $same={(Test-Exact $_.InstanceGuid $seen.instance) -and $_.EnginePID -eq $seen.enginePid}
-            if(@($registered.GetInstances(0)|Where-Object $same).Count -eq 1){$seen.engineCreated=$created}
+            $again=& $read
             if($engine){$engine.Dispose()}
+            if($null -eq $again){break}
+            $again=@($again|Where-Object {Test-Exact $_.InstanceGuid $seen.instance})
+            if(@($again|Where-Object {$_.EnginePID -eq $seen.enginePid}).Count -eq 1){$seen.engineCreated=$created}
+            if($again.Count -eq 0){return $seen}
         }
-        if($seen -and @($running|Where-Object {Test-Exact $_.InstanceGuid $seen.instance}).Count -eq 0){$seen.ended=$true;return $seen}
         Start-Sleep -Milliseconds 20
     }
-    return $seen
+    if(-not $seen){throw ('No run of '+$Task+' started within '+$Seconds+' s')}
+    throw ('Run '+$seen.instance+' of '+$Task+' was still running after '+$Seconds+' s, engine '+$seen.enginePid)
 }
 
 function Test-ScenarioIdleExit {
@@ -495,10 +502,127 @@ function Test-ScenarioIdleExit {
     $after=(Get-Item -LiteralPath $state).LastWriteTimeUtc
     $writes=[ordered]@{before=$stamp.ToString('o');after=$after.ToString('o')}
     Note 'restart' ([ordered]@{occurrence=$occurrence;runs=$all;state=$writes})
-    Assert ($null -ne $occurrence.engineCreated -and $occurrence.ended) 'The waiter holds the one-minute restart it observed, from its launch to its end'
+    Assert ($null -ne $occurrence.engineCreated) 'The waiter holds the one-minute restart it observed, from its launch to its end'
     $clean=$runs.Count -eq 1 -and $null -ne $runs[0].exitCode -and $runs[0].exitCode -eq 0
     Assert $clean 'With no rule on, the one-minute trigger restarts the governor and that run exits successfully'
     Assert ($after -eq $stamp) 'With no rule on, the one-minute restarts exit without rewriting the governor state'
+}
+
+function Get-WatchPlan([string[]]$Frames,[int]$Most){
+    $polls=[Collections.Generic.List[object]]::new()
+    $held=$false;$seen=$false;$at=0
+    while($polls.Count -lt $Most){
+        $frame=$Frames[[Math]::Min($at,$Frames.Count-1)]
+        $next=$Frames[[Math]::Min($at+1,$Frames.Count-1)]
+        $pair=(-not $held) -and ($frame -match '^A[Px]$')
+        $ended=($seen -and $frame[0] -ne 'A') -or ($pair -and $next[0] -ne 'A')
+        $polls.Add([pscustomobject]@{reads=$(if($pair){@($frame,$next)}else{@($frame)});ended=$ended})
+        $at+=1+[int]$pair
+        $held=$held -or ($pair -and $frame -eq 'AP' -and $next -eq 'AP')
+        $seen=$seen -or $frame[0] -eq 'A'
+        if($ended){break}
+    }
+    return [pscustomobject]@{polls=$polls;held=$held}
+}
+
+function Test-ScenarioIdleExitWatchOrders {
+    $self=Get-Process -Id $PID
+    $created=[RooIndustriesGovernorScenarioOracle]::Created($self.Handle)
+    $self.Dispose()
+    $reads=[Collections.Generic.Queue[object]]::new()
+    $time=@{ms=0;zero=0;limit=0;slow=0;cost=0;count=0}
+    $task=[pscustomobject]@{}
+    $task|Add-Member ScriptMethod GetInstances {
+        $time.count++
+        if($time.ms-$time.zero -ge $time.limit){throw ('Read '+$time.count+' started at the deadline or later')}
+        if($time.count -eq $time.slow){$time.ms+=$time.cost}
+        if($reads.Count -gt 1){,$reads.Dequeue()}else{,$reads.Peek()}
+    }.GetNewClosure()
+    $folder=[pscustomobject]@{}
+    $folder|Add-Member ScriptMethod GetTask {return $task}.GetNewClosure()
+    $service=[pscustomobject]@{}
+    $service|Add-Member ScriptMethod Connect {$time.ms+=1000}.GetNewClosure()
+    $service|Add-Member ScriptMethod GetFolder {return $folder}.GetNewClosure()
+    $clock=[pscustomobject]@{}
+    $clock|Add-Member ScriptProperty Elapsed {[pscustomobject]@{TotalSeconds=($time.ms-$time.zero)/1000}}.GetNewClosure()
+    $clock|Add-Member ScriptMethod Restart {$time.zero=$time.ms}.GetNewClosure()
+    function New-Object {return $service}
+    $sleep=[Management.Automation.CommandMetadata]::new((Get-Command Microsoft.PowerShell.Utility\Start-Sleep))
+    $binding=[Management.Automation.ProxyCommand]::GetCmdletBindingAttribute($sleep)
+    $spent='$time.ms+=$(if($PSBoundParameters.ContainsKey(''Milliseconds'')){$Milliseconds}else{1000*$Seconds})'
+    Set-Item function:Start-Sleep ([scriptblock]::Create($binding+'param('+[Management.Automation.ProxyCommand]::GetParamBlock($sleep)+')'+$spent))
+    $runs=@{A=[Guid]::NewGuid().ToString('B');B=[Guid]::NewGuid().ToString('B')}
+    $engines=@{'0'=0;P=$PID;x=3}
+    $tails=@('','e','B0','BP','e B0','e BP','B0 e','B0 BP','BP e')
+    $count=0
+    $missed=[Collections.Generic.List[string]]::new()
+    $shapes=[Collections.Generic.List[object]]::new()
+    foreach($waiting in 0..2){
+        foreach($starting in 0..3){
+            foreach($listed in 0..3){
+                foreach($kind in 'P','x','Px'){foreach($tail in $tails){$shapes.Add(@($waiting,$starting,$listed,$kind,$tail))}}
+            }
+        }
+    }
+    foreach($shape in $shapes){
+        $waiting,$starting,$listed,$kind,$tail=$shape
+        $none=$starting+$listed -eq 0
+        if(($listed -eq 0 -and $kind -ne 'P') -or ($kind -eq 'Px' -and $listed -lt 2)){continue}
+        if($none -and ($waiting+[int]($kind -ne 'P') -gt 0 -or $tail)){continue}
+        $engine=@()
+        if($listed){$engine=@('A'+$kind[0])+@('A'+$kind[-1])*($listed-1)}
+        $frames=@('e')*$waiting+@('A0')*$starting+$engine+@($tail -split ' '|Where-Object {$_})
+        if($none){$frames=@('e')}
+        $plan=Get-WatchPlan $frames ($frames.Count+2)
+        $starts=[Collections.Generic.List[int]]::new()
+        for($i=0;$i -lt $plan.polls.Count;$i++){foreach($frame in $plan.polls[$i].reads){$starts.Add(20*$i)}}
+        foreach($slow in 0..$starts.Count){
+            foreach($step in 1..(2*$plan.polls.Count)){
+                $limit=10*$step
+                $costs=@(0)
+                if($slow){
+                    $begin=$starts[$slow-1]
+                    if($begin -ge $limit){continue}
+                    $costs=@(1000,($limit-1-$begin),($limit-$begin),($limit+10-$begin))
+                }
+                foreach($cost in $costs){
+                    $at=0;$done=0;$id=0;$saw=$false;$want=$null
+                    :walk foreach($poll in $plan.polls){
+                        if($at -lt $limit){
+                            $saw=$saw -or $poll.reads[0][0] -eq 'A'
+                            if($poll.reads[0] -match '^A[Px]$'){$id=$engines[[string]$poll.reads[0][1]]}
+                        }
+                        foreach($frame in $poll.reads){
+                            if($at -ge $limit){break walk}
+                            $done++
+                            if($done -eq $slow){$at+=$cost}
+                        }
+                        if($poll.ended){$want='ended A, engine '+$id+', '+$(if($plan.held){'confirmed'}else{'unconfirmed'});break}
+                        $at+=20
+                    }
+                    if(-not $want -and $saw){$want='Run '+$runs.A+' of watch-orders was still running after '+($limit/1000)+' s, engine '+$id}
+                    if(-not $want){$want='No run of watch-orders started within '+($limit/1000)+' s'}
+                    $reads.Clear()
+                    foreach($frame in $frames){
+                        $run=[pscustomobject]@{InstanceGuid=$runs[[string]$frame[0]];EnginePID=$engines[[string]$frame[1]]}
+                        $reads.Enqueue($(if($frame -eq 'e'){,@()}else{,@($run)}))
+                    }
+                    $time.ms=0;$time.zero=0;$time.count=0;$time.limit=$limit;$time.slow=$slow;$time.cost=$cost
+                    try {
+                        $seen=Wait-TaskOccurrence 'watch-orders' ($limit/1000) $clock
+                        $name=@($runs.Keys|Where-Object {$seen -and (Test-Exact $runs[$_] $seen.instance)})
+                        $state=if($null -eq $seen.engineCreated){'unconfirmed'}else{'other start'}
+                        if($seen.engineCreated -eq $created){$state='confirmed'}
+                        $got=if($seen){'ended '+($name -join '')+', engine '+$seen.enginePid+', '+$state}else{'nothing'}
+                    } catch {$got=$_.Exception.Message}
+                    $count++
+                    if($got -ne $want){$missed.Add(($frames -join ' ')+' / read '+$slow+' takes '+$cost+' ms / limit '+$limit+' ms: '+$got)}
+                }
+            }
+        }
+    }
+    Note 'orders' ([ordered]@{count=$count;missed=@($missed|Select-Object -First 20);missedCount=$missed.Count})
+    Assert ($missed.Count -eq 0) 'Every generated order gets the first run as it ended, or a timeout naming what was awaited'
 }
 
 function Test-ScenarioPrunedRuntime {
