@@ -50,15 +50,19 @@ try {
     $git=(Get-Command -Name git.exe -CommandType Application|Select-Object -First 1).Source
     & $git -C $scratch init -q
     & $git -C $scratch add -- 'backend/native/Optimizer.Host/Optimizer.Host.csproj'
-    [IO.File]::WriteAllText((Join-Path $scratchProject 'Program.cs'),'System.Console.WriteLine("untracked");')
+    [IO.File]::WriteAllText((Join-Path $scratchProject 'Program.cs'),'System.Console.WriteLine(Untracked.Name);')
+    $accented='Caf'+[char]0xE9+'.cs'
+    $untracked='static class Untracked { public const string Name = "untracked"; }'
+    [IO.File]::WriteAllText((Join-Path $scratchProject $accented),$untracked)
     [IO.Directory]::CreateDirectory((Join-Path $scratchProject 'obj'))|Out-Null
     [IO.File]::WriteAllText((Join-Path $scratchProject 'obj\stray.txt'),'build output')
     $scratchBuild=Join-Path $work 'untracked-build'
     Publish-RooIndustriesValidationHost $DotNetPath $scratch $scratchBuild (Join-Path $work 'untracked-host')
     $staged=Join-Path $scratchBuild 'source\backend\native\Optimizer.Host'
     $reached=Test-Path -LiteralPath (Join-Path $staged 'Program.cs')
+    $reached=$reached -and (Test-Path -LiteralPath (Join-Path $staged $accented))
     $strayed=Test-Path -LiteralPath (Join-Path $staged 'obj\stray.txt')
-    Assert ($reached -and -not $strayed) 'An untracked source file reaches the staged build and build output stays out'
+    Assert ($reached -and -not $strayed) 'Untracked sources, a non-ASCII name too, reach the staged build without build output'
     $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
     $core=[IO.File]::ReadAllBytes((Join-Path $hostDirectory 'Optimizer.Core.dll'))
     $coreText=[Text.Encoding]::Unicode.GetString($core)+[Text.Encoding]::Unicode.GetString($core,1,$core.Length-1)

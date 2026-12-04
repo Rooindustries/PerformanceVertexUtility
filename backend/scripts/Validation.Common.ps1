@@ -69,8 +69,17 @@ function Publish-RooIndustriesValidationHost {
     }
     $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
     if($git -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))){
-        $listed=@(& $git.Source -C $RepoRoot ls-files --cached --others --exclude-standard -- @inputs)
-        if($LASTEXITCODE -ne 0){throw 'The build files could not be listed.'}
+        $gitArguments=@('-C',$RepoRoot,'ls-files','-z','--cached','--others','--exclude-standard','--')+$inputs
+        $listing=New-Object Diagnostics.ProcessStartInfo $git.Source,(Join-RooIndustriesWindowsArguments $gitArguments)
+        $listing.UseShellExecute=$false
+        $listing.RedirectStandardOutput=$true
+        $listing.StandardOutputEncoding=New-Object Text.UTF8Encoding $false
+        $lister=[Diagnostics.Process]::Start($listing)
+        $listed=$lister.StandardOutput.ReadToEnd().Split([char[]]@([char]0),[StringSplitOptions]::RemoveEmptyEntries)
+        $lister.WaitForExit()
+        $listedCode=$lister.ExitCode
+        $lister.Dispose()
+        if($listedCode -ne 0){throw 'The build files could not be listed.'}
         $files=@($listed|Where-Object {-not @($_.Split('/')|Where-Object {$_ -in 'bin','obj'}).Count})
     } else {
         $manifest=Join-Path $RepoRoot 'source-verification.json'
