@@ -25,7 +25,6 @@ static class GameSessionChecks
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        start.Environment["DOTNET_ROOT_X64"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet");
         return Process.Start(start) ?? throw new InvalidOperationException("Owned fixture did not start.");
     }
     static uint Gpu(Process process)
