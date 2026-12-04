@@ -470,15 +470,7 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
     $damaged=Join-Path $script:claimsData ('operations\process-'+[Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($damaged)|Out-Null
     [IO.File]::WriteAllText((Join-Path $damaged 'journal.json'),'{"schemaVersion":1,"status":"unknown"}',[Text.UTF8Encoding]::new($false))
-    $id='process-governor-claims-damaged'
-    $directory=Join-Path $state ('process-governor-sessions\'+$id)
-    [IO.Directory]::CreateDirectory($directory)|Out-Null
-    $backupPath=Join-Path $directory 'backup.json'
-    $snapshot=[ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;originalPriorityClass='Normal';proposedPriorityClass='BelowNormal'
-        controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal';outcome='applied'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id}
-    Set-Field $probe 'cpuPriority' 'BelowNormal'
-    ([ordered]@{actionId='performance.governor.startSession';dryRun=$false;sessionId=$id;profileId='claims-limits';snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $backupPath -Encoding UTF8
-    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@();changedItems=@();skippedItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
+    $backupPath=New-ClaimsLimitsSession @{state=$state} $probe $name 'Normal' 'BelowNormal'
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
     Assert ($stopped.status -ne 'failed' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A damaged saved change for another app doesn''t stop Background limits from restoring its own change (fabricated session record)'
@@ -534,15 +526,7 @@ function Test-ScenarioClaimsUndoSetBackBackgroundLimits {
     $probe=Start-Probe $path
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='Normal'} $script:claimsRules $script:claimsData
-    $id='process-governor-claims-setback'
-    $directory=Join-Path $state ('process-governor-sessions\'+$id)
-    [IO.Directory]::CreateDirectory($directory)|Out-Null
-    $backupPath=Join-Path $directory 'backup.json'
-    $snapshot=[ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;originalPriorityClass='Normal';proposedPriorityClass='BelowNormal'
-        controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal';outcome='applied'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=[DateTime]::UtcNow.ToString('o');sessionId=$id}
-    Set-Field $probe 'cpuPriority' 'BelowNormal'
-    ([ordered]@{actionId='performance.governor.startSession';dryRun=$false;sessionId=$id;profileId='claims-limits';snapshots=@($snapshot)}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath $backupPath -Encoding UTF8
-    ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@();changedItems=@();skippedItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
+    $backupPath=New-ClaimsLimitsSession @{state=$state} $probe $name 'Normal' 'BelowNormal'
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'A Background limits restraint set the CPU priority back to the value Apply once started from (fabricated session record)'
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     Show-ClaimsJournal 'undo' $undo
