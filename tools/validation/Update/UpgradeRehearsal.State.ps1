@@ -439,7 +439,7 @@ function Get-RehearsalPresetKey([string]$Sid){
  $key=Read-RehearsalRegistryKey 'LocalMachine' $path
  @{sid=$Sid;path=$path;parents=@(foreach($name in $product,$tweaks,$path){@{path=$name;exists=($null -ne (Read-RehearsalRegistryKey 'LocalMachine' $name))}});subkeys=@(@($key.subkeys)|Where-Object {$_});values=@(@($key.values)|Where-Object {$_})}
 }
-function Restore-RehearsalPresetKey($Found){
+function Restore-RehearsalPresetKey($Found,$Pending){
  $now=Get-RehearsalPresetKey $Found.sid
  if(Test-RehearsalSnapshot $Found $now){return}
  if(-not(Test-RehearsalSnapshot @($Found.subkeys) @($now.subkeys))){throw 'Windows settings recovery has subkeys this run did not create; retained.'}
@@ -449,7 +449,7 @@ function Restore-RehearsalPresetKey($Found){
   foreach($value in @(@($Found.values)|Where-Object {$_})){Write-RehearsalRegistryValue 'LocalMachine' $Found.path $value.name @{exists=$true;type=$value.type;data=$value.data}}
   $parents=@($Found.parents);for($i=$parents.Count-1;$i -ge 0;$i--){if(-not$parents[$i].exists){Remove-RehearsalRegistryKey 'LocalMachine' $parents[$i].path}}
  }catch{$errors+='The Windows settings recovery key could not be written back: '+$_.Exception.Message}
- try{if(-not(Test-RehearsalSnapshot $now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}catch{$errors+='The Windows settings recovery key could not be read back: '+$_.Exception.Message}
+ try{if(-not(Test-RehearsalSnapshot $now (Get-RehearsalPresetKey $Found.sid))){$script:RehearsalKeyWrites++}}catch{$Pending.key=$true;$errors+='The Windows settings recovery key could not be read back: '+$_.Exception.Message}
  if($errors.Count){throw ($errors -join ' ')}
 }
 function New-RehearsalPreset([string]$Sid,$Targets){@{sid=$Sid;targets=@($Targets);key=(Get-RehearsalPresetKey $Sid);restored=$false}}
@@ -461,7 +461,7 @@ function Save-RehearsalPreset($Entry,$Preset){
 function ConvertTo-RehearsalKeyEvidence($Key){
  if($Key -is [string] -or -not$Key){return $Key}
  $sha=[Security.Cryptography.SHA256]::Create()
- try{@{parents=$Key.parents;subkeys=$Key.subkeys;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$bytes=[Convert]::FromBase64String($_.data);@{name=$_.name;type=$_.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}})}}finally{$sha.Dispose()}
+ try{@{parents=$Key.parents;subkeys=$Key.subkeys;values=@(@($Key.values)|Where-Object {$_}|ForEach-Object {$value=$_;try{$bytes=[Convert]::FromBase64String($value.data);@{name=$value.name;type=$value.type;bytes=$bytes.Length;sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')}}catch{@{name=$value.name;type=$value.type;unread=('not read: '+$_.Exception.Message)}}})}}finally{$sha.Dispose()}
 }
 function Confirm-RehearsalPreset($Preset){
  $read=@{values=@();key=$null;errors=@()}
@@ -478,7 +478,7 @@ function Confirm-RehearsalPreset($Preset){
 function Restore-RehearsalPreset($Entry,$Result=@{}){
  $preset=$Entry.metadata.preset
  if(-not$preset){return}
- $targets=@($preset.targets);$failure=@()
+ $targets=@($preset.targets);$failure=@();$pending=@{}
  try{
   for($i=0;$i -lt $targets.Count;$i++){
    $target=$targets[$i];$address=$target.address
@@ -487,8 +487,9 @@ function Restore-RehearsalPreset($Entry,$Result=@{}){
    try{if(Set-RehearsalRegistryValueIf $address.hive $address.keyPath $address.valueName $target.applied $target.original){$script:RehearsalValueWrites++}}catch{throw ('Preset value '+$address.valueName+' could not be written back: '+$_.Exception.Message)}
    Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
   }
-  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
+  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key $pending;Invoke-HarnessCheckpoint 'preset-key:after-write'
  }catch{$failure=@($_.Exception.Message)}
  $read=Confirm-RehearsalPreset $preset
+ if($pending.key -and (Test-RehearsalSnapshot $preset.key $read.key)){$script:RehearsalKeyWrites++}
  if($failure.Count -or $read.errors.Count){$Result.final=$read;throw (((@($failure)+@($read.errors)) -join ' ')+' Retained.')}
 }

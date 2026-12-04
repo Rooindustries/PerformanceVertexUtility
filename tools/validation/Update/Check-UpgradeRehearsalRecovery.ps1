@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,
- [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails')][string]$Case='All',
+ [ValidateSet('All','Journey','JourneyEmpty','Recover','Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Verify','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall')][string]$Case='All',
  [int]$KillAt=0,[switch]$SkipCrashMatrix,[switch]$MatrixOnly,[int]$MatrixParts=1,[int]$MatrixPart=0,[ValidateSet('Both','Journey','JourneyEmpty')][string]$MatrixVariant='Both')
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
@@ -150,7 +150,7 @@ function Assert-FixtureHeld($Entry,[string]$Halted,[string]$Expected,$Registry,[
 }
 function Invoke-FixtureRehearsal([scriptblock]$Select,[switch]$RealCompletion){
  $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $ToolRoot 'Invoke-UpgradeRehearsal.ps1'),[ref]$tokens,[ref]$errors)
- foreach($node in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -clike 'Preset*'},$true)){Invoke-Expression $node.Extent.Text}
+ foreach($node in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and ($node.Name -clike 'Preset*' -or $node.Name -ceq 'Finish')},$true)){Invoke-Expression $node.Extent.Text}
  function Assert-HarnessHostLease{};function Save([string]$Name,$Value){Write-Fixture $Name $Value};function Check([string]$name,$observed,[bool]$passed){if(-not$passed){throw ('Check failed: '+$name)}}
  if(-not$RealCompletion){function Complete-HarnessInvocation([string]$Status){$Status}}
  & ([scriptblock]::Create((& $Select $ast)))
@@ -176,7 +176,7 @@ function Child([string]$Mode,[string]$Root,[int]$FailAt=0){
 $script:Harness=@{Root=$OutRoot;Nonce='fixture';LedgerPath=(Join-Path $OutRoot 'ledger.json');FrameId='fixture';Manifest='fixture-hash';ReadOnly=$false}
 if($Case -eq 'All'){
  [IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$results=[Collections.Generic.List[object]]::new()
- foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails'}))){
+ foreach($mode in @($(if(-not$MatrixOnly){'Compare','Untouched','TasksReady','TasksRunning','ForeignAccount','ForeignRoot','Atomic','Conflict','Reordered','ChangedField','BeforeOutput','Unsupported','Runner','ReplacedRoot','SelectedRoot','PreviousJournal','ReplaceError','ForeignJournal','CorruptPrimary','LateCommit','TeardownChange','OtherAccount','TasksNormalized','TaskAceChanged','FailedStop','FailedUninstall','CleanUninstall','CimFailure','DirectRestoreFails','KeyOnly','FailedWrite','TaskWhitespace','UndoAfterGate','NoOpRepair','KeyWithoutUndo','LegacyImage','LateKey','LateValue','OutsideHidden','OutsideFileExt','CommittedNoUndo','InterruptedCompletion','KeyDigest','RaceBeforeUninstall','RaceAfterUninstall','RaceRecovery','OutsideAfterUninstall','RecoveryEvidence','RepeatOutside','RepeatAccount','RepeatLegacy','EmptyBeforeUninstall','EmptyRecovery','HardWrite','HardKey','TransientOriginal','ReviewedOriginal','CleanupRecovery','CleanupTeardown','InstalledReadFails','KeyReadBack','SidFails','EndStateTeardown','EndStateRecovery','EndStatePass','DamagedKey','KeyCreditRecovery','KeyCreditAfterUninstall'}))){
   try{Child $mode (Join-Path $OutRoot $mode);$results.Add(@{check=$mode;status='pass'})}catch{$results.Add(@{check=$mode;status='fail';error=$_.Exception.Message})}
  }
  if(-not$SkipCrashMatrix){
@@ -562,7 +562,7 @@ switch($Case){
   else{[IO.File]::WriteAllText($uninstallKey,'');$expected='*Remove only the ledger-owned test installation before restoring; retained.*'}
   $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
   $end=Read-Fixture 'end-state.json'
-  if($failed -notlike $expected -or (Test-HarnessPath $verification) -or $end.restored -or $script:FixtureUserReads -or ($Case -eq 'RepeatAccount' -and @($end.preset.final.values|Where-Object {$_ -notlike 'not read: this account is not fixture-user.'}).Count)){throw ('A repeated recovery passed on saved completion instead of its own checks: '+$failed+' userReads='+$script:FixtureUserReads)}
+  if($failed -notlike $expected -or (Test-HarnessPath $verification) -or $end.invocation -cne 'fail' -or $script:FixtureUserReads -or ($Case -eq 'RepeatAccount' -and @($end.preset.final.values|Where-Object {$_ -notlike 'not read: this account is not fixture-user.'}).Count)){throw ('A repeated recovery passed on saved completion instead of its own checks: '+$failed+' userReads='+$script:FixtureUserReads)}
  }
  {$_ -in 'EmptyBeforeUninstall','EmptyRecovery'}{
   Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' @{exists=$true;type=3;data=''}
@@ -635,7 +635,7 @@ switch($Case){
    try{Invoke-FixtureRehearsal {param($ast) $ast.Find({param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $node.Finally -and $node.Finally.Extent.Text -clike '*Invoke-RehearsalTeardown $stateEntry*'},$true).Finally.Statements.Extent.Text -join "`n"} -RealCompletion}catch{$failed=$_.Exception.Message}
   }
   $end=Read-Fixture 'end-state.json'
-  if($failed -notlike '*Harness cleanup failed: Fixture trace cleanup failed.*' -or (Test-HarnessPath $verification) -or @($end.cleanupErrors) -cnotcontains 'Harness cleanup failed: Fixture trace cleanup failed.' -or ($Case -eq 'CleanupRecovery' -and $end.restored)){throw ('Evidence did not record the failed invocation cleanup: '+$failed)}
+  if($failed -notlike '*Harness cleanup failed: Fixture trace cleanup failed.*' -or (Test-HarnessPath $verification) -or @($end.cleanupErrors) -cnotcontains 'Harness cleanup failed: Fixture trace cleanup failed.' -or $end.invocation -cne 'fail' -or $end.restored -ne $true){throw ('Evidence did not record the failed invocation cleanup: '+$failed)}
   Assert-FixtureRestored
  }
  'InstalledReadFails'{
@@ -644,7 +644,7 @@ switch($Case){
   function Test-HarnessPath{if($args[0] -ceq $uninstallKey -and ++$script:FixtureInstalledReads -eq 2){throw 'Fixture registration read failed.'};& $test @args}
   $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
   $end=Read-Fixture 'end-state.json'
-  if($failed -notlike '*The installation could not be checked: Fixture registration read failed.*' -or (Test-HarnessPath $verification) -or $end.restored -or $end.installedKey -cne 'not read: Fixture registration read failed.' -or @($end.cleanupErrors) -cnotcontains 'The installation could not be checked: Fixture registration read failed.'){throw ('A failed installation read suppressed the end state: '+$failed)}
+  if($failed -notlike '*The installation could not be checked: Fixture registration read failed.*' -or (Test-HarnessPath $verification) -or $end.invocation -cne 'fail' -or $end.installedKey -cne 'not read: Fixture registration read failed.' -or @($end.cleanupErrors) -cnotcontains 'The installation could not be checked: Fixture registration read failed.'){throw ('A failed installation read suppressed the end state: '+$failed)}
  }
  'KeyReadBack'{
   $entry=Start-FixtureJourney;$write=${function:Write-RehearsalRegistryValue};$keyRead=${function:Get-RehearsalPresetKey}
@@ -664,6 +664,46 @@ switch($Case){
   $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
   $end=Read-Fixture 'end-state.json'
   if($failed -notlike '*Fixture SID lookup failed.*' -or @($end.cleanupErrors) -cnotcontains 'Fixture SID lookup failed.' -or (Test-HarnessPath $verification) -or $end.restored -or $script:FixtureUserReads -or @($end.preset.final.values).Count -ne 2 -or @($end.preset.final.values|Where-Object {$_ -cne 'not read: the account could not be confirmed: Fixture SID lookup failed.'}).Count -or -not@($end.preset.final.key.values).Count -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A failed account lookup suppressed the end state: '+$failed+' userReads='+$script:FixtureUserReads)}
+ }
+ {$_ -in 'EndStateTeardown','EndStateRecovery','EndStatePass'}{
+  $uninstallKey=Join-Path $OutRoot 'installed';$install=Join-Path $OutRoot 'install';$verification=Join-Path $OutRoot 'restore-verification.json'
+  $entry=Start-FixtureJourney;[IO.Directory]::CreateDirectory((Join-Path $OutRoot 'end-state.json'))|Out-Null
+  $failed='';$expected=@('*end-state.json could not be written:*')
+  if($Case -eq 'EndStateTeardown'){
+   Undo-FixturePreset;$expected+='*Fixture rule seed failed.*'
+   function Stop-Recording{};function StopApp{};$script:setupReceipts=@();$script:preset=@{id='fixture';undone=$true;rows=@(@{setting='HideFileExt'},@{setting='Hidden'})}
+   $stateEntry=$entry;$status='fail';$runError='Fixture rule seed failed.';$installAttempted=$false
+   try{Invoke-FixtureRehearsal {param($ast) $ast.Find({param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $node.Finally -and $node.Finally.Extent.Text -clike '*Invoke-RehearsalTeardown $stateEntry*'},$true).Finally.Statements.Extent.Text -join "`n"}}catch{$failed=$_.Exception.Message}
+  }else{
+   if($Case -eq 'EndStateRecovery'){Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' $script:FixtureOutside;$expected+='*Preset value Hidden was changed by another program and was left as it is.*'}
+   try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
+  }
+  $missing=@($expected|Where-Object {$failed -notlike $_})
+  if($missing.Count -or (Test-HarnessPath $verification)){throw ('An evidence write failure hid an earlier failure or left verification: '+$failed+' missing='+($missing -join ' | '))}
+ }
+ 'DamagedKey'{
+  $entry=Start-FixtureJourney;Write-RehearsalRegistryValue 'CurrentUser' $explorer 'Hidden' $script:FixtureOutside
+  Invoke-HarnessLedger {param($ledger) (@($ledger.entries|Where-Object id -CEQ $entry.id)[0]).metadata.preset.key.values[0].data='AQI*'}|Out-Null
+  $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
+  $end=Read-Fixture 'end-state.json';$hidden='Preset value Hidden was changed by another program and was left as it is.'
+  if($failed -notlike ('*'+$hidden+'*') -or -not@($end.cleanupErrors|Where-Object {$_ -like ('*'+$hidden+'*')}).Count -or @($end.preset.stateAsFound.values)[0].unread -notlike 'not read: *' -or $end.invocation -cne 'fail' -or (Get-HarnessEntryById $entry.id).state -cne 'active'){throw ('A damaged journal key suppressed the end state or the restore failure: '+$failed)}
+ }
+ {$_ -in 'KeyCreditRecovery','KeyCreditAfterUninstall'}{
+  $entry=Start-FixtureJourney;$keyRead=${function:Get-RehearsalPresetKey};$script:FixtureKeyFault=$false;$script:FixtureKeyReads=0
+  function Get-RehearsalPresetKey{if($script:FixtureKeyFault -and ++$script:FixtureKeyReads -eq 2){throw 'Fixture key read failed.'};& $keyRead @args}
+  $readBack='*The Windows settings recovery key could not be read back: Fixture key read failed.*'
+  if($Case -eq 'KeyCreditRecovery'){
+   Undo-FixturePreset;$script:FixtureKeyFault=$true
+   $failed='';try{Invoke-FixtureRecovery $entry.id}catch{$failed=$_.Exception.Message}
+   $end=Read-Fixture 'end-state.json'
+   if($failed -notlike $readBack -or $end.preset.restoredBy -cne 'harness' -or -not@($end.cleanupErrors|Where-Object {$_ -like $readBack}).Count){throw ('A key repair the final read proved was not credited: '+$failed+' restoredBy='+$end.preset.restoredBy)}
+  }else{
+   $script:FixtureInstalled=$true
+   $result=@{early=0;late=0;undone=$false;restoredBy=$null;errors=[Collections.Generic.List[string]]::new()}
+   $halted='';try{Invoke-RehearsalTeardown $entry {$script:FixtureInstalled} {$script:FixtureInstalled=$false;Write-RehearsalRegistryValue 'LocalMachine' $tweakState 'State' @{exists=$true;type=3;data='BwgJ'};$script:FixtureKeyFault=$true} $result {Undo-FixturePreset;$result.undone=$true}}catch{$halted=$_.Exception.Message}
+   if($halted -notlike $readBack -or $result.late -ne 1 -or $result.restoredBy -cne 'harness' -or $script:FixtureInstalled){throw ('A late key repair the final read proved was not credited: '+$halted+' late='+$result.late+' restoredBy='+$result.restoredBy)}
+  }
+  if((Get-HarnessEntryById $entry.id).state -cne 'active' -or -not(Test-RehearsalSnapshot (Get-HarnessEntryById $entry.id).metadata.preset.key (& $keyRead 'fixture-user'))){throw 'The key repair did not land or the journal was released.'}
  }
  'CommittedNoUndo'{
   $entry=Start-FixtureJourney;$script:FixtureInstalled=$true

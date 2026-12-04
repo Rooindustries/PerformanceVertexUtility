@@ -66,6 +66,16 @@ function PresetConfigured($status,$rows){@(@($rows)|Where-Object {$_}|Where-Obje
 function PresetStale($status,$rows){@(@($rows)|Where-Object {$_}|Where-Object {$row=$_;@(@($status.settings)|Where-Object {$_ -and $_.id -ceq $row.setting}|ForEach-Object {PresetAt $_.observations $row.address}|Where-Object {Test-RehearsalSnapshot (PresetData $_.value) $row.original}).Count -ne 1}|ForEach-Object setting|Select-Object -Unique)}
 function PresetOwn($profiles){@(@($profiles)|Where-Object {$_ -and $_.id -ceq $script:preset.profileId})}
 function PresetFinal($read){if($read){@{values=$read.values;key=(ConvertTo-RehearsalKeyEvidence $read.key);errors=@($read.errors)}}}
+function Finish([string]$status,$cleanup,$endState,$verification){
+ try{if((Complete-HarnessInvocation $status -Cleanup) -cne $status){$cleanup.Add('The harness recorded this invocation as failed.');$status='fail'}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}
+ $endState.invocation=$status;$endState.cleanupErrors=@($cleanup)
+ try{Save 'end-state.json' $endState}catch{$cleanup.Add('end-state.json could not be written: '+$_.Exception.Message);return 'fail'}
+ if($status -ne 'pass'){return $status}
+ try{Save 'restore-verification.json' $verification;return 'pass'}catch{$cleanup.Add('restore-verification.json could not be written: '+$_.Exception.Message)}
+ $endState.invocation='fail';$endState.cleanupErrors=@($cleanup)
+ try{Save 'end-state.json' $endState}catch{$cleanup.Add('end-state.json could not be written: '+$_.Exception.Message)}
+ 'fail'
+}
 function PresetEvidence{
  if(-not$script:preset){return $null};$p=$script:preset;$saved=$stateEntry.metadata.preset
  @{preset=$p.id;profileId=$p.profileId;selections=$p.selections;rejected=$p.rejected;undone=$p.undone;restoredBy=$p.restoredBy;restored=$(if($saved){$saved.restored});stateAsFound=$(if($saved){ConvertTo-RehearsalKeyEvidence $saved.key});stateFinal=(ConvertTo-RehearsalKeyEvidence $p.keyFinal);settings=@(@($p.rows)|ForEach-Object {@{setting=$_.setting;option=$_.option;address=$_.address;desired=$_.desired;original=$_.original;applied=$_.applied;reported=$_.reported;final=$_.final}})}
@@ -109,10 +119,9 @@ if($RestoreStateId){
  $saved=$persisted.metadata.preset;$final=$recovered.final
  if($saved -and -not$final){$final=Confirm-RehearsalPreset $saved;foreach($reason in $final.errors){$cleanup.Add($reason)}}
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
- $status=$(if(-not$cleanup.Count -and $persisted.metadata.restored -and $persisted.state -ceq 'restored'){'pass'}else{'fail'})
- try{if((Complete-HarnessInvocation $status -Cleanup) -cne $status){$cleanup.Add('The harness recorded this invocation as failed.');$status='fail'}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}
- if($status -eq 'pass'){try{Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}}
- Save 'end-state.json' @{installedKey=$installed;restored=($status -eq 'pass');preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
+ $restored=[bool]($persisted.metadata.restored -and $persisted.state -ceq 'restored')
+ $status=$(if(-not$cleanup.Count -and $restored){'pass'}else{'fail'})
+ $status=Finish $status $cleanup @{installedKey=$installed;restored=$restored;preset=$(if($saved){@{restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}})} @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}
  if($status -ne 'pass'){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
  return
 }
@@ -290,9 +299,10 @@ try{
  }
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $installExists=$(try{Test-HarnessPath $install}catch{$cleanup.Add('The installation folder could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
- if($cleanup.Count -or -not$stateEntry.metadata.restored){$status='fail'}
- try{if((Complete-HarnessInvocation $status -Cleanup) -cne $status){$cleanup.Add('The harness recorded this invocation as failed.');$status='fail'}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}
- if($status -eq 'pass'){try{Save 'restore-verification.json' @{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}}
- Save 'end-state.json' @{installedKey=$installed;installExists=$installExists;restored=$stateEntry.metadata.restored;preset=(PresetEvidence);cleanupErrors=@($cleanup)}
+ $restored=[bool]($stateEntry.metadata.restored -and $stateEntry.state -ceq 'restored')
+ if($cleanup.Count -or -not$restored){$status='fail'}
+ $proof=$null
+ if($status -eq 'pass'){try{$proof=@{restored=$true;stateId=$stateEntry.id;paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});markers=(Get-RehearsalMarkers $roots);tasks=@(Get-RehearsalTasks);archives=$stateEntry.metadata.paths.generated;preset=(PresetFinal $final)}}catch{$cleanup.Add($_.Exception.Message);$status='fail'}}
+ $status=Finish $status $cleanup @{installedKey=$installed;installExists=$installExists;restored=$restored;preset=(PresetEvidence)} $proof
  if($status -ne 'pass'){throw ('Upgrade rehearsal failed; see checks.json and end-state.json. '+($cleanup -join '; '))}
 }
