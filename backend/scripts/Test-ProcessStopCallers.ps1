@@ -65,6 +65,38 @@ try{
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { public static void Main() { System.Threading.Thread.Sleep(600000); } }'
     $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe
     $helper=Join-Path $base 'stand-in-helper.exe';Copy-Item -LiteralPath $standIn -Destination $helper
+    if($stopSource){
+        $ender=Join-Path $base 'stand-in-ender.exe'
+        Add-Type -OutputType ConsoleApplication -OutputAssembly $ender -TypeDefinition 'public static class Ender { public static void Main(string[] args) { using (var go = System.Threading.EventWaitHandle.OpenExisting(args[0])) go.WaitOne(); System.Threading.Thread.Sleep(int.Parse(args[1])); } }'
+        $stopType=[RooIndustries.Optimization.ProcessOutput.ProcessStop]
+        $refusalHook=$null -ne $stopType.GetField('AfterRefusalForTests')
+        foreach($case in @(@('is already ending',0,0,'Gone 0'),@('ends 300 ms later',300,0,'Gone 0'),@('ends 1.5 s later',1500,0,'Error 5'),@('keeps running',-1,0,'Error 5'),
+            @('ends 300 ms later and the stop looks 2 s after the refusal',300,2000,'Gone 0'),@('ends 1.5 s later and the stop looks 2 s after the refusal',1500,2000,'Error 5'))){
+            $signal='roo-industries-refusal-'+[Guid]::NewGuid().ToString('N')
+            $go=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$signal)
+            $actor=Start-Held $ender @($signal,[Math]::Max(0,$case[1]))
+            $handle=$null;$code=0;$result='not opened'
+            try{
+                $opened=$stopType::Open($actor.Id,$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc(),1,$ender,[ref]$handle,[ref]$code)
+                if($opened -eq 'Running' -and ($case[2] -eq 0 -or $refusalHook)){
+                    Deny $actor 0
+                    $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+                    $stopType::BeforeKillForTests=[Action[int]]{param($Id) if($case[1] -eq 0){$actor.Kill()}elseif($case[1] -gt 0){[void]$go.Set()}}
+                    if($refusalHook){$stopType::AfterRefusalForTests=[Action[int]]{param($Id) Start-Sleep -Milliseconds $case[2]}}
+                    $result=[string]$stopType::Terminate($actor.Id,$handle,10000,[ref]$code)+' '+$code
+                }elseif($opened -eq 'Running'){$result='no refusal hook'}
+            }finally{
+                $stopType::BeforeKillForTests=$null
+                if($refusalHook){$stopType::AfterRefusalForTests=$null}
+                if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
+                if($handle){$handle.Dispose()}
+            }
+            $running=-not $actor.HasExited
+            if($running){$actor.Kill()}
+            [void]$actor.WaitForExit(5000);$go.Dispose();Release $actor
+            Expect ($result -eq $case[3] -and ($case[1] -ge 0 -or $running)) ('A process that refuses the stop with Access is denied and '+$case[0]+' is reported as '+$case[3]+$(if($case[1] -lt 0){' and left running'})+': '+$result+$(if($running){', running'}))
+        }
+    }
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
     function Write-Log([string]$Text){}
     function Invoke-Schtasks{}
