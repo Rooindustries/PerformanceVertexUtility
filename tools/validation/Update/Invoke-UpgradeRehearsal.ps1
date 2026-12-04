@@ -103,9 +103,14 @@ if($RestoreStateId){
  Assert-HarnessHostLease
  $entry=@(Get-HarnessEntries|Where-Object {$_.id -ceq $RestoreStateId -and $_.purpose -eq 'upgrade-state' -and $_.state -in 'active','error','restored'})
  if($entry.Count -ne 1){throw 'A unique rehearsal state entry is required.'}
- $recovered=@{};Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey} $recovered;$persisted=Get-HarnessEntryById $entry[0].id
- if(-not$persisted.metadata.restored -or $persisted.state -cne 'restored'){throw 'Rehearsal restoration is not complete.'}
- Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $recovered.final)}
+ $recovered=@{};$cleanup=[Collections.Generic.List[string]]::new();$writes=[int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites
+ try{Restore-RehearsalRecovery $entry[0] {Test-HarnessPath $uninstallKey} $recovered}catch{$cleanup.Add($_.Exception.Message)}
+ $persisted=Get-HarnessEntryById $entry[0].id;$saved=$persisted.metadata.preset;$final=$recovered.final
+ if($saved -and -not$final){$final=Confirm-RehearsalPreset $saved}
+ $done=$persisted.metadata.restored -and $persisted.state -ceq 'restored'
+ if($done){Save 'restore-verification.json' @{restored=$persisted.metadata.restored;stateId=$persisted.id;preset=(PresetFinal $final)}}
+ Save 'end-state.json' @{installedKey=(Test-HarnessPath $uninstallKey);restored=$persisted.metadata.restored;preset=$(if($saved){@{restored=$saved.restored;restoredBy=$(if([int]$script:RehearsalValueWrites+[int]$script:RehearsalKeyWrites-$writes){'harness'}else{'unchanged'});targets=@($saved.targets);stateAsFound=(ConvertTo-RehearsalKeyEvidence $saved.key);final=(PresetFinal $final)}});cleanupErrors=@($cleanup)}
+ if(-not$done){throw ('Rehearsal restoration is not complete. '+($cleanup -join '; '))}
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return
 }
 $asFound=@{installedVersion=$(if(Test-HarnessPath $uninstallKey){Version}else{$null});installExists=(Test-HarnessPath $install);paths=@($paths|ForEach-Object {Get-RehearsalPathState $_});tasks=@(Get-RehearsalTasks);markers=(Get-RehearsalMarkers $roots)}

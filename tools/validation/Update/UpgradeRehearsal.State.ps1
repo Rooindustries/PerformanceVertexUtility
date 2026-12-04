@@ -352,13 +352,19 @@ using Microsoft.Win32.SafeHandles;
 public static class PerformanceVertexRehearsalRegistry {
  [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out uint type,byte[] data,ref uint size);
  [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegSetValueExW(SafeRegistryHandle key,string name,int reserved,uint type,byte[] data,uint size);
- public static object[] Read(RegistryKey key,string name){
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegDeleteValueW(SafeRegistryHandle key,string name);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegOpenKeyTransactedW(SafeRegistryHandle parent,string path,uint options,uint access,out SafeRegistryHandle key,IntPtr transaction,IntPtr extended);
+ [DllImport("ktmw32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateTransaction(IntPtr attributes,IntPtr unitOfWork,uint options,uint isolation,uint isolationFlags,uint timeout,string description);
+ [DllImport("ktmw32.dll",SetLastError=true)] static extern bool CommitTransaction(IntPtr transaction);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
+ public static object[] Read(RegistryKey key,string name){return Query(key.Handle,name);}
+ static object[] Query(SafeRegistryHandle key,string name){
   uint type;uint size=0;
-  int result=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out type,null,ref size);
+  int result=RegQueryValueExW(key,name,IntPtr.Zero,out type,null,ref size);
   if(result==2)return null;
   if(result!=0)throw new Win32Exception(result);
   byte[] data=new byte[size];
-  result=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out type,data,ref size);
+  result=RegQueryValueExW(key,name,IntPtr.Zero,out type,data,ref size);
   if(result!=0)throw new Win32Exception(result);
   Array.Resize(ref data,(int)size);
   return new object[]{type,data};
@@ -366,6 +372,32 @@ public static class PerformanceVertexRehearsalRegistry {
  public static void Write(RegistryKey key,string name,uint type,byte[] data){
   int result=RegSetValueExW(key.Handle,name,0,type,data,(uint)data.Length);
   if(result!=0)throw new Win32Exception(result);
+ }
+ public static bool Replace(RegistryKey root,string path,string name,uint expectedType,byte[] expected,bool exists,uint type,byte[] data){
+  IntPtr transaction=CreateTransaction(IntPtr.Zero,IntPtr.Zero,0,0,0,60000,"Rehearsal preset restore");
+  if(transaction==new IntPtr(-1))throw new Win32Exception(Marshal.GetLastWin32Error());
+  try{
+   SafeRegistryHandle key;
+   int result=RegOpenKeyTransactedW(root.Handle,path,0,0x103,out key,transaction,IntPtr.Zero);
+   if(result==2||result==6800)return false;
+   if(result!=0)throw new Win32Exception(result);
+   using(key){
+    object[] now=Query(key,name);
+    if(now==null||(uint)now[0]!=expectedType||!Same((byte[])now[1],expected))return false;
+    result=exists?RegSetValueExW(key,name,0,type,data,(uint)data.Length):RegDeleteValueW(key,name);
+    if(result==6800)return false;
+    if(result!=0)throw new Win32Exception(result);
+   }
+   if(CommitTransaction(transaction))return true;
+   int error=Marshal.GetLastWin32Error();
+   if(error==6800)return false;
+   throw new Win32Exception(error);
+  }finally{CloseHandle(transaction);}
+ }
+ static bool Same(byte[] left,byte[] right){
+  if(left.Length!=right.Length)return false;
+  for(int i=0;i<left.Length;i++){if(left[i]!=right[i])return false;}
+  return true;
  }
 }
 '@}
@@ -387,6 +419,10 @@ function Write-RehearsalRegistryValue([string]$Hive,[string]$Path,[string]$Name,
   if($Value.exists){$key=$base.CreateSubKey($Path);try{(Get-RehearsalRegistryNative)::Write($key,$Name,[uint32]$Value.type,[Convert]::FromBase64String($Value.data))}finally{$key.Dispose()}}
   else{$key=$base.OpenSubKey($Path,$true);if($key){try{$key.DeleteValue($Name,$false)}finally{$key.Dispose()}}}
  }finally{$base.Dispose()}
+}
+function Set-RehearsalRegistryValueIf([string]$Hive,[string]$Path,[string]$Name,$Expected,$Value){
+ $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$Hive,[Microsoft.Win32.RegistryView]::Registry64)
+ try{(Get-RehearsalRegistryNative)::Replace($base,$Path,$Name,[uint32]$Expected.type,[Convert]::FromBase64String($Expected.data),[bool]$Value.exists,[uint32]$Value.type,$(if($Value.exists){[Convert]::FromBase64String($Value.data)}else{[byte[]]@()}))}finally{$base.Dispose()}
 }
 function Remove-RehearsalRegistryKey([string]$Hive,[string]$Path){
  $key=Read-RehearsalRegistryKey $Hive $Path
@@ -429,10 +465,10 @@ function Confirm-RehearsalPreset($Preset){
  $read=@{values=@();key=$null;errors=@()}
  if(-not$Preset){return $read}
  foreach($target in @($Preset.targets)){
-  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found at the last read.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read at the end: '+$value}
+  try{$value=Read-RehearsalPresetValue $target.address;if(-not(Test-RehearsalSnapshot $target.original $value)){$read.errors+='Preset value '+$target.address.valueName+$(if(Test-RehearsalSnapshot $target.applied $value){' differs from as found.'}else{' was changed by another program and was left as it is.'})}}catch{$value=$_.Exception.Message;$read.errors+='Preset value '+$target.address.valueName+' could not be read: '+$value}
   $read.values+=,$value
  }
- try{$read.key=Get-RehearsalPresetKey $Preset.key.sid;if(-not(Test-RehearsalSnapshot $Preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found at the last read.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read at the end: '+$read.key}
+ try{$read.key=Get-RehearsalPresetKey $Preset.key.sid;if(-not(Test-RehearsalSnapshot $Preset.key $read.key)){$read.errors+='The Windows settings recovery key differs from as found.'}}catch{$read.key=$_.Exception.Message;$read.errors+='The Windows settings recovery key could not be read: '+$read.key}
  $read
 }
 function Restore-RehearsalPreset($Entry){
@@ -440,14 +476,13 @@ function Restore-RehearsalPreset($Entry){
  if(-not$preset){return}
  $targets=@($preset.targets)
  for($i=0;$i -lt $targets.Count;$i++){
-  $target=$targets[$i]
-  $now=Read-RehearsalPresetValue $target.address
-  if(-not(Test-RehearsalSnapshot $target.applied $now)){continue}
+  $target=$targets[$i];$address=$target.address
+  if(-not(Test-RehearsalSnapshot $target.applied (Read-RehearsalPresetValue $address))){continue}
   Invoke-HarnessCheckpoint ('preset-value:'+$i+':before-write')
-  try{Write-RehearsalRegistryValue $target.address.hive $target.address.keyPath $target.address.valueName $target.original}catch{throw ('Preset value '+$target.address.valueName+' could not be written back: '+$_.Exception.Message)}finally{if(-not(Test-RehearsalSnapshot $now (Read-RehearsalPresetValue $target.address))){$script:RehearsalValueWrites++}}
+  try{if(Set-RehearsalRegistryValueIf $address.hive $address.keyPath $address.valueName $target.applied $target.original){$script:RehearsalValueWrites++}}catch{throw ('Preset value '+$address.valueName+' could not be written back: '+$_.Exception.Message)}
   Invoke-HarnessCheckpoint ('preset-value:'+$i+':after-write')
-  if(-not(Test-RehearsalSnapshot $target.original (Read-RehearsalPresetValue $target.address))){throw ('Preset value '+$target.address.valueName+' differs from as found; retained.')}
  }
  Invoke-HarnessCheckpoint 'preset-key:before-write';Restore-RehearsalPresetKey $preset.key;Invoke-HarnessCheckpoint 'preset-key:after-write'
- if(-not(Test-RehearsalSnapshot $preset.key (Get-RehearsalPresetKey $preset.key.sid))){throw 'Windows settings recovery differs from as found; retained.'}
+ $read=Confirm-RehearsalPreset $preset
+ if($read.errors.Count){throw (($read.errors -join ' ')+' Retained.')}
 }
