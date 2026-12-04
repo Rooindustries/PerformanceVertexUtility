@@ -2795,7 +2795,9 @@ public static class RooIndustriesLegacyFixtureRaw {
             $userSid=(Get-LocalUser -Name $userName).SID.Value
             New-Item -ItemType Directory -Path $staging|Out-Null
             $ManifestPath=Join-Path $staging 'manifest.json'
-            Copy-Item -LiteralPath $fixtureManifest -Destination $ManifestPath
+            @{ protected = @{ services = @(); registryPathPatterns = @() }; modules = @(@{
+                id = 'fixture'; name = 'Fixture'; registryValues = @(@{ path = 'HKCU\Fixture'; name = 'Value'; type = 'REG_DWORD'; data = 2 }); services = @()
+            }) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ManifestPath -Encoding UTF8
             Set-Alias Enter-ChangeLock Enter-TestChangeLock
             . $HarnessPath -Action ListModules -ManifestPath $ManifestPath -ModuleId 'fixture'|Out-Null
             function Get-RegistryValueSnapshot { param($Item) [pscustomobject]@{ path=$Item.path; name=$Item.name; type='REG_DWORD'; desiredData=2; kind='DWord'; oldValue=$script:value; pathExists=$true; valueExists=$true } }
