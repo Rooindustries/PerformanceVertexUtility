@@ -123,8 +123,14 @@ jobs:
           function Expect([bool]$Pass, [string]$Text) { if ($Pass) { Write-Host "PASS $Text" } else { Write-Host "FAIL $Text"; $failures.Add($Text) } }
           $sdk = (Get-Command dotnet.exe).Source
           $direct = 'artifacts\vm-results\direct'
-          $routed = 'artifacts\vm-results\baseline'
-          foreach ($root in $direct, $routed) { New-Item -ItemType Directory -Force -Path "$root\kept-folder" | Out-Null; Set-Content -LiteralPath "$root\kept.txt" -Value 'kept'; Set-Content -LiteralPath "$root\kept-folder\kept.txt" -Value 'kept' }
+          $cloud = Join-Path $env:RUNNER_TEMP 'cloud'
+          $routed = Join-Path $cloud 'baseline'
+          foreach ($root in $direct, $routed) { New-Item -ItemType Directory -Force -Path "$root\kept-folder" | Out-Null; foreach ($name in 'kept.txt', 'kept-folder\kept.txt', 'summary.json') { Set-Content -LiteralPath "$root\$name" -Value 'kept' } }
+          Add-Type -Path tools\validation\SandboxVm\CloudFolder.cs
+          [RooIndustriesCloudFolder]::Register($cloud)
+          try {
+          foreach ($synced in $routed, "$routed\summary.json") { [RooIndustriesCloudFolder]::Convert($synced) }
+          Expect (@($cloud, $routed, "$routed\summary.json" | Where-Object { [IO.File]::GetAttributes($_) -band [IO.FileAttributes]::ReparsePoint }).Count -eq 3) 'the routed run''s -ResultsRoot sits in a cloud-file folder, as in a OneDrive folder, and the summary.json it replaces is a placeholder'
           $suites = "-TestName Test-LegacyModuleRollback.ps1,Test-UninstallCleanupRestore.ps1 -BuildFrontend -DotNetPath '$sdk'"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& .\tools\scripts\Test-Baseline.ps1 $suites -ResultsRoot $direct; exit `$LASTEXITCODE"
           Expect ($LASTEXITCODE -eq 0) "the direct run of the suites passes (exit $LASTEXITCODE)"
@@ -139,6 +145,7 @@ jobs:
           $printed = @($passed | ForEach-Object { if ([string]$_ -match 'Summary: (.+summary\.json)') { $Matches[1].Trim() } })
           $named = @($summary.tests | ForEach-Object { $_.stdout; $_.stderr }) + $printed
           Expect (@($summary.tests).Count -eq 2 -and $printed.Count -eq 1 -and -not @($named | Where-Object { -not [IO.Path]::IsPathRooted($_) -or -not (Test-Path -LiteralPath $_) }).Count) "the routed run's summary and its printed Summary line name each file where it is on this machine: $($named -join ', ')"
+          } finally { [RooIndustriesCloudFolder]::Unregister($cloud) }
           $elsewhere = Join-Path $env:RUNNER_TEMP 'results-elsewhere'
           New-Item -ItemType Directory -Force -Path $elsewhere | Out-Null
           cmd.exe /c mklink /J artifacts\vm-results\linked $elsewhere | Out-Null

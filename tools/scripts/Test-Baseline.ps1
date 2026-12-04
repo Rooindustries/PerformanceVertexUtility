@@ -46,10 +46,10 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and -not (Test-ThrowawayWin
         if ($tree.Links.Count) { throw ('Refusing a link in the results: ' + ($tree.Links -join '; ')) }
         $to = '\\?\' + $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
         if ($tree.Folders.Count) { [void][IO.Directory]::CreateDirectory($to) }
-        $kinds = [IO.FileAttributes]'Directory, ReparsePoint'
         foreach ($entry in @(@($tree.Folders | Select-Object -Skip 1 | ForEach-Object { , @($_, [IO.FileAttributes]::Directory) }) + @($tree.Files | ForEach-Object { , @($_, [IO.FileAttributes]0) }))) {
             $target = $to + $entry[0].Substring($tree.Root.Length)
-            if (([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) -and ([IO.File]::GetAttributes($target) -band $kinds) -ne $entry[1]) { throw "Refusing to put results onto a link, or a file where a folder is or the other way round: $target" }
+            $attributes = if ([IO.File]::Exists($target) -or [IO.Directory]::Exists($target)) { [IO.File]::GetAttributes($target) }
+            if ($null -ne $attributes -and (($attributes -band [IO.FileAttributes]::Directory) -ne $entry[1] -or (Test-Link $target $attributes))) { throw "Refusing to put results onto a link, or a file where a folder is or the other way round: $target" }
             if ($entry[1] -eq [IO.FileAttributes]::Directory) { [void][IO.Directory]::CreateDirectory($target) } else { if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }; [IO.File]::Move($entry[0], $target) }
         }
         Remove-OwnedTree $From
