@@ -47,17 +47,21 @@ static class WriterCutChecks
         var extract = "[Management.Automation.Language.Parser]::ParseFile(" + harness + ",[ref]$null,[ref]$null).Find({param($a) "
             + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Write-JsonFile'},$true).Extent.Text";
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
-        var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
+        var fallback = Path.Combine(local, "fallback", "Invoke-GovernorSetup.ps1");
         var full = Path.Combine(local, "full", "Invoke-GovernorSetup.ps1");
-        foreach (var copy in new[] { alone, full })
+        foreach (var copy in new[] { fallback, full })
         {
             Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
             File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), copy);
+            File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(Path.GetDirectoryName(copy)!, "BrandCompatibility.Common.ps1"));
         }
-        File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(local, "full", "BrandCompatibility.Common.ps1"));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
         Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
             "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
+        Func<string, ProcessStartInfo> constrained = path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(fallback)
+                + ";$r=[runspacefactory]::CreateRunspace();$r.ThreadOptions='UseCurrentThread';$r.Open();$r.SessionStateProxy.LanguageMode='ConstrainedLanguage'",
+            "$p=[powershell]::Create();$p.Runspace=$r;$null=$p.AddScript('param($setup,$app,$state) & $setup -Action Suspend -AppRoot $app -StatePath $state *>$null').AddArgument($s).AddArgument("
+                + RooIndustriesPowerShellText.Literal(app) + ").AddArgument($(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "})).Invoke();$p.Dispose()");
         Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
         Action<string> parent = path => Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
@@ -71,7 +75,7 @@ static class WriterCutChecks
             ("harness", path => Script(shell, ". " + common + "; . ([scriptblock]::Create(" + extract + "))",
                 "Write-JsonFile @{generation=$n;check=$n} " + RooIndustriesPowerShellText.Literal(path)), parent),
         };
-        if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
+        if (setups) writers.AddRange([("setup fallback", constrained, record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
         var kinds = writers.ToList();
         if (setups)
@@ -94,7 +98,9 @@ static class WriterCutChecks
         {
             var path = Path.Combine(directory, name + "-collision", "state.json");
             seed?.Invoke(path);
-            var planted = Cut(start(path), 0, "plant").Planted;
+            string? planted;
+            try { planted = Cut(start(path), 0, "plant").Planted; }
+            catch (InvalidOperationException error) { collisions.Add((name, false)); Console.WriteLine($"Collision {label} {name}: {error.Message}"); continue; }
             var kept = planted is not null && File.Exists(planted) && File.ReadAllBytes(planted).SequenceEqual(Planted);
             var outcome = Saved(name, path);
             collisions.Add((name, kept && outcome == "new"));
@@ -108,7 +114,9 @@ static class WriterCutChecks
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
-                var cut = Cut(start(path), at).Cut;
+                string cut;
+                try { cut = Cut(start(path), at).Cut; }
+                catch (InvalidOperationException error) { (lost, cuts) = (lost + 1, cuts + 1); Console.WriteLine($"Cut {label} {name} {at}: {error.Message}"); break; }
                 if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
                 var outcome = Saved(name, path);
                 (cuts, published) = (cuts + 1, published || cut == "rename");
@@ -127,7 +135,9 @@ static class WriterCutChecks
             {
                 var path = Path.Combine(directory, name + "-" + order.Replace(' ', '-'), "state.json");
                 seed?.Invoke(path);
-                var traced = Cut(start(path), 0, order);
+                (List<string> Labels, string Cut, string? Planted) traced;
+                try { traced = Cut(start(path), 0, order); }
+                catch (InvalidOperationException error) { races.Add((name, order, false)); Console.WriteLine($"Race {label} {name} {order}: {error.Message}"); continue; }
                 var kept = traced.Planted is null || File.Exists(traced.Planted) && File.ReadAllBytes(traced.Planted).SequenceEqual(Planted);
                 var outcome = Saved(name, path);
                 var exercised = order switch
@@ -144,10 +154,10 @@ static class WriterCutChecks
             }
         var bare = new List<(string Name, bool Saved)>();
         if (setups && label == "NTFS")
-            foreach (var (name, setup) in new[] { ("setup fallback", alone), ("setup full", full) })
+            foreach (var (name, setup) in new[] { ("setup fallback", fallback), ("setup full", full) })
             {
                 var folder = Directory.CreateDirectory(Path.Combine(directory, name + "-bare")).FullName;
-                var (exit, printed) = Suspend(shell, setup, app, folder, "bare-state.json");
+                var (exit, printed) = Suspend(shell, setup, app, folder, "bare-state.json", setup == fallback);
                 bare.Add((name, exit == 0 && File.Exists(Path.Combine(folder, "bare-state.json"))));
                 Console.WriteLine($"Bare name {label} {name}: exit {exit}, record saved {File.Exists(Path.Combine(folder, "bare-state.json"))} {printed}");
             }
@@ -156,7 +166,7 @@ static class WriterCutChecks
         {
             var folder = Directory.CreateDirectory(Path.Combine(directory, "R&D%PATH%^)")).FullName;
             var state = Path.Combine(folder, "state.json");
-            var (exit, printed) = Suspend(shell, alone, app, folder, state);
+            var (exit, printed) = Suspend(shell, fallback, app, folder, state, true);
             marked = exit == 0 ? Saved("setup fallback", state) : "exit " + exit;
             Console.WriteLine($"Marked folder {label} setup fallback: {marked} {printed}");
         }
@@ -198,10 +208,14 @@ static class WriterCutChecks
 
     private static string Saved(string name, string path) => Outcome(path, name is "setup fallback" or "setup full");
 
-    private static (int Exit, string Printed) Suspend(string shell, string setup, string app, string folder, string state)
+    private static (int Exit, string Printed) Suspend(string shell, string setup, string app, string folder, string state, bool constrained)
     {
         var info = new ProcessStartInfo(shell) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true };
-        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state })
+        var arguments = constrained
+            ? new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';& " + RooIndustriesPowerShellText.Literal(setup)
+                + " -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath " + RooIndustriesPowerShellText.Literal(state) + ";exit $LASTEXITCODE" }
+            : new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state };
+        foreach (var argument in arguments)
             info.ArgumentList.Add(argument);
         using var run = RooIndustriesJobChild.Start(info);
         run.Finish(120000, "Setup Suspend");
