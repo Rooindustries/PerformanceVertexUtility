@@ -11,7 +11,7 @@ $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
 $errors=$null;$tokens=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'The setup script does not parse'}
-$functions=@('Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Stop-Governor','Stop-GovernorIdentity')
+$functions=@('Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Request-GovernorStop','Stop-Governors','Stop-GovernorIdentity')
 foreach($function in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|Where-Object {$_.Name -in $functions}){
  Invoke-Expression $function.Extent.Text
 }
@@ -55,7 +55,7 @@ try {
    $state|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $root 'host.json') -Encoding UTF8
    $script:AliveReads=0
    function Test-Alive {$script:AliveReads++;return $script:AliveReads -ne 2}
-   try{Stop-Governor ([pscustomobject]@{userSid='S-1-5-18';policyRoot=$root;taskName='unused';taskPath='\'})|Out-Null}
+   try{$stop=@(Stop-Governors @([pscustomobject]@{userSid='S-1-5-18';policyRoot=$root;taskName='unused';taskPath='\'}))[0];if($stop.failure){throw $stop.failure}}
    catch{if($_.Exception.Message -ne 'The governor did not stop and its process identity could not be confirmed for termination.'){throw};Write-Log $_.Exception.Message}
    Start-Sleep -Milliseconds 100
    Check (-not$probe.HasExited -and $script:AliveReads -ge 3) 'StaleOtherUser: a PID reused after the liveness checks survives the final stop'

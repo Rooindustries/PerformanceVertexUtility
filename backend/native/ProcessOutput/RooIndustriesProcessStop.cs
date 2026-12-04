@@ -120,10 +120,16 @@ namespace RooIndustries.Optimization.ProcessOutput
             RefusalHook(processId);
             exited = Task.Factory.StartNew(() =>
             {
-                long left = 1000 - (Stopwatch.GetTimestamp() - refused) * 1000 / Stopwatch.Frequency;
-                return left >= 0 && WaitForSingleObject(process, (uint)left) == 0;
+                long left = 1000 - Since(refused);
+                WaitingHook();
+                return left >= 0 && WaitForSingleObject(process, (uint)left) == 0 && Since(refused) <= 1000;
             }, TaskCreationOptions.LongRunning);
             return ProcessStopResult.Error;
+        }
+
+        private static long Since(long timestamp)
+        {
+            return (Stopwatch.GetTimestamp() - timestamp) * 1000 / Stopwatch.Frequency;
         }
 
         private static int SameFile(string live, string expected)
@@ -170,6 +176,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         static partial void WaitHook(int processId, int timeoutMilliseconds, ref uint wait);
         static partial void IdentityHook(ref int error);
         static partial void RefusalHook(int processId);
+        static partial void WaitingHook();
 
         [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);

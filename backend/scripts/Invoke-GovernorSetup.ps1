@@ -561,26 +561,22 @@ function Test-Alive($Identity,[string]$OwnerSid){
     try {return -not $OwnerSid -or (Invoke-CimMethod -InputObject $details -MethodName GetOwnerSid -ErrorAction Stop).Sid -eq $OwnerSid} catch {return $true}
 }
 
-function Stop-Governor($Task){
+function Request-GovernorStop($Stop){
+    $Task=$Stop.task
     if($Task.userSid -ne $me){
         $statePath=Join-Path $Task.policyRoot 'host.json'
         $secured=$false;try {$secured=[bool](Invoke-Host 'policy-summary' $Task.policyRoot).secured} catch {}
-        if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return [pscustomobject]@{wasRunning=$false;state=$null}}
+        if(-not $secured){Write-Log ('The rules folder of Windows user '+$Task.userSid+' is not protected, so its state is not trusted; ending its task');Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return}
         $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
-        if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
+        $Stop.state=$state
+        if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
         Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
-        if(Test-Alive $state.host $Task.userSid){
-            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}) 10000)[0]
-            if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
-            elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
-        }
-        else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
-        return [pscustomobject]@{wasRunning=$true;state=$state}
+        $Stop.wasRunning=$true
+        $Stop.clock=[Diagnostics.Stopwatch]::StartNew()
+        return
     }
-    if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}
+    if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return}
     $status=Invoke-Host 'policy-status' $Task.policyRoot
     $wasRunning=($status.hostRunning -eq $true)
     if($wasRunning){
@@ -590,7 +586,29 @@ function Stop-Governor($Task){
         if($status.hostRunning -eq $true){Write-Log ('Governor did not stop in time; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue}
         else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+$status.state.status+')')}
     } else {Write-Log ('Governor was not running for '+$Task.policyRoot)}
-    return [pscustomobject]@{wasRunning=$wasRunning;state=$status.state}
+    $Stop.wasRunning=$wasRunning
+    $Stop.state=$status.state
+}
+
+function Stop-Governors($Tasks){
+    $stops=@(foreach($task in @($Tasks)){
+        $stop=[pscustomobject]@{task=$task;wasRunning=$false;state=$null;clock=$null;failure=$null}
+        try {$null=Request-GovernorStop $stop} catch {$stop.failure=$_}
+        $stop
+    })
+    $asked=@($stops|Where-Object {$_.clock})
+    while(@($asked|Where-Object {$_.clock.Elapsed.TotalSeconds -lt 30 -and (Test-Alive $_.state.host $_.task.userSid)}).Count -gt 0){Start-Sleep -Milliseconds 200}
+    $late=@(foreach($stop in $asked){
+        if(Test-Alive $stop.state.host $stop.task.userSid){$stop}
+        else {Write-Log ('Governor of Windows user '+$stop.task.userSid+' stopped and restored settings for '+$stop.task.policyRoot)}
+    })
+    $attempts=@(Stop-GovernorIdentity @($late|ForEach-Object {[pscustomobject]@{processId=[int]$_.state.host.processId;created=$_.state.host.creationTimeFileTimeUtc;precision=1;image=[string]$_.state.host.executablePath}}) 10000)
+    for($index=0;$index -lt $late.Count;$index++){
+        $stop=$late[$index];$attempt=$attempts[$index]
+        if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$stop.task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
+        elseif($attempt.result -ne 'Gone' -and (Test-Alive $stop.state.host $stop.task.userSid)){$stop.failure=if($attempt.failure){$attempt.failure}else{'The governor did not stop and its process identity could not be confirmed for termination.'}}
+    }
+    $stops
 }
 
 function Register-OtherGovernor($Record){
@@ -621,13 +639,16 @@ switch($Action){
             exit 4
         }
         foreach($task in $tasks){
-            $record=[pscustomobject][ordered]@{taskName=$task.taskName;taskPath=$task.taskPath;description=$task.description;userSid=$task.userSid;policyRoot=$task.policyRoot;enabled=$task.enabled;wasRunning=$false}
-            $records.Add($record)
+            $records.Add([pscustomobject][ordered]@{taskName=$task.taskName;taskPath=$task.taskPath;description=$task.description;userSid=$task.userSid;policyRoot=$task.policyRoot;enabled=$task.enabled;wasRunning=$false})
             Save-Records $records
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
+        }
+        $stops=@(Stop-Governors $tasks)
+        for($index=0;$index -lt $stops.Count;$index++){
+            $task=$stops[$index].task
             try {
-                $stopped=Stop-Governor $task
-                if($stopped){$record.wasRunning=$stopped.wasRunning;Save-Records $records}
+                if($stops[$index].failure){throw $stops[$index].failure}
+                if($stops[$index].wasRunning){$records[$index].wasRunning=$true;Save-Records $records}
             } catch {
                 Write-Log ('Could not stop the governor cleanly: '+$_.Exception.Message+'; ending task '+$task.taskName)
                 Stop-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction SilentlyContinue
@@ -701,16 +722,20 @@ switch($Action){
             try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
             catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
-        foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
+        $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
+        $others=@(foreach($task in $tasks){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
-            if($task.trusted -and $task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
+            if($task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
                 try {
                     $result=Invoke-Worker 'Remove' $task.policyRoot
                     Write-Log ('Governor stopped, settings restored and task removed for '+$task.policyRoot)
                 } catch {Write-Log ('Could not stop the governor cleanly for '+$task.policyRoot+': '+$_.Exception.Message)}
-            } elseif($task.trusted) {
-                try {Stop-Governor $task|Out-Null} catch {Write-Log ('Could not stop the governor of Windows user '+$task.userSid+': '+$_.Exception.Message)}
-            }
+            } else {$task}
+        })
+        foreach($stop in @(Stop-Governors $others)){
+            try {if($stop.failure){throw $stop.failure}} catch {Write-Log ('Could not stop the governor of Windows user '+$stop.task.userSid+': '+$_.Exception.Message)}
+        }
+        foreach($task in $tasks){
             if(Get-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -Confirm:$false}
         }
         Stop-Leftovers @()

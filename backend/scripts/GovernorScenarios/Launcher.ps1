@@ -119,8 +119,12 @@ function Test-ScenarioLauncherCleansEnvironment {
     Assert (@($script:RooIndustriesPinnedVariables|Where-Object {-not (Test-Listed $launcherEntries ($_+'=0'))}).Count -eq 0) 'Through the launcher diagnostics are switched off for the program under both name prefixes'
     $silent=Copy-Probe 'RooIndustriesGovernorEnvSilent.exe' 'env'
     $null=New-ProbeReady $silent
-    $script:probes.Add((Start-Process -FilePath $silent -ArgumentList '900' -WindowStyle Hidden -PassThru))
+    $silentProcess=Start-Process -FilePath $silent -ArgumentList '900' -WindowStyle Hidden -PassThru
+    $script:probes.Add($silentProcess)
     Assert ($null -eq (Wait-ProbeProcess $silent 3)) 'A running probe that never reports it started is given up on and never read'
+    function Get-Process{[IO.File]::WriteAllText((Get-ProbeReady $silent),[string]$silentProcess.Id);Microsoft.PowerShell.Management\Get-Process @args}
+    try {$late=Wait-ProbeProcess $silent 1} finally {Remove-Item -LiteralPath Function:\Get-Process}
+    Assert ($null -eq $late) 'A probe that reports it started only after the wait gave up is still given up on and never read'
     $path=Copy-Probe
     $probe=Start-Probe $path
     $synced=Use-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Environment')
@@ -274,10 +278,10 @@ function New-ProbeReady([string]$Path) {
 
 function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     $ready=Get-ProbeReady $Path
-    $null=Wait-Until {Test-Path -LiteralPath $ready} $Seconds 200
+    $waited=Wait-Until {Test-Path -LiteralPath $ready} $Seconds 200
     $found=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})
     foreach($process in $found){$script:probes.Add($process)}
-    if(-not (Test-Path -LiteralPath $ready)){return $null}
+    if($null -eq $waited){return $null}
     $id=[int][IO.File]::ReadAllText($ready)
     Remove-Item -LiteralPath $ready
     return @($found|Where-Object {$_.Id -eq $id})[0]

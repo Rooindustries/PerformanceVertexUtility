@@ -372,8 +372,8 @@ begin
       'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
       'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;$x=$null;' +
       'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e,[ref]$x) -ne ''Running'' -or $w -ne 0){if($h){$h.Dispose()};continue};' +
-      '$r=$s::Request($p.Id,$h,[ref]$e,[ref]$x);@{i=$p.Id;h=$h;r=$r;e=$e;x=$x}});' +
-      'foreach($o in $q){$e=$o.e;$m=[int][Math]::Max(0,15000-$l.ElapsedMilliseconds);' +
+      '$r=$s::Request($p.Id,$h,[ref]$e,[ref]$x);@{i=$p.Id;h=$h;r=$r;e=$e;x=$x;d=$l.ElapsedMilliseconds}});' +
+      'foreach($o in $q){$e=$o.e;$m=[int][Math]::Max(0,15000-$l.ElapsedMilliseconds+$o.d);' +
       'if($o.x){$o.r=$s::Settle($o.x,$m,[ref]$e)}elseif($o.r -eq ''Running''){$o.r=$s::Confirm($o.i,$o.h,$m,[ref]$e)};' +
       'if($o.r -in ''Stopped'',''Gone''){$n++};$o.h.Dispose()};exit (4096+[int]($n -gt 0))"',
       ExpandConstant('{tmp}'),

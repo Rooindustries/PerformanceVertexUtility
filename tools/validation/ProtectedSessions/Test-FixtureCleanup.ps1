@@ -11,7 +11,14 @@ Get-ChildItem $out -File|Get-FileHash -Algorithm SHA256|Select-Object Path,Hash|
 & $Dotnet (Join-Path $out 'RooIndustriesLaunchPolicyProbe.dll') --fixture-cleanup-checks $Frame *> (Join-Path $Frame 'checks.log')
 $code=$LASTEXITCODE
 if($code -ne 0){Get-Content (Join-Path $Frame 'checks.log');throw ('Fixture cleanup E2E failed '+$code)}
-$left=@(Get-CimInstance Win32_Process|Where-Object {$_.CommandLine -and $_.CommandLine.IndexOf($Frame,[StringComparison]::OrdinalIgnoreCase) -ge 0}|Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine)
+$all=@(Get-CimInstance Win32_Process)
+$own=@{};$id=$PID;$born=[datetime]::MaxValue
+while($id -and -not $own.ContainsKey($id)){
+    $row=@($all|Where-Object {$_.ProcessId -eq $id -and $_.CreationDate -le $born})[0]
+    if(-not $row){break}
+    $own[$id]=$true;$id=[int]$row.ParentProcessId;$born=$row.CreationDate
+}
+$left=@($all|Where-Object {-not $own.ContainsKey([int]$_.ProcessId) -and $_.CommandLine -and $_.CommandLine.IndexOf($Frame,[StringComparison]::OrdinalIgnoreCase) -ge 0}|Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine)
 ConvertTo-Json -InputObject $left -Depth 6|Set-Content (Join-Path $Frame 'process-leftovers.json')
 if($left.Count -ne 0){throw 'Fixture processes remain; exact receipts retained'}
 Get-Content (Join-Path $Frame 'checks.log')

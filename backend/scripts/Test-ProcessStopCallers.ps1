@@ -70,23 +70,27 @@ try{
         Add-Type -OutputType ConsoleApplication -OutputAssembly $ender -TypeDefinition 'public static class Ender { public static void Main(string[] args) { using (var go = System.Threading.EventWaitHandle.OpenExisting(args[0])) go.WaitOne(); System.Threading.Thread.Sleep(int.Parse(args[1])); } }'
         $stopType=[RooIndustries.Optimization.ProcessOutput.ProcessStop]
         $refusalHook=$null -ne $stopType.GetField('AfterRefusalForTests')
+        $pauseHook=$null -ne $stopType.GetField('RefusalWaitPauseForTests')
         foreach($case in @(@('is already ending',0,0,'Gone 0'),@('ends 300 ms later',300,0,'Gone 0'),@('ends 1.5 s later',1500,0,'Error 5'),@('keeps running',-1,0,'Error 5'),
-            @('ends 300 ms later and the stop looks 2 s after the refusal',300,2000,'Error 5'),@('ends 1.5 s later and the stop looks 2 s after the refusal',1500,2000,'Error 5'))){
+            @('ends 300 ms later and the stop looks 2 s after the refusal',300,2000,'Error 5'),@('ends 1.5 s later and the stop looks 2 s after the refusal',1500,2000,'Error 5'),
+            @('ends 1.2 s later and the stop pauses 1.3 s before it waits',1200,0,'Error 5',1300))){
             $signal='roo-industries-refusal-'+[Guid]::NewGuid().ToString('N')
             $go=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$signal)
             $actor=Start-Held $ender @($signal,[Math]::Max(0,$case[1]))
             $handle=$null;$code=0;$result='not opened'
             try{
                 $opened=$stopType::Open($actor.Id,$actor.get_StartTime().ToUniversalTime().ToFileTimeUtc(),1,$ender,[ref]$handle,[ref]$code)
-                if($opened -eq 'Running' -and ($case[2] -eq 0 -or $refusalHook)){
+                if($opened -eq 'Running' -and ($case[2] -eq 0 -or $refusalHook) -and (-not $case[4] -or $pauseHook)){
                     Deny $actor 0
+                    if($case[4]){$stopType::RefusalWaitPauseForTests=$case[4]}
                     $debug=[RooIndustriesProcessFixture]::SetDebug($false)
                     $stopType::BeforeKillForTests=[Action[int]]{param($Id) if($case[1] -eq 0){$actor.Kill()}elseif($case[1] -gt 0){[void]$go.Set()}}
                     if($refusalHook){$stopType::AfterRefusalForTests=[Action[int]]{param($Id) Start-Sleep -Milliseconds $case[2]}}
                     $result=[string]$stopType::Terminate($actor.Id,$handle,10000,[ref]$code)+' '+$code
-                }elseif($opened -eq 'Running'){$result='no refusal hook'}
+                }elseif($opened -eq 'Running'){$result='no test hook'}
             }finally{
                 $stopType::BeforeKillForTests=$null
+                if($pauseHook){$stopType::RefusalWaitPauseForTests=0}
                 if($refusalHook){$stopType::AfterRefusalForTests=$null}
                 if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
                 if($handle){$handle.Dispose()}
@@ -160,7 +164,9 @@ try{
 if($Order -notin 'closed','helper cannot load'){Add-Type -Path $StopSource,$StopHooks}
 if($Order -eq 'stop refused'){Add-Type -Path $Fixture}
 Set-StopHooks 0 $(if($Order -like '*after the check'){$Target}else{0}) 0
+if($Order -like 'listed slowly*'){[RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests[$Target]=13000}
 function Get-Process{
+    if($Order -like 'listed slowly*'){Start-Sleep -Milliseconds 2700}
     $listed=@(Microsoft.PowerShell.Management\Get-Process @args)
     if($Order -eq 'stop refused'){[void][RooIndustriesProcessFixture]::SetDebug($false)}
     if($Order -eq 'ends before the check'){End-Target $Target}
@@ -182,7 +188,7 @@ function Get-Process{
 '@
         $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
         $closing='closed','short name','substituted drive','short name, ends after the check','ends after the check',
-            'replaced after the check'
+            'replaced after the check','listed slowly, ends 13 s after the request'
         $orders=$closing+@('visible','outside','ends before the check','windowless, ends while setup reads its window',
             'windowed, ends while setup reads its window','helper cannot load','stop refused')
         $windowed='visible','windowed, ends while setup reads its window'
@@ -320,8 +326,9 @@ function Get-Process{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
-    $forceStop=(Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-Governor').Ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-Alive $state.host $Task.userSid'},$true)
-    $forceStop=[scriptblock]::Create($forceStop.Extent.Text)
+    . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-Governors')
+    function Request-GovernorStop($Stop){$Stop.state=$state;$Stop.wasRunning=$true;$Stop.clock=[pscustomobject]@{Elapsed=[TimeSpan]::FromSeconds(30)}}
+    $forceStop={$stop=@(Stop-Governors @($Task))[0];if($stop.failure){throw $stop.failure}}
     $olderHost=Join-Path $base 'older-host\dotnet.exe';[void][IO.Directory]::CreateDirectory((Split-Path $olderHost));Copy-Item -LiteralPath $standIn -Destination $olderHost
     function Test-Alive($Identity,[string]$OwnerSid){$script:aliveReads++;if($script:aliveAnswers){return $script:aliveAnswers[[Math]::Min($script:aliveReads,$script:aliveAnswers.Count)-1]};-not $script:otherGovernor.HasExited}
     foreach($order in 'older image','stale receipt','refused, then gone','refused, still alive'){
@@ -446,6 +453,51 @@ function Get-Process{
         $running=@($refusers|Where-Object {-not $_.HasExited}).Count
         Expect ($refused -eq 11 -and $running -eq 11 -and $clock.ElapsedMilliseconds -lt 3000) ('Eleven processes that each keep refusing the stop come back as eleven errors after one shared wait: '+$refused+' errors, '+$running+' still running, '+$clock.ElapsedMilliseconds+' ms')
         foreach($started in $refusers){$started.Kill();[void]$started.WaitForExit(5000);Release $started}
+        $setupTree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'),[ref]$null,[ref]$null)
+        $setupFunctions=@($setupTree.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|ForEach-Object {$_.Extent.Text}) -join "`n"
+        $setupActions=$setupTree.Find({param($n)$n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Action'},$true)
+        foreach($action in 'Suspend','Remove'){
+            $body=@($setupActions.Clauses|Where-Object {$_.Item1.Value -eq $action})[0].Item2.Extent.Text
+            $users=@(1,2|ForEach-Object {
+                $governor=Start-Held $hostExe @('wait')
+                $root=Join-Path $base ('user-'+$action+'-'+$_);[void][IO.Directory]::CreateDirectory($root)
+                [IO.File]::WriteAllText((Join-Path $root 'host.json'),(@{owner=@{machine='';userSid=''};host=(Identity $governor)}|ConvertTo-Json))
+                [pscustomobject]@{governor=$governor;task=[pscustomobject]@{taskName=('governor-'+$_);taskPath='\';description='';userSid=('S-1-5-21-1-1-1-100'+$_);policyRoot=$root;enabled=$true;trusted=$true}}
+            })
+            $log=[Collections.Generic.List[string]]::new();$reads=@{};$script:taskReads=0;$script:usersClock=[Diagnostics.Stopwatch]::StartNew();$global:RooIndustriesKillTimes=@{}
+            Deny $users[0].governor 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)
+            $stopType::BeforeKillForTests=[Action[int]]{param($Id) $global:RooIndustriesKillTimes[$Id]=$script:usersClock.ElapsedMilliseconds}
+            try{
+                & {
+                    . ([scriptblock]::Create($setupFunctions))
+                    $me='S-1-5-21-1-1-1-500';$hostExe=Join-Path $base 'no-host.exe'
+                    function Write-Log([string]$Text){$log.Add($Text)}
+                    function Get-GovernorTasks{$script:taskReads++;if($script:taskReads -eq 1){$users.task}}
+                    function Test-WatchdogRegistered{$true}
+                    function Save-Records{}
+                    function Save-SetupFile{}
+                    function Disable-ScheduledTask($TaskName,$TaskPath){}
+                    function Stop-ScheduledTask($TaskName,$TaskPath,$ErrorAction){}
+                    function Get-ScheduledTask($TaskName,$TaskPath,$ErrorAction){}
+                    function Invoke-Host([string]$HostAction){[pscustomobject]@{secured=$true;messages=@()}}
+                    function Read-SetupJson([string]$Path){[IO.File]::ReadAllText($Path)|ConvertFrom-Json}
+                    function Test-Alive($Identity){$id=[int]$Identity.processId;$reads[$id]=1+$reads[$id];$reads[$id] -ne 2 -and @($users.governor|Where-Object {$_.Id -eq $id -and -not $_.HasExited}).Count -gt 0}
+                    function Stop-Leftovers{}
+                    function Remove-Watchdog{}
+                    function Get-Workers{}
+                    . ([scriptblock]::Create($body.Substring(1,$body.Length-2)))
+                }
+            }
+            finally{
+                $script:usersClock.Stop();$stopType::BeforeKillForTests=$null
+                [RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null
+            }
+            $times=@($users.governor|ForEach-Object {$global:RooIndustriesKillTimes[$_.Id]})
+            $spread=if($null -notin $times){[int]($times[1]-$times[0])}else{-1}
+            $failures=@($log|Where-Object {$_ -like 'Could not stop the governor*'}).Count
+            Expect ($spread -ge 0 -and $spread -lt 300 -and $failures -eq 1 -and $users[1].governor.WaitForExit(5000) -and -not $users[0].governor.HasExited) ('Setup asks every other Windows user governor to stop before it settles a refusal ('+$action+', the first refuses): second request after '+$spread+' ms, '+$failures+' reported')
+            foreach($started in $users.governor){if(-not $started.HasExited){$started.Kill()};[void]$started.WaitForExit(5000);Release $started}
+        }
     }
     $loadCheck=Join-Path $base 'stop-helper-load.ps1'
     Set-Content -LiteralPath $loadCheck -Encoding ASCII -Value @'
@@ -454,12 +506,13 @@ $ErrorActionPreference='Stop'
 . $Common
 if($Scenario -eq 'refused'){Microsoft.PowerShell.Utility\Add-Type -Path $Fixture}
 $ast=[Management.Automation.Language.Parser]::ParseFile($Setup,[ref]$null,[ref]$null)
-foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments','Save-SetupFile','Save-SetupFileByMove'},$true)){
+foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Stop-GovernorIdentity','Stop-GovernorProcess','Stop-Leftovers','Get-Workers','Get-GovernorArguments','Save-SetupFile','Save-SetupFileByMove','Stop-Governors'},$true)){
     $text=$node.Extent.Text
     if($Scenario -eq 'two-slow'){$text=$text.Replace('[Diagnostics.Process]::GetProcessById(','Get-FixtureProcess (')}
     . ([scriptblock]::Create($text))
 }
-$forceStop=[scriptblock]::Create($ast.Find({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-Alive $state.host $Task.userSid'},$true).Extent.Text)
+function Request-GovernorStop($Stop){$Stop.state=$state;$Stop.wasRunning=$true;$Stop.clock=[pscustomobject]@{Elapsed=[TimeSpan]::FromSeconds(30)}}
+$forceStop={$stop=@(Stop-Governors @($Task))[0];if($stop.failure){throw $stop.failure}}
 function Write-Log{}
 function Invoke-Schtasks{}
 $hostExe=$Worker

@@ -9,6 +9,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         public static Action<int> AfterOpenForTests;
         public static Action<int> BeforeKillForTests;
         public static Action<int> AfterRefusalForTests;
+        public static int RefusalWaitPauseForTests;
         public static int TimeoutForTests;
         public static int IdentityFailureForTests;
         public static readonly Dictionary<int, int> SlowExitForTests = new Dictionary<int, int>();
@@ -28,6 +29,11 @@ namespace RooIndustries.Optimization.ProcessOutput
         static partial void RefusalHook(int processId)
         {
             if (AfterRefusalForTests != null) AfterRefusalForTests(processId);
+        }
+
+        static partial void WaitingHook()
+        {
+            if (RefusalWaitPauseForTests > 0) Thread.Sleep(RefusalWaitPauseForTests);
         }
 
         static partial void IdentityHook(ref int error)
