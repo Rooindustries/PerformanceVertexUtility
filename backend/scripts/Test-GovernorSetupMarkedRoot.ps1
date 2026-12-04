@@ -47,6 +47,9 @@ public static class FakeHost {
         if (mode == "name-quote") { Console.WriteLine(completed + "false,'label':1,'label':2}}"); return 0; }
         if (mode == "name-bare") { Console.WriteLine(completed + "false,label:1,label:2}}"); return 0; }
         if (mode == "name-date") { Console.WriteLine(completed + "false,\"\\/Date(0)\\/\":1,\"/Date(0)/\":2}}"); return 0; }
+        if (mode == "name-surrogate") { Console.WriteLine(completed + "false,\"\\ud800\":1,\"\\ufffd\":2}}"); return 0; }
+        if (mode == "space-nbsp") { Console.WriteLine("\u00a0" + completed + "true}}\u00a0"); return 0; }
+        if (mode == "space-vtab") { Console.WriteLine("\v" + completed + "true}}\v"); return 0; }
         var listed = completed.Replace("{\"note", "[{\"note") + "true}]}";
         if (mode == "data-list") { Console.WriteLine(listed); return 0; }
         if (mode == "answer-list") { Console.WriteLine("[" + completed + "true}}]"); return 0; }
@@ -63,7 +66,9 @@ public static class FakeHost {
 $fakeWorker=@'
 param([string]$Action,[string]$PolicyRoot,[string]$HostDirectory,[switch]$ConfirmApply)
 if($Action -ne 'Sync'){throw 'unexpected worker action'}
-$reply=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-reply.txt') -Raw).Trim()
+$reply=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'worker-reply.txt'))
+$diagnostic=Join-Path $PSScriptRoot 'worker-diagnostic.txt'
+if(Test-Path -LiteralPath $diagnostic){Write-Error ([IO.File]::ReadAllText($diagnostic))}
 if($reply.Contains('"registered"')){Enable-ScheduledTask -TaskName 'TASK'|Out-Null}
 $reply
 '@
@@ -108,23 +113,40 @@ function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Pref
     Check ($refused -and $unread -and $untouched -and -not $recovery -and $left -eq 0) ($Label+': '+$run.log)
 }
 function Get-Identity {
-    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers)
+    $key=(Get-RooIndustriesMachineHive).OpenSubKey($appMarkers)
     try {return $key.GetValue($marker+'|identity')} finally {$key.Dispose()}
 }
 function Remove-Identity {
-    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers,$true)
+    $key=(Get-RooIndustriesMachineHive).OpenSubKey($appMarkers,$true)
     try {$key.DeleteValue($marker+'|identity',$false)} finally {$key.Dispose()}
 }
 $tree=[Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$null)
 $commands=$tree.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst]},$true)
-$conversions=@($commands|Where-Object {$_.GetCommandName() -eq 'ConvertFrom-Json'}|ForEach-Object {
+$calls=@($commands|ForEach-Object {
     $owner=$_.Parent
     while($owner -and $owner -isnot [Management.Automation.Language.FunctionDefinitionAst]){$owner=$owner.Parent}
-    [string]$owner.Name
+    $name=$_.GetCommandName()
+    if(-not $name){'computed '+$owner.Name+':'+$_.CommandElements[0].Extent.Text}
+    elseif(($name -split '\\')[-1] -in 'ConvertFrom-Json','Invoke-Expression','iex'){'converts '+$owner.Name}
 }|Sort-Object -Unique)
-$readers='ConvertFrom-HelperJson,Read-SetupJson,Test-GovernorDotNet'
-$message='Setup converts JSON only in its helper gate and its own saved files: '
-Check (($conversions -join ',') -eq $readers) ($message+($conversions -join ', '))
+$conversions=@($calls|Where-Object {$_ -like 'converts *'})
+$message='Setup converts JSON only in its own saved files, never a helper reply: '+($conversions -join ', ')
+Check (($conversions -join ',') -eq 'converts Read-SetupJson,converts Test-GovernorDotNet') $message
+$tools=@(
+    ':$common'
+    ':$workerScript'
+    'Get-CurrentUser:(Join-Path $system ''whoami.exe'')'
+    'Get-RawRegistryValue:(Join-Path $nativeSystem ''reg.exe'')'
+    'Get-UserLocalFolder:(Join-Path $nativeSystem ''reg.exe'')'
+    'Invoke-Schtasks:$schtasks'
+    'Invoke-Worker:$workerScript'
+    'Register-OtherGovernor:(Join-Path $AppRoot ''backend\scripts\BrandCompatibility.Common.ps1'')'
+    'Save-SetupFileByMove:(Join-Path $nativeSystem ''cmd.exe'')'
+    'Start-HostProcess:$hostExe'
+)|ForEach-Object {'computed '+$_}|Sort-Object -Unique
+$computed=@($calls|Where-Object {$_ -like 'computed *'})
+$message='Setup runs no command by a computed name except its own tools: '+($computed -join ', ')
+Check (($computed -join '|') -ceq ($tools -join '|')) $message
 try {
     $hostDirectory=Join-Path $app 'backend\bin\optimizer'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
@@ -180,8 +202,11 @@ try {
         'a repeated single-quoted name'='{"schemaVersion":1'+$data+',''label'':1,''label'':2}}'
         'a repeated unquoted name'='{"schemaVersion":1'+$data+',label:1,label:2}}'
         'a repeated escaped date-shaped name'='{"schemaVersion":1'+$data+',"\/Date(0)\/":1,"/Date(0)/":2}}'
+        'a repeated name that differs only by an unpaired surrogate'='{"schemaVersion":1'+$data+',"\ud800":1,"\ufffd":2}}'
         good='{"schemaVersion":1,"status":"completed","data":{"registered":true,"enabled":true,"paused":false}}'
     }
+    $replies['non-breaking spaces around it']=[string][char]0xA0+$replies.good+[char]0xA0
+    $replies['vertical tabs around it']=[string][char]11+$replies.good+[char]11
     foreach($reply in $replies.Keys){
         [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-reply.txt'),$replies[$reply])
         $name='full-sync-'+$reply.Replace(' ','-')
@@ -198,6 +223,12 @@ try {
             Check ($refused -and $unread -and $enabled) ($message+$synced.log)
         }
     }
+    [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-reply.txt'),'not json')
+    [IO.File]::WriteAllText((Join-Path $app 'backend\scripts\worker-diagnostic.txt'),"first diagnostic line`nsecond diagnostic line")
+    Invoke-Setup 'full-sync-diagnostic-suspend' $fullSetup 'Suspend'|Out-Null
+    $synced=Invoke-Setup 'full-sync-diagnostic-resume' $fullSetup 'Resume'
+    $escaped=$synced.log -match 'Sync failed: "first diagnostic line\\nsecond diagnostic line"'
+    Check ($synced.exit -eq 2 -and $escaped) ('Full setup logs a two-line worker diagnostic as one escaped line: '+$synced.log)
     Remove-Item -LiteralPath $worker
     $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
     $catalog=Join-Path $app 'backend\profiles\protected-processes.json'
@@ -237,6 +268,9 @@ try {
         'name-quote'='answers with a repeated single-quoted name'
         'name-bare'='answers with a repeated unquoted name'
         'name-date'='answers with a repeated escaped date-shaped name'
+        'name-surrogate'='answers with a repeated name that differs only by an unpaired surrogate'
+        'space-nbsp'='answers inside non-breaking spaces'
+        'space-vtab'='answers inside vertical tabs'
         'data-list'='answers with a list where its answer belongs'
         'answer-list'='answers with a list instead of an answer'
         older='is an older version that cannot check the folder'
@@ -255,7 +289,7 @@ try {
     }
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
-    foreach($mode in 'version-twice','name-quote','name-bare','name-date'){
+    foreach($mode in 'version-twice','name-quote','name-bare','name-date','name-surrogate','space-nbsp','space-vtab'){
         [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),$mode)
         $suspended=Invoke-Setup ('direct-'+$mode+'-suspend') $fullSetup 'Suspend' '' $incoming
         $resumed=Invoke-Setup ('direct-'+$mode+'-resume') $fullSetup 'Resume' '' $incoming
@@ -285,7 +319,7 @@ try {
     Get-HostProcess|Invoke-CimMethod -MethodName Terminate|Out-Null
     Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-    $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers,$true)
+    $key=(Get-RooIndustriesMachineHive).OpenSubKey($appMarkers,$true)
     if($key){foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($marker+$suffix,$false)};$key.Dispose()}
     foreach($path in @($parent,$app)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
 }

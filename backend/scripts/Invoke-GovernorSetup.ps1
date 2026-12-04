@@ -298,39 +298,63 @@ function ConvertFrom-HelperJson([string]$Text){
     $quoted='"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*"'
     $scalar='-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null'
     $token=[regex]('\G[ \t\r\n]*(?:('+$quoted+')|('+$scalar+')|([{}\[\]:,]))')
+    $lone='[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]'
+    $members=@{}
+    $items=@{}
     $names=@{}
     $closers=@{}
     $depth=0
     $expect='open'
     $at=0
-    for($match=$token.Match($Text,0);$match.Success;$match=$token.Match($Text,$at)){
-        $at=$match.Index+$match.Length
-        $mark=$match.Groups[3].Value
-        $string=$match.Groups[1].Value
-        if($expect -eq 'end'){return $null}
-        if($expect -eq 'colon'){
-            if($mark -ne ':'){return $null}
-            $expect='value'
-        } elseif($expect -eq 'next' -and $mark -eq ','){
-            $expect=if($closers[$depth] -eq '}'){'name'}else{'value'}
-        } elseif($expect -in 'next','first' -and $mark -and $mark -eq $closers[$depth]){
-            $depth--
-            $expect=if($depth -eq 0){'end'}else{'next'}
-        } elseif($expect -in 'name','first' -and $closers[$depth] -eq '}'){
-            if(-not $string){return $null}
-            $name=[regex]::Unescape($string.Substring(1,$string.Length-2))
-            if($names[$depth].ContainsKey($name)){return $null}
-            $names[$depth][$name]=$true
-            $expect='colon'
-        } elseif($expect -in 'value','first','open'){
-            if($mark -eq '{'){$depth++;$closers[$depth]='}';$names[$depth]=@{};$expect='first'}
-            elseif($mark -eq '[' -and $expect -ne 'open'){$depth++;$closers[$depth]=']';$expect='first'}
-            elseif(-not $mark -and $expect -ne 'open'){$expect='next'}
-            else{return $null}
-        } else {return $null}
-    }
+    $result=$null
+    try {
+        for($match=$token.Match($Text,0);$match.Success;$match=$token.Match($Text,$at)){
+            $at=$match.Index+$match.Length
+            $mark=$match.Groups[3].Value
+            $string=$match.Groups[1].Value
+            $literal=$match.Groups[2].Value
+            $placed=$false
+            if($expect -eq 'end'){return $null}
+            if($expect -eq 'colon'){
+                if($mark -ne ':'){return $null}
+                $expect='value'
+            } elseif($expect -eq 'next' -and $mark -eq ','){
+                $expect=if($closers[$depth] -eq '}'){'name'}else{'value'}
+            } elseif($expect -in 'next','first' -and $mark -and $mark -eq $closers[$depth]){
+                if($mark -eq '}'){$value=New-Object PSObject -Property $members[$depth]}else{$value=$items[$depth]}
+                $depth--
+                $placed=$true
+            } elseif($expect -in 'name','first' -and $closers[$depth] -eq '}'){
+                if(-not $string){return $null}
+                $name=[regex]::Unescape($string.Substring(1,$string.Length-2))
+                if($name -match $lone -or $members[$depth].ContainsKey($name)){return $null}
+                $members[$depth][$name]=$null
+                $names[$depth]=$name
+                $expect='colon'
+            } elseif($expect -in 'value','first','open'){
+                if($mark -eq '{'){$depth++;$closers[$depth]='}';$members[$depth]=@{};$expect='first'}
+                elseif($mark -eq '[' -and $expect -ne 'open'){$depth++;$closers[$depth]=']';$items[$depth]=@();$expect='first'}
+                elseif(-not $mark -and $expect -ne 'open'){
+                    if($string){$value=[regex]::Unescape($string.Substring(1,$string.Length-2))}
+                    elseif($literal -in 'true','false','null'){$value=@{true=$true;false=$false;null=$null}[$literal]}
+                    elseif($literal -match '^-?[0-9]+$'){$value=[long]$literal}
+                    else{$value=[double]$literal}
+                    if($string -and $value -match $lone){return $null}
+                    $placed=$true
+                }
+                else{return $null}
+            } else {return $null}
+            if($placed -and $depth -eq 0){$result=$value;$expect='end'}
+            elseif($placed -and $closers[$depth] -eq '}'){$members[$depth][$names[$depth]]=$value;$expect='next'}
+            elseif($placed){$items[$depth]+=,$value;$expect='next'}
+        }
+    } catch {return $null}
     if($expect -ne 'end' -or $Text.Substring($at) -notmatch '^[ \t\r\n]*$'){return $null}
-    try {return (ConvertFrom-Json -InputObject $Text -ErrorAction Stop)} catch {return $null}
+    return $result
+}
+
+function Format-HelperText($Value){
+    return (ConvertTo-Json -InputObject $Value -Compress)
 }
 
 function Get-HostAnswerData($Answer){
@@ -515,7 +539,7 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
+    $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
     return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim()}
 }
 
@@ -535,8 +559,9 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
     $data=Get-HostAnswerData $answer
-    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $null -eq $data){
-        $reason=if($answer -and $answer.error.message){[string]$answer.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){ConvertTo-Json -InputObject $run.text -Compress}else{'the helper printed nothing'}
+    if($run.exitCode -ne 0 -or $run.stderr -or $null -eq $data){
+        $reason=@($answer.error.message,$run.stderr,$run.text|Where-Object {$_})[0]
+        $reason=if($reason){Format-HelperText $reason}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
     return $data
@@ -548,12 +573,12 @@ function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
     $output=@(& $workerScript -Action $WorkerAction -PolicyRoot $PolicyRoot -HostDirectory (Split-Path $hostExe -Parent) -ConfirmApply 2>&1)
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
+    $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
     $answer=ConvertFrom-HelperJson $text
     $data=Get-HostAnswerData $answer
-    if($code -ne 0 -or $errors.Count -gt 0 -or -not $text.StartsWith('{') -or $null -eq $data){
+    if($code -ne 0 -or $errors.Count -gt 0 -or $null -eq $data){
         $messages=@($answer.errors|ForEach-Object {$_.message}|Where-Object {$_})
-        $reason=if($errors.Count){($errors -join ' ').Trim()}elseif($messages.Count){$messages -join '; '}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+(ConvertTo-Json -InputObject $text -Compress)}
+        $reason=if($errors.Count){Format-HelperText ($errors -join ' ')}elseif($messages.Count){Format-HelperText ($messages -join '; ')}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+(Format-HelperText $text)}
         if($code -ne 0){$reason='exit '+$code+': '+$reason}
         throw ($WorkerAction+' failed: '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
@@ -669,7 +694,7 @@ function Stop-Governor($Task){
         $clock=[Diagnostics.Stopwatch]::StartNew()
         do {Start-Sleep -Milliseconds 200;$status=Invoke-Host 'policy-status' $Task.policyRoot}while($status.hostRunning -eq $true -and $clock.Elapsed.TotalSeconds -lt 30)
         if($status.hostRunning -eq $true){Write-Log ('Governor did not stop in time; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue}
-        else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+$status.state.status+')')}
+        else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+(Format-HelperText $status.state.status)+')')}
     } else {Write-Log ('Governor was not running for '+$Task.policyRoot)}
     return [pscustomobject]@{wasRunning=$wasRunning;state=$status.state}
 }
@@ -749,7 +774,7 @@ switch($Action){
                     $supportsSync=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")
                     if($supportsSync){
                         $data=Invoke-Worker 'Sync' $record.policyRoot
-                        Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$data.registered+' enabled='+$data.enabled+' running='+$data.worker.hostRunning+' paused='+$data.paused)
+                        Write-Log ('Governor synced for '+$record.policyRoot+': '+(Format-HelperText ([ordered]@{registered=$data.registered;enabled=$data.enabled;running=$data.worker.hostRunning;paused=$data.paused})))
                     } elseif($record.wasRunning){
                         & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
                         Write-Log ('Earlier governor restarted for '+$record.policyRoot)
@@ -769,7 +794,7 @@ switch($Action){
             }
         }
         if(Test-Path -LiteralPath $hostExe){
-            try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
+            try {Write-Log ('Timer startup: '+(Format-HelperText (Invoke-Host 'timer-refresh-installed' '').message))}
             catch {Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
@@ -779,7 +804,7 @@ switch($Action){
     'Remove' {
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
-            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
+            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log (Format-HelperText $message)}}
             catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
