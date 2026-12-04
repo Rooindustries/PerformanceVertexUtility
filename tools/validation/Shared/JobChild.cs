@@ -221,6 +221,15 @@ public sealed class RooIndustriesJobChild : IDisposable
         }
     }
 
+    public void LimitAffinity(ulong mask)
+    {
+        Limits limits = new Limits();
+        limits.LimitFlags = 0x2010u;
+        limits.Affinity = new UIntPtr(mask);
+        if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits))))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job's processors could not be limited.");
+    }
+
     public string ReadLine(int milliseconds, string label)
     {
         Stopwatch clock = Stopwatch.StartNew();

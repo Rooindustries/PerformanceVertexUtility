@@ -153,37 +153,38 @@ static class UndoClaimChecks
             + " | got: " + change.Status + " " + probe.PriorityClass);
     }
 
+    private static ulong Lowest(ulong mask) => mask & (~mask + 1);
+
+    private static Dictionary<string, JsonElement> Desired(Process probe, out int io)
+    {
+        ProcessControlSnapshot snapshot;
+        using (var target = new ProcessTarget(probe.Id)) snapshot = target.Snapshot();
+        var affinity = snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!;
+        io = snapshot.Controls["ioPriority"].Require().GetInt32();
+        var gpu = snapshot.Controls["gpuPriority"].Require().GetInt32();
+        var boost = snapshot.Controls["priorityBoost"].Require().GetBoolean();
+        var live = ulong.Parse(affinity.Mask[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        var cpuSet = snapshot.Topology
+            .First(cpu => cpu.Available && cpu.Group == affinity.Group && (live >> cpu.Index & 1) == 1).Id;
+        var desired = new Dictionary<string, JsonElement>
+        {
+            ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal"),
+            ["cpuSets"] = JsonSerializer.SerializeToElement(new[] { cpuSet }),
+            ["ioPriority"] = JsonSerializer.SerializeToElement(io == 1 ? 0 : 1),
+            ["gpuPriority"] = JsonSerializer.SerializeToElement(gpu == 1 ? 2 : 1),
+            ["memoryPriority"] = JsonSerializer.SerializeToElement(3),
+            ["executionQoS"] = JsonSerializer.SerializeToElement(new PowerThrottling(5, 5), OperationFiles.Json),
+            ["priorityBoost"] = JsonSerializer.SerializeToElement(!boost),
+        };
+        var lowest = affinity with { Mask = "0x" + Lowest(live).ToString("x", CultureInfo.InvariantCulture) };
+        if (BitOperations.PopCount(live) > 1)
+            desired["affinity"] = JsonSerializer.SerializeToElement(lowest, OperationFiles.Json);
+        return desired;
+    }
+
     private static void Deadlines(Action<bool, string> check, ProcessControlEngine engine, string root, Process probe)
     {
-        int io;
-        Dictionary<string, JsonElement> Desired()
-        {
-            ProcessControlSnapshot snapshot;
-            using (var target = new ProcessTarget(probe.Id)) snapshot = target.Snapshot();
-            var affinity = snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!;
-            io = snapshot.Controls["ioPriority"].Require().GetInt32();
-            var gpu = snapshot.Controls["gpuPriority"].Require().GetInt32();
-            var boost = snapshot.Controls["priorityBoost"].Require().GetBoolean();
-            var cpuSet = snapshot.Topology.First(cpu => cpu.Available).Id;
-            var desired = new Dictionary<string, JsonElement>
-            {
-                ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal"),
-                ["cpuSets"] = JsonSerializer.SerializeToElement(new[] { cpuSet }),
-                ["ioPriority"] = JsonSerializer.SerializeToElement(io == 1 ? 0 : 1),
-                ["gpuPriority"] = JsonSerializer.SerializeToElement(gpu == 1 ? 2 : 1),
-                ["memoryPriority"] = JsonSerializer.SerializeToElement(3),
-                ["executionQoS"] = JsonSerializer.SerializeToElement(new PowerThrottling(5, 5), OperationFiles.Json),
-                ["priorityBoost"] = JsonSerializer.SerializeToElement(!boost),
-            };
-            var live = ulong.Parse(affinity.Mask[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var bit = (live & (~live + 1)).ToString("x", CultureInfo.InvariantCulture);
-            var lowest = affinity with { Mask = "0x" + bit };
-            if (BitOperations.PopCount(live) > 1)
-                desired["affinity"] = JsonSerializer.SerializeToElement(lowest, OperationFiles.Json);
-            return desired;
-        }
-
-        var desired = Desired();
+        var desired = Desired(probe, out var io);
         (List<string> Kinds, List<string> Restoring) Run(int opensAt, int deadline, long sample, string? name) =>
             Deadline(check, engine, root, probe, desired, opensAt, deadline, sample, name);
 
@@ -212,11 +213,11 @@ static class UndoClaimChecks
         Run(1, Inside("memoryPriority", "liveness"), 60000, "The deadline passes during the liveness check"
             + " inside memory priority's write, before the Windows setter");
 
-        var spread = probe.ProcessorAffinity;
-        probe.ProcessorAffinity = 1;
-        Deadline(check, engine, root, probe, Desired(), 1, int.MaxValue, 0,
-            "An Undo on a process already pinned to one CPU leaves affinity alone and writes every other setting");
-        probe.ProcessorAffinity = spread;
+        var spread = (ulong)probe.ProcessorAffinity;
+        var upper = spread & ~Lowest(spread);
+        var pair = upper & ~Lowest(upper);
+        foreach (var allowed in new[] { pair & ~Lowest(pair), pair })
+            Pinned(check, root, allowed);
 
         using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
             target.Write("ioPriority", JsonSerializer.SerializeToElement(3));
@@ -229,6 +230,29 @@ static class UndoClaimChecks
             "The deadline passes during the High I/O privilege wait before the Windows setter");
         using (var target = new ProcessTarget(probe.Id, ["ioPriority"]))
             target.Write("ioPriority", JsonSerializer.SerializeToElement(io));
+    }
+
+    private static void Pinned(Action<bool, string> check, string root, ulong allowed)
+    {
+        using var probeJob = DataRootHarness.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        probeJob.ReadLine(60000, "The pinned probe");
+        probeJob.LimitAffinity(allowed);
+        var engine = new ProcessControlEngine(identity => identity.ProcessId != probe.Id);
+        var mask = "0x" + allowed.ToString("x", CultureInfo.InvariantCulture);
+        string got;
+        try
+        {
+            probe.ProcessorAffinity = (nint)Lowest((ulong)probe.ProcessorAffinity);
+            probe.Refresh();
+            got = "0x" + ((ulong)probe.ProcessorAffinity).ToString("x", CultureInfo.InvariantCulture);
+        }
+        catch (System.ComponentModel.Win32Exception error) { got = error.Message; }
+        var pinned = "0x" + Lowest(allowed).ToString("x", CultureInfo.InvariantCulture);
+        check(got == pinned, "A probe allowed only CPUs " + mask + " is pinned to one CPU it may use, " + pinned
+            + " | got: " + got);
+        Deadline(check, engine, root, probe, Desired(probe, out _), 1, int.MaxValue, 0, "An Undo on a process"
+            + " allowed " + mask + " and pinned to one CPU leaves affinity alone and writes every other setting");
     }
 
     private static (List<string>, List<string>) Deadline(Action<bool, string> check, ProcessControlEngine engine,
