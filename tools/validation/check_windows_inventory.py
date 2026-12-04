@@ -1,6 +1,5 @@
 import base64
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -205,13 +204,13 @@ def header_failures(line, bands, editions):
 
 
 def shown(text):
-    return ''.join(item if item.isprintable() else item.encode('unicode_escape').decode('ascii') for item in str(text))
+    return ''.join(item if ' ' <= item <= '~' else item.encode('unicode_escape').decode('ascii') for item in str(text))
 
 
-def check_file(path, bands, expected, requested, editions):
-    name = shown(path.name)
+def check_file(path, name, bands, expected, requested, editions):
     try:
-        lines = path.read_bytes().decode('utf-8').split('\n')
+        with open(path, 'rb') as file:
+            lines = file.read().decode('utf-8').split('\n')
     except UnicodeDecodeError:
         return [f'{name} is not UTF-8']
     except OSError as error:
@@ -253,24 +252,23 @@ def check(root, paths=None):
     requested = list(dict.fromkeys(name for control in controls if key(control['address']) == key(FEATURES) for name in control['value']))
     editions = set(json.loads((root / 'backend/catalogs/windows-policy-editions.json').read_text(encoding='utf-8'))['knownEditions'])
     failures = []
-    for relative, bands in INVENTORIES.items():
-        path = root / relative
-        if paths is not None and path.resolve() not in paths:
-            continue
-        if not path.exists():
-            failures.append(f'{relative} is missing')
-            continue
-        failures.extend(check_file(path, bands, expected, requested, editions))
+    if paths is None:
+        for relative, bands in INVENTORIES.items():
+            path = root / relative
+            if not path.exists():
+                failures.append(f'{relative} is missing')
+                continue
+            failures.extend(check_file(path, path.name, bands, expected, requested, editions))
     for path in paths or []:
-        if all(path != (root / relative).resolve() for relative in INVENTORIES):
-            failures.extend(check_file(path, BANDS, expected, requested, editions))
+        failures.extend(check_file(path, path, BANDS, expected, requested, editions))
     return failures
 
 
 if __name__ == '__main__':
     try:
-        failures = check(ROOT, {Path(os.path.realpath(item)) for item in sys.argv[1:]} or None)
+        failures = [shown(failure) for failure in check(ROOT, sys.argv[1:] or None)]
+        print('\n'.join(failures) or 'Every Windows inventory entry is a catalog control the offer reads, in the capture\'s canonical form.')
     except Exception as error:
-        failures = [f'The inventory check could not run ({shown(error)})']
-    print('\n'.join(failures) or 'Every Windows inventory entry is a catalog control the offer reads, in the capture\'s canonical form.')
+        print(f'The inventory check could not run ({shown(error)})')
+        sys.exit(1)
     sys.exit(bool(failures))

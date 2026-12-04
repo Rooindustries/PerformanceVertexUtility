@@ -3,6 +3,18 @@ using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
 using RooIndustries.Optimizer;
 
+if (args is ["--canonicalize-inventory", ..])
+{
+    Environment.ExitCode = InventoryCapture.Publish(() =>
+    {
+        if (args is not [_, var inventoryRepo, var inventoryIn, var inventoryOut])
+            throw new ArgumentException("Usage: WindowsTweaksUi --canonicalize-inventory <repo> <input.jsonl> <output.jsonl>");
+        var inventoryRoot = Path.GetFullPath(inventoryRepo);
+        return (inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
+            InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
+    });
+    return;
+}
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-tweak-ui-" + Guid.NewGuid().ToString("N"));
 var count = 0;
 void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); count++; Console.WriteLine("PASS " + message); }
@@ -102,16 +114,6 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
 {
     try { File.WriteAllText(recordPath, await OfferSnapshotChecks.Record(root, Path.GetFullPath(recordRepo), OfferSnapshotChecks.Catalog(recordRepo))); }
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-    return;
-}
-if (args is ["--canonicalize-inventory", var inventoryRepo, var inventoryIn, var inventoryOut])
-{
-    Environment.ExitCode = InventoryCapture.Publish(() =>
-    {
-        var inventoryRoot = Path.GetFullPath(inventoryRepo);
-        return (inventoryOut, InventoryCapture.Canonicalize(OperationFiles.Read<TweakCatalog>(Path.Combine(inventoryRoot, "backend/catalogs/windows-tweaks.json")),
-            InventoryCapture.Editions(inventoryRoot), File.ReadAllText(inventoryIn)));
-    });
     return;
 }
 if (args is ["--freshness"])

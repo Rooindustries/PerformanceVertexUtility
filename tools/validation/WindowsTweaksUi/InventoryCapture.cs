@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -48,17 +49,16 @@ static class InventoryCapture
         try
         {
             var (path, text) = output();
-            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            var bytes = Encoding.UTF8.GetBytes(text);
+            using var file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write);
             created = path;
-            using (var writer = new StreamWriter(stream)) writer.Write(text);
+            RandomAccess.Write(file, bytes, 0);
             return 0;
         }
         catch (Exception error)
         {
-            var message = error.Message;
-            try { if (created is not null) File.Delete(created); }
-            catch (Exception cleanup) { message += " The partial file could not be removed: " + cleanup.Message; }
-            Console.Error.WriteLine(Regex.Replace(message, @"[\p{Cc}\u2028\u2029]", " "));
+            var message = error.Message + (created is null ? "" : " The partial output " + created + " was left in place; delete it before running again.");
+            Console.Error.WriteLine(Regex.Replace(message, @"[^\x20-\x7E]", match => "\\u" + ((int)match.Value[0]).ToString("x4")));
             return 1;
         }
     }
