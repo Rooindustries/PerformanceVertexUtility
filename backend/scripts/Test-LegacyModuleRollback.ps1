@@ -167,12 +167,13 @@ $legacyDefaultNames=@($null,'','(default)','(Default)','(DEFAULT)',('(def'+[char
 try {
     if ($elevated) { New-RooIndustriesProtectedFolder $tempRoot } else { New-Item -ItemType Directory -Path $tempRoot | Out-Null }
     $fixtureManifest = Join-Path $tempRoot 'manifest.json'
+    $fixtureData = Join-Path $tempRoot 'data'
     @{ protected = @{ services = @(); registryPathPatterns = @() }; modules = @(@{
         id = 'fixture'; name = 'Fixture'; registryValues = @(@{ path = 'HKCU\Fixture'; name = 'Value'; type = 'REG_DWORD'; data = 2 }); services = @()
     }) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $fixtureManifest -Encoding UTF8
     if ($Scenario -in 'All','SnapshotSafety') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $ManifestPath=Join-Path $tempRoot 'snapshot-manifest.json'
         $manifest=Get-Content $fixtureManifest -Raw|ConvertFrom-Json
         $manifest.modules[0].registryValues=@(@{path='HKCU\Fixture';name='First';type='REG_DWORD';data=2},@{path='HKCU\Fixture';name='Second';type='REG_DWORD';data=2})
@@ -305,7 +306,7 @@ try {
     } }
     if ($Scenario -in 'All','Recovery') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $sourceServiceReader=${function:Get-ServiceSnapshot}
         $sourceServiceRestorer=${function:Restore-ServiceSnapshot}
         function Open-RegistryKey {
@@ -824,7 +825,7 @@ try {
     } }
     if ($Scenario -in 'All','Selection','Drift') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         if ($Scenario -ne 'Selection') { & {
             function Open-RegistryKey {
                 param($Path,[switch]$Writable,[switch]$Create)
@@ -862,7 +863,7 @@ try {
         $ConfirmApply = $true
         $restored = Invoke-RollbackModule
         Assert ($script:value -eq 1 -and $restored.backupPath -eq $applied.backupPath) 'Apply then preview then rollback restores the pre-apply value'
-        $strayRoot = Join-Path $tempRoot 'backups\fixture\99999999-preview'
+        $strayRoot = Join-Path $fixtureData 'backups\fixture\99999999-preview'
         New-Item -ItemType Directory -Path $strayRoot | Out-Null
         @{ moduleId='fixture'; timestamp='2099-01-01T00:00:00Z'; registry=@(@{oldValue=99}); services=@() } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $strayRoot 'backup.json')
         $script:value = 2
@@ -989,7 +990,7 @@ try {
     } }
     if ($Scenario -in 'All','PreviewBinding') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $ManifestPath=Join-Path $tempRoot 'binding-manifest.json'
         $bindingFailures=New-Object System.Collections.Generic.List[string]
         function Test-BindingCase([bool]$Condition,[string]$Message) {
@@ -1264,7 +1265,7 @@ try {
     } }
     if ($Scenario -in 'All','Dependents') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $ManifestPath=Join-Path $tempRoot 'dependents-manifest.json'
         $dependentFailures=New-Object System.Collections.Generic.List[string]
         function Test-DependentCase([bool]$Condition,[string]$Message) {
@@ -2070,7 +2071,7 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
     } }
     if ($Scenario -in 'All','BackupWrite') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $writeFailures=New-Object System.Collections.Generic.List[string]
         $crash={ param($Path) $file=[RooIndustriesTemporaryFile]::Create((New-RooIndustriesTemporaryPath $Path),$Path)
             $half={ param($Bytes,$Offset,$Count) $this.Real.Write($Bytes,$Offset,[int]($Count/2)); throw 'Simulated crash mid-write' }
@@ -2208,7 +2209,7 @@ ConvertTo-Json -Compress -InputObject @{suite=$suiteError;alias=(Test-Path -Lite
                 id='fixture';name='Fixture';registryValues=@(@{path=$regPath;name='Value';type='REG_DWORD';data=2});services=@()
             }) } | ConvertTo-Json -Depth 8 | Set-Content $fixtureManifest
             Set-Alias Enter-ChangeLock Enter-TestChangeLock
-            . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+            . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
             function Get-BenchmarkSnapshot { param($Label) @{label=$Label} }
             function Invoke-SmokeTest { @() }
             if (-not ('RooIndustriesLegacyFixtureRaw' -as [type])) {
@@ -2540,7 +2541,7 @@ public static class RooIndustriesLegacyFixtureRaw {
                 $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey)
                 try { Assert (-not $result.success -and $result.failures[0].phase -ceq 'preflight' -and $key.GetValue('First') -eq 2 -and $key.GetValue('Second') -eq 2) 'Real-registry preflight failure leaves every value untouched' } finally { $key.Dispose() }
                 $cliFailed=$false
-                try { Invoke-HarnessWithTestLock -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $tempRoot -BackupPath $BackupPath -ConfirmApply | Out-Null } catch { $cliFailed=$_.Exception.Data['RollbackResult'].success -eq $false }
+                try { Invoke-HarnessWithTestLock -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $fixtureData -BackupPath $BackupPath -ConfirmApply | Out-Null } catch { $cliFailed=$_.Exception.Data['RollbackResult'].success -eq $false }
                 Assert $cliFailed 'The RollbackModule CLI exposes the failed result and raises an error'
                 $entries[1].kind='DWord';$entries[1].oldValue=0
                 Write-JsonFile @{moduleId='fixture';registry=$entries;services=@()} $BackupPath
@@ -2557,10 +2558,10 @@ public static class RooIndustriesLegacyFixtureRaw {
             $BackupPath=$applied.backupPath
             $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey,$true)
             try { $key.SetValue('Value',2,[Microsoft.Win32.RegistryValueKind]::DWord) } finally { $key.Dispose() }
-            & $HarnessPath -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $tempRoot -BackupPath $BackupPath | Out-Null
+            & $HarnessPath -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $fixtureData -BackupPath $BackupPath | Out-Null
             $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey)
             try { Assert ($key.GetValue('Value') -eq 2) 'The RollbackModule CLI defaults to preview' } finally { $key.Dispose() }
-            Invoke-HarnessWithTestLock -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $tempRoot -BackupPath $BackupPath -ConfirmApply | Out-Null
+            Invoke-HarnessWithTestLock -Action RollbackModule -ModuleId fixture -ManifestPath $fixtureManifest -DataRoot $fixtureData -BackupPath $BackupPath -ConfirmApply | Out-Null
             $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey)
             try { Assert ($key.GetValue('Value') -eq 1) 'The RollbackModule CLI restores the explicit backup only when confirmed' } finally { $key.Dispose() }
             & {
@@ -2969,7 +2970,7 @@ public static class Hold
     } }
     if ($Scenario -in 'All','Editions') { & {
         Set-Alias Enter-ChangeLock Enter-TestChangeLock
-        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $tempRoot -ModuleId 'fixture' | Out-Null
+        . $HarnessPath -Action ListModules -ManifestPath $fixtureManifest -DataRoot $fixtureData -ModuleId 'fixture' | Out-Null
         $readEdition=${function:Get-PcEdition}
         # The real M2 module and the edition limits the app uses. Only the registry and the edition read are replaced, so nothing on the PC changes.
         $ManifestPath=Join-Path (Split-Path -Parent $HarnessPath) 'modules\tweak_manifest.json'
