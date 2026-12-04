@@ -189,6 +189,9 @@ public static class OperationFiles
     public static RecordFile Classify(string path, Func<byte[], bool>? accept, TimeSpan? settle = null)
     {
         var full = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Read(full);
+#endif
         while (true)
         {
             var real = new FileInfo(full);
@@ -221,6 +224,9 @@ public static class OperationFiles
     public static RecordFile[] States(string folder, string pattern, Func<byte[], bool>? accept)
     {
         var full = Path.GetFullPath(folder);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(full);
+#endif
         if (!Directory.Exists(full)) return [];
         var left = Directory.EnumerateFiles(full, "*.tmp").Select(RecordName)
             .Where(name => name is not null && System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, name));
