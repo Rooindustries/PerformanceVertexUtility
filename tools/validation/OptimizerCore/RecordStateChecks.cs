@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
@@ -141,10 +143,21 @@ static class RecordStateChecks
             File.WriteAllText(Path.Combine(folder, OperationFiles.TemporaryPrefix("legacy.json") + "0123abcd.tmp"), "{}");
             File.SetLastWriteTimeUtc(Path.Combine(folder, OperationFiles.TemporaryPrefix("legacy.json") + "0123abcd.tmp"), DateTime.UtcNow.AddSeconds(-60));
         }
+        var empty = Directory.CreateDirectory(Path.Combine(parity, "empty")).FullName;
+        var unreadable = Directory.CreateDirectory(Path.Combine(parity, "unreadable", "rules")).FullName;
+        File.WriteAllText(Path.Combine(unreadable, "live.json"), "{}");
+        var decided = folders.ToDictionary(folder => folder, _ => "present");
+        decided[empty] = "none";
+        decided[Path.Combine(parity, "missing")] = "none";
+        decided[unreadable] = "error";
+        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        var locks = new[] { (new DirectoryInfo(unreadable), FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes), (new DirectoryInfo(Path.GetDirectoryName(unreadable)!), FileSystemRights.ListDirectory) }
+            .Select(item => (folder: item.Item1, rule: new FileSystemAccessRule(everyone, item.Item2, AccessControlType.Deny))).ToArray();
         var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
         var script = ". $env:ROO_INDUSTRIES_COMMON; foreach($folder in ($env:ROO_INDUSTRIES_FOLDERS -split '\\|')){"
             + "@(Get-RooIndustriesOperationStates $folder '*.json')+@(Get-RooIndustriesOperationState (Join-Path $folder 'legacy.json'))|ForEach-Object {"
-            + "$_.path+'|'+$_.state+'|'+$(if($_.source){[IO.Path]::GetFileName($_.source)})+'|'+$(if($_.time){$_.time.ToFileTimeUtc()}else{0})}}";
+            + "$_.path+'|'+$_.state+'|'+$(if($_.source){[IO.Path]::GetFileName($_.source)})+'|'+$(if($_.time){$_.time.ToFileTimeUtc()}else{0})}}"
+            + "foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
@@ -153,15 +166,36 @@ static class RecordStateChecks
             start.ArgumentList.Add(argument);
         start.Environment["ROO_INDUSTRIES_COMMON"] = common;
         start.Environment["ROO_INDUSTRIES_FOLDERS"] = string.Join("|", folders);
-        using var shell = RooIndustriesJobChild.Start(start);
-        shell.Finish(120000, "The PowerShell copy of the classifier");
-        var twin = shell.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        start.Environment["ROO_INDUSTRIES_DECIDE"] = string.Join("|", decided.Keys);
+        string output, error;
+        HashSet<string> nativeDecided;
+        try
+        {
+            foreach (var (folder, rule) in locks) { var acl = folder.GetAccessControl(); acl.AddAccessRule(rule); folder.SetAccessControl(acl); }
+            using var shell = RooIndustriesJobChild.Start(start);
+            shell.Finish(120000, "The PowerShell copy of the classifier");
+            (output, error) = (shell.Output, shell.Error);
+            nativeDecided = decided.Keys.Select(folder => "decide|" + folder + "|" + Decide(folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        finally { foreach (var (folder, rule) in locks) { var acl = folder.GetAccessControl(); acl.RemoveAccessRule(rule); folder.SetAccessControl(acl); } }
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var twin = lines.Where(line => !line.StartsWith("decide|")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var native = folders.SelectMany(folder => OperationFiles.States(folder, "*.json", OperationFiles.Complete).Append(OperationFiles.Classify(Path.Combine(folder, "legacy.json"), OperationFiles.Complete)))
             .Select(record => record.Path + "|" + record.State + "|" + (record.Source is null ? "" : Path.GetFileName(record.Source)) + "|" + (record.State == RecordState.Missing ? 0 : record.Time.ToFileTimeUtc()))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var states = native.Select(line => line.Split('|')[1]).Distinct().Order().ToArray();
         check(twin.SetEquals(native) && states.SequenceEqual(["Corrupt", "Finishing", "Live", "Recoverable"]) && native.Any(line => line.Split('|')[0].Length + 13 > 259),
             "The PowerShell classifier gives every record the same state, source and time as the app's, long paths and an earlier version's leftover included"
-            + " | only PowerShell: " + string.Join(", ", twin.Except(native)) + " | only native: " + string.Join(", ", native.Except(twin)) + " | " + shell.Error);
+            + " | only PowerShell: " + string.Join(", ", twin.Except(native)) + " | only native: " + string.Join(", ", native.Except(twin)) + " | " + error);
+        var twinDecided = lines.Where(line => line.StartsWith("decide|")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        check(twinDecided.SetEquals(nativeDecided) && nativeDecided.SetEquals(decided.Select(item => "decide|" + item.Key + "|" + item.Value)),
+            "Both classifiers find rules present in the same folders, none in an empty or missing folder, and fail on a folder they cannot list"
+            + " | PowerShell: " + string.Join(", ", twinDecided) + " | native: " + string.Join(", ", nativeDecided) + " | " + error);
+    }
+
+    private static string Decide(string folder)
+    {
+        try { return OperationFiles.States(folder, "*.json", OperationFiles.Complete).Any(record => record.Present) ? "present" : "none"; }
+        catch { return "error"; }
     }
 }
