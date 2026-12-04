@@ -30,7 +30,11 @@ function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Pre
     $log=Join-Path $app ($Name+'.log')
     $command=$Prefix+"try { & '"+$Script+"' -Action "+$Action+" -AppRoot '"+$app+"' -StatePath '"+$state+"' -LogPath '"+$log+"'; exit `$LASTEXITCODE } catch { `$_ | Out-String | Write-Error; exit 99 }"
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $process=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -Wait -PassThru
+    $process=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
+    if(-not $process.WaitForExit(300000)){
+        $stopped=Stop-RooIndustriesProcess $process
+        return [pscustomobject]@{exit=-1;log=('setup did not finish within 5 minutes '+$stopped)}
+    }
     $text=if(Test-Path -LiteralPath $log){(Get-Content -LiteralPath $log) -join ' / '}else{''}
     return [pscustomobject]@{exit=$process.ExitCode;log=$text}
 }
