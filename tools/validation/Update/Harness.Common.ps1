@@ -752,6 +752,27 @@ function Get-HarnessMachineSnapshot{
  $tasks=@(Get-ScheduledTask|ForEach-Object {@{name=$_.TaskName;path=$_.TaskPath;state=[string]$_.State;enabled=$_.Settings.Enabled;xml=(Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath)}})
  @{takenAtUtc=[DateTime]::UtcNow.ToString('o');installedVersion=if(Test-HarnessPath $key){(Get-ItemProperty $key).DisplayVersion}else{$null};installDirectory=@{path=$install;exists=(Test-HarnessPath $install)};dataRoots=$roots;tasks=$tasks}
 }
+function Get-HarnessDefender{
+ foreach($command in 'Get-MpComputerStatus','Get-MpThreatDetection','Get-MpThreat'){if(-not(Get-Command $command -ErrorAction SilentlyContinue)){throw ('Defender cannot be read: '+$command+' is missing.')}}
+ $status=Get-MpComputerStatus
+ @{readUtc=[DateTime]::UtcNow.ToString('o');product=[string]$status.AMProductVersion;engine=[string]$status.AMEngineVersion;signatures=[string]$status.AntivirusSignatureVersion;realTime=[bool]$status.RealTimeProtectionEnabled;behavior=[bool]$status.BehaviorMonitorEnabled;tamper=[bool]$status.IsTamperProtected;detections=@(Get-MpThreatDetection|ForEach-Object {[string]$_.DetectionID})}
+}
+function Compare-HarnessDefender($Before,$NewVersionFrom){
+ $after=Get-HarnessDefender
+ $start=[DateTime]::Parse($Before.readUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
+ $names=@{};foreach($threat in @(Get-MpThreat)){$names[[string]$threat.ThreatID]=[string]$threat.ThreatName}
+ $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
+  $at=if($_.InitialDetectionTime){([DateTime]$_.InitialDetectionTime).ToUniversalTime()}else{$null}
+  $phase=if(-not$at -or $at -lt $start){'unattributed'}elseif($NewVersionFrom -and $at -ge $NewVersionFrom){'newVersion'}else{'oldVersion'}
+  @{phase=$phase;id=[string]$_.DetectionID;threat=$names[[string]$_.ThreatID];threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess}
+ })
+ $old=@($rows|Where-Object phase -eq 'oldVersion')
+ $failures=@(
+  foreach($read in @($Before,$after)){if(-not($read.realTime -and $read.behavior)){'Defender real-time or behavior monitoring was off at '+$read.readUtc+'.'}}
+  foreach($row in @($rows|Where-Object phase -ne 'oldVersion')){'Defender '+$row.phase+' detection '+$row.threat+' at '+$row.utc+' on '+$row.process+'.'}
+ )
+ @{before=$Before;after=$after;newVersionFrom=$(if($NewVersionFrom){([DateTime]$NewVersionFrom).ToString('o')});detections=$rows;oldVersion=@{count=$old.Count;names=@($old|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
+}
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){
  $stream=[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
  try{$reader=[IO.StreamReader]::new($stream,[Text.Encoding]::GetEncoding(28591),$false,4096,$true);try{$text=$reader.ReadToEnd()}finally{$reader.Dispose()};if($text.Contains($Marker)){throw 'Hosts marker already exists; retained.'};$bytes=[Text.Encoding]::GetEncoding(28591).GetBytes("`r`n"+$Line+"`r`n");$stream.Position=$stream.Length;$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true);Add-HarnessEntry 'hosts' @{path=$Path;line=$Line;marker=$Marker} 'offline-hosts'|Out-Null}finally{$stream.Dispose()}
