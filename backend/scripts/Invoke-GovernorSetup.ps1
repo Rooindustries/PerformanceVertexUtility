@@ -3,7 +3,8 @@
     [Parameter(Mandatory=$true)][string]$AppRoot,
     [string]$StatePath='',
     [string]$LogPath='',
-    [int]$SetupProcessId=0
+    [int]$SetupProcessId=0,
+    [string]$VerdictHost=''
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
@@ -16,6 +17,7 @@ $powershell=Join-Path $PSHOME 'powershell.exe'
 $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
+$script:VerdictMissing=$false
 $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
 $env:SystemRoot=Split-Path $nativeSystem -Parent
@@ -293,48 +295,39 @@ function Get-UserLocalFolder([string]$Sid){
 }
 
 function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
-    $hostPath=Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'
+    $hostPath=if($VerdictHost){$VerdictHost}else{Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'}
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
     $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
     $work=Join-Path $appRootPath ('setup-verdict-'+(Get-Random))
-    New-Item -ItemType Directory -Path $work -ErrorAction Stop|Out-Null
     try {
+        New-Item -ItemType Directory -Path $work -ErrorAction Stop|Out-Null
         $in=Join-Path $work 'request.json'
         $out=Join-Path $work 'answer.json'
         Set-Content -LiteralPath $in -Value $request -Encoding UTF8
         $start=@{FilePath=$hostPath;ArgumentList=@('governor-root-verdict','-');RedirectStandardInput=$in}
         $start+=@{RedirectStandardOutput=$out;RedirectStandardError=(Join-Path $work 'error.txt')}
         $process=Start-Process @start -NoNewWindow -PassThru
+        $null=$process.Handle
         Wait-Process -InputObject $process -Timeout 30 -ErrorAction SilentlyContinue
         if(-not $process.HasExited){
             Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
             Wait-Process -InputObject $process -Timeout 10 -ErrorAction SilentlyContinue
-            return $false
+            return $null
         }
-        $text=Get-Content -LiteralPath $out -Raw
-    } finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    try {$result=$text|ConvertFrom-Json} catch {return $false}
-    if($result.status -ceq 'completed'){return $result.data.trusted -eq $true}
-    if($result.status -ceq 'failed' -and $result.error.message -ceq 'Unknown optimizer action.'){return $null}
-    return $false
+        if($process.ExitCode -ne 0){return $null}
+        $result=Get-Content -LiteralPath $out -Raw|ConvertFrom-Json
+    } catch {return $null}
+    finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
+    if($result.schemaVersion -ne 1 -or $result.status -cne 'completed'){return $null}
+    if($result.data.trusted -isnot [bool]){return $null}
+    return $result.data.trusted
 }
 
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     $verdict=Get-GovernorRootVerdict $Root $Sid
-    if($null -ne $verdict){return $verdict}
-    if(-not ($full -and $script:SetupCommonLoaded)){return $false}
-    $markers='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-    $key=Get-Item -LiteralPath $markers -ErrorAction SilentlyContinue
-    $name=Get-RooIndustriesDataRootMarkerName $Root
-    if(-not $key -or $key.GetValue($name,$null,'DoNotExpandEnvironmentNames') -cne $Sid){return $false}
-    if($null -eq $key.GetValue($name+'|identity')){
-        return $null -eq $key.GetValue($name+'|repair') -and -not (Get-RooIndustriesFolderProblem $Root)
-    }
-    $handle=Open-RooIndustriesProtectedFolder $Root $key
-    if(-not $handle){return $false}
-    $handle.Dispose()
-    return $true
+    if($null -eq $verdict){$script:VerdictMissing=$true;return $false}
+    return $verdict
 }
 
 function Get-GovernorTasks {
@@ -355,6 +348,10 @@ function Get-GovernorTasks {
             }
             @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
+    }
+    if($script:VerdictMissing){
+        Write-Log 'The app could not say whether a governor rules folder is protected, so setup changed no governor task'
+        throw 'The app could not say whether a governor rules folder is protected.'
     }
 }
 
