@@ -137,6 +137,9 @@ public static class TimerControl
         var roots = RootsFor(before.Address);
         var system = before.Address.Target == "system";
         if (system) OperationsFolder.Ensure(Path.GetDirectoryName(roots.Control)!);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(roots.Control);
+#endif
         Directory.CreateDirectory(roots.Control);
         if (system) OperationsFolder.RequireControlFolder(roots.Control);
         using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
@@ -299,6 +302,9 @@ public static class TimerControl
             launch.AssemblyPath != Assembly.GetEntryAssembly()?.Location || OperationFiles.HashFile(launch.AssemblyPath) != launch.AssemblyHash)
             throw new InvalidDataException("The timer worker launch identity changed.");
         if (Split(roots) && PolicyRootSecurity.SplitToken() && !AllowElevatedWorker) throw new UnauthorizedAccessException("The timer worker keeps its state where ordinary programs can write, so it only runs with your normal Windows rights, not as administrator.");
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(roots.State);
+#endif
         Directory.CreateDirectory(roots.State);
         using var lease = OperationFiles.Lock(Path.Combine(roots.State, "worker"));
         using var process = Process.GetCurrentProcess();
@@ -343,6 +349,9 @@ public static class TimerControl
     {
         var roots = RootsOf(root); TimerStartupControl.RequireOwned(roots.Control);
         if (Split(roots) && PolicyRootSecurity.SplitToken() && !AllowElevatedWorker) throw new UnauthorizedAccessException("The timer's sign-in task must run with your normal Windows rights, not as administrator.");
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(roots.State);
+#endif
         Directory.CreateDirectory(roots.State);
         using var guard = OperationFiles.Lock(Path.Combine(roots.State, "control"));
         var state = State(roots); using var running = state is null ? null : Running(state);

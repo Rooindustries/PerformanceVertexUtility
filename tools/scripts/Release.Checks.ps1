@@ -172,7 +172,7 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
 }
 
 function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch]$AllowAppHooks) {
-    $marks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'GovernorRunRecord', 'governor-runs')
+    $marks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'GovernorRunRecord', 'governor-runs', 'UseCustomSettingsFixture')
     if (-not $AllowAppHooks) { $marks += '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_' }
     $hooked = @(foreach ($path in $Assemblies) {
         $bytes = [IO.File]::ReadAllBytes((Get-ReleaseToolPath $path))

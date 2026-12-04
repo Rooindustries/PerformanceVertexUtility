@@ -58,6 +58,9 @@ public sealed class FirmwareWorkflow
         if (string.IsNullOrWhiteSpace(package)) throw new InvalidDataException("The SCEWIN package has not been verified.");
         var id = Guid.NewGuid().ToString("N");
         var directory = Path.Combine(_root, id);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(directory);
+#endif
         Directory.CreateDirectory(directory);
         try
         {

@@ -29,6 +29,111 @@ function Stop-RooIndustriesValidationProcess {
     Wait-RooIndustriesValidationProcess $Process 5
 }
 
+function Publish-RooIndustriesValidationHost {
+    param([string]$DotNetPath,[string]$RepoRoot,[string]$BuildRoot,[string]$Output,[string[]]$Properties=@())
+    $DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+    $paths=$ExecutionContext.SessionState.Path
+    $RepoRoot=$paths.GetUnresolvedProviderPathFromPSPath($RepoRoot)
+    $BuildRoot=$paths.GetUnresolvedProviderPathFromPSPath($BuildRoot)
+    $Output=$paths.GetUnresolvedProviderPathFromPSPath($Output)
+    $copy=Join-Path $BuildRoot 'source'
+    $refuseLinks={
+        param($relative)
+        $path=[IO.Path]::GetFullPath((Join-Path $RepoRoot $relative))
+        for(;$path.Length -gt $RepoRoot.Length;$path=Split-Path $path -Parent){
+            $item=Get-Item -LiteralPath $path -Force
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('A build input passes through a link: '+$relative)}
+        }
+    }
+    $inputs=@('global.json','NuGet.config')
+    $base=$RepoRoot.TrimEnd('\')+'\'
+    $projects=New-Object Collections.Generic.Queue[string]
+    $projects.Enqueue('backend/native/Optimizer.Host/Optimizer.Host.csproj')
+    while($projects.Count){
+        $project=$projects.Dequeue()
+        $folder=$project.Substring(0,$project.LastIndexOf('/'))
+        if($folder -in $inputs){continue}
+        $inputs+=$folder
+        & $refuseLinks $project
+        $xml=[xml][IO.File]::ReadAllText((Join-Path $RepoRoot $project))
+        $kinds=@('Compile','EmbeddedResource','None','Content','ProjectReference')
+        foreach($item in @($xml.SelectNodes('//*[@Include]')|Where-Object {$_.LocalName -in $kinds})){
+            if($item.Include -match '[*?$%@;]'){throw ('A build input of '+$project+' is not a plain path: '+$item.Include)}
+            $full=[IO.Path]::GetFullPath((Join-Path (Join-Path $RepoRoot $folder) $item.Include))
+            $inside=$full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)
+            if(-not $inside){throw ('A build input of '+$project+' is outside the repository: '+$item.Include)}
+            $relative=$full.Substring($base.Length).Replace('\','/')
+            if($item.LocalName -eq 'ProjectReference'){$projects.Enqueue($relative)}
+            elseif(-not $relative.StartsWith($folder+'/',[StringComparison]::OrdinalIgnoreCase)){$inputs+=$relative}
+        }
+    }
+    $git=Get-Command -Name git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
+    if($git -and (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))){
+        $gitArguments=@('-C',$RepoRoot,'ls-files','-z','--cached','--others','--exclude-standard','--')+$inputs
+        $listing=New-Object Diagnostics.ProcessStartInfo $git.Source,(Join-RooIndustriesWindowsArguments $gitArguments)
+        $listing.RedirectStandardOutput=$true
+        $listing.StandardOutputEncoding=New-Object Text.UTF8Encoding $false
+        $lister=[RooIndustriesJobChild]::Start($listing)
+        try {$lister.Finish(60000,'Listing the build files')} finally {$lister.Dispose();$lister.Release()}
+        if($lister.ExitCode -ne 0){throw 'The build files could not be listed.'}
+        $listed=$lister.Output.Split([char[]]@([char]0),[StringSplitOptions]::RemoveEmptyEntries)
+        $files=@($listed|Where-Object {-not @($_.Split('/')|Where-Object {$_ -in 'bin','obj'}).Count})
+    } else {
+        $manifest=Join-Path $RepoRoot 'source-verification.json'
+        $refusal='This source copy has neither git metadata nor a source manifest, so its tracked build files are unknown.'
+        if(-not(Test-Path -LiteralPath $manifest -PathType Leaf)){throw $refusal}
+        & $refuseLinks 'source-verification.json'
+        $unsafe='This source copy''s manifest lists an unsafe path, so its tracked build files are unknown: '
+        $listed=@(([IO.File]::ReadAllText($manifest)|ConvertFrom-Json).files.PSObject.Properties.Name|ForEach-Object {
+            $key=$_.Replace('\','/')
+            if($key -match '^(/|[A-Za-z]:)' -or @($key.Split('/')|Where-Object {$_ -in '','.','..'}).Count){throw ($unsafe+$_)}
+            $key
+        })
+        $files=@($listed|Where-Object {$name=$_;@($inputs|Where-Object {$name -eq $_ -or $name.StartsWith($_+'/')}).Count})
+    }
+    foreach($file in $files){
+        $from=Join-Path $RepoRoot $file
+        try {[void][IO.File]::GetAttributes($from)}
+        catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
+        & $refuseLinks $file
+        $target=Join-Path $copy $file
+        [IO.Directory]::CreateDirectory((Split-Path $target -Parent))|Out-Null
+        Copy-Item -LiteralPath $from -Destination $target
+    }
+    $extensions=[IO.Directory]::CreateDirectory((Join-Path $BuildRoot 'user-extensions')).FullName
+    $off=@('ImportUserLocationsByWildcardBeforeMicrosoftCommonProps','ImportUserLocationsByWildcardAfterMicrosoftCommonProps')
+    $off+=@('ImportUserLocationsByWildcardBeforeMicrosoftCommonTargets','ImportUserLocationsByWildcardAfterMicrosoftCommonTargets')
+    $off+=@('ImportByWildcardBeforeMicrosoftCommonProps','ImportByWildcardAfterMicrosoftCommonProps')
+    $off+=@('ImportByWildcardBeforeMicrosoftCommonTargets','ImportByWildcardAfterMicrosoftCommonTargets')
+    $off+=@('ImportDirectoryBuildProps','ImportDirectoryBuildTargets','ImportDirectoryPackagesProps')
+    $switches=@($off|ForEach-Object {'-p:'+$_+'=false'})
+    $switches+=@('-p:MSBuildUserExtensionsPath='+$extensions,'-p:NuGetLockFilePath=packages.lock.json')
+    $switches+=@('-p:RestoreOutputPath=obj\')
+    $switches+=@('--disable-build-servers','-p:UseSharedCompilation=false','-noAutoResponse')
+    $project=Join-Path $copy 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+    $arguments=@('publish',$project,'-c','Release','--self-contained','false','-o',$Output)+$switches+$Properties
+    $start=New-Object Diagnostics.ProcessStartInfo
+    $start.FileName=$DotNetPath
+    $start.Arguments=Join-RooIndustriesWindowsArguments $arguments
+    $start.WorkingDirectory=$copy
+    $start.UseShellExecute=$false
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.EnvironmentVariables.Clear()
+    $keep=@('PATH','SystemRoot','windir','TEMP','TMP','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','ProgramData')
+    $keep+=@('ProgramFiles','ProgramFiles(x86)','ProgramW6432','PROCESSOR_ARCHITECTURE','NUGET_PACKAGES')
+    foreach($name in $keep){
+        $value=[Environment]::GetEnvironmentVariable($name)
+        if($value){$start.EnvironmentVariables[$name]=$value}
+    }
+    $start.EnvironmentVariables['DOTNET_CLI_TELEMETRY_OPTOUT']='1'
+    $publish=[RooIndustriesJobChild]::Start($start)
+    try {$publish.Finish(600000,'The optimizer host publish')} finally {$publish.Dispose();$publish.Release()}
+    $code=$publish.ExitCode
+    $log=$publish.Output+$publish.Error
+    if($code -ne 0){throw ('The optimizer host publish failed: '+$log.Substring([Math]::Max(0,$log.Length-2000)))}
+}
+
 function Set-RooIndustriesValidationNormalPriority {
     $current = [System.Diagnostics.Process]::GetCurrentProcess()
     $current.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal

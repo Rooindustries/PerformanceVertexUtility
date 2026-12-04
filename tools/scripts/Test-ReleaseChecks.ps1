@@ -50,6 +50,9 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::Unicode.GetBytes('governor-runs'))
     $carried = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'governor-runs'
     Assert $carried 'The build refuses a governor run record'
+    [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('UseCustomSettingsFixture'))
+    $fixture = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'UseCustomSettingsFixture'
+    Assert $fixture 'The build refuses the custom settings fixture'
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
     [IO.File]::WriteAllText($unlisted, '# unlisted')
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'does not list') 'The build refuses a staged script that the release list does not name' } finally { Remove-Item -LiteralPath $unlisted -Force }

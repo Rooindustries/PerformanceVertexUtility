@@ -6,6 +6,9 @@ using RooIndustries.Optimizer;
 
 try
 {
+#if GOVERNOR_TEST_HOOKS
+    if (args is ["--timer-worker" or "--timer-autostart", var timerPath] && TestStorage.DataTree is not null) TestStorage.UnlinkedTree(timerPath);
+#endif
     if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
     if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
     RuntimeEnvironment.RequireClean();
@@ -23,6 +26,17 @@ try
     if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(args[2]), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
+#if GOVERNOR_TEST_HOOKS
+    if (TestStorage.DataTree is not null)
+    {
+        foreach (var root in new[] { request.PolicyRoot, request.OperationsRoot, request.SessionRoot }) if (root is not null) TestStorage.UnlinkedTree(root);
+        string?[] paths = [fromInput ? null : args[1], request.RepoRoot, request.FixturePath, request.CustomSettingsPath, request.ControlsPath, request.OutputPath,
+            request.PreviewPath, request.JournalPath, request.QueueJournalPath, request.SelectedFilePath, request.GamePath, .. request.FileTargets ?? []];
+        foreach (var path in paths) if (path is not null) TestStorage.Unlinked(path);
+        TestStorage.AllowAppFile(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
+    }
+    if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
+#endif
     if (request.Progress == true && action is "data-secure" or "operations-secure" or "policy-secure")
     {
         var progressOptions = new JsonSerializerOptions(OperationFiles.Json) { WriteIndented = false };

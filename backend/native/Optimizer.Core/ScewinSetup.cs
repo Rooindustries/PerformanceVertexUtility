@@ -35,6 +35,9 @@ public sealed class ScewinSetup
         packagesRoot = Path.GetFullPath(packagesRoot);
         using var operation = OperationFiles.Lock(Path.Combine(packagesRoot, "setup"));
         var staging = Path.Combine(packagesRoot, ".setup-" + Guid.NewGuid().ToString("N"));
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(staging);
+#endif
         Directory.CreateDirectory(staging);
         try
         {

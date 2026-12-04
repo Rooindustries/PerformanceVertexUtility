@@ -48,6 +48,9 @@ public static class PowerPlanControl
     {
         var target = Target(before.Address);
         if (!before.Address.Target.StartsWith("fixture:", StringComparison.Ordinal)) OperationsFolder.Ensure(OperationsFolder.DefaultRoot);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(target.Receipt);
+#endif
         Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
         using var guard = OperationFiles.Lock(target.Receipt);
         if (!Read(before.Address).Same(before)) throw new InvalidDataException("Power plan state changed after review.");

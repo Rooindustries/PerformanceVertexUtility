@@ -80,6 +80,9 @@ public sealed class ScewinProvider : IFirmwareProvider
         var current = Inspect(source);
         if (JsonSerializer.Serialize(current, OperationFiles.Json) != JsonSerializer.Serialize(reviewed, OperationFiles.Json)) throw new InvalidDataException("The selected package changed during review.");
         var destination = Path.Combine(packagesRoot, Guid.NewGuid().ToString("N"));
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(destination);
+#endif
         Directory.CreateDirectory(destination);
         try
         {
@@ -97,6 +100,9 @@ public sealed class ScewinProvider : IFirmwareProvider
         try
         {
             var result = Run(["/o", "/s", path, "/v"]);
+#if GOVERNOR_TEST_HOOKS
+            TestStorage.Data(Path.Combine(workingDirectory, "last-export-output.txt"));
+#endif
             File.WriteAllText(Path.Combine(workingDirectory, "last-export-output.txt"), result.Output + Environment.NewLine + result.Error);
             if (!result.Succeeded) throw new InvalidOperationException("SCEWIN export exited " + result.ExitCode + ". " + result.Output.Trim() + " " + result.Error.Trim());
             if (!File.Exists(path)) throw new InvalidDataException("SCEWIN did not produce an export. " + result.Output.Trim());

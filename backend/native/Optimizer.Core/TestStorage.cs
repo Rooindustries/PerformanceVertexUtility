@@ -1,11 +1,15 @@
 #nullable enable
 #if GOVERNOR_TEST_HOOKS
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
 
-internal static class TestStorage
+public static class TestStorage
 {
+    private const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
+    private static readonly HashSet<string> AppFiles = new(StringComparer.OrdinalIgnoreCase);
+
     public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
 
     public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
@@ -13,19 +17,81 @@ internal static class TestStorage
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
         : null;
 
-    private static string Folder(string path)
+    public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
+
+    public static string Unlinked(string path)
     {
         var full = Path.GetFullPath(path);
-        var inside = new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
-            .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
-            .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
-            .Select(temp => temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0])
-            .Any(folder => Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
-                && File.Exists(Path.Combine(folder, "roo-industries-fixture.marker")));
-        for (var directory = new DirectoryInfo(full); inside && directory is not null; directory = directory.Parent)
-            if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) inside = false;
-        const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
-        return inside ? full : throw new InvalidDataException(Refusal);
+        for (var item = new DirectoryInfo(full); item is not null; item = item.Parent)
+            if ((item.Exists || File.Exists(item.FullName)) && item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
+        if (File.Exists(full) && NativeFiles.Names(full) is not (null or 1)) throw Refuse();
+        return full;
     }
+
+    public static string UnlinkedTree(string path) => Tree(Unlinked(path));
+
+    public static void AllowAppFile(string path) => AppFiles.Add(Unlinked(path));
+
+    private static Exception Refuse()
+    {
+        Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "TestStorageRefusal", message = Refusal } }));
+        Console.Out.Flush();
+        Environment.Exit(1);
+        return new InvalidOperationException(Refusal);
+    }
+
+    internal static string Read(string path) =>
+        DataRoot is not null && AppFiles.Contains(Path.GetFullPath(path)) ? Unlinked(path) : Data(path);
+
+    internal static string Data(string path)
+    {
+        if (DataRoot is not { } root) return path;
+        var full = Path.GetFullPath(path);
+        var fixture = Fixture(root)!;
+        var inside = full.Equals(fixture, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(fixture + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return inside ? Unlinked(full) : throw Refuse();
+    }
+
+    private static string Tree(string root)
+    {
+        var pending = new Stack<DirectoryInfo>([new DirectoryInfo(root)]);
+        while (pending.TryPop(out var folder))
+        {
+            if (!folder.Exists) continue;
+            foreach (var item in folder.EnumerateFileSystemInfos())
+            {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Refuse();
+                if (item is FileInfo && NativeFiles.Names(item.FullName) is not (null or 1)) throw Refuse();
+                if (item is DirectoryInfo child) pending.Push(child);
+            }
+        }
+        return root;
+    }
+
+    internal static string Folder(string path)
+    {
+        var full = Path.GetFullPath(path);
+        return Fixture(full) is not null ? Unlinked(full) : throw Refuse();
+    }
+
+    private static string? Fixture(string full) => new[] { RuntimeEnvironment.UserTemp, Path.GetTempPath() }
+        .Select(temp => Path.TrimEndingDirectorySeparator(Path.GetFullPath(temp)) + Path.DirectorySeparatorChar)
+        .Where(temp => full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+        .Where(temp => Marked(temp + full[temp.Length..].Split(Path.DirectorySeparatorChar)[0]))
+        .Select(_ => Innermost(full))
+        .FirstOrDefault();
+
+    private static string Innermost(string full)
+    {
+        var folder = full;
+        while (!Marked(folder)) folder = Path.GetDirectoryName(folder)!;
+        return folder;
+    }
+
+    private static bool Marked(string folder) =>
+        Path.GetFileName(folder).StartsWith("roo-industries-", StringComparison.OrdinalIgnoreCase)
+        && new FileInfo(Path.Combine(folder, "roo-industries-fixture.marker")) is { Exists: true } marker
+        && !marker.Attributes.HasFlag(FileAttributes.ReparsePoint);
 }
 #endif

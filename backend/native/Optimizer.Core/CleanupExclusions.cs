@@ -101,7 +101,11 @@ public sealed record CleanupExclusionState(CleanupExclusions Exclusions, string?
 
 public sealed class CleanupExclusionStore(string path)
 {
+#if GOVERNOR_TEST_HOOKS
+    public static string DefaultPath => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-exclusions.json"));
+#else
     public static string DefaultPath => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-exclusions.json");
+#endif
 
     public CleanupExclusionState Read()
     {

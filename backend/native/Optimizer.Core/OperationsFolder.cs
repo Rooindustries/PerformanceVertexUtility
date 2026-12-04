@@ -12,7 +12,11 @@ public static class OperationsFolder
         "A running game session or another task from this app is using its recovery folder, so it could not be protected yet. Close the game's launcher or restart Windows, then try again.",
         NotAdministrator, true, [], Quiesce, Skip);
 
+#if GOVERNOR_TEST_HOOKS
+    public static string DefaultRoot => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "operations"));
+#else
     public static string DefaultRoot => Path.Combine(BrandCompatibility.LocalDataRoot, "operations");
+#endif
 
     private static Action? Quiesce(string root)
         => TimerControl.EndLegacyWorker(root, null) ? () => TimerControl.StartAfterMove(root) : null;
@@ -43,10 +47,16 @@ public static class OperationsFolder
     public static string EnsureTimerFolder(string root)
     {
         var folder = Path.Combine(PolicyRootSecurity.Normalize(root), TimerFolder);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(folder);
+#endif
         var info = new DirectoryInfo(folder);
         if (info.Exists && (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || PolicyRootSecurity.WriterOf(folder) is not null || !PolicyRootSecurity.OwnedByAdministrators(folder)))
         {
             var aside = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root)))!, Path.GetFileName(Path.GetDirectoryName(PolicyRootSecurity.Normalize(root))!) + ".untrusted-timer-" + Guid.NewGuid().ToString("N"));
+#if GOVERNOR_TEST_HOOKS
+            TestStorage.Data(aside);
+#endif
             Directory.Move(folder, aside);
         }
         if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);

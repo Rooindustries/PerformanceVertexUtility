@@ -298,8 +298,10 @@
         "script": "backend/scripts/Invoke-WindowsTweakRequest.ps1",
         "args": [
           "-Action",
-          "Preview"
+          "Preview",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600
       },
@@ -308,8 +310,10 @@
         "args": [
           "-Action",
           "Apply",
-          "-ConfirmApply"
+          "-ConfirmApply",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600,
         "changedEvidencePath": "data.changed",
@@ -320,8 +324,10 @@
         "args": [
           "-Action",
           "Restore",
-          "-ConfirmApply"
+          "-ConfirmApply",
+          "-AllowFixtureExecution"
         ],
+        "fixtureRootParam": "-FixturePath",
         "requestPathParam": "-RequestPath",
         "timeoutSeconds": 600,
         "changedEvidencePath": "data.changed",

@@ -90,6 +90,9 @@ public static class OperationFiles
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
     {
         path = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(path);
+#endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var file = new TemporaryFile(path);
         file.Stream.Write(bytes);
@@ -112,18 +115,27 @@ public static class OperationFiles
         var full = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         Listing?.Invoke(full);
+        TestStorage.Data(full);
 #endif
         var directory = Path.GetDirectoryName(full)!;
         if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));
         var shape = new Regex("^(?:" + Regex.Escape(prefix) + "[0-9a-f]{8}|(?i:" + Regex.Escape(name) + @")\.[0-9a-f]{32})\.tmp$");
+#if GOVERNOR_TEST_HOOKS
+        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
+            .Where(file => shape.IsMatch(Path.GetFileName(file))).Select(TestStorage.Data);
+#else
         return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
             .Where(file => shape.IsMatch(Path.GetFileName(file)));
+#endif
     }
 
     public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
     {
         var full = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(full);
+#endif
         if (File.Exists(full)) return false;
         foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
         {
@@ -305,6 +317,9 @@ public static class OperationFiles
 
     private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
     {
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Read(path);
+#endif
         for (var attempt = 0; ; attempt++)
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
@@ -339,6 +354,9 @@ public static class OperationFiles
     public static FileStream Lock(string path)
     {
         var full = Path.GetFullPath(path);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(full + ".lock");
+#endif
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         return NativeFiles.OpenLock(full + ".lock");
     }

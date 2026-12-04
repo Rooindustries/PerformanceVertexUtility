@@ -2,6 +2,7 @@ param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[switch]$SharedQueuePat
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
+$DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $caseId=[Guid]::NewGuid().ToString('N')
@@ -113,8 +114,8 @@ if($Scenario -eq 'RequestFiles'){
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
         $releaseHost=Join-Path $caseRoot 'release-host'
-        & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:RooIndustriesRelease=true -o $releaseHost|Out-Null
-        if($LASTEXITCODE -ne 0){throw 'Release optimizer host publish failed.'}
+        $build=Join-Path $caseRoot 'build'
+        Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
         $bareRepo=Join-Path $caseRoot 'bare-repo'
@@ -205,8 +206,7 @@ try {
     $rootSecurity.SetAccessRuleProtection($true,$false)
     foreach($sid in 'S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){$rootSecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
     ([IO.DirectoryInfo]::new($root)).SetAccessControl($rootSecurity)
-    & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory|Out-Null
-    if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}
+    Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $root 'build') $hostDirectory @('-p:GovernorTestHooks=true')
     $hooks=@(Get-HostHooks $hostDirectory)
     Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"
@@ -367,6 +367,85 @@ public class RooIndustriesHostRemover {
             $map=Join-Path $reviewMaps ($reviews[-1].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
             Assert (Test-Path -LiteralPath $map) ('The '+$app.label+' cleanup review fingerprints are saved in the test data folder')
         }
+        $map=Join-Path $reviewMaps ($reviews[0].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
+        $mapBytes=[IO.File]::ReadAllBytes($map)
+        $outsideMap=Join-Path $root 'outside-map.json'
+        [IO.File]::WriteAllBytes($outsideMap,$mapBytes)
+        $outsideHash=(Get-FileHash -LiteralPath $outsideMap).Hash
+        [IO.File]::Delete($map)
+        New-Item -ItemType SymbolicLink -Path $map -Target $outsideMap|Out-Null
+        $apply=@{confirm=$true}+$reviews[0].operation
+        try {$linkedMap=try {Core 'cleanup-apply' $apply;'applied'} catch {$_.Exception.Message}}
+        finally {[IO.File]::Delete($map);[IO.File]::WriteAllBytes($map,$mapBytes)}
+        $refused=$linkedMap -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideMap).Hash -eq $outsideHash
+        Assert ($refused -and $untouched) 'A linked cleanup review map is refused before the Host opens it'
+        $dataOperations=Join-Path $dataFolder 'operations'
+        $hadOperations=Test-Path -LiteralPath $dataOperations
+        $probeOperation=[IO.Directory]::CreateDirectory((Join-Path $dataOperations 'link-probe')).FullName
+        $journalLink=Join-Path $probeOperation 'journal.json'
+        New-Item -ItemType SymbolicLink -Path $journalLink -Target $outsideMap|Out-Null
+        try {$linkedJournal=try {Core 'cleanup-exclusions-status' @{};'read'} catch {$_.Exception.Message}}
+        finally {
+            [IO.File]::Delete($journalLink)
+            [IO.Directory]::Delete($probeOperation)
+            if(-not $hadOperations){[IO.Directory]::Delete($dataOperations)}
+        }
+        $refused=$linkedJournal -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideMap).Hash -eq $outsideHash
+        Assert ($refused -and $untouched) 'A linked operation journal in the test data folder is refused'
+        $outsideRequest=Join-Path $root 'outside-request.json'
+        [IO.File]::WriteAllText($outsideRequest,(@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress))
+        $requestHash=(Get-FileHash -LiteralPath $outsideRequest).Hash
+        $requestLink=Join-Path $dataFolder 'linked-request.json'
+        New-Item -ItemType SymbolicLink -Path $requestLink -Target $outsideRequest|Out-Null
+        try {$readReply=@(& $DotNetPath $hostDll 'cleanup-exclusions-status' $requestLink) -join "`n"}
+        finally {[IO.File]::Delete($requestLink)}
+        $readRefused=($readReply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+        $untouched=(Get-FileHash -LiteralPath $outsideRequest).Hash -eq $requestHash
+        Assert ($readRefused -and $untouched) 'A linked file the Host reads whole from the test data folder is refused'
+        [IO.File]::Delete($outsideRequest)
+        $outsideLogs=[IO.Directory]::CreateDirectory((Join-Path $root 'outside-logs')).FullName
+        $linkedPolicy=Join-Path $root 'linked-policy'
+        [IO.Directory]::CreateDirectory((Join-Path $linkedPolicy 'rules'))|Out-Null
+        [IO.File]::WriteAllText((Join-Path $linkedPolicy 'rules\broken.json'),'not a rule')
+        $policyLogs=Join-Path $linkedPolicy 'logs'
+        New-Item -ItemType Junction -Path $policyLogs -Target $outsideLogs|Out-Null
+        try {$policyReply=try {Core 'rules-list' @{policyRoot=$linkedPolicy};'listed'} catch {$_.Exception.Message}}
+        finally {[IO.Directory]::Delete($policyLogs)}
+        $refused=$policyReply -like '*marked test fixture folder*'
+        $nothingOutside=@(Get-ChildItem -LiteralPath $outsideLogs -Force).Count -eq 0
+        $name='A request policy root with a linked logs folder is refused before the Host writes'
+        Assert ($refused -and $nothingOutside) $name
+        Remove-Item -LiteralPath $linkedPolicy -Recurse -Force
+        $cleanPolicy=[IO.Directory]::CreateDirectory((Join-Path $root 'clean-policy')).FullName
+        $dataLink=Join-Path $dataFolder 'linked-probe'
+        New-Item -ItemType Junction -Path $dataLink -Target $outsideLogs|Out-Null
+        try {$startReply=try {Core 'rules-list' @{policyRoot=$cleanPolicy};'listed'} catch {$_.Exception.Message}}
+        finally {[IO.Directory]::Delete($dataLink)}
+        $refused=$startReply -like '*marked test fixture folder*'
+        Assert $refused 'A link in the test data folder stops the Host before a request that never reads it'
+        $catalogRepo=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-catalog-'+$caseId)
+        $catalog=Join-Path $catalogRepo 'backend\profiles\protected-processes.json'
+        [IO.Directory]::CreateDirectory((Split-Path $catalog -Parent))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $catalog
+        $catalogHash=(Get-FileHash -LiteralPath $catalog).Hash
+        $catalogRequest=Join-Path $root 'catalog-preview.json'
+        $previewFields=@{schemaVersion=1;repoRoot=$catalogRepo;processId=$PID;controls=@{memoryPriority=5};outputPath=$catalog}
+        Write-RooIndustriesOperationJson $previewFields $catalogRequest
+        try {
+            $catalogReply=@(& $DotNetPath $hostDll 'process-preview' $catalogRequest) -join "`n"
+            $catalogExit=$LASTEXITCODE
+            $catalogEntries=@(Get-ChildItem -LiteralPath $catalogRepo -Recurse -Force).Count
+            $catalogKept=(Get-FileHash -LiteralPath $catalog).Hash -eq $catalogHash -and $catalogEntries -eq 3
+        }
+        finally {Remove-Item -LiteralPath $catalogRepo -Recurse -Force}
+        $refused=$catalogExit -eq 1 -and ($catalogReply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
+        Assert ($refused -and $catalogKept) 'A preview aimed at the app catalog the Host may read is refused before it writes'
+        [IO.File]::Delete($catalogRequest)
+        [IO.Directory]::Delete($cleanPolicy)
+        [IO.Directory]::Delete($outsideLogs)
+        [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'

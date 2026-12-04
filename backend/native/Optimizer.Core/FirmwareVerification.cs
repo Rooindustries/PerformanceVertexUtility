@@ -284,6 +284,9 @@ public sealed class FirmwareVerificationStore
     public FirmwareVerificationStore(string root)
     {
         _root = Path.GetFullPath(root);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(_root);
+#endif
         Directory.CreateDirectory(_root);
     }
 

@@ -195,6 +195,9 @@ public static class TimerStartupControl
     {
         var target = Target(before.Address);
         if (before.Address.Target == "system") OperationsFolder.Ensure(Path.GetDirectoryName(target.Root)!);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(target.Root);
+#endif
         Directory.CreateDirectory(target.Root);
         if (before.Address.Target == "system") OperationsFolder.RequireControlFolder(target.Root);
         using var guard = OperationFiles.Lock(Path.Combine(target.Root, "startup"));
@@ -230,6 +233,9 @@ public static class TimerStartupControl
             }
             var receipt = new TimerStartupReceipt(OperationOwner.Current(), target.Name, "creating", "", OperationFiles.Hash(Encoding.UTF8.GetBytes(script)));
             OperationFiles.Write(ReceiptPath(target.Root), receipt);
+#if GOVERNOR_TEST_HOOKS
+            TestStorage.Data(scriptPath);
+#endif
             using (var output = new FileStream(scriptPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) output.Write(new UTF8Encoding(false).GetBytes(script));
             dynamic definition = service.NewTask(0);
             try
