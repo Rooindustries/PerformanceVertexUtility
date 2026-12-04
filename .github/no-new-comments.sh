@@ -394,36 +394,22 @@ done <"$work/paths"
     /<!-- end of auto-generated comment/ { bot = 0 }'
 } >"$work/texts"
 
-git cat-file -p "$head:backend/catalogs/windows-tweaks.json" 2>/dev/null | awk '
-{
-  l = $0
-  while (match(l, /"name"[ \t]*:[ \t]*"([^"\\]|\\.)*"/)) {
-    v = substr(l, RSTART, RLENGTH); l = substr(l, RSTART + RLENGTH)
-    sub(/^"name"[ \t]*:[ \t]*"/, "", v); v = substr(v, 1, length(v) - 1); s = ""
-    for (i = 1; i <= length(v); i++) {
-      c = substr(v, i, 1)
-      if (c == "\\" && substr(v, i + 1, 1) ~ /["\\\/]/) c = substr(v, ++i, 1)
-      s = s c
-    }
-    if (s != "") print s
-  }
-}' | sort -u >"$work/catalog"
+tweaks=backend/catalogs/windows-tweaks.json
+: >"$work/catalog"
+if git cat-file -e "$head:$tweaks" 2>/dev/null; then
+  git cat-file -p "$head:$tweaks" | python3 -I -c '
+import json, sys
+for item in json.loads(sys.stdin.buffer.read())["settings"]:
+    name = item.get("name") if isinstance(item, dict) else None
+    if isinstance(name, str) and name and "\n" not in name:
+        sys.stdout.buffer.write(name.encode() + b"\n")
+' >"$work/catalog" 2>/dev/null || { echo "Can't read $tweaks as a tweak catalog." >&2; exit 1; }
+fi
 
 awk -v names="$names" -v conames="$coauthor_names" \
   -v exemptf="$work/exempt" -v oldf="$work/old" -v commentsf="$work/comments" \
   -v addedf="$work/added" -v textsf="$work/texts" -v catalogf="$work/catalog" '
 function rest(s, k,   j) { while (k-- > 0) { j = index(s, "\t"); if (!j) return ""; s = substr(s, j + 1) } return s }
-function uncatalogued(s,   k, j, t, best, nc, cand) {
-  nc = 0
-  for (k = 1; k <= ncat; k++) if (index(s, cat[k])) cand[++nc] = cat[k]
-  while (nc) {
-    best = 1
-    for (k = 2; k <= nc; k++) if (length(cand[k]) > length(cand[best])) best = k
-    t = cand[best]; cand[best] = cand[nc--]
-    while ((j = index(s, t))) s = substr(s, 1, j - 1) "\001" substr(s, j + length(t))
-  }
-  return s
-}
 function strip(s) {
   sub(/^[ \t]+/, "", s)
   sub(/^(\/\/+|\/\*+|<!--|<#|#+|--+|;+|::|[Rr][Ee][Mm]([ \t]|$)|\*+)/, "", s)
@@ -473,17 +459,37 @@ function named(s, path,   t, k, hit) {
     if (word(t, nm[k]) && !((path SUBSEP nm[k]) in ex) && !((path SUBSEP "*") in ex)) hit = hit (hit == "" ? "" : ", ") nm[k]
   return hit
 }
-function labelled(s,   t, r, k) {
-  t = tolower(s)
-  if (t ~ /(^|[^a-z0-9_])ai[- ](generated|assisted|authored|written)([^a-z0-9_]|$)/) return 1
-  while (match(t, /generated (with|by)/)) {
-    r = substr(t, RSTART + RLENGTH, 63)
-    if (r ~ /(^|[^a-z0-9_])(ai|t3)([^a-z0-9_]|$)/) return 1
-    for (k = 1; k <= nn; k++) if (word(r, nm[k])) return 1
-    for (k = 1; k <= nc; k++) if (word(r, cn[k])) return 1
-    t = substr(t, RSTART + RLENGTH)
+function finds(t, re, at, from,   m, cs, ce) {
+  while (match(t, re)) {
+    m = substr(t, RSTART, RLENGTH); cs = RSTART; ce = RSTART + RLENGTH - 1
+    if (substr(m, 1, 1) !~ /[a-z0-9_]/) cs++
+    if (substr(m, RLENGTH, 1) !~ /[a-z0-9_]/) ce--
+    ls[++nl] = from ? from : at + cs - 1; le[nl] = at + ce - 1
+    t = substr(t, ce + 1); at += ce
   }
-  return 0
+}
+function labels(s,   t, r, k, at, g, b) {
+  t = tolower(s); nl = 0; b = "([^a-z0-9_]|$)"
+  finds(t, "(^|[^a-z0-9_])ai[- ](generated|assisted|authored|written)" b, 1, 0)
+  at = 1
+  while (match(substr(t, at), /generated (with|by)/)) {
+    g = at + RSTART - 1; at = g + RLENGTH; r = substr(t, at, 63)
+    finds(r, "(^|[^a-z0-9_])(ai|t3)" b, at, g)
+    for (k = 1; k <= nn; k++) finds(r, "(^|[^a-z0-9_])" nm[k] b, at, g)
+    for (k = 1; k <= nc; k++) finds(r, "(^|[^a-z0-9_])" cn[k] b, at, g)
+  }
+  return nl
+}
+function labelled(s) { return labels(s) > 0 }
+function quoted(s,   i, k, j, p, ok) {
+  for (i = labels(s); i > 0; i--) {
+    ok = 0
+    for (k = 1; k <= ncat && !ok; k++)
+      for (p = 0; !ok && (j = index(substr(s, p + 1), cat[k])); p += j)
+        ok = p + j <= ls[i] && le[i] < p + j + length(cat[k])
+    if (!ok) return 0
+  }
+  return 1
 }
 function coauthor(s,   t, k) {
   t = tolower(s)
@@ -518,7 +524,7 @@ BEGIN {
     }
     h = named(text, a[1])
     if (h != "") say(a[1] ":" a[2], "names an assistant or model (" h ")", text)
-    else if (labelled(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || labelled(uncatalogued(text)))) say(a[1] ":" a[2], "carries an authorship label", text)
+    else if (labelled(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || !quoted(text))) say(a[1] ":" a[2], "carries an authorship label", text)
   }
   while ((getline l < textsf) > 0) {
     split(l, a, "\t"); text = rest(l, 2)
