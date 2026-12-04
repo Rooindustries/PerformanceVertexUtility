@@ -237,22 +237,17 @@ static class UndoClaimChecks
         using var probeJob = DataRootHarness.Job(["--probe-ready"]);
         var probe = probeJob.Process;
         probeJob.ReadLine(60000, "The pinned probe");
-        probeJob.LimitAffinity(allowed);
+        probe.ProcessorAffinity = (nint)allowed;
         var engine = new ProcessControlEngine(identity => identity.ProcessId != probe.Id);
         var mask = "0x" + allowed.ToString("x", CultureInfo.InvariantCulture);
-        string got;
-        try
-        {
-            probe.ProcessorAffinity = (nint)Lowest((ulong)probe.ProcessorAffinity);
-            probe.Refresh();
-            got = "0x" + ((ulong)probe.ProcessorAffinity).ToString("x", CultureInfo.InvariantCulture);
-        }
-        catch (System.ComponentModel.Win32Exception error) { got = error.Message; }
+        probe.ProcessorAffinity = (nint)Lowest((ulong)probe.ProcessorAffinity);
+        probe.Refresh();
+        var got = "0x" + ((ulong)probe.ProcessorAffinity).ToString("x", CultureInfo.InvariantCulture);
         var pinned = "0x" + Lowest(allowed).ToString("x", CultureInfo.InvariantCulture);
-        check(got == pinned, "A probe allowed only CPUs " + mask + " is pinned to one CPU it may use, " + pinned
+        check(got == pinned, "A probe started on CPUs " + mask + " is pinned to one CPU it may use, " + pinned
             + " | got: " + got);
         Deadline(check, engine, root, probe, Desired(probe, out _), 1, int.MaxValue, 0, "An Undo on a process"
-            + " allowed " + mask + " and pinned to one CPU leaves affinity alone and writes every other setting");
+            + " started on " + mask + " and pinned to one CPU leaves affinity alone and writes every other setting");
     }
 
     private static (List<string>, List<string>) Deadline(Action<bool, string> check, ProcessControlEngine engine,
