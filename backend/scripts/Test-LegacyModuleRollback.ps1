@@ -2812,6 +2812,7 @@ public static class RooIndustriesLegacyFixtureRaw {
             $plantedFile=Join-Path $staging 'backup.json'
             $planted|ConvertTo-Json -Depth 12|Set-Content -LiteralPath $plantedFile -Encoding UTF8
             $plantedHash=(Get-FileHash -LiteralPath $plantedFile).Hash
+            $DataRoot=$default
 
             $script:value=1
             New-EarlierFolder
@@ -2940,11 +2941,9 @@ public static class Hold
                 [Fixture.Privilege]::RtlAdjustPrivilege(18,$true,$false,[ref]$previous)|Out-Null
                 New-Item -ItemType Directory -Path $Folder|Out-Null
                 Copy-Item -LiteralPath $Source -Destination (Join-Path $Folder 'backup.json')
-                foreach ($item in (Get-Item -LiteralPath $Folder),(Get-Item -LiteralPath (Join-Path $Folder 'backup.json'))) {
-                    $owner=if ($item -is [IO.DirectoryInfo]) { [Security.AccessControl.DirectorySecurity]::new() } else { [Security.AccessControl.FileSecurity]::new() }
-                    $owner.SetOwner([Security.Principal.SecurityIdentifier]$Sid)
-                    $item.SetAccessControl($owner)
-                }
+                $owner=[Security.AccessControl.FileSecurity]::new()
+                $owner.SetOwner([Security.Principal.SecurityIdentifier]$Sid)
+                (Get-Item -LiteralPath (Join-Path $Folder 'backup.json')).SetAccessControl($owner)
                 [IO.File]::WriteAllText((Join-Path $Signals 'forged'),'forged')
             }
             $planter=Start-AsUser $exe ('"'+$heldFolder+'" "'+$ManifestPath+'" "'+$staging+'" "'+$plantedFile+'"')
@@ -2952,7 +2951,7 @@ public static class Hold
             $run=Invoke-Captured { Invoke-RollbackModule }
             $planter.WaitForExit(60000)|Out-Null
             $held=if (Test-Path -LiteralPath (Join-Path $staging 'result')) { Get-Content -LiteralPath (Join-Path $staging 'result') -Raw } else { 'no result' }
-            if ($held -like 'denied*') { Write-Output ("NOTE Windows checked the folder's new permissions when the standard user created a folder through its held handle ($held), so an administrator made that file after the scan with the standard user as its owner") }
+            if ($held -like 'denied*') { Write-Output ("NOTE Windows checked the folder's new permissions when the standard user created a folder through its held handle ($held), so an administrator made that folder after the scan and gave the standard user the file inside it") }
             Test-FolderCase (($held -eq 'created' -or $held -like 'denied*') -and $run.error -like ('*backup.json is owned by '+$userSid+'*') -and $script:value -eq 2 -and (Test-Path -LiteralPath (Join-Path $heldDir 'backup.json')) -and (Get-Aside).Count -eq 0) ('A backup that appears after the folder check is refused when it is read and nothing is restored ('+$held+', value '+$script:value+', '+$run.error+')')
         } finally {
             if ($planter) { if (-not $planter.HasExited) { $planter.Kill() }; $planter.Dispose() }

@@ -90,11 +90,12 @@ static class LockedReplaceChecks
                 Thread.Sleep(1050);
                 return NotSupported;
             };
+            var unchanged = File.ReadAllBytes(path);
             var slow = Stopwatch.StartNew();
             error = null;
             try { OperationFiles.WriteBytes(path, Bytes(14)); } catch (Exception failure) { error = failure; }
             Console.WriteLine($"Save whose handle renames answer slowly: {slow.ElapsedMilliseconds} ms {error?.Message}");
-            check(error is TimeoutException && File.ReadAllBytes(path).SequenceEqual(Bytes(2)) && !OperationFiles.Temporaries(path).Any(),
+            check(error is TimeoutException && File.ReadAllBytes(path).SequenceEqual(unchanged) && !OperationFiles.Temporaries(path).Any(),
                 "A save whose handle renames use up its 2 s starts no path replace after the deadline: " + error?.Message);
 
             OperationFiles.RenameRefusal = () => NotSupported;
@@ -103,9 +104,10 @@ static class LockedReplaceChecks
             {
                 if (++checks == 2) Thread.Sleep(2100);
             };
+            unchanged = File.ReadAllBytes(path);
             (error, elapsed) = WriteWhileHeld(path, 15, 700);
             Console.WriteLine($"Save whose ownership check ends past the deadline: {elapsed.TotalMilliseconds:F0} ms {error?.Message}");
-            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(unchanged),
                 "A save whose ownership check ends past the deadline starts no replace after it and reports the hold: " + error?.Message);
 
             checks = 0;
@@ -113,8 +115,9 @@ static class LockedReplaceChecks
             {
                 if (++checks == 2) { Thread.Sleep(2100); throw new IOException("The late ownership check failed."); }
             };
+            unchanged = File.ReadAllBytes(path);
             (error, _) = WriteWhileHeld(path, 16, 700);
-            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(Bytes(2)),
+            check(error is not null && error.HResult == SharingViolation && File.ReadAllBytes(path).SequenceEqual(unchanged),
                 "An ownership check that fails past the deadline leaves the hold's error as the save's error: " + error?.Message);
             OperationFiles.Replacing = null;
 
