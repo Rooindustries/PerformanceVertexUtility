@@ -214,7 +214,7 @@ function Invoke-RooIndustriesStandard([string]$Script) {
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
     $system=[Environment]::SystemDirectory
     $inner=(Join-Path $system 'conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded
-    Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden -Wait
+    Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden
     $deadline=[DateTime]::UtcNow.AddSeconds(60)
     while(-not [IO.File]::Exists($result) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
     if(-not [IO.File]::Exists($result)){throw 'The standard-token helper did not report.'}

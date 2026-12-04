@@ -59,7 +59,7 @@ static partial class DataFolderChecks
             if (message is not null) H.Api(typeof(DataFolder), "AcknowledgeRecoveryNotice", root, message);
         }
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-        Console.WriteLine(JsonSerializer.Serialize(new { root, problem = PolicyRootSecurity.Problem(root, DataFolder.Kind), marker = markers?.GetValue(PolicyRootSecurity.MarkerName(root)), notice = text }, OperationFiles.Json));
+        Console.WriteLine(JsonSerializer.Serialize(new { root, problem = PolicyRootSecurity.Problem(root, DataFolder.Kind), marker = markers?.GetValue(PolicyRootSecurity.MarkerName(root)), notice = text, protectedAt = PolicyRootSecurity.ProtectedAt(root)?.ToFileTimeUtc() }, OperationFiles.Json));
     }
 
     public static void EnsureChild(string parent, string hive)
@@ -283,9 +283,11 @@ static partial class DataFolderChecks
         Directory.CreateDirectory(parent);
         try
         {
+            long before;
             using (var isolated = new DataRootPrivateHive(hive))
             {
                 PolicyRootSecurity.Secure(root, DataFolder.Kind);
+                before = PolicyRootSecurity.ProtectedAt(root)!.Value.ToFileTimeUtc();
                 File.WriteAllText(Path.Combine(root, "history.json"), "the exact earlier history");
                 var acl = new DirectoryInfo(root).GetAccessControl();
                 acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.Modify, AccessControlType.Allow));
@@ -311,6 +313,9 @@ static partial class DataFolderChecks
             var restarted = H.Child(["--marked-root-start", parent, hive]);
             check(restarted.Exit == 0 && File.ReadAllText(Path.Combine(root, "data-root-recovery.json")).Contains(kept.Replace("\\", "\\\\"), StringComparison.OrdinalIgnoreCase), "After killing the actual repair at " + phase + ", restart reports the exact kept path");
             check(File.ReadAllText(Path.Combine(kept, "history.json")) == "the exact earlier history" && !File.Exists(Path.Combine(root, "history.json")), "Crash recovery at " + phase + " preserves the earlier data without adopting it");
+            if (restarted.Exit != 0) return;
+            using var result = JsonDocument.Parse(restarted.Output);
+            check(result.RootElement.GetProperty("protectedAt").GetInt64() > before, "Crash recovery at " + phase + " gives the new folder its own protection time");
         }
         finally { H.Delete(parent); }
         check(!Directory.Exists(parent), "The killed repair fixture and private hive are removed");

@@ -97,11 +97,12 @@ try {
     $replace+="; [IO.Directory]::CreateDirectory((Split-Path `$path))|Out-Null; [IO.File]::WriteAllText(`$path,'{}')}"
     $swapped=Invoke-RooIndustriesStandard $replace
     Check ($swapped -eq 'DONE' -and (Get-Item -LiteralPath $real).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) ('The data folder is replaced while the app is stopped: '+$swapped)
+    $unprotected='*not protected yet*'
     foreach($site in (Get-Sites $real)){
         $refused=Invoke-Host $site.action $site.fields
-        Check ((-not $refused.ok) -and $refused.message -like ('*'+$site.refusal+'*')) ($site.label+' does not trust a replaced data folder: '+$refused.message)
+        $expected=if($site.refusal -eq $earlier){$unprotected}else{'*'+$site.refusal+'*'}
+        Check ((-not $refused.ok) -and $refused.message -like $expected) ($site.label+' does not trust a replaced data folder: '+$refused.message)
     }
-    $unprotected='*not protected yet*'
     $outside=Join-Path $hostDirectory 'outside'
     foreach($file in $siteFiles){
         $path=Join-Path $outside $file

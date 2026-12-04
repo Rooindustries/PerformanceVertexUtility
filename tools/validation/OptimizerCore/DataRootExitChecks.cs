@@ -218,12 +218,16 @@ static partial class DataFolderChecks
                 "Its repair moves that folder aside and starts a fresh one with a new identity and protection time, so its contents get no trust");
 
             PolicyRootSecurity.Secure(system, DataFolder.Kind);
+            var access = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            var protectedBefore = PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) is null;
             using (PrivilegeScope.FilePolicy())
             {
-                var security = new DirectoryInfo(system).GetAccessControl();
-                security.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
-                new DirectoryInfo(system).SetAccessControl(security);
+                var owner = new DirectorySecurity();
+                owner.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                new DirectoryInfo(system).SetAccessControl(owner);
             }
+            var sameAccess = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) == access;
+            check(protectedBefore && sameAccess, "The SYSTEM-owned folder differs from a protected folder only in its owner");
             var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
             var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". '" + common + "'; Get-RooIndustriesFolderProblem '" + system + "'\"");
             check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) is not null && scripted.Trim() == "it is not owned by Administrators",
