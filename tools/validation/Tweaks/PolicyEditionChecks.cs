@@ -73,7 +73,7 @@ static class PolicyEditionChecks
         check(OperationFiles.HashFile(proPath) == beforeSingleton, "An entirely unavailable preset preserves the old profile and override");
         Apply(current, current.Preview("old-profile", []));
         check(proStore.ReadState()!.Profiles.Length == 0 && proStore.Read(address).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(0u)), "A profile from the old catalog still restores its exact original policy value");
-        var choices = new TweakChoiceStore(Path.Combine(root, "consumer-saved.json"));
+        var choices = TestStores.Choices(Path.Combine(root, "consumer-saved.json"));
         var saved = choices.Save(catalog, "saved", [selected], null);
         var beforeSaved = OperationFiles.HashFile(proPath);
         reject(() => current.Preview("saved", saved.Profiles.Single().Selections), "Saved consumer blocking cannot bypass edition support when applied");

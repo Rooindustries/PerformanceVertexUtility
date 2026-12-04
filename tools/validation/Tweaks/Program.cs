@@ -301,7 +301,7 @@ try
     Check(Dword(store, overlays) is null && Dword(store, testMode) == 5, "A PC that already had both halves can remove one of them");
     Apply(engine, "fix", []);
     Check(Dword(store, overlays) == 1 && Dword(store, testMode) == 5, "Undo returns a PC that already had both halves to exactly what it had");
-    var choices = new TweakChoiceStore(Path.Combine(root, "pair-choices.json"));
+    var choices = TestStores.Choices(Path.Combine(root, "pair-choices.json"));
     RejectPair(() => choices.Save(paired, "saved", [new("overlays", "set"), new("test-mode", "set")], null), "Saved choices cannot hold a combination that is not allowed");
     var mpo = catalog.Incompatible?.SingleOrDefault(item => item.Selections.Select(selection => selection.SettingId).Order().SequenceEqual(new[] { "windows.afc9a1a923dc6c65", "windows.b3ed2a21f895b89b" }));
     Check(mpo is not null && catalog.Presets.All(preset => !mpo.Selections.All(preset.Selections.Contains)), "The shipped catalog refuses the MPO combination that crashed CS2 and no preset applies it");

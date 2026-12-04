@@ -4,7 +4,7 @@ static class SavedChoiceChecks
 {
     public static void Run(string root, TweakCatalog catalog, Action<bool, string> check, Action<Action, string> reject)
     {
-        var path = Path.Combine(root, "saved-choices.json"); var choices = new TweakChoiceStore(path);
+        var path = Path.Combine(root, "saved-choices.json"); var choices = TestStores.Choices(path);
         var initial = choices.Read();
         var unavailable = catalog.Settings.First(setting => setting.Requirements?.Contains("office") == true);
         var selected = new TweakSelection(unavailable.Id, unavailable.Options[0].Id);

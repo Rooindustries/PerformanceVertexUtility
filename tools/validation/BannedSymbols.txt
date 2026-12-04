@@ -1,0 +1,2 @@
+M:RooIndustries.OptimizationSuite.Services.SettingsStore.#ctor;Open test settings through TestStores.Settings
+M:RooIndustries.Optimizer.TweakChoiceStore.#ctor(System.String);Open test choices through TestStores.Choices

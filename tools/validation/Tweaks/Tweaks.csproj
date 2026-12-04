@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../Shared/TestStores.cs" Link="TestStores.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
   </ItemGroup>
 </Project>

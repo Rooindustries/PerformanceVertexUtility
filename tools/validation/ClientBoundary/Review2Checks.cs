@@ -4,19 +4,20 @@ using RooIndustries.Optimizer;
 
 internal static class Review2Checks
 {
-    public static async Task Run(string output, string recoveryDirectory, bool settings = true)
+    public static async Task Run(string output, string? recoveryDirectory, bool settings = true)
     {
-        if (!settings) { await Pending(output, recoveryDirectory); Console.WriteLine("PASS pending restore refuses service Apply"); return; }
+        if (!settings) { await Pending(output, recoveryDirectory!); Console.WriteLine("PASS pending restore refuses service Apply"); return; }
 #if ROO_INDUSTRIES_TEST_HOOKS
         var fixture = Directory.CreateTempSubdirectory("roo-industries-settings-").FullName;
         try
         {
             var path = RecoverySlotChecks.SettingsFixture(fixture, "{\"themeId\":\"black-gold\",\"simpleMode\":\"1\"}");
-            await Pending(output, recoveryDirectory);
+            if (recoveryDirectory is null) Directory.CreateDirectory(output);
+            else await Pending(output, recoveryDirectory);
             var original = File.ReadAllBytes(path);
             var attributes = File.GetAttributes(path);
             var known = JsonSerializer.Deserialize<Dictionary<string, string>>(original)!;
-            var store = new SettingsStore();
+            var store = TestStores.Settings();
             File.WriteAllText(path, "{broken reload");
             var saved = store.Set("review2Probe", "retained");
             var retained = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path))!;
@@ -32,7 +33,7 @@ internal static class Review2Checks
             File.SetAttributes(path, attributes);
             using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                var unknown = new SettingsStore();
+                var unknown = TestStores.Settings();
                 var refused = unknown.Set("review2Unknown", "must not replace");
                 if (refused is null) throw new InvalidOperationException("An instance without known settings wrote after its reload failed.");
                 File.WriteAllText(Path.Combine(output, "settings-unreadable.json"), JsonSerializer.Serialize(new { refused, fileUnchanged = true }));

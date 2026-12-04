@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../Shared/TestStores.cs" Link="TestStores.cs" />
     <Compile Include="../Shared/PowerShellText.cs" Link="PowerShellText.cs" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
