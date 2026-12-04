@@ -1,0 +1,6 @@
+M:System.IO.File.Replace(System.String,System.String,System.String);Swap a file through RooIndustriesFileReplace
+M:System.IO.File.Replace(System.String,System.String,System.String,System.Boolean);Swap a file through RooIndustriesFileReplace
+M:System.IO.File.Move(System.String,System.String,System.Boolean);Swap a file through RooIndustriesFileReplace
+M:System.IO.FileInfo.Replace(System.String,System.String);Swap a file through RooIndustriesFileReplace
+M:System.IO.FileInfo.Replace(System.String,System.String,System.Boolean);Swap a file through RooIndustriesFileReplace
+M:System.IO.FileInfo.MoveTo(System.String,System.Boolean);Swap a file through RooIndustriesFileReplace

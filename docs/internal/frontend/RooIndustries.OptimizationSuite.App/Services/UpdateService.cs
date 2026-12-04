@@ -390,7 +390,9 @@ public sealed class UpdateService
                     DownloadFailed(result.Failure == UpdateFileFailure.Canceled ? "The download timed out" : result.Reason);
                 return;
             }
+#pragma warning disable RS0030
             File.Move(partial, installer, overwrite: true);
+#pragma warning restore RS0030
             Set(State with { Ready = true, CanDownload = false, Status = "Version " + release.Version + " is ready to install", Banner = "Version " + release.Version + " is ready to install", BannerKind = "ready" });
             AppLog.Write("update", State.Status);
         }

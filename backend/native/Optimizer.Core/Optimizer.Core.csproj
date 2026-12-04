@@ -23,4 +23,5 @@
     <Compile Remove="GovernorRunRecord.cs" Condition="'$(GovernorTestHooks)' != 'true'" />
     <Compile Include="../ProcessOutput/RooIndustriesProcessStop.cs" Link="Interop/ProcessStop.cs" />
   </ItemGroup>
+  <Import Project="../FileReplaceBans.props" />
 </Project>

@@ -108,6 +108,8 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    internal static Func<int>? RenameRefusal { get; set; }
+    internal static Action<string>? Replacing { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
@@ -213,7 +215,8 @@ public static class OperationFiles
             finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
-            RooIndustriesFileReplace.Run(() =>
+            var save = new RooIndustriesFileReplace();
+            save.Run(null, () =>
             {
                 if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
                 if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
@@ -224,19 +227,13 @@ public static class OperationFiles
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
-            RooIndustriesFileReplace.Run(() =>
+            save.Swap(() =>
             {
-                try
-                {
-                    if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                    else File.Move(name, target);
-                }
-                catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
-                {
-                    File.Move(name, target);
-                }
-            });
+#if GOVERNOR_TEST_HOOKS
+                Replacing?.Invoke(name);
+#endif
+                if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
+            }, name, target);
             published = true;
         }
 
@@ -245,9 +242,12 @@ public static class OperationFiles
             try
             {
                 if (published || finished && !File.Exists(target)) return;
-                if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
-                else if (Ours()) File.Delete(name);
+                if (held && SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1)) return;
+                identity ??= Identity(Stream.SafeFileHandle);
+                Stream.Dispose();
+                if (Ours()) File.Delete(name);
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally { Stream.Dispose(); }
         }
 
@@ -260,6 +260,9 @@ public static class OperationFiles
 
     private static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (RenameRefusal?.Invoke() is int refusal and not 0) { Marshal.SetLastPInvokeError(refusal); return false; }
+#endif
         var name = Encoding.Unicode.GetBytes(target);
         var offset = IntPtr.Size == 8 ? 20 : 12;
         var rename = new byte[offset + 4 + name.Length];

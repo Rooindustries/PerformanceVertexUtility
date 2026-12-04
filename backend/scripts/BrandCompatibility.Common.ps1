@@ -333,6 +333,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -368,12 +369,13 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     public void Publish() {
         Stream.Flush(true);
         finished = true;
+        RooIndustriesFileReplace save = new RooIndustriesFileReplace();
         if (Windows) {
             FileInfo current = new FileInfo(target);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
-            RooIndustriesFileReplace.Run(delegate {
+            save.Run(null, delegate {
                 if (Renamed(22, 3)) { published = true; return; }
                 int refused = Marshal.GetLastWin32Error();
                 if (refused != 1 && refused != 50 && refused != 87) Fail();
@@ -384,24 +386,23 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             Stream.Dispose();
             held = false;
         }
-        if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
-        RooIndustriesFileReplace.Run(delegate {
-            try {
-                if (File.Exists(target)) File.Replace(Name, target, null);
-                else File.Move(Name, target);
-            } catch (IOException error) {
-                int code = error.HResult & 0xffff;
-                if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
-                File.Move(Name, target);
-            }
-        });
+        save.Swap(delegate {
+            if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
+        }, Name, target);
         published = true;
     }
     public void Dispose() {
         try {
             if (published || finished && !File.Exists(target)) return;
-            if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
-            else if (Ours()) File.Delete(Name);
+            if (held && Windows) {
+                if (SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1)) return;
+                identity = Identity(Stream.SafeFileHandle);
+                Stream.Dispose();
+                held = false;
+            }
+            if (Ours()) File.Delete(Name);
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
         } finally { Stream.Dispose(); }
     }
     bool Renamed(int kind, byte flags) {
@@ -433,21 +434,51 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
 }
-public static class RooIndustriesFileReplace
+public sealed class RooIndustriesFileReplace
 {
-    public static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
     private const int SharingViolation = unchecked((int)0x80070020);
+    private readonly Func<TimeSpan> elapsed;
+    private readonly Action<int> sleep;
+    private Exception refused;
 
-    public static void Run(Action replace)
+    public RooIndustriesFileReplace()
     {
         Stopwatch held = Stopwatch.StartNew();
-        Run(replace, delegate { return held.Elapsed; }, Thread.Sleep);
+        elapsed = delegate { return held.Elapsed; };
+        sleep = Thread.Sleep;
     }
 
-    public static void Run(Action replace, Func<TimeSpan> elapsed, Action<int> sleep)
+    public RooIndustriesFileReplace(Func<TimeSpan> elapsed, Action<int> sleep)
+    {
+        this.elapsed = elapsed;
+        this.sleep = sleep;
+    }
+
+    public void Swap(Action confirm, string temporary, string target)
+    {
+        Run(confirm, delegate
+        {
+            try
+            {
+                if (File.Exists(target)) File.Replace(temporary, target, null, true);
+                else File.Move(temporary, target);
+            }
+            catch (IOException error)
+            {
+                int code = error.HResult & 0xffff;
+                if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
+                File.Move(temporary, target);
+            }
+        });
+    }
+
+    public void Run(Action confirm, Action replace)
     {
         while (true)
         {
+            if (refused != null && elapsed() >= Bound) ExceptionDispatchInfo.Capture(refused).Throw();
+            if (confirm != null) confirm();
             try
             {
                 replace();
@@ -455,7 +486,10 @@ public static class RooIndustriesFileReplace
             }
             catch (Exception error)
             {
-                if (error.HResult != SharingViolation || elapsed() >= Bound) throw;
+                bool late = elapsed() >= Bound;
+                if (late && refused != null) ExceptionDispatchInfo.Capture(refused).Throw();
+                if (error.HResult != SharingViolation || late) throw;
+                refused = error;
             }
             sleep(25);
         }

@@ -1,0 +1,5 @@
+[*.cs]
+dotnet_diagnostic.RS0030.severity = error
+
+[backend/native/ProcessGovernor/RooIndustriesFileReplace.cs]
+dotnet_diagnostic.RS0030.severity = none

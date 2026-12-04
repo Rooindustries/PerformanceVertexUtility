@@ -82,7 +82,9 @@ public static class AppLog
             {
                 Directory.CreateDirectory(Folder);
                 var file = new FileInfo(FilePath);
+#pragma warning disable RS0030
                 if (file.Exists && file.Length > MaxBytes) File.Move(FilePath, FilePath + ".old", overwrite: true);
+#pragma warning restore RS0030
                 File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " [" + source + "] " + text.Trim() + Environment.NewLine);
             }
         }

@@ -1,22 +1,54 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 
-public static class RooIndustriesFileReplace
+public sealed class RooIndustriesFileReplace
 {
-    public static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(2);
     private const int SharingViolation = unchecked((int)0x80070020);
+    private readonly Func<TimeSpan> elapsed;
+    private readonly Action<int> sleep;
+    private Exception refused;
 
-    public static void Run(Action replace)
+    public RooIndustriesFileReplace()
     {
         Stopwatch held = Stopwatch.StartNew();
-        Run(replace, delegate { return held.Elapsed; }, Thread.Sleep);
+        elapsed = delegate { return held.Elapsed; };
+        sleep = Thread.Sleep;
     }
 
-    public static void Run(Action replace, Func<TimeSpan> elapsed, Action<int> sleep)
+    public RooIndustriesFileReplace(Func<TimeSpan> elapsed, Action<int> sleep)
+    {
+        this.elapsed = elapsed;
+        this.sleep = sleep;
+    }
+
+    public void Swap(Action confirm, string temporary, string target)
+    {
+        Run(confirm, delegate
+        {
+            try
+            {
+                if (File.Exists(target)) File.Replace(temporary, target, null, true);
+                else File.Move(temporary, target);
+            }
+            catch (IOException error)
+            {
+                int code = error.HResult & 0xffff;
+                if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
+                File.Move(temporary, target);
+            }
+        });
+    }
+
+    public void Run(Action confirm, Action replace)
     {
         while (true)
         {
+            if (refused != null && elapsed() >= Bound) ExceptionDispatchInfo.Capture(refused).Throw();
+            if (confirm != null) confirm();
             try
             {
                 replace();
@@ -24,7 +56,10 @@ public static class RooIndustriesFileReplace
             }
             catch (Exception error)
             {
-                if (error.HResult != SharingViolation || elapsed() >= Bound) throw;
+                bool late = elapsed() >= Bound;
+                if (late && refused != null) ExceptionDispatchInfo.Capture(refused).Throw();
+                if (error.HResult != SharingViolation || late) throw;
+                refused = error;
             }
             sleep(25);
         }

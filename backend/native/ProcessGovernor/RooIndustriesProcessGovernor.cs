@@ -2090,22 +2090,30 @@ public sealed class RooIndustriesProcessGovernor
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
-            RooIndustriesFileReplace.Run(delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path)); });
+            RooIndustriesFileReplace save = new RooIndustriesFileReplace();
+            save.Run(null, delegate { published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path)); });
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
-            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            RooIndustriesFileReplace.Run(delegate
+            save.Swap(delegate
             {
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
-            });
+                if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
+            }, temporary, path);
             published = true;
         }
         finally
         {
-            if (!published && identity == null) SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
-            else if (!published && FileIdentity(temporary) == identity) File.Delete(temporary);
+            try
+            {
+                if (!published && (identity != null || !SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1)))
+                {
+                    if (identity == null) identity = FileIdentity(stream.SafeFileHandle);
+                    stream.Dispose();
+                    if (FileIdentity(temporary) == identity) File.Delete(temporary);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             stream.Dispose();
         }
     }

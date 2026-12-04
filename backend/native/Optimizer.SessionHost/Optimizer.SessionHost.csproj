@@ -6,4 +6,5 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Optimizer.Core/Optimizer.Core.csproj"/></ItemGroup>
+  <Import Project="../FileReplaceBans.props" />
 </Project>

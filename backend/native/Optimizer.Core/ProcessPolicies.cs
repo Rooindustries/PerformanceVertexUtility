@@ -78,7 +78,9 @@ public static class GovernorLog
 #endif
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var file = new FileInfo(path);
+#pragma warning disable RS0030
             if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
+#pragma warning restore RS0030
             File.AppendAllText(path, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine);
         }
         catch (IOException) { }
