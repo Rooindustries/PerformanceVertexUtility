@@ -133,19 +133,20 @@ public sealed class RegistryTweakStore : ITweakStore
             journal.Attempted < 0 || journal.Attempted > journal.Plan.Controls.Changes.Length || journal.Phase is not ("applying" or "awaiting-restart")) throw new InvalidDataException("Windows control recovery is incomplete or belongs to another store.");
         return journal;
     }
-    private void WritePending(ControlJournal? journal, string? after)
+    private void WritePending(ControlJournal? journal, RegistryTransaction? shared = null)
     {
-        using var transaction = RegistryTransaction.Begin();
+        using var own = shared is null ? RegistryTransaction.Begin() : null;
+        var transaction = shared ?? own!;
         var before = RegistryNative.ReadTweak(PendingAddress, transaction);
         var values = new Dictionary<string, byte[]>();
-        var bytes = journal is null ? null : TweakReceipts.Journal(journal, values, after);
+        var bytes = journal is null ? null : TweakReceipts.Journal(journal, values);
         var sound = values.GetValueOrDefault(TweakReceipts.PendingAudio);
         if (bytes?.Length > TweakEngine.RecoveryBytes || sound?.Length > TweakEngine.RecoveryBytes)
             throw new InvalidDataException("The Windows control recovery record exceeds its size limit.");
         RegistryNative.SetTweak(PendingAddress, before.NativeKey, bytes is null ? null : new("Pending", 3, bytes), transaction);
         var audio = sound is null ? null : new RegistryValueData(TweakReceipts.PendingAudio, 3, sound);
         RegistryNative.SetTweak(PendingAudioAddress, before.NativeKey, audio, transaction);
-        transaction.Commit();
+        own?.Commit();
     }
     private void ClearPending(RegistryTransaction transaction, string? operationId = null)
     {
@@ -153,8 +154,8 @@ public sealed class RegistryTweakStore : ITweakStore
         {
             var read = RegistryNative.ReadTweak(address, transaction);
             if (read.Value is null) continue;
-            var operation = operationId is null ? null : TweakReceipts.Operation(address.ValueName!, read.Value.Bytes);
-            if (operation != operationId) continue;
+            var journal = operationId is null ? null : OperationFiles.Deserialize<ControlJournal>(read.Value.Bytes);
+            if (journal is not null && journal.Plan.OperationId != operationId) continue;
             RegistryNative.SetTweak(address, read.NativeKey, null, transaction);
         }
     }
@@ -336,19 +337,18 @@ public sealed class RegistryTweakStore : ITweakStore
             var before = ReadState();
             if (plan.Context != Context || before?.Revision != plan.BeforeRevision)
                 throw new InvalidDataException("Settings changed after review.");
-            var after = before?.History?.LastOrDefault()?.OperationId;
             foreach (var expected in plan.Expected)
                 if (!Read(expected.Address).Same(expected)) throw new InvalidDataException("A registry setting changed after review.");
             var boot = CurrentBoot();
             var journal = new ControlJournal(plan, reviewHash, 0);
-            WritePending(journal, after);
+            WritePending(journal);
             try
             {
-                void Save(ControlJournal next) { WritePending(next, after); journal = next; }
+                void Save(ControlJournal next) { WritePending(next); journal = next; }
                 var pending = ControlExecution.Apply(plan.Controls, _controls, attempted => Save(journal with { Attempted = attempted }),
                     (index, devices) => Save(journal with { Plan = journal.Plan with { Controls = ControlExecution.Intended(journal.Plan.Controls!, index, devices) } }));
-                if (pending) Save(journal with { Phase = "awaiting-restart", Boot = boot });
-                return CommitRegistry(plan, reviewHash, pending);
+                var restart = pending ? journal with { Phase = "awaiting-restart", Boot = boot } : null;
+                return CommitRegistry(plan, reviewHash, restart);
             }
             catch (Exception failure)
             {
@@ -357,8 +357,8 @@ public sealed class RegistryTweakStore : ITweakStore
                 try
                 {
                     var unreachable = ControlExecution.Rollback(journal.Plan.Controls!, journal.Attempted, _controls);
-                    var owner = TweakReceipts.Owner(journal, after, state).Plan;
-                    if (unreachable.Length == 0) WritePending(null, null);
+                    var owner = TweakReceipts.Owner(journal, state).Plan;
+                    if (unreachable.Length == 0) WritePending(null);
                     else Settle(ControlPlanning.Owe(state, owner, unreachable)!);
                 }
                 catch (Exception recovery) { throw new InvalidOperationException(failure.Message + " Recovery remains pending: " + recovery.Message, failure); }
@@ -367,7 +367,7 @@ public sealed class RegistryTweakStore : ITweakStore
         }
         finally { guard.ReleaseMutex(); }
     }
-    private TweakState CommitRegistry(TweakPlan plan, string reviewHash, bool restartPending = false)
+    private TweakState CommitRegistry(TweakPlan plan, string reviewHash, ControlJournal? restart = null)
     {
         Context.Owner.Verify();
         if (plan.Context != Context) throw new InvalidDataException("The review belongs to another store.");
@@ -392,7 +392,7 @@ public sealed class RegistryTweakStore : ITweakStore
             if (!removed) notices.Add(KeptKeyNotice + key.Address.KeyPath);
             created.Remove(key);
         }
-        if (restartPending) notices.Add(RestartNotice);
+        if (restart is not null) notices.Add(RestartNotice);
         next.CreatedKeys = created.ToArray(); next.Notices = notices.ToArray();
         Save(next, saved.NativeKey, stored, transaction);
         foreach (var change in plan.Changes)
@@ -405,7 +405,8 @@ public sealed class RegistryTweakStore : ITweakStore
                 throw new InvalidDataException("A Windows control changed before recovery state was committed.");
         }
         plan.Controls?.CheckReleased(ReadControl);
-        if (!restartPending) ClearPending(transaction);
+        if (restart is null) ClearPending(transaction);
+        else WritePending(restart, transaction);
         transaction.Commit();
         return next;
     }

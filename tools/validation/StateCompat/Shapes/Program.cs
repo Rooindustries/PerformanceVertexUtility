@@ -49,7 +49,7 @@ string? Back(MemoryStore store, string[] saved, string? again, bool reverse, str
             foreach (var name in new[] { "Pending", TweakReceipts.PendingAudio })
             {
                 var same = store.Values.TryGetValue(name, out var bytes) &&
-                    TweakReceipts.Operation(name, bytes) == journal.Plan.OperationId;
+                    OperationFiles.Deserialize<ControlJournal>(bytes).Plan.OperationId == journal.Plan.OperationId;
                 if (same) store.Values.Remove(name);
             }
         }
@@ -260,11 +260,10 @@ void Interrupted(Func<string, TweakSelection[], TweakState> apply, MemoryStore s
     apply("q", [new("flag2", "off")]);
     var plan = new TweakEngine(audible, store).Preview("p", [speakers, new("flag", "off")]);
     var journal = new ControlJournal(plan, "apply", 0);
-    var after = store.ReadState()!.History.Last().OperationId;
     void Write()
     {
         var values = new Dictionary<string, byte[]>();
-        store.Values["Pending"] = TweakReceipts.Journal(journal, values, after);
+        store.Values["Pending"] = TweakReceipts.Journal(journal, values);
         if (values.TryGetValue(TweakReceipts.PendingAudio, out var sound)) store.Values[TweakReceipts.PendingAudio] = sound;
         else store.Values.Remove(TweakReceipts.PendingAudio);
     }
@@ -291,12 +290,11 @@ Audible("owed-saved.state", "keeps an audio-only p, then recovers an adapter app
 Audible("restarted.state", "finishes the restart check of p, then saves 128 times so p's apply leaves history",
     (apply, store) =>
     {
-        var after = store.ReadState()?.History.LastOrDefault()?.OperationId;
         apply("p", [speakers, new("flag", "off")]);
         var boot = "boot:" + Guid.Empty.ToString("N");
         var journal = new ControlJournal(landed!, "apply", landed!.Controls!.Changes.Length, "awaiting-restart", boot);
         var values = new Dictionary<string, byte[]>();
-        store.Values["Pending"] = TweakReceipts.Journal(journal, values, after);
+        store.Values["Pending"] = TweakReceipts.Journal(journal, values);
         foreach (var (key, bytes) in values) store.Values[key] = bytes;
     }, saves: 128);
 Audible("shared-endpoints.state", "restores p and applies a fresh profile when p and q disabled speakers over different endpoints", (apply, store) =>
