@@ -860,7 +860,7 @@ public sealed partial class ProcessPolicyHost
             Thread.Sleep(20);
         }
         if (DateTime.UtcNow - armed < GateDeadline)
-            File.WriteAllText(Path.Combine(_store.Root, "tick-gate.passed"), "");
+            File.WriteAllText(TestStorage.Data(Path.Combine(_store.Root, "tick-gate.passed")), "");
         File.Delete(request);
         File.Delete(open);
     }
