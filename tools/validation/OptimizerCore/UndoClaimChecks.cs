@@ -9,17 +9,22 @@ static class UndoClaimChecks
     private const string Gate = "ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE";
     private const string Feature = "Background priorities";
 
+    private static readonly long[] Samples = [59999, 60000, 60001];
+
     private static readonly Dictionary<string, string> StepNames = new()
     {
-        ["clock"] = "clock read", ["gate"] = "gate-file check", ["read"] = "process read", ["write"] = "setter call",
+        ["clock"] = "clock read", ["gate"] = "gate-file check", ["read"] = "process read",
+        ["liveness"] = "liveness check", ["power state"] = "power-state query",
+        ["group and mask"] = "group and mask query", ["topology"] = "topology query", ["set"] = "Windows setter start",
     };
 
-    private sealed class Steps(string gate, int opensAt, int deadline) : TimeProvider
+    private sealed class Steps(string gate, int opensAt, int deadline, long sample) : TimeProvider
     {
         private long _now;
         private int _gateChecks;
         public List<string> Kinds { get; } = [];
-        public List<int> LateWrites { get; } = [];
+        public List<int> LateSets { get; } = [];
+        public bool Late => sample >= 60000;
         public override long TimestampFrequency => 1000;
 
         public override long GetTimestamp()
@@ -31,9 +36,9 @@ static class UndoClaimChecks
         public void Step(string kind)
         {
             Kinds.Add(kind);
-            if (kind == "write" && Kinds.Count > deadline) LateWrites.Add(Kinds.Count);
-            if (kind == "gate" && ++_gateChecks == opensAt) File.WriteAllText(gate, "open");
-            if (Kinds.Count == deadline) _now = 61000;
+            if (kind == "set" && Late && Kinds.Count > deadline) LateSets.Add(Kinds.Count);
+            if (kind == "gate" && (++_gateChecks == opensAt || _gateChecks > 50)) File.WriteAllText(gate, "open");
+            if (Kinds.Count == deadline) _now = sample;
         }
     }
 
@@ -150,39 +155,61 @@ static class UndoClaimChecks
 
     private static void Deadlines(Action<bool, string> check, ProcessControlEngine engine, string root, Process probe)
     {
-        var order = new List<string>();
-        foreach (var opensAt in new[] { 1, 2, 3 })
-        {
-            var kinds = Deadline(check, engine, root, probe, opensAt, int.MaxValue, null);
-            if (opensAt == 1) order = kinds;
-            for (var deadline = 2; deadline <= kinds.Count; deadline++)
-                Deadline(check, engine, root, probe, opensAt, deadline, null);
-        }
-        for (var deadline = 2; deadline <= 12; deadline++)
-            Deadline(check, engine, root, probe, int.MaxValue, deadline, null);
-        var gateCheck = order.IndexOf("gate") + 1;
-        var finalRead = order.IndexOf("read", gateCheck) + 1;
-        var lateGate = "The poll samples the clock in time, then its gate check returns after the deadline"
-            + " and finds the gate newly open";
-        var lateRead = "The poll sees the gate open in time, then the final process read before the write"
-            + " returns after the deadline";
-        Deadline(check, engine, root, probe, 1, gateCheck, lateGate);
-        Deadline(check, engine, root, probe, 1, finalRead, lateRead);
-    }
-
-    private static List<string> Deadline(Action<bool, string> check, ProcessControlEngine engine, string root,
-        Process probe, int opensAt, int deadline, string? name)
-    {
-        var data = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        var gate = Path.Combine(data, "gate");
+        ProcessControlSnapshot snapshot;
+        using (var target = new ProcessTarget(probe.Id)) snapshot = target.Snapshot();
+        var affinity = snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!;
+        var io = snapshot.Controls["ioPriority"].Require().GetInt32();
+        var gpu = snapshot.Controls["gpuPriority"].Require().GetInt32();
+        var boost = snapshot.Controls["priorityBoost"].Require().GetBoolean();
         var desired = new Dictionary<string, JsonElement>
         {
             ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal"),
+            ["affinity"] = JsonSerializer.SerializeToElement(affinity with { Mask = "0x1" }, OperationFiles.Json),
+            ["cpuSets"] = JsonSerializer.SerializeToElement(new[] { snapshot.Topology.First(cpu => cpu.Available).Id }),
+            ["ioPriority"] = JsonSerializer.SerializeToElement(io == 1 ? 0 : 1),
+            ["gpuPriority"] = JsonSerializer.SerializeToElement(gpu == 1 ? 2 : 1),
             ["memoryPriority"] = JsonSerializer.SerializeToElement(3),
+            ["executionQoS"] = JsonSerializer.SerializeToElement(new PowerThrottling(5, 5), OperationFiles.Json),
+            ["priorityBoost"] = JsonSerializer.SerializeToElement(!boost),
         };
+        (List<string> Kinds, List<string> Restoring) Run(int opensAt, int deadline, long sample, string? name) =>
+            Deadline(check, engine, root, probe, desired, opensAt, deadline, sample, name);
+
+        var (order, restoring) = Run(1, int.MaxValue, 0, null);
+        foreach (var sample in Samples)
+            for (var deadline = 2; deadline <= order.Count; deadline++)
+                Run(1, deadline, sample, null);
+        foreach (var opensAt in new[] { 2, 3 })
+        {
+            var kinds = Run(opensAt, int.MaxValue, 0, null).Kinds;
+            for (var deadline = 2; deadline <= kinds.IndexOf("set") + 1; deadline++)
+                Run(opensAt, deadline, 60000, null);
+        }
+        for (var deadline = 2; deadline <= 12; deadline++)
+            Run(int.MaxValue, deadline, 60000, null);
+        var gateCheck = order.IndexOf("gate") + 1;
+        var finalRead = order.IndexOf("read", gateCheck) + 1;
+        var sets = Enumerable.Range(0, order.Count).Where(index => order[index] == "set").ToList();
+        int Inside(string control, string kind) => order.LastIndexOf(kind, sets[restoring.IndexOf(control)]) + 1;
+        Run(1, gateCheck, 60000, "The poll samples the clock in time, then its gate check returns after the deadline"
+            + " and finds the gate newly open");
+        Run(1, finalRead, 60000, "The poll sees the gate open in time, then the final process read before the write"
+            + " returns after the deadline");
+        Run(1, Inside("executionQoS", "power state"), 60000, "The deadline passes during the power-state query"
+            + " Execution QoS makes inside its write, before the Windows setter");
+        Run(1, Inside("memoryPriority", "liveness"), 60000, "The deadline passes during the liveness check"
+            + " inside memory priority's write, before the Windows setter");
+    }
+
+    private static (List<string>, List<string>) Deadline(Action<bool, string> check, ProcessControlEngine engine,
+        string root, Process probe, Dictionary<string, JsonElement> desired, int opensAt, int deadline, long sample,
+        string? name)
+    {
+        var data = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var gate = Path.Combine(data, "gate");
         probe.PriorityClass = ProcessPriorityClass.Normal;
         var journal = ApplyOnce(engine, data, probe, desired);
-        var steps = new Steps(gate, opensAt, deadline);
+        var steps = new Steps(gate, opensAt, deadline, sample);
         ProcessControlJournal undone;
         Environment.SetEnvironmentVariable(Gate, gate);
         ProcessControlEngine.GateTime = steps;
@@ -208,21 +235,26 @@ static class UndoClaimChecks
             consistent &= restored || refused;
         }
         var never = opensAt == int.MaxValue;
-        var open = deadline == int.MaxValue;
-        var finished = (!open || written == 2) && (!never || written == 0);
-        var status = written == 2 ? "restored" : "needsReconciliation";
-        var passed = steps.LateWrites.Count == 0 && consistent && finished && undone.Status == status;
+        var open = deadline == int.MaxValue || !steps.Late;
+        var all = desired.Count;
+        var finished = (!open || written == all) && (!never || written == 0);
+        var status = written == all ? "restored" : "needsReconciliation";
+        var passed = steps.LateSets.Count == 0 && consistent && finished && undone.Status == status;
         var gateText = never ? "never opens" : "opens at gate check " + opensAt;
-        var deadlineText = open ? "no deadline" : "the deadline passing during step " + deadline + " of "
-            + steps.Kinds.Count + " (" + StepNames[steps.Kinds[Math.Min(deadline, steps.Kinds.Count) - 1]] + ")";
-        check(passed, (name is null ? "A two-setting Undo whose gate " + gateText + ", with " + deadlineText : name)
-            + ", starts no write after the deadline and names the gate on every setting it left"
-            + " | got: " + written + " written, late writes at steps [" + string.Join(", ", steps.LateWrites) + "], "
-            + undone.Status + ", "
+        var clock = sample.ToString("N0", CultureInfo.InvariantCulture) + " ms";
+        var step = StepNames[steps.Kinds[Math.Min(deadline, steps.Kinds.Count) - 1]];
+        var when = deadline == int.MaxValue ? "a clock that stays at 0 ms"
+            : "the clock reaching " + clock + " during step " + deadline + " of " + steps.Kinds.Count
+            + " (" + step + ")";
+        var expected = open ? ", writes all " + all + " settings"
+            : ", starts no Windows setter after the deadline and names the gate on every setting it left";
+        var label = name ?? "An Undo of " + all + " settings whose gate " + gateText + ", with " + when;
+        check(passed, label + expected + " | got: " + written + " written, late setter starts at steps ["
+            + string.Join(", ", steps.LateSets) + "], " + undone.Status + ", "
             + string.Join("; ", undone.Changes.Select(item => item.Name + " " + item.Status + " " + item.Error)));
         var again = engine.RestoreApplyOnce(journal, data, null);
-        check(again.Status == "restored", "A later Undo with no gate puts both settings back after that order");
-        return steps.Kinds;
+        check(again.Status == "restored", "A later Undo with no gate puts every setting back after that order");
+        return (steps.Kinds, undone.Changes.Select(change => change.Name).Reverse().ToList());
     }
 
     private static Fixture Prepare(ProcessControlEngine engine, string root, Process probe, string lowered,

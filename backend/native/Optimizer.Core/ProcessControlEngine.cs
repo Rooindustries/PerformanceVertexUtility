@@ -388,9 +388,12 @@ public sealed class ProcessControlEngine
                         }
                     }
 #if GOVERNOR_TEST_HOOKS
-                    IntentDeadline(intentGate);
-#endif
+                    ProcessTarget.Dispatching = () => IntentDeadline(intentGate);
+                    try { target.Write(change.Name, change.Original); }
+                    finally { ProcessTarget.Dispatching = null; }
+#else
                     target.Write(change.Name, change.Original);
+#endif
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException("Restoration readback did not match the saved original.");

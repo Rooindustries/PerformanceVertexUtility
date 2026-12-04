@@ -15,7 +15,14 @@ namespace RooIndustries.Optimizer;
 public sealed class ProcessTarget : IDisposable
 {
 #if GOVERNOR_TEST_HOOKS
+    [ThreadStatic] internal static Action? Dispatching;
     internal static Action<string>? Waiting { get; set; }
+
+    private static void Dispatch()
+    {
+        Dispatching?.Invoke();
+        Waiting?.Invoke("set");
+    }
 #endif
     public static readonly string[] ControlNames = ["cpuPriority", "affinity", "cpuSets", "ioPriority", "gpuPriority", "memoryPriority", "executionQoS", "priorityBoost"];
     private readonly ProcessHandle _handle;
@@ -153,6 +160,9 @@ public sealed class ProcessTarget : IDisposable
     public IReadOnlyList<LogicalCpu> Topology()
     {
         EnsureRunning();
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("topology");
+#endif
         bool retained = false;
         try
         {
@@ -248,14 +258,14 @@ public sealed class ProcessTarget : IDisposable
 
     internal void Write(string name, JsonElement value)
     {
-#if GOVERNOR_TEST_HOOKS
-        Waiting?.Invoke("write");
-#endif
         if (!_writable.Contains(name)) throw new InvalidOperationException("This handle was not opened to change " + name + ".");
         EnsureRunning();
         switch (name)
         {
             case "cpuPriority":
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!SetPriorityClass(_handle, PriorityValue(value.GetString()!))) Fail("SetPriorityClass");
                 break;
             case "affinity":
@@ -263,8 +273,14 @@ public sealed class ProcessTarget : IDisposable
                 var current = ReadAffinity();
                 var mask = ParseMask(affinity.Mask);
                 if (current.Group != affinity.Group || mask == 0) throw new InvalidDataException("Hard affinity must use the process's current processor group and a nonzero mask.");
+#if GOVERNOR_TEST_HOOKS
+                Waiting?.Invoke("group and mask");
+#endif
                 if (!GetProcessAffinityMask(_handle, out _, out var system)) Fail("GetProcessAffinityMask");
                 if ((mask & ~system.ToUInt64()) != 0) throw new InvalidDataException("Affinity includes unavailable processors.");
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!SetProcessAffinityMask(_handle, (UIntPtr)mask)) Fail("SetProcessAffinityMask");
                 break;
             case "cpuSets":
@@ -272,31 +288,51 @@ public sealed class ProcessTarget : IDisposable
                 var available = Topology().Where(cpu => cpu.Available).Select(cpu => cpu.Id).ToHashSet();
                 if (ids.Distinct().Count() != ids.Length || ids.Any(id => !available.Contains(id)))
                     throw new InvalidDataException("CPU Set IDs are duplicated, missing or reserved.");
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!CpuApi.SetProcessDefaultCpuSets(_handle, ids.Length == 0 ? null : ids, (uint)ids.Length)) Fail("SetProcessDefaultCpuSets");
                 break;
             case "ioPriority":
                 var io = value.GetInt32();
                 if (io is < 0 or > 3) throw new InvalidDataException("I/O priority is outside the supported range.");
                 using (io == 3 ? new PrivilegeScope("High I/O priority", "SeIncreaseBasePriorityPrivilege") : null)
+                {
+#if GOVERNOR_TEST_HOOKS
+                    Dispatch();
+#endif
                     CheckStatus(NtSetInformationProcess(_handle, 33, ref io, 4), "NtSetInformationProcess(ProcessIoPriority)");
+                }
                 break;
             case "gpuPriority":
                 var gpu = value.GetInt32();
                 if (gpu is < 0 or > 5) throw new InvalidDataException("GPU priority is outside the Windows range.");
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 CheckStatus(D3DKMTSetProcessSchedulingPriorityClass(_handle, gpu), "D3DKMTSetProcessSchedulingPriorityClass");
                 break;
             case "memoryPriority":
                 var memory = value.GetUInt32();
                 if (memory is < 1 or > 5) throw new InvalidDataException("Memory priority must be between 1 and 5.");
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!SetProcessInformation(_handle, 0, ref memory, 4)) Fail("SetProcessInformation(ProcessMemoryPriority)");
                 break;
             case "executionQoS":
                 var requested = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Execution QoS is missing.");
                 var power = ReadPower().WithExecutionMode(requested.ExecutionMode);
                 var data = new NativePower { Version = 1, ControlMask = power.ControlMask, StateMask = power.StateMask };
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!SetPowerInformation(_handle, 4, ref data, 12)) Fail("SetProcessInformation(ProcessPowerThrottling)");
                 break;
             case "priorityBoost":
+#if GOVERNOR_TEST_HOOKS
+                Dispatch();
+#endif
                 if (!SetProcessPriorityBoost(_handle, !value.GetBoolean())) Fail("SetProcessPriorityBoost");
                 break;
             default: throw new InvalidDataException("Unknown process control: " + name);
@@ -318,6 +354,9 @@ public sealed class ProcessTarget : IDisposable
 
     private AffinityState ReadAffinity()
     {
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("group and mask");
+#endif
         ushort count = 64;
         var groups = new ushort[count];
         if (!GetProcessGroupAffinity(_handle, ref count, groups)) Fail("GetProcessGroupAffinity");
@@ -337,6 +376,9 @@ public sealed class ProcessTarget : IDisposable
 
     private PowerThrottling ReadPower()
     {
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("power state");
+#endif
         var data = new NativePower { Version = 1 };
         if (!GetPowerInformation(_handle, 4, ref data, 12)) Fail("GetProcessInformation(ProcessPowerThrottling)");
         if (data.Version != 1) throw new InvalidDataException("Unknown power-throttling structure version.");
@@ -366,6 +408,9 @@ public sealed class ProcessTarget : IDisposable
 
     private void EnsureRunning()
     {
+#if GOVERNOR_TEST_HOOKS
+        Waiting?.Invoke("liveness");
+#endif
         if (HasExited) throw new ProcessEndedException();
     }
 
