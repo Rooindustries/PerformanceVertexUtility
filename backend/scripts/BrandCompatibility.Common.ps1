@@ -374,6 +374,22 @@ function Get-RooIndustriesOperationState([string]$Path, [string]$ExpectedSha256 
 
 function Test-RooIndustriesOperationPresent($Record) { return $Record.state -in @('Live', 'Finishing', 'Recoverable') }
 
+function Test-RooIndustriesOperationRecordList($Records) {
+    if ($Records -isnot [array]) { return $false }
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($record in $Records) {
+        if ($record -isnot [pscustomobject] -or ((@($record.PSObject.Properties.Name) | Sort-Object) -join ',') -cne 'path,present,source,state,time') { return $false }
+        if ($record.path -isnot [string] -or -not $record.path -or -not $paths.Add($record.path)) { return $false }
+        if ($record.state -isnot [string] -or $record.state -cnotin @('Missing', 'Live', 'Corrupt', 'Finishing', 'Recoverable')) { return $false }
+        if ($record.present -isnot [bool] -or $record.present -ne (Test-RooIndustriesOperationPresent $record)) { return $false }
+        if ($null -ne $record.source -and $record.source -isnot [string]) { return $false }
+        $time = $record.time
+        $parsed = [DateTime]::MinValue
+        if ($time -isnot [DateTime] -and -not ($time -is [string] -and $time -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?(Z|[+-]\d\d:\d\d)?$' -and [DateTime]::TryParse($time, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed))) { return $false }
+    }
+    return $true
+}
+
 function Get-RooIndustriesOperationStates([string]$Folder, [string]$Filter) {
     if (-not [IO.Directory]::Exists($Folder)) { return @() }
     $names = @(Get-ChildItem -LiteralPath (Get-RooIndustriesExtendedPath $Folder) -Filter $Filter -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
