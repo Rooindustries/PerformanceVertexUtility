@@ -310,17 +310,24 @@ function Wait-RooIndustriesMutex([Threading.Mutex]$Mutex,[int]$Milliseconds) {
     }
 }
 
+function Get-RooIndustriesLiveProcessCreated([int]$ProcessId) {
+    $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if($null -eq $process){return 0L}
+    $handle=Open-RooIndustriesProcessControlHandle $process 0x1000
+    [long]$created=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
+    $native=[RooIndustriesNativeProcessControl]
+    try {$read=$native::GetProcessTimes($handle,[ref]$created,[ref]$exited,[ref]$kernel,[ref]$user)}
+    finally {[void]$native::CloseHandle($handle)}
+    if(-not $read -or $created -le 0){throw 'Windows could not read when this process started.'}
+    if($exited -ne 0){return 0L}
+    return $created
+}
+
 function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created=0) {
     $hooks=Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf
     if($Created -le 0){
-        $process=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-        if($null -eq $process){return $null}
-        $handle=Open-RooIndustriesProcessControlHandle $process 0x1000
-        [long]$exited=0;[long]$kernel=0;[long]$user=0
-        $native=[RooIndustriesNativeProcessControl]
-        try {$read=$native::GetProcessTimes($handle,[ref]$Created,[ref]$exited,[ref]$kernel,[ref]$user)}
-        finally {[void]$native::CloseHandle($handle)}
-        if(-not $read -or $Created -le 0){throw 'Windows could not read when this process started.'}
+        $Created=Get-RooIndustriesLiveProcessCreated $ProcessId
+        if($Created -eq 0){return $null}
     }
     $invariant=[Globalization.CultureInfo]::InvariantCulture
     $name='Local\RooProcessControls-'+$ProcessId.ToString($invariant)+'-'+$Created.ToString($invariant)
@@ -344,6 +351,9 @@ function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Sto
                 Start-Sleep -Milliseconds 20
             }
         }
+        $live=0L
+        try {$live=Get-RooIndustriesLiveProcessCreated $ProcessId} catch {$live=0L}
+        if($live -ne $Created){throw 'This process ended or was replaced while waiting for it.'}
         return $mutex
     } catch {
         if($held){$mutex.ReleaseMutex()}

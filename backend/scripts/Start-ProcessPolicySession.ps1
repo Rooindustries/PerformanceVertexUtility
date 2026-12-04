@@ -242,8 +242,14 @@ try {
 
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                 $processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
+                $verifiedStart = Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $entry 'currentState' $null) 'startTimeUtc' $null
+                $verifiedCreated = 0L
+                if ($verifiedStart) {
+                    $styles = [Globalization.DateTimeStyles]::RoundtripKind
+                    $verifiedCreated = [DateTime]::Parse([string]$verifiedStart, [Globalization.CultureInfo]::InvariantCulture, $styles).ToFileTimeUtc()
+                }
                 $lockError = $null
-                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait }
+                try { $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated }
                 catch { $lockError = $_.Exception.Message }
                 if ($lockError) {
                     $skip = New-RooIndustriesProcessPolicySkippedItem $entry $lockError $pollIndex
