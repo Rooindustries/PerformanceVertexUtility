@@ -13,14 +13,6 @@ static class OfferSnapshotChecks
     public const string ClientInventory = "tools/validation/WindowsTweaksUi/windows-inventory-client.jsonl";
     const int ClientBand = 26200;
     static readonly DateTimeOffset BaseClock = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    static readonly string[] WindowsEditions =
-    [
-        "Professional", "Core", "CoreN", "CoreCountrySpecific", "CoreSingleLanguage", "ProfessionalN",
-        "ProfessionalEducation", "ProfessionalEducationN", "ProfessionalWorkstation", "ProfessionalWorkstationN",
-        "Education", "EducationN", "Enterprise", "EnterpriseN", "EnterpriseG", "EnterpriseGN", "EnterpriseS",
-        "EnterpriseSN", "IoTEnterprise", "IoTEnterpriseS", "ServerStandard", "ServerDatacenter", "ServerRdsh",
-        "CloudEdition", "CloudEditionN",
-    ];
     sealed class PinnedClock(DateTimeOffset now) : TimeProvider { public override DateTimeOffset GetUtcNow() => now; }
     sealed record Inputs(int Build, string Edition, bool Remote, int? Edge, int? Profile, int? Office, bool OfficeUser, bool Word16,
         bool S4, DateTimeOffset Clock);
@@ -43,7 +35,9 @@ static class OfferSnapshotChecks
         var owner = OperationOwner.Current();
         var top = new Inputs(catalog.CheckedThroughBuild ?? throw new InvalidDataException("The catalog names no checked build."),
             "Professional", false, 150, 150, 16, true, true, true, BaseClock);
-        var combos = catalog.Settings.ToDictionary(row => row.Id, row => Combos(row, top, owner));
+        using var editionFile = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo, "backend/catalogs/windows-policy-editions.json")));
+        var editions = editionFile.RootElement.GetProperty("knownEditions").EnumerateArray().Select(edition => edition.GetString()!).Prepend(top.Edition).ToArray();
+        var combos = catalog.Settings.ToDictionary(row => row.Id, row => Combos(row, top, owner, editions));
         var inputs = combos.Values.SelectMany(list => list).Distinct().ToArray();
         var owners = combos.SelectMany(item => item.Value.Select(input => (input, item.Key))).ToLookup(item => item.input, item => item.Key);
         Directory.CreateDirectory(root);
@@ -78,9 +72,11 @@ static class OfferSnapshotChecks
         {
             "== offer · " + catalog.Settings.Length + " rows · " + combos.Values.Sum(list => list.Count) + " combinations · "
                 + inputs.Length + " input sets",
-            "inventory server · " + serverHeader + " · read by Server editions",
+            "inventory server · " + serverHeader + " · read by Server editions other than ServerRdsh, which is a client edition",
             "inventory client above " + ClientBand + " · " + clientHeader + " · read by client editions above build " + ClientBand
                 + " and borrowed by client editions at or below it, which say so on each row's inputs line",
+            "editions · each row gets one known edition per group its edition lists and inventories split apart, and an edition ending in *"
+                + " stands for any other edition ID that starts that way",
             "base · build " + top.Build + " · edition " + top.Edition + " · local session · Edge " + top.Edge + " · Edge profile " + top.Profile
                 + " · Office " + top.Office + " with user settings · Word Office16 path · hibernation with S4 · clock " + Stamp(top.Clock)
                 + " · " + Source(top),
@@ -143,7 +139,7 @@ static class OfferSnapshotChecks
         }
     }
 
-    static List<Inputs> Combos(TweakDefinition row, Inputs top, OperationOwner owner)
+    static List<Inputs> Combos(TweakDefinition row, Inputs top, OperationOwner owner, string[] known)
     {
         var gates = row.Options.SelectMany(option => option.Availability ?? []).ToArray();
         var builds = new SortedSet<int> { top.Build + 1 };
@@ -153,9 +149,10 @@ static class OfferSnapshotChecks
             if (maximum is { } last) { builds.Add(last); builds.Add(last + 1); }
         }
         string[][] lists = [row.Editions, .. gates.Select(gate => gate.Editions)];
-        var editions = WindowsEditions.Concat(lists.SelectMany(list => list).Where(edition => !edition.EndsWith('*')))
+        var editions = known.Concat(lists.SelectMany(list => list)).Concat(["*", "Server*"])
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .GroupBy(edition => string.Concat(lists.Select(list => TweakEngine.WindowsRange(0, null, list, new(owner, "", 0, edition)) ? '1' : '0')))
+            .GroupBy(edition => string.Concat(lists.Select(list => TweakEngine.WindowsRange(0, null, list, new(owner, "", 0, edition)) ? '1' : '0'))
+                + (Server(edition) ? 's' : 'c'))
             .Select(group => group.First()).ToArray();
         var requirements = (row.Requirements ?? []).Concat(gates.SelectMany(gate => gate.Requirements ?? [])).ToArray();
         int?[] Versions(int? current, string kind) => requirements.Select(text => text.Split(':'))
@@ -270,7 +267,8 @@ static class OfferSnapshotChecks
         return string.Join(" · ", parts);
     }
 
-    static bool Server(string edition) => edition.StartsWith("Server", StringComparison.OrdinalIgnoreCase);
+    static bool Server(string edition) => edition.StartsWith("Server", StringComparison.OrdinalIgnoreCase)
+        && !edition.Equals("ServerRdsh", StringComparison.OrdinalIgnoreCase);
 
     static string Source(Inputs input) => Server(input.Edition) ? "server" : input.Build > ClientBand ? "client above " + ClientBand
         : "client above " + ClientBand + " borrowed for build " + input.Build;
