@@ -396,7 +396,7 @@ $preview=Get-RooIndustriesProcessGovernorPreview -Profile $profile -ProtectedCat
     $body=@'
 Add-Type -TypeDefinition 'public static class RooIndustriesProcessPolicyCommandLineReader { public static string TryGetCommandLine(int processId) { return null; } }'
 function global:Get-CimInstance{foreach($row in @(CimCmdlets\Get-CimInstance @args)){if($row.ProcessId -eq [int]$probeId -and ($blankAlways -eq 'True' -or [string](Get-Process -Id ([int]$probeId)).PriorityClass -eq 'BelowNormal')){[pscustomobject]@{ProcessId=$row.ProcessId;Name=$row.Name;ExecutablePath=$(if($blankPath -eq 'True'){$null}else{$row.ExecutablePath});CommandLine=$null;CreationDate=$row.CreationDate}}else{$row}}}
-function global:Get-Process{foreach($live in @(Microsoft.PowerShell.Management\Get-Process @args)){if($blankPath -eq 'True' -and $live.Id -eq [int]$probeId -and [string]$live.PriorityClass -eq 'BelowNormal'){Add-Member -InputObject ([psobject]$live) -MemberType ScriptProperty -Name Path -Value {$null} -Force -PassThru}else{$live}}}
+function global:Get-Process{foreach($live in @(Microsoft.PowerShell.Management\Get-Process @args)){if($blankPath -eq 'True' -and $args -notcontains '-Id' -and $live.Id -eq [int]$probeId -and [string]$live.PriorityClass -eq 'BelowNormal'){Add-Member -InputObject ([psobject]$live) -MemberType ScriptProperty -Name Path -Value {$null} -Force -PassThru}else{$live}}}
 $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 8 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
 [IO.File]::WriteAllText($resultPath,$output)
 '@
