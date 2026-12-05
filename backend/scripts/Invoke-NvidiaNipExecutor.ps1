@@ -105,6 +105,7 @@ try {
         $resolvedRequestedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
         if (Test-Path -LiteralPath $resolvedRequestedRollbackManifestPath) {
             $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath
+            Assert-RooIndustriesSavedFixtures nvidia-rollback $resolvedRequestedRollbackManifestPath $persistedRollbackManifest
             $catalogProfile = Get-RooIndustriesNvidiaNipProfile (Read-RooIndustriesNvidiaNipCatalog $CatalogPath) $ProfileId
             $manifestExportPath = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'exportPath' '')
             $savedProfileId = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'profileId' '')
@@ -279,6 +280,7 @@ try {
     }
     Write-RooIndustriesJsonOutput $result $OutputPath
 } catch {
+    if (Test-RooIndustriesFixtureRefusal $_) { throw }
     $errorResult = [pscustomobject]@{
         actionId = 'drivers.nvidiaNip.executor'
         schemaVersion = 1

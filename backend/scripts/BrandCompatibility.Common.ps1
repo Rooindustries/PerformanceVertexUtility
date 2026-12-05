@@ -182,6 +182,29 @@ function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
     throw 'A saved file that names test fixture storage must stay in a test fixture folder.'
 }
 
+$script:RooIndustriesSavedFixtureFields=@{
+    'optimizer-request'=@{fixtureRoot='presence';allowFixtureExecution='presence';inventoryPath='presence';timeoutSeconds='presence'}
+    'bulk-plan'=@{'data.fixtureRoot'='value';'data.fixtureUninstallKey'='presence'}
+    'bulk-journal'=@{'plan.fixtureRoot'='value';'plan.fixtureUninstallKey'='presence'}
+    'cleanup-rollback'=@{fixtureRoot='value'}
+    'stutter-rollback'=@{fixtureRoot='presence'}
+    'nvidia-rollback'=@{nvpiExecutionAllowedNow='unless-true'}
+}
+$script:RooIndustriesPlacedFixtureKinds=@('optimizer-request','bulk-plan','bulk-journal')
+
+function Assert-RooIndustriesSavedFixtures([string]$Kind,[string]$Path,$Saved) {
+    if(-not $Kind){return}
+    $fields=$script:RooIndustriesSavedFixtureFields[$Kind]
+    if($null -eq $fields){throw ('Unknown saved document kind: '+$Kind)}
+    $supplied=@(foreach($name in $fields.Keys){
+        $value=$Saved
+        foreach($part in $name.Split('.')){$property=if($null -ne $value){$value.PSObject.Properties[$part]};$value=if($property){$property.Value}}
+        $fixture=switch($fields[$name]){'presence'{[bool]$property}'value'{$property -and [string]$value}'unless-true'{-not ($value -is [bool] -and $value)}}
+        if($fixture){$name}
+    })
+    if($Kind -in $script:RooIndustriesPlacedFixtureKinds){Assert-RooIndustriesFixtureSource $Path $supplied}else{Assert-RooIndustriesFixtureBuild -Data $supplied}
+}
+
 function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
     if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
     return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)

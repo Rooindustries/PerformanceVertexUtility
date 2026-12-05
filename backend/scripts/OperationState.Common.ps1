@@ -59,67 +59,49 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     return [IO.File]::Exists($full)
 }
 
-$script:RooIndustriesSavedFixtureFields = @{
-    'optimizer-request' = @{ fixtureRoot = 'presence'; allowFixtureExecution = 'presence'; inventoryPath = 'presence'; timeoutSeconds = 'presence' }
-    'bulk-plan' = @{ 'data.fixtureRoot' = 'value'; 'data.fixtureUninstallKey' = 'presence' }
-    'bulk-journal' = @{ 'plan.fixtureRoot' = 'value'; 'plan.fixtureUninstallKey' = 'presence' }
-    'cleanup-rollback' = @{ fixtureRoot = 'value' }
-    'stutter-rollback' = @{ fixtureRoot = 'presence' }
-}
-$script:RooIndustriesPlacedFixtureKinds = @('optimizer-request', 'bulk-plan', 'bulk-journal')
-
-function Assert-RooIndustriesSavedFixtures([string]$Kind, [string]$Path, $Saved) {
-    if (-not $Kind) { return }
-    $fields = $script:RooIndustriesSavedFixtureFields[$Kind]
-    if ($null -eq $fields) { throw ('Unknown saved document kind: ' + $Kind) }
-    $supplied = @(foreach ($name in $fields.Keys) {
-        $value = $Saved
-        foreach ($part in $name.Split('.')) { $property = if ($null -ne $value) { $value.PSObject.Properties[$part] }; $value = if ($property) { $property.Value } }
-        if ($property -and ($fields[$name] -eq 'presence' -or [string]$value)) { $name }
-    })
-    if ($Kind -in $script:RooIndustriesPlacedFixtureKinds) { Assert-RooIndustriesFixtureSource $Path $supplied } else { Assert-RooIndustriesFixtureBuild -Data $supplied }
-}
-
-function Get-RooIndustriesOperationState([string]$Path, [string]$ExpectedSha256 = '') {
-    $full = [IO.Path]::GetFullPath($Path)
-    if ([IO.File]::Exists($full)) { return [pscustomobject]@{ path=$full; state='Live'; source=$full } }
-    $left = @(Get-RooIndustriesOperationTemporaries $full | Sort-Object LastWriteTimeUtc -Descending)
-    if (@($left | Where-Object { $_.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-5) }).Count) { return [pscustomobject]@{ path=$full; state='Finishing'; source=$null } }
-    foreach ($candidate in $left) { if (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256) { return [pscustomobject]@{ path=$full; state='Recoverable'; source=$candidate.FullName } } }
-    if ([IO.File]::Exists($full)) { return [pscustomobject]@{ path=$full; state='Live'; source=$full } }
-    return [pscustomobject]@{ path=$full; state=$(if ($left.Count) { 'Corrupt' } else { 'Missing' }); source=$null }
-}
-
-function Publish-RooIndustriesOperationBytes([string]$Full, [string]$Source, [byte[]]$Bytes) {
-    $temporary = New-RooIndustriesTemporaryPath $Full
-    $stream = [IO.FileStream]::new($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-    try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    try { [IO.File]::Move($temporary, $Full) }
-    catch { [IO.File]::Delete($temporary); if ([IO.File]::Exists($Full)) { return $false }; throw }
-    try { [IO.File]::Delete($Source) } catch { $null = $_ }
-    return $true
+function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
+    $settled = [DateTime]::UtcNow.AddSeconds(-5)
+    $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
+    foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
+        if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
+        try {
+            [IO.File]::Move($candidate.FullName, $Full)
+            return $true
+        } catch {
+            if ([IO.File]::Exists($Full)) { return $true }
+        }
+    }
+    return $false
 }
 
 function Read-RooIndustriesOperationJson {
-    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '', [string]$Kind = '', [switch]$Optional)
+    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '', [string]$Kind = '')
     $full = [IO.Path]::GetFullPath($Path)
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
-        $record = Get-RooIndustriesOperationState $full $ExpectedSha256
-        if ($null -eq $record.source) {
-            if ($record.state -eq 'Finishing' -and $attempt -ge 40) { throw [IO.FileNotFoundException]::new('The last apply is still finishing. Try again in a moment.', $full) }
-            if ($record.state -ne 'Finishing' -and $attempt -ge 2) { if ($Optional) { return $null }; throw [IO.FileNotFoundException]::new(('Could not find file ''' + $full + '''.'), $full) }
-            Start-Sleep -Milliseconds 5; continue
-        }
         try {
-            $stream = [IO.FileStream]::new($record.source, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             try { $buffer = [IO.MemoryStream]::new(); $stream.CopyTo($buffer); $bytes = $buffer.ToArray() } finally { $stream.Dispose() }
         }
         catch {
             $failure = $_.Exception
             if ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
             if ($failure -is [IO.FileNotFoundException]) {
-                if ($attempt -ge 40) { throw }
+                $recent = [DateTime]::UtcNow.AddSeconds(-5)
+                $started = Get-RooIndustriesOperationTemporaries $full
+                $pending = @($started | Where-Object { $_.LastWriteTimeUtc -gt $recent })
+                $finishing = 'The last apply is still finishing. Try again in a moment.'
+                if ($attempt -ge 40 -and $pending.Count -gt 0) {
+                    throw [IO.FileNotFoundException]::new($finishing, $full)
+                }
+                $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
+                $recovered = $settled -and $attempt -lt 40
+                if ($recovered) {
+                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
+                    $recovered = $recovered -or [IO.File]::Exists($full)
+                }
+                if ($settled -and -not $recovered) { throw }
+                Start-Sleep -Milliseconds 5
             } elseif ($attempt -lt 40 -and $failure -is [IO.IOException] -and ($failure.HResult -band 0xffff) -eq 32) {
                 Start-Sleep -Milliseconds 25
             } else { throw }
@@ -127,13 +109,14 @@ function Read-RooIndustriesOperationJson {
     }
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $digest = ([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
-    if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }
+    $changed = $ExpectedSha256 -and $digest -ne $ExpectedSha256
     $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
-    if ([string]::IsNullOrWhiteSpace($text)) { throw ('The operation file is empty: ' + $full) }
-    $data = $text | ConvertFrom-Json; $recovered = $record.source -ne $full
-    try { Assert-RooIndustriesSavedFixtures $Kind $full $data }
-    catch { if ($recovered -and [IO.File]::Exists($full)) { return Read-RooIndustriesOperationJson @PSBoundParameters }; throw }
-    if ($recovered -and -not (Publish-RooIndustriesOperationBytes $full $record.source $bytes)) { return Read-RooIndustriesOperationJson @PSBoundParameters }
+    try {
+        if ([string]::IsNullOrWhiteSpace($text)) { throw ('The operation file is empty: ' + $full) }
+        $data = $text | ConvertFrom-Json
+    } catch { if ($changed) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }; throw }
+    Assert-RooIndustriesSavedFixtures $Kind $full $data
+    if ($changed) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }
     return [pscustomobject]@{ sha256=$digest; data=$data }
 }
 

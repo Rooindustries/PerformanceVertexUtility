@@ -39,7 +39,7 @@ try {
     if($Action -eq 'Apply') {
         if(-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Apply requires the reviewed plan path and SHA-256.'}
         $input=Read-RooIndustriesOperationJson $InputPath $ReviewSha256 -Kind bulk-plan
-        $null=Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal -Optional
+        if(Test-RooIndustriesOperationWriteStarted $JournalPath){$null=Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal}
         $plan=$input.data.data
         if($input.data.status -ne 'preview' -or $plan.kind -ne 'bulk-uninstall-plan'){throw 'Input is not a successful bulk removal preview.'}
     } else {
@@ -89,8 +89,8 @@ try {
     } elseif(-not $ConfirmApply) {$result.status='preview';$result.data=$plan}
     else {
         $lease=Lock-RooIndustriesOperation $JournalPath
-        $journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal -Optional).data
-        if($journal) {
+        if(Test-Path -LiteralPath $JournalPath) {
+            $journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}

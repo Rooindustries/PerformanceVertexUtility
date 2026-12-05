@@ -18,7 +18,9 @@ try {
     $manifest = $null
     $manifestBound = $false
     if (-not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $manifest = Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)
+        $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
+        $manifest = Read-RooIndustriesJsonFile $manifestPath
+        Assert-RooIndustriesSavedFixtures nvidia-rollback $manifestPath $manifest
         $manifestExportPath = [string](Get-RooIndustriesPropertyValue $manifest 'exportPath' '')
         $savedProfileId = [string](Get-RooIndustriesPropertyValue $manifest 'profileId' '')
         $manifestBound = (
@@ -76,6 +78,7 @@ try {
 
     Write-RooIndustriesJsonOutput $result $OutputPath
 } catch {
+    if (Test-RooIndustriesFixtureRefusal $_) { throw }
     $errorResult = [pscustomobject]@{
         actionId = 'drivers.nvidiaNip.restoreProfile'
         schemaVersion = 1
