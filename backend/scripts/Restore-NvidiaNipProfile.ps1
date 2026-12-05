@@ -4,9 +4,7 @@ param(
     [string]$CatalogPath = '',
     [string]$HardwareInventoryPath = '',
     [string]$ExportPath = '',
-    [string]$OutputPath = '',
-    [switch]$ConfirmApply,
-    [switch]$UserApproved
+    [string]$OutputPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,11 +40,11 @@ try {
     $hardware = Get-RooIndustriesNvidiaHardwareEvidence $HardwareInventoryPath
     $restoreCommand = New-RooIndustriesNvidiaNipCommand -Operation 'import' -ExecutablePath $NvpiExecutablePath -ProfileName $profileName -NipPath $ExportPath -ExportPath $ExportPath
     $gates = @(
-        (New-RooIndustriesNvidiaNipGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
+        (New-RooIndustriesNvidiaNipGate 'confirm-restore' 'Confirmed restore requested' $true $false 'This contract only previews a restore; the NVIDIA executor runs it.' $null),
         (New-RooIndustriesNvidiaNipGate 'nvidia-hardware-present' 'NVIDIA hardware detected' $true ([bool]$hardware.nvidiaGpuPresent) 'NIP restore is blocked without detected NVIDIA hardware.' $hardware),
         (New-RooIndustriesNvidiaNipGate 'rollback-manifest-bound' 'Rollback manifest matches this profile' $true $manifestBound 'Restore requires the exact rollback manifest written by the selected profile apply.' ([pscustomobject]@{ rollbackManifestPath = $RollbackManifestPath })),
         (New-RooIndustriesNvidiaNipGate 'rollback-export-present' 'Rollback export file present' $true $exportPresent 'The rollback export named by the manifest is required for restore.' ([pscustomobject]@{ exportPath = $ExportPath })),
-        (New-RooIndustriesNvidiaNipGate 'explicit-user-approval' 'Explicit restore approval captured' $true ([bool]$UserApproved) 'A future restore executor must capture approval.' $null),
+        (New-RooIndustriesNvidiaNipGate 'explicit-user-approval' 'Explicit restore approval captured' $true $false 'The NVIDIA executor captures restore approval.' $null),
         (New-RooIndustriesNvidiaNipGate 'future-nvpi-execution-flag' 'Future NVPI execution flag supplied' $true $false 'Real NVIDIA Profile Inspector execution is blocked unless an explicit future flag is supplied.' $null),
         (New-RooIndustriesNvidiaNipGate 'nvpi-executor-implemented' 'NVPI process executor implemented' $true $false 'This backend has restore command scaffolding only; it intentionally contains no NVPI process launch path.' $null)
     )
@@ -58,8 +56,8 @@ try {
         productName = $script:RooIndustriesNvidiaNipProductName
         capturedAtUtc = Get-RooIndustriesUtcStamp
         profileId = $ProfileId
-        dryRun = (-not $ConfirmApply)
-        status = if ($blockingGateCount -gt 0) { if ($ConfirmApply) { 'blocked' } else { 'preview' } } else { 'ready-for-future-executor' }
+        dryRun = $true
+        status = 'preview'
         executionMode = 'preview-or-blocked'
         rollbackManifest = $manifest
         command = $restoreCommand
@@ -84,7 +82,7 @@ try {
         productName = $script:RooIndustriesNvidiaNipProductName
         capturedAtUtc = Get-RooIndustriesUtcStamp
         profileId = $ProfileId
-        dryRun = (-not $ConfirmApply)
+        dryRun = $true
         status = 'failed'
         executionMode = 'blocked'
         summary = [pscustomobject]@{ willRunNvpi = $false; willImportProfile = $false; willWriteState = $false }

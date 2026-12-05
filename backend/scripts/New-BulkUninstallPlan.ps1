@@ -12,7 +12,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'; status='failed'; dryRun=$true; data=$null; errors=@()}
 $outputSafe=$false
-Assert-RooIndustriesFixtureBuild @($FixtureRoot,$FixtureUninstallKey,$AllowFixtureExecution)
+Assert-RooIndustriesFixtureBuild @($InventoryPath,$FixtureRoot,$FixtureUninstallKey,$AllowFixtureExecution)
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
     $outputSafe=$true

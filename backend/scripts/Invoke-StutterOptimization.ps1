@@ -5,8 +5,6 @@ param(
     [string]$BackupRoot = '',
     [string[]]$ServiceName = @(),
     [string]$ServiceShimPath = '',
-    [int]$TimerDurationMilliseconds = 250,
-    [int]$TimeoutSeconds = 15,
     [string]$OutputPath = '',
     [switch]$ConfirmApply,
     [switch]$AllowDisposableFixtureApply,
@@ -26,8 +24,6 @@ try {
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId
-            TimerDurationMilliseconds = $TimerDurationMilliseconds
-            TimeoutSeconds = $TimeoutSeconds
         }
         if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $realParams['OutputPath'] = $OutputPath }
         if (-not [string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $realParams['ShaderCacheRoot'] = $ShaderCacheRoot }

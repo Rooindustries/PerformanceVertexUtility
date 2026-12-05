@@ -79,7 +79,7 @@ function Assert-ReleasePathBound([string]$RepoRoot, [string]$ProjectRoot = $Repo
     Write-Host ('Assert-ReleasePathBound passed: ' + $(if ($RepoRoot) { 'source' } else { 'outputs' }) + '; checked ' + $count + ' paths; maximum ' + $maximum + ' characters.')
 }
 
-$script:ForbiddenReleaseScripts = @('Test-*', 'Measure-Optimizer*', 'Measure-ProcessControlFootprint*', 'Build-NativeProcessGovernor*', 'Start-NativeProcessGovernorSession*', 'Get-NativeProcessGovernorToolchain*', 'Build-OptimizerHost*', 'Validation.Common*', 'Get-RooIndustriesValidationTempArtifacts*', 'Scenario.*')
+$script:ForbiddenReleaseScripts = @('Test-*', 'Measure-Optimizer*', 'Measure-ProcessControlFootprint*', 'Build-NativeProcessGovernor*', 'Start-NativeProcessGovernorSession*', 'Get-NativeProcessGovernorToolchain*', 'Build-OptimizerHost*', 'Validation.Common*', 'Get-RooIndustriesValidationTempArtifacts*', 'Scenario.*', 'Invoke-UninstallCleanupRunners*', 'Measure-RooIndustriesBackendFootprint*', 'Start-RooIndustriesResidentSessionHost*', 'ResidentSessionHost.Common*')
 
 function Get-ReleaseScriptNames([string]$RepoRoot) {
     $path = Join-Path $RepoRoot 'tools\release\shipped-scripts.txt'

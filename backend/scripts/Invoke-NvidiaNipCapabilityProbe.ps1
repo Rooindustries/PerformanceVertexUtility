@@ -36,7 +36,7 @@ function Get-NvidiaFileVersionEvidence {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($CatalogPath, $NvpiExecutablePath, $PreserveProbeArtifacts)
+Assert-RooIndustriesFixtureBuild @($CatalogPath, $NvpiExecutablePath, $PreserveProbeArtifacts, $ExportPath, $PSBoundParameters['TimeoutSeconds'])
 try {
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
@@ -114,13 +114,12 @@ try {
         'probe-incomplete'
     }
 
-    $elevationHelperPath = Join-Path $PSScriptRoot 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1'
     $nextStep = if ($exportSucceeded) {
         'Use this runner layer for export-before-import validation; keep -importProfile behind future explicit approval.'
     } elseif (-not $toolExists) {
         'Provide a valid NVIDIA Profile Inspector executable path and rerun the read-only probe.'
     } elseif ($elevationRequired) {
-        "Run the read-only NVPI capability probe through the elevated helper path: $elevationHelperPath"
+        'Run the read-only NVPI capability probe from an elevated session.'
     } elseif ($cliUnsupported) {
         'The NVPI executable started but the CLI probe did not support the expected help/export flags; inspect captured stdout/stderr/exit codes and update the CLI adapter.'
     } else {
@@ -148,8 +147,6 @@ try {
             realNvpiExportSucceeded = $exportSucceeded
             realNvpiImportImplementedButGated = $true
             realNvpiImportAttempted = $false
-            elevationHelperPath = $elevationHelperPath
-            elevationHelperExists = (Test-Path -LiteralPath $elevationHelperPath -PathType Leaf)
             elevationRequired = $elevationRequired
             cliUnsupported = $cliUnsupported
         }

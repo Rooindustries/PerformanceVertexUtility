@@ -92,13 +92,13 @@ function Get-BackupRequirementCount {
 
 function Test-ControlledUninstallRunnerImplemented {
     $requiredRunnerScripts = @(
-        (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupRunners.ps1'),
+        (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'),
         (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1')
     )
     return (@($requiredRunnerScripts | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0)
 }
 
-Assert-RooIndustriesFixtureBuild @($InventoryPath, $ScanPath, $PolicyPath)
+Assert-RooIndustriesFixtureBuild @($InventoryPath, $ScanPath, $PolicyPath, $OfficialPreviewPath, $CleanupManifestPath)
 try {
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
