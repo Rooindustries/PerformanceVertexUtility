@@ -36,7 +36,7 @@ function Get-NvidiaFileVersionEvidence {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($CatalogPath, $NvpiExecutablePath, $PreserveProbeArtifacts, $ExportPath, $PSBoundParameters['TimeoutSeconds'])
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','NvpiExecutablePath','PreserveProbeArtifacts','ExportPath','TimeoutSeconds'
 try {
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId

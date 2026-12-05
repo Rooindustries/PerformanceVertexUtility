@@ -59,7 +59,7 @@ function New-RefusedEnvelope {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($ProfilePath, $StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'ProfilePath','StateRoot'
 try {
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }

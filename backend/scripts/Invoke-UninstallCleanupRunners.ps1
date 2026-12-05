@@ -75,7 +75,7 @@ function Test-RunnerPathInsideTemp {
     return [System.IO.Path]::GetFullPath($Path).StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockUninstallerShimPath, $MockDeletionShimPath, $BackupsAndExportsCompleted)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockUninstallerShimPath','MockDeletionShimPath','BackupsAndExportsCompleted' -Data @(($ExecutorMode -eq 'Mock'))
 try {
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'

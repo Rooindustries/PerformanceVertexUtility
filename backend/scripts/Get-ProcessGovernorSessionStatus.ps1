@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
 
-Assert-RooIndustriesFixtureBuild @($SessionId, $SessionPath, $StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'SessionId','SessionPath','StateRoot'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot

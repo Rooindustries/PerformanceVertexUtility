@@ -123,7 +123,7 @@ function New-BackupMetadata {
 }
 
 $journalLock = $null
-Assert-RooIndustriesFixtureBuild @($ProfilePath, $StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'ProfilePath','StateRoot'
 try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {

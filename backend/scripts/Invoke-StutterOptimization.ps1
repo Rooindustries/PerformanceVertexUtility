@@ -19,7 +19,7 @@ $deletedRecords = New-Object System.Collections.Generic.List[object]
 $rollbackManifestPath = $null
 $resolvedBackupRoot = $null
 
-Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply, $ShaderCacheRoot, $BackupRoot, $ServiceShimPath)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','ShaderCacheRoot','BackupRoot','ServiceShimPath'
 try {
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{

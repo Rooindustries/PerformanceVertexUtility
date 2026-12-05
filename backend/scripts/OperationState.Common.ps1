@@ -59,11 +59,12 @@ function Test-RooIndustriesOperationWriteStarted([string]$Path) {
     return [IO.File]::Exists($full)
 }
 
-function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '') {
+function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$ExpectedSha256 = '', [scriptblock]$Decide = $null) {
     $settled = [DateTime]::UtcNow.AddSeconds(-5)
     $aged = @(Get-RooIndustriesOperationTemporaries $Full | Where-Object { $_.LastWriteTimeUtc -le $settled })
     foreach ($candidate in @($aged | Sort-Object LastWriteTimeUtc -Descending)) {
         if (-not (Test-RooIndustriesOperationComplete $candidate.FullName $ExpectedSha256)) { continue }
+        if ($Decide) { $null = & $Decide (Read-RooIndustriesOperationJson $candidate.FullName).data }
         try {
             [IO.File]::Move($candidate.FullName, $Full)
             return $true
@@ -75,7 +76,7 @@ function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$Expecte
 }
 
 function Read-RooIndustriesOperationJson {
-    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
+    param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '', [scriptblock]$Decide = $null)
     $full = [IO.Path]::GetFullPath($Path)
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
@@ -97,7 +98,7 @@ function Read-RooIndustriesOperationJson {
                 $settled = $attempt -ge 2 -and $pending.Count -eq 0 -and -not [IO.File]::Exists($full)
                 $recovered = $settled -and $attempt -lt 40
                 if ($recovered) {
-                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256
+                    $recovered = Restore-RooIndustriesOperationTemporary $full $ExpectedSha256 $Decide
                     $recovered = $recovered -or [IO.File]::Exists($full)
                 }
                 if ($settled -and -not $recovered) { throw }
@@ -112,7 +113,9 @@ function Read-RooIndustriesOperationJson {
     if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) { throw 'Reviewed input bytes changed; create and review a fresh preview.' }
     $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
     if ([string]::IsNullOrWhiteSpace($text)) { throw ('The operation file is empty: ' + $full) }
-    return [pscustomobject]@{ sha256=$digest; data=($text | ConvertFrom-Json) }
+    $data = $text | ConvertFrom-Json
+    if ($Decide) { $null = & $Decide $data }
+    return [pscustomobject]@{ sha256=$digest; data=$data }
 }
 
 function Lock-RooIndustriesOperation {

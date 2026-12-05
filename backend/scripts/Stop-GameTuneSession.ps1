@@ -157,7 +157,7 @@ function New-GameTuneRestorePreview {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'StateRoot'
 try {
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null

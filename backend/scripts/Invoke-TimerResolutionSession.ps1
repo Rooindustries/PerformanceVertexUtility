@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'DurationMilliseconds'
 
 $typeDefinition = @"
 using System;

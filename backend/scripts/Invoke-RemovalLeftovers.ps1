@@ -12,7 +12,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
-Assert-RooIndustriesFixtureBuild @($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureDataRoot','FixtureMarkerKey','FixtureUninstallKey','AllowFixtureExecution'
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
@@ -20,9 +20,8 @@ try {
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
     $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
     $uninstallKey=if($FixtureUninstallKey){Assert-RooIndustriesFixtureKey $FixtureUninstallKey}else{''}
-    $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
+    $queue=(Read-RooIndustriesOperationJson $QueueJournalPath -Decide {param($Saved) Assert-RooIndustriesFixtureSource $QueueJournalPath @([string]$Saved.plan.fixtureRoot,[string]$Saved.plan.fixtureUninstallKey)}).data
     $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
-    Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
     $entries=@($queue.plan.entries|Where-Object {$_.appId -ceq $AppId})
@@ -58,7 +57,7 @@ try {
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
             $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
             $manifestArgs=@{ScanPath=$scanPath;ItemId=$ItemId;OutputPath=$manifestPath}
-            $manifestArgs+=@{FixtureDataRoot=$dataRoot;AllowFixtureExecution=$AllowFixtureExecution}
+            $manifestArgs+=Get-RooIndustriesSuppliedFixtureArguments @{FixtureDataRoot=$dataRoot;AllowFixtureExecution=$AllowFixtureExecution}
             $manifest=(& $manifestScript @manifestArgs)|ConvertFrom-Json
             if(@($manifest.errors).Count -gt 0){throw 'The selected cleanup manifest could not be built.'}
             $official=@{schemaVersion=1;status='preview';commands=@(@{appId=$AppId;displayName=$entry.displayName;executable=$null;blocked=$false;protected=$false;reviewRequired=[bool]$entry.reviewRequired});errors=@()}
@@ -78,13 +77,13 @@ try {
                 OfficialPreviewSha256=$data.officialSha256;CleanupManifestSha256=$data.manifestSha256;ExactTargetAllowlist=@($data.items|ForEach-Object {$_.target});
                 BackupRoot=$data.backupRoot;RollbackManifestPath=$data.rollbackPath;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;
                 ManualReviewApproved=[bool]$ManualReviewApproved;ConfirmApply=[bool]$ConfirmApply;UserApproved=[bool]$ConfirmApply;AllowRealSystemExecution=[bool]$ConfirmApply;
-                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'};DataRoot=$dataRoot}
+                ExecutorMode=if($ConfirmApply){'Real'}else{'Preview'}}+(Get-RooIndustriesSuppliedFixtureArguments @{DataRoot=$dataRoot})
             $applied=(& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @args)|ConvertFrom-Json
         } else {
             if($ConfirmApply -and -not (Test-RooIndustriesWrittenAfterProtection ([string]$data.rollbackPath) $FixtureMarkerKey)){throw ("This backup was made by an earlier version of the app, before its data folder was protected, so it can't be restored automatically. Its files are kept at "+(Split-Path ([string]$data.rollbackPath) -Parent)+'.')}
             $restore=@{RollbackManifestPath=$data.rollbackPath;ConfirmApply=$ConfirmApply}
             $restore+=@{AllowRealSystemExecution=$ConfirmApply;UserApproved=$ConfirmApply}
-            $restore+=@{FixtureMarkerKey=$FixtureMarkerKey;AllowDisposableFixtureApply=$AllowFixtureExecution}
+            $restore+=Get-RooIndustriesSuppliedFixtureArguments @{FixtureMarkerKey=$FixtureMarkerKey;AllowDisposableFixtureApply=$AllowFixtureExecution}
             $applied=(& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') @restore)|ConvertFrom-Json
         }
         $result.status=$applied.status;$result.dryRun=$applied.dryRun;$result.data=$applied

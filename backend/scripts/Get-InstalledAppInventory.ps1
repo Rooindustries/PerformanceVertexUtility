@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
-Assert-RooIndustriesFixtureBuild @($FixtureUninstallKey, $AllowFixtureExecution)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureUninstallKey','AllowFixtureExecution'
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
 if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }

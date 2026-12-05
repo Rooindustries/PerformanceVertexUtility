@@ -160,8 +160,15 @@ function Test-RooIndustriesFixtureBuild {
     } catch {return $false}
 }
 
-function Assert-RooIndustriesFixtureBuild([object[]]$Inputs) {
-    if(@($Inputs|Where-Object {$_}).Count -and -not (Test-RooIndustriesFixtureBuild)){throw 'This build of the app does not accept test fixtures.'}
+function Assert-RooIndustriesFixtureBuild([Collections.IDictionary]$Bound=@{},[string[]]$Names=@(),[object[]]$Data=@()) {
+    $supplied=@($Names|Where-Object {$Bound.Keys -contains $_})+@($Data|Where-Object {$_})
+    if($supplied.Count -and -not (Test-RooIndustriesFixtureBuild)){throw 'This build of the app does not accept test fixtures.'}
+}
+
+function Get-RooIndustriesSuppliedFixtureArguments([hashtable]$Arguments) {
+    $supplied=@{}
+    foreach($name in $Arguments.Keys){if($Arguments[$name]){$supplied[$name]=$Arguments[$name]}}
+    return $supplied
 }
 
 function Test-RooIndustriesFixtureRefusal([Management.Automation.ErrorRecord]$Failure) {
@@ -169,7 +176,7 @@ function Test-RooIndustriesFixtureRefusal([Management.Automation.ErrorRecord]$Fa
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
-    Assert-RooIndustriesFixtureBuild $Fields
+    Assert-RooIndustriesFixtureBuild -Data $Fields
     if(-not @($Fields|Where-Object {$_}).Count){return}
     if(Test-RooIndustriesFixturePath $Path){return}
     throw 'A saved file that names test fixture storage must stay in a test fixture folder.'

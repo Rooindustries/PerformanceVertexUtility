@@ -53,7 +53,7 @@ function New-CleanupRestoreGate {
 $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
-Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply, $FixtureMarkerKey)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','FixtureMarkerKey'
 try {
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
@@ -63,7 +63,7 @@ try {
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
-    Assert-RooIndustriesFixtureBuild @($fixtureRoot)
+    Assert-RooIndustriesFixtureBuild -Data @($fixtureRoot)
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)

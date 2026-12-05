@@ -94,7 +94,7 @@ function Get-StandbyHelperBuildPlan {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply, $ShaderCacheRoot, $BackupRoot, $ServiceShimPath, $PSBoundParameters['TimerDurationMilliseconds'], $PSBoundParameters['TimeoutSeconds'])
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','ShaderCacheRoot','BackupRoot','ServiceShimPath','TimerDurationMilliseconds','TimeoutSeconds'
 try {
     $realRequested = [bool]$AllowRealSystemExecution
     $requiresRealFlag = ($OptimizationId -in @('timer-resolution','power-plan') -or (-not [string]::IsNullOrWhiteSpace($ServiceShimPath)) -or ($OptimizationId -eq 'shader-cache-cleanup' -and [bool]$ConfirmApply))
@@ -114,7 +114,7 @@ try {
     switch ($OptimizationId) {
         'timer-resolution' {
             if ($canRunReal) {
-                $timerResult = Invoke-RooIndustriesBackendPowerShellShim -ShimPath (Join-Path $PSScriptRoot 'Invoke-TimerResolutionSession.ps1') -Arguments @('-PeriodMilliseconds', '1', '-DurationMilliseconds', [string]$TimerDurationMilliseconds) -TimeoutSeconds $TimeoutSeconds
+                $timerResult = Invoke-RooIndustriesBackendPowerShellShim -ShimPath (Join-Path $PSScriptRoot 'Invoke-TimerResolutionSession.ps1') -Arguments (@('-PeriodMilliseconds', '1') + @(if ($PSBoundParameters.ContainsKey('TimerDurationMilliseconds')) { '-DurationMilliseconds', [string]$TimerDurationMilliseconds })) -TimeoutSeconds $TimeoutSeconds
                 $timerJson = $null
                 try { $timerJson = ([string](Get-RooIndustriesPropertyValue $timerResult 'stdout' '') | ConvertFrom-Json) } catch { $timerJson = $null }
                 $sequence.Add([pscustomobject]@{ order = 1; step = 'timer-resolution-bounded-session'; result = $timerResult; parsedResult = $timerJson; completed = ($timerResult.exitCode -eq 0 -and $timerResult.timedOut -ne $true) }) | Out-Null

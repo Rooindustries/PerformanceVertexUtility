@@ -387,7 +387,8 @@ function Get-RooIndustriesInstalledAppInventory {
         $resolved = Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath
         return Read-RooIndustriesUninstallJsonFile $resolved
     }
-    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers -FixtureUninstallKey $FixtureUninstallKey -AllowFixtureExecution:$AllowFixtureExecution
+    $fixture = Get-RooIndustriesSuppliedFixtureArguments @{ FixtureUninstallKey = $FixtureUninstallKey; AllowFixtureExecution = $AllowFixtureExecution }
+    $output = & (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -IncludeAllAppxUsers:$IncludeAllAppxUsers @fixture
     return $output | ConvertFrom-Json
 }
 

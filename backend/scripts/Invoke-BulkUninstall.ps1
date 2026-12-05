@@ -29,24 +29,24 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action
 $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
-Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution,$FixtureClaimRoot,$PSBoundParameters['TimeoutSeconds'])
+$decideJournal={param($Saved) Assert-RooIndustriesFixtureSource $JournalPath @([string]$Saved.plan.fixtureRoot,[string]$Saved.plan.fixtureUninstallKey)}
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowFixtureExecution','FixtureClaimRoot','TimeoutSeconds'
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
+    $outputSafe=$true
     $JournalPath=[IO.Path]::GetFullPath($JournalPath)
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
         if(-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Apply requires the reviewed plan path and SHA-256.'}
-        $input=Read-RooIndustriesOperationJson $InputPath $ReviewSha256
+        $input=Read-RooIndustriesOperationJson $InputPath $ReviewSha256 -Decide {param($Saved) Assert-RooIndustriesFixtureSource $InputPath @([string]$Saved.data.fixtureRoot,[string]$Saved.data.fixtureUninstallKey)}
         $plan=$input.data.data
         if($input.data.status -ne 'preview' -or $plan.kind -ne 'bulk-uninstall-plan'){throw 'Input is not a successful bulk removal preview.'}
     } else {
-        $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+        $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
         if($journal.kind -ne 'bulk-uninstall-journal'){throw 'Input is not a bulk uninstall journal.'}
         $plan=$journal.plan
     }
-    Assert-RooIndustriesFixtureBuild @($plan.fixtureRoot,$plan.fixtureUninstallKey)
-    $outputSafe=$true
     Assert-RooIndustriesOperationOwner $plan.owner
     $sources=@($JournalPath)+@(if($Action -eq 'Apply'){$InputPath})
     $fixtureRoot,$uninstallKey=Get-BulkFixtureStorage $plan $sources
@@ -65,7 +65,7 @@ try {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
         else {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
-            $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+            $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
             $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
             $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
@@ -90,7 +90,7 @@ try {
     else {
         $lease=Lock-RooIndustriesOperation $JournalPath
         if(Test-Path -LiteralPath $JournalPath) {
-            $journal=(Read-RooIndustriesOperationJson $JournalPath).data
+            $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
@@ -153,7 +153,7 @@ try {
         $journal.updatedAtUtc=Get-RooIndustriesUtcStamp;Write-RooIndustriesOperationJson $journal $JournalPath
         $result.status=$journal.status;$result.data=$journal
     }
-} catch {$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
+} catch {if(Test-RooIndustriesFixtureRefusal $_){throw};$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
 finally {if($null -ne $lease){$lease.Dispose()}}
 if($null -ne $attemptsBefore -and $null -ne $journal){$result.changed=(($journal.entries|Measure-Object -Property attemptCount -Sum).Sum -gt $attemptsBefore)}
 if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}

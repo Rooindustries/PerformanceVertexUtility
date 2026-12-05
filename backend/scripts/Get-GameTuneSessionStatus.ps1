@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 
-Assert-RooIndustriesFixtureBuild @($SessionId, $SessionPath, $StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'SessionId','SessionPath','StateRoot'
 try {
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot

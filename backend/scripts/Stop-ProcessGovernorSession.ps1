@@ -146,7 +146,7 @@ function New-GovernorRestorePreview {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($StateRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'StateRoot'
 try {
     $session = $null
     $resolvedSessionPath = $null

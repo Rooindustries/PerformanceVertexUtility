@@ -152,7 +152,7 @@ $cleanupInput = $null
 $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
-Assert-RooIndustriesFixtureBuild @($FixtureRoot, $AllowFixtureClaims, $DataRoot)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureRoot','AllowFixtureClaims','DataRoot'
 try {
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath

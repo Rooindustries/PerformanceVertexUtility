@@ -190,7 +190,7 @@ function Add-TaskCandidates {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($RulesPath, $PolicyPath)
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'RulesPath','PolicyPath'
 try {
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $completeProperty = $inventory.PSObject.Properties['complete']

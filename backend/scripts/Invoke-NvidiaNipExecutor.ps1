@@ -90,7 +90,7 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockNvpiShimPath, $HardwareInventoryPath, $CatalogPath, $PSBoundParameters['TimeoutSeconds'])
+Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockNvpiShimPath','HardwareInventoryPath','CatalogPath','TimeoutSeconds' -Data @(($ExecutorMode -eq 'Mock'))
 try {
     $requestedOutputPath = $OutputPath
     $OutputPath = ''
@@ -122,10 +122,10 @@ try {
         }
     }
 
+    $sources = Get-RooIndustriesSuppliedFixtureArguments @{ CatalogPath = $CatalogPath; HardwareInventoryPath = $HardwareInventoryPath }
     $preview = (& (Join-Path $PSScriptRoot 'Preview-NvidiaNipProfile.ps1') `
         -ProfileId $ProfileId `
-        -CatalogPath $CatalogPath `
-        -HardwareInventoryPath $HardwareInventoryPath `
+        @sources `
         -ExportPath $ExportPath) | ConvertFrom-Json
 
     $commands = Get-RooIndustriesPropertyValue $preview 'commands' $null
@@ -140,8 +140,7 @@ try {
         $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }
         $restorePreview = (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') `
             -ProfileId $ProfileId `
-            -CatalogPath $CatalogPath `
-            -HardwareInventoryPath $HardwareInventoryPath `
+            @sources `
             -RollbackManifestPath $resolvedRequestedRollbackManifestPath `
             -ExportPath $effectiveRestoreExportPath) | ConvertFrom-Json
     }
