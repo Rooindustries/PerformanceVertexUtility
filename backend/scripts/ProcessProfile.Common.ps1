@@ -65,6 +65,7 @@ function Write-RooIndustriesJsonOutput {
     )
     $json = $Value | ConvertTo-Json -Depth 24
     if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
+        try { Assert-RooIndustriesDistinctOperationPaths @(if ($script:RooIndustriesOperationFiles) { & $script:RooIndustriesOperationFiles }) $OutputPath } catch { return $json }
         $resolved = Resolve-RooIndustriesPath $OutputPath (Join-Path (Get-Location) $OutputPath)
         Ensure-RooIndustriesDirectory (Split-Path $resolved -Parent)
         $json | Set-Content -LiteralPath $resolved -Encoding UTF8

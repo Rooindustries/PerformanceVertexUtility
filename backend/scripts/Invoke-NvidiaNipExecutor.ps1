@@ -74,6 +74,7 @@ Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockNvpiShimPath','Hardware
 $pathsRejected = $false
 try {
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
+    $RooIndustriesOperationFiles = { $CatalogPath, $HardwareInventoryPath, $MockNvpiShimPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
     $rollbackManifestBound = $false

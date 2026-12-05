@@ -9,8 +9,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BackgroundPlacement.Common.ps1')
 
 try {
+    $RooIndustriesOperationFiles = { $ProfilePath, $resolvedProfilePath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
+    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
 
     $catalogPathValue = [string](Get-RooIndustriesPropertyValue $profile 'protectedCatalogPath' 'protected-processes.json')

@@ -1,14 +1,15 @@
 # Durable operation files shared by the CPU Set and uninstall queue executors.
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Assert-RooIndustriesDistinctOperationPaths {
-    param([string[]]$Paths)
+    param([string[]]$Paths,[string]$Output)
     $seen=@{}
     foreach($path in $Paths){
         if([string]::IsNullOrWhiteSpace($path)){continue}
         $full=[IO.Path]::GetFullPath($path)
-        if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
+        if($seen.ContainsKey($full) -and -not $Output){throw 'Reviewed inputs, output files and journals must use separate paths.'}
         $seen[$full]=$true
     }
+    if($Output -and $seen.ContainsKey([IO.Path]::GetFullPath($Output))){throw 'Reviewed inputs, output files and journals must use separate paths.'}
 }
 
 function Write-RooIndustriesOperationJson {

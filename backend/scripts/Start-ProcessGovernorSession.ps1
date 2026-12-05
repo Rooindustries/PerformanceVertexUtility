@@ -244,9 +244,11 @@ function Invoke-GovernorActiveRestore {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'ProfilePath','ForegroundProcessId','StateRoot'
 try {
+    $RooIndustriesOperationFiles = { $ProfilePath, $resolvedProfilePath, $sessionStatePath, $backupPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
+    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
     $profileId = [string](Get-RooIndustriesPropertyValue $profile 'profileId' 'process-governor')
     $protectedCatalogPath = Resolve-RooIndustriesProcessGovernorProtectedCatalog $profile $resolvedProfilePath

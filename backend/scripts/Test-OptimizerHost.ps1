@@ -695,6 +695,57 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
         Copy-Item -LiteralPath $shipped -Destination (Join-Path $devInstall 'backend') -Recurse
         $output=Invoke-Shipped (Join-Path $devInstall 'backend\scripts') @('Get-CleanupAuthority.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-AllowFixtureExecution')
         Assert (@($output|Where-Object {-not $_.Contains($refusal) -and $_.Contains('"appId"')}).Count -eq $shells.Count) 'A development install still accepts a fixture input'
+        $devScripts=Join-Path $devInstall 'backend\scripts'
+        foreach($name in 'Measure-RooIndustriesBackendFootprint.ps1','ResidentSessionHost.Common.ps1','Invoke-UninstallCleanupRunners.ps1','BackendExecutor.Common.ps1'){if(-not (Test-Path -LiteralPath (Join-Path $devScripts $name))){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $devScripts}}
+        $ownDir=Join-Path $caseRoot 'own'
+        [IO.Directory]::CreateDirectory($ownDir)|Out-Null
+        $ownBytes=[Text.Encoding]::UTF8.GetBytes('{"own":1}')
+        $separate='must use separate paths'
+        foreach($row in @(
+            @('Apply-ProcessProfile.ps1','journal.json','-RecoveryJournal','{own}','-RecoveryGeneration',('0'*32),'-ConfirmApply'),
+            @('Build-StandbyMemoryHelper.ps1','source.cs','-SourcePath','{own}'),
+            @('Get-AppClassification.ps1','inventory.json','-InventoryPath','{own}'),
+            @('Get-GameTuneSessionStatus.ps1','session.json','-SessionPath','{own}'),
+            @('Get-GameTuneSessionStatus.ps1','session.json','-SessionPath','{dir}'),
+            @('Get-ProcessClassification.ps1','profile.json','-ProfilePath','{own}'),
+            @('Get-ProcessGovernorSessionStatus.ps1','session.json','-SessionPath','{own}'),
+            @('Get-ProcessGovernorSessionStatus.ps1','session.json','-SessionPath','{dir}'),
+            @('Invoke-NvidiaNipCapabilityProbe.ps1','export.nip','-ExportPath','{own}'),
+            @('Invoke-NvidiaNipExecutor.ps1','catalog.json','-CatalogPath','{own}'),
+            @('Invoke-StutterOptimization.ps1','shim.ps1','-ServiceShimPath','{own}','-OptimizationId','service-pause-preview'),
+            @('Invoke-StutterOptimizationRealExecutor.ps1','shim.ps1','-ServiceShimPath','{own}','-OptimizationId','service-pause-preview'),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','rollback-manifest.json','-RollbackManifestPath','{own}'),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','rollback-manifest.json','-BackupRoot','{dir}'),
+            @('Invoke-UninstallCleanupRunners.ps1','rollback-manifest.json','-RollbackManifestPath','{own}'),
+            @('Measure-RooIndustriesBackendFootprint.ps1','budget.json','-BudgetProfilePath','{own}','-SampleDurationSeconds','1'),
+            @('New-CleanupDeletionManifest.ps1','scan.json','-ScanPath','{own}'),
+            @('New-UninstallCleanupExecutionPlan.ps1','manifest.json','-CleanupManifestPath','{own}'),
+            @('Preview-LeftoverScan.ps1','inventory.json','-InventoryPath','{own}','-AppId','fixture'),
+            @('Preview-NvidiaNipProfile.ps1','export.nip','-ExportPath','{own}','-ProfileId','missing-profile'),
+            @('Preview-OfficialUninstall.ps1','inventory.json','-InventoryPath','{own}','-AppId','fixture'),
+            @('Preview-StutterOptimization.ps1','memory.json','-MemorySnapshotPath','{own}'),
+            @('Restore-NvidiaNipProfile.ps1','catalog.json','-CatalogPath','{own}'),
+            @('Restore-StutterOptimization.ps1','rollback.json','-RollbackManifestPath','{own}'),
+            @('Restore-UninstallCleanupExecution.ps1','rollback.json','-RollbackManifestPath','{own}'),
+            @('Start-GameTuneSession.ps1','review.json','-ReviewPath','{own}'),
+            @('Start-ProcessGovernorSession.ps1','profile.json','-ProfilePath','{own}'),
+            @('Stop-GameTuneSession.ps1','backup.json','-BackupPath','{own}'),
+            @('Stop-GameTuneSession.ps1','session.json','-SessionPath','{dir}','-BackupPath','{dir}\none.json'),
+            @('Stop-ProcessGovernorSession.ps1','backup.json','-BackupPath','{own}'),
+            @('Stop-ProcessGovernorSession.ps1','session.json','-SessionPath','{dir}','-BackupPath','{dir}\none.json'))){
+            $own=Join-Path $ownDir $row[1]
+            [IO.File]::WriteAllBytes($own,$ownBytes)
+            $outputs=Invoke-Shipped $devScripts (@($row[0])+@($row[2..($row.Count-1)]|ForEach-Object {$_.Replace('{own}',$own).Replace('{dir}',$ownDir)})+@('-OutputPath',(Join-Path $ownDir ('elsewhere\..\'+$row[1].ToUpperInvariant()))))
+            $kept=[Convert]::ToBase64String([IO.File]::ReadAllBytes($own)) -ceq [Convert]::ToBase64String($ownBytes)
+            Assert ($kept -and $outputs.Count -eq $shells.Count -and -not @($outputs|Where-Object {-not $_.Contains($separate)}).Count) ('A report sent to the '+$row[1]+' that '+$row[0]+' '+$row[2]+' '+$(if($row[3] -eq '{dir}'){'leads to'}else{'names'})+' leaves it byte-identical and reports the failure on standard output')
+            Remove-Item -LiteralPath $own -Force
+        }
+        $queue=Join-Path $ownDir 'queue.json'
+        [IO.File]::WriteAllBytes($queue,$ownBytes)
+        $pairOut=Join-Path $ownDir 'leftovers-report.json'
+        $outputs=Invoke-Shipped $devScripts @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$queue,'-ReviewPath',(Join-Path $ownDir 'elsewhere\..\QUEUE.JSON'),'-AppId','fixture','-OutputPath',$pairOut)
+        Assert (-not (Test-Path -LiteralPath $pairOut) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($queue)) -ceq [Convert]::ToBase64String($ownBytes) -and -not @($outputs|Where-Object {-not $_.Contains($separate)}).Count) 'Invoke-RemovalLeftovers writes no report when its journal and review are one file, the same check it runs before it starts'
+        Remove-Item -LiteralPath $ownDir -Recurse -Force
         $savedBackend=$env:ROO_INDUSTRIES_BACKEND_ROOT
         $env:ROO_INDUSTRIES_BACKEND_ROOT=$devInstall
         $treeBefore=Get-TreeState $caseRoot

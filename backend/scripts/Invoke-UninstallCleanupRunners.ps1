@@ -77,6 +77,7 @@ function Test-RunnerPathInsideTemp {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockUninstallerShimPath','MockDeletionShimPath','BackupsAndExportsCompleted' -Data @(($ExecutorMode -eq 'Mock'))
 try {
+    $RooIndustriesOperationFiles = { $OfficialPreviewPath, $CleanupManifestPath, $MockUninstallerShimPath, $MockDeletionShimPath, $RollbackManifestPath, $resolvedRollbackManifestPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')

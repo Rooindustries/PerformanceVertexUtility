@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'SessionId','SessionPath','StateRoot'
 try {
+    $RooIndustriesOperationFiles = { $SessionPath, $resolvedSessionPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
@@ -48,6 +49,7 @@ try {
         exit 0
     }
 
+    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $session = Read-RooIndustriesJsonFile $resolvedSessionPath
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))

@@ -112,6 +112,7 @@ function Get-OfficialCommandPreview {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'InventoryPath','PolicyPath'
 try {
+    $RooIndustriesOperationFiles = { $InventoryPath, $PolicyPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog

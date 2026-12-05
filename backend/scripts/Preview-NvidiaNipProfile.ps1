@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath'
 try {
+    $RooIndustriesOperationFiles = { $CatalogPath, $HardwareInventoryPath, $NvpiExecutablePath, $NipSourcePath, $ExportPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $hardware = Get-RooIndustriesNvidiaHardwareEvidence $HardwareInventoryPath

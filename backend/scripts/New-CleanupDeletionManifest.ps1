@@ -60,6 +60,7 @@ function New-BackupRequirement {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureDataRoot','AllowFixtureExecution','InventoryPath','PolicyPath'
 try {
+    $RooIndustriesOperationFiles = { $ScanPath, $InventoryPath, $PolicyPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath

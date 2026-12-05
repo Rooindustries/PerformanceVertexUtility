@@ -192,6 +192,7 @@ function Add-TaskCandidates {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'RulesPath','PolicyPath'
 try {
+    $RooIndustriesOperationFiles = { $InventoryPath, $RulesPath, $PolicyPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $completeProperty = $inventory.PSObject.Properties['complete']
     if ($null -ne $completeProperty -and ($completeProperty.Value -isnot [bool] -or $completeProperty.Value -ne $true)) { throw ('The installed app list could not be read completely, so folders shared with other apps cannot be ruled out. Nothing was scanned. ' + (@(Get-RooIndustriesUninstallPropertyArray $inventory 'errors') -join ' ')).Trim() }

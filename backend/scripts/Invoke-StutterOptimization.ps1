@@ -21,6 +21,7 @@ $resolvedBackupRoot = $null
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','ShaderCacheRoot','BackupRoot','ServiceShimPath'
 try {
+    $RooIndustriesOperationFiles = { $ServiceShimPath, $(if ($resolvedBackupRoot) { Join-Path $resolvedBackupRoot 'shader-cache-rollback-manifest.json' }) }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId
@@ -47,6 +48,7 @@ try {
     } else {
         [System.IO.Path]::GetFullPath($BackupRoot)
     }
+    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse

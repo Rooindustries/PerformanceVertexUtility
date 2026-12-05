@@ -96,6 +96,7 @@ function Get-StandbyHelperBuildPlan {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','ShaderCacheRoot','BackupRoot','ServiceShimPath','TimerDurationMilliseconds','TimeoutSeconds'
 try {
+    $RooIndustriesOperationFiles = { $ServiceShimPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $realRequested = [bool]$AllowRealSystemExecution
     $requiresRealFlag = ($OptimizationId -in @('timer-resolution','power-plan') -or (-not [string]::IsNullOrWhiteSpace($ServiceShimPath)) -or ($OptimizationId -eq 'shader-cache-cleanup' -and [bool]$ConfirmApply))
     $gates = @(
