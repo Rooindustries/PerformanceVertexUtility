@@ -2,14 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Management;
+using System.Runtime.InteropServices;
+using System.Text;
 
 public sealed class RooIndustriesHarnessProcessTrace : IDisposable
 {
     public sealed class StartRecord
     {
-        public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc;
+        public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc, ImagePath, CreationTimeFileTimeUtc;
         public int ProcessId, ParentProcessId;
     }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     readonly object gate = new object();
     readonly Queue<StartRecord> pending = new Queue<StartRecord>();
     readonly ManagementEventWatcher watcher;
@@ -40,9 +46,25 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
                 TimeCreatedFileTimeUtc = Convert.ToInt64(value["TIME_CREATED"], CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
                 ReceivedAtUtc = DateTime.UtcNow.ToString("o")
             };
+            Identify(record);
             lock (gate) pending.Enqueue(record);
         }
         catch (Exception failure) { error = failure.ToString(); }
+    }
+    static void Identify(StartRecord record)
+    {
+        var process = OpenProcess(0x1000, false, record.ProcessId);
+        if (process == IntPtr.Zero) return;
+        try
+        {
+            long creation, exit, kernel, user;
+            var name = new StringBuilder(32768);
+            var size = name.Capacity;
+            if (!GetProcessTimes(process, out creation, out exit, out kernel, out user) || !QueryFullProcessImageName(process, 0, name, ref size)) return;
+            record.CreationTimeFileTimeUtc = creation.ToString(CultureInfo.InvariantCulture);
+            record.ImagePath = name.ToString(0, size);
+        }
+        finally { CloseHandle(process); }
     }
     void Stopped(object sender, StoppedEventArgs args)
     {
