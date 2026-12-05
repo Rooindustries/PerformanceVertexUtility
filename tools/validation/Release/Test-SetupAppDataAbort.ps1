@@ -161,7 +161,7 @@ $wrapper
         try{[FolderFixture]::Begin($work,$scenario,'setup');$sid=[FolderFixture]::Sid}finally{[FolderFixture]::End()}
         $hive=Join-Path $work ($scenario+'-setup-users.hive')
         $caseRoot=Join-Path $cases $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
-        if($case -eq 'user-writable'){$acl=Get-Acl -LiteralPath $caseRoot;$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('S-1-5-32-545','Modify','ContainerInherit,ObjectInherit','None','Allow')));Set-Acl -LiteralPath $caseRoot -AclObject $acl}
+        if($case -eq 'user-writable'){$acl=Get-Acl -LiteralPath $caseRoot;$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow')));Set-Acl -LiteralPath $caseRoot -AclObject $acl}
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)

@@ -52,7 +52,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $work 'probe.ps1') -Destination (Join-Path $trust 'open\setup')
     Set-Folder (Join-Path $trust 'loose') $adminOnly
     Copy-Item -LiteralPath (Join-Path $work 'probe.ps1') -Destination (Join-Path $trust 'loose')
-    $loose = Get-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1'); $loose.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('S-1-5-32-545', 'Write', 'Allow'))); Set-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1') -AclObject $loose
+    $loose = Get-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1'); $loose.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Write', 'Allow'))); Set-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1') -AclObject $loose
     New-Item -ItemType Junction -Path (Join-Path $trust 'linked') -Target (Join-Path $trust 'ok\setup') | Out-Null
     Set-Folder (Join-Path $trust 'rootopen') ($adminOnly + '(A;OICI;0x1200a9;;;BU)(A;;0x40;;;BU)')
     Set-Folder (Join-Path $trust 'rootopen\setup') $adminOnly
