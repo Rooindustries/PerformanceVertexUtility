@@ -139,11 +139,11 @@ namespace RooIndustries.Optimization.CpuSets
             return born == created ? "running" : "replaced";
         }
 
-        internal static string Read(ProcessHandle handle, long? created, out long born)
+        internal static string Read(ProcessHandle handle, out long born)
         {
             long exit, kernel, user;
             if (!Native.GetProcessTimes(handle, out born, out exit, out kernel, out user)) born = 0;
-            return Decide(Native.WaitForSingleObject(handle, 0), born, created ?? born);
+            return Decide(Native.WaitForSingleObject(handle, 0), born, born);
         }
     }
 
@@ -167,7 +167,7 @@ namespace RooIndustries.Optimization.CpuSets
         public ProcessIdentity Identity()
         {
             long creation;
-            string state = InstanceState.Read(handle, null, out creation);
+            string state = InstanceState.Read(handle, out creation);
             if (state == "ended") throw new InvalidOperationException("The target process has exited.");
             if (state != "running") throw new NativeFailure("WaitForSingleObject", Marshal.GetLastWin32Error(), access);
             uint capacity = 32768;

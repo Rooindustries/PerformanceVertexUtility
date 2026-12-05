@@ -117,7 +117,7 @@ public sealed class ProcessTarget : IDisposable
         }
     }
 
-    public bool HasExited => InstanceState.Read(_handle, null, out _) switch
+    public bool HasExited => InstanceState.Read(_handle, out _) switch
     {
         "ended" => true,
         "running" => false,
