@@ -28,9 +28,24 @@ function Visible($List){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
+$refusals=@('Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.')
+$helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
-$app=$null;$defender=$null
+$app=$null;$appPid=$null;$defender=$null;$watch=@()
+function Helpers{
+ $starts=@($watch[0]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent}|Sort-Object TIME_CREATED)
+ $stops=@($watch[1]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent})
+ $tree=[Collections.Generic.HashSet[uint32]]::new();[void]$tree.Add([uint32]$appPid)
+ foreach($start in $starts){
+  if(-not$tree.Contains([uint32]$start.ParentProcessID)){continue}
+  [void]$tree.Add([uint32]$start.ProcessID)
+  if($start.ProcessName -ine 'powershell.exe'){continue}
+  $stop=@($stops|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -ge $start.TIME_CREATED}|Sort-Object TIME_CREATED|Select-Object -First 1)
+  [pscustomobject]@{pid=[int]$start.ProcessID;parent=[int]$start.ParentProcessID;exit=$(if($stop.Count){[int64]$stop[0].ExitStatus})}
+ }
+}
 try{
+ foreach($text in $refusals){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this refusal: '+$text)}}
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
  Ensure-HarnessOutputDirectory (Join-Path $Source 'backend\bin')
@@ -45,9 +60,10 @@ try{
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
  $defender=Get-HarnessDefender
  if(-not($defender.realTime -and $defender.behavior)){throw 'Defender real-time and behavior monitoring must be on for this check.'}
+ foreach($class in 'Win32_ProcessStartTrace','Win32_ProcessStopTrace'){$id='tweak-reads-'+$class+'-'+$nonce;Register-CimIndicationEvent -ClassName $class -SourceIdentifier $id -ErrorAction Stop;$watch+=$id}
  $started=[DateTime]::UtcNow
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='windows'
- $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation
+ $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation;$appPid=[int]$app.Identity.pid
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
  $list=WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'
  $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
@@ -75,24 +91,36 @@ try{
  $evidence.passes=$passes;$evidence.seconds=[Math]::Round(([DateTime]::UtcNow-$started).TotalSeconds,1)
  $app.process.CloseMainWindow()|Out-Null
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
+ $settle=[DateTime]::UtcNow.AddSeconds(20);while(@(Helpers|Where-Object {$null -eq $_.exit}).Count -and [DateTime]::UtcNow -lt $settle){Start-Sleep -Milliseconds 500}
 }catch{
  $evidence.failures.Add($_.Exception.Message)
 }finally{
  if($app){try{Stop-HarnessProcess $app}catch{$evidence.failures.Add($_.Exception.Message)}}
  $rows=@($evidence.rows.Values)
- $unread=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
+ $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
+ $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
+ $unread=@($notRead|Where-Object {$_ -notin $refused})
+ $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
- $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;emptyOutput=$empty.Count;values=[ordered]@{}}
+ $helpers=@(if($watch.Count -eq 2 -and $appPid){Helpers})
+ $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
+ $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
  foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}
  $evidence.unread=@($unread|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
+ $evidence.statedRefusals=@($refused|ForEach-Object {$texts=$_.texts;[ordered]@{id=$_.id;name=$texts[0];message=@($refusals|Where-Object {$texts -ccontains $_})[0]}})
+ $evidence.helperOutputFailures=@($broken|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
+ $evidence.helpers=$helpers
  if($rows.Count -ne $evidence.expected){$evidence.failures.Add('Read '+$rows.Count+' of '+$evidence.expected+' rows.')}
- if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result; '+$empty.Count+' of them got empty helper output.')}
+ if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result and no refusal the product states.')}
+ if($broken.Count){$evidence.failures.Add([string]$broken.Count+' rows show empty, truncated or failed helper output; '+$empty.Count+' of them got empty output.')}
+ if($appPid -and $watch.Count -eq 2 -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
+ if($unfinished.Count){$evidence.failures.Add([string]$unfinished.Count+' of '+$helpers.Count+' helper processes did not finish: '+(($unfinished|ForEach-Object {'pid '+$_.pid+' exit '+$(if($null -eq $_.exit){'none'}else{$_.exit})}) -join ', ')+'.')}
+ foreach($id in $watch){try{Unregister-Event -SourceIdentifier $id;Remove-Event -SourceIdentifier $id -ErrorAction SilentlyContinue}catch{$evidence.failures.Add($_.Exception.Message)}}
  if($defender){
-  Start-Sleep -Seconds 15
   try{$evidence.defender=Compare-HarnessDefender $defender $started;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
  }
  $status=$(if($evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status
  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' emptyOutput='+$empty.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)
+ Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' refused='+$refused.Count+' helperOutputFailures='+$broken.Count+' unfinishedHelpers='+$unfinished.Count+'/'+$helpers.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)
 }
 if($status -ne 'pass'){exit 1}

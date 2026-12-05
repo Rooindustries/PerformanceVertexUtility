@@ -9,7 +9,7 @@ import windows_ssh as windows
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Stage this checkout on a Windows test PC with Defender at its defaults, open the Windows tweaks page, read every row and fail on any row without a real result or any new Defender detection.')
+    parser = argparse.ArgumentParser(description='Stage this checkout on a Windows test PC with Defender at its defaults, open the Windows tweaks page, read every row and fail on any new Defender detection, any row with empty, truncated or failed helper output, any helper process that did not finish, and any unread row the product does not refuse with one of its own stated reasons.')
     parser.add_argument('--host', required=True)
     parser.add_argument('--expected-machine', required=True)
     parser.add_argument('--label', required=True)

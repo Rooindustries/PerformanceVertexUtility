@@ -231,7 +231,12 @@ if(-not$NextVersion){
  $NextVersion='{0}.{1}.{2}{3}' -f $match.Groups[1].Value,$match.Groups[2].Value,([int64]$match.Groups[3].Value+1),$match.Groups[4].Value
 }
 Initialize-HarnessCache $updates @($ExpectedVersion,$NextVersion)
+$script:defender=$null;$script:defenderNewFrom=$null
 try{
+ $defenderStart=[DateTime]::UtcNow;$script:defender=Get-HarnessDefender
+ if(-not($script:defender.realTime -and $script:defender.behavior)){throw 'Defender real-time and behavior monitoring must be on for this scenario.'}
+ $installedAtStart=$(try{Version}catch{$null})
+ if(-not$installedAtStart -or $installedAtStart -in @($ExpectedVersion,$NextVersion)){$script:defenderNewFrom=$defenderStart}
  switch($Scenario){
   'seed' {
    Launch;WaitFor {@(Texts) -contains 'Start here'} 120 '0.10 Home'|Out-Null;StopApp
@@ -256,6 +261,7 @@ try{
    if($installSnapshot){Save 'install-preservation-before.json' $installSnapshot}
    $script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle})
    Assert-HarnessInstallStart $exe
+   if(-not$script:defenderNewFrom){$script:defenderNewFrom=[DateTime]::UtcNow}
    $setupOwned=Start-OwnedProcess -FilePath $InstallerPath -ArgumentList ('/SUPPRESSMSGBOXES /NORESTART /LOG="'+(Join-Path $directory ('setup-'+$nonce+'.log'))+'"') -WindowStyle Normal -Purpose setup
    $setup=$setupOwned.process
    $script:setupReceipts.Add($setupOwned);Save 'owned-setup.json' @($script:setupReceipts.Identity)
@@ -443,6 +449,7 @@ finally{
  try{Register-HarnessCache $NextVersion|Out-Null}catch{$cleanupErrors.Add($_.Exception.Message)}
  Save 'process-starts.json' @(ProcessStarts)
  try{StopApp}catch{$cleanupErrors.Add($_.Exception.Message)}
+ if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderNewFrom;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
  $status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup
  Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}
