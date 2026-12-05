@@ -89,7 +89,7 @@ function Set-EarlierBuildFingerprints([string]$ReviewHash){
     Write-RooIndustriesOperationJson ([ordered]@{schemaVersion=1;reviewHash=$map.reviewHash;registrations=$saved}) $path
 }
 function Get-TreeState([string]$Path){
-    return @(Get-ChildItem -LiteralPath $Path -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$_.LastWriteTimeUtc.Ticks+'|'+$(if($_.PSIsContainer){''}else{$_.Length})}) -join "`n"
+    return @(Get-ChildItem -LiteralPath $Path -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+$(if(-not $_.PSIsContainer){'|'+$_.LastWriteTimeUtc.Ticks+'|'+$_.Length})}) -join "`n"
 }
 function Get-HostHooks([string]$Directory){
     $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
