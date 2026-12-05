@@ -73,7 +73,6 @@ function Write-NvidiaRollbackManifest {
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockNvpiShimPath','HardwareInventoryPath','CatalogPath','TimeoutSeconds' -Data @(($ExecutorMode -eq 'Mock'))
 $pathsRejected = $false
 try {
-    Assert-RooIndustriesReportPath $OutputPath
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
@@ -111,6 +110,7 @@ try {
     $rollbackManifest = if ($Operation -eq 'Restore' -and $null -ne $persistedRollbackManifest) { $persistedRollbackManifest } else { Get-RooIndustriesPropertyValue $preview 'rollbackManifest' $null }
     $manifestExportReference = [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '')
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath, $manifestExportReference) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
+    Assert-RooIndustriesReportPath $OutputPath
     if ($Operation -eq 'Restore') {
         $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }
         $restorePreview = (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') `

@@ -13,7 +13,6 @@ $ErrorActionPreference = 'Stop'
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','HardwareInventoryPath'
 $pathsRejected = $false
 try {
-    Assert-RooIndustriesReportPath $OutputPath
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
     $manifest = $null
     $manifestBound = $false
@@ -24,6 +23,7 @@ try {
         $manifestExportPath = [string](Get-RooIndustriesPropertyValue $manifest 'exportPath' '')
         $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath, $manifestExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
     }
+    Assert-RooIndustriesReportPath $OutputPath
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))

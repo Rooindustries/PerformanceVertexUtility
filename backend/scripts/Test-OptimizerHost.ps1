@@ -701,7 +701,7 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
         [IO.Directory]::CreateDirectory($ownDir)|Out-Null
         $ownBytes=[Text.Encoding]::UTF8.GetBytes('{"own":1}')
         $separate='must use separate paths'
-        $notReport="isn't a report"
+        $notReport='a report, so nothing was written to it'
         function Test-NotReportRefusal([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($notReport)}).Count}
         function Test-Report([string]$Path){return [bool]$script:RooIndustriesReportMarker -and (Test-Path -LiteralPath $Path) -and [IO.File]::ReadAllText($Path).StartsWith($script:RooIndustriesReportMarker)}
         function Invoke-InShell([string]$Shell,[string]$Folder,[object[]]$Case){$ErrorActionPreference='Continue';(@(& $Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
