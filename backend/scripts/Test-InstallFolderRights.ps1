@@ -4,7 +4,7 @@ $script:Failed=0
 function Check([bool]$Passed,[string]$Message,[string]$Detail=''){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message+$(if($Detail){': '+$Detail}))}}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Installing setup needs administrator rights';return}
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){Write-Output 'SKIP Setup installs the app and adds a Windows user only on disposable GitHub-hosted runners';return}
-. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $main='fdb26845cc52183f1d27ee424f5446f6c564326e'
 $drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
 if($drive -ieq [IO.Path]::GetPathRoot([Environment]::SystemDirectory)){throw 'The runner has no second drive for a custom install folder.'}
