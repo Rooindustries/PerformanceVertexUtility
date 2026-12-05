@@ -23,16 +23,6 @@ public static class RooIndustriesFirmwarePageUi
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
-    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
-    public static bool CreateNewKey(string path)
-    {
-        IntPtr key; int disposition;
-        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
-        if (status != 0) throw new System.ComponentModel.Win32Exception(status);
-        RegCloseKey(key);
-        return disposition == 1;
-    }
 }
 '@
 [void][RooIndustriesFirmwarePageUi]::SetProcessDpiAwarenessContext([IntPtr]-4)
@@ -219,8 +209,7 @@ try {
     $backendRoot = Join-Path $appFolder 'app'
     $null = New-RooIndustriesTestBackend $root $backendRoot $DotNetPath @('-p:RooIndustriesTestHooks=true')
     if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        if (-not [RooIndustriesFirmwarePageUi]::CreateNewKey($markerKey)) { throw "The fixture registry key already exists; it will not be reused: $markerKey" }
-        $ownedKey = $true
+        $ownedKey = New-RooIndustriesOwnedMachineKey $markerKey
     }
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $appFolder 'data'
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
