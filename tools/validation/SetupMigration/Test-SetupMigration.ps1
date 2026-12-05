@@ -72,8 +72,9 @@ try {
     [Reflection.Assembly]::LoadFrom((Join-Path $Work 'FixtureHive.dll'))|Out-Null
     $local=[SetupMigrationHive]::TokenLocal()
     Save 'token-local' @{local=$local;workAcl=(Get-Acl -LiteralPath $Work).Sddl}
-    $fixtureParent=Join-Path $local ('roo-industries-f12-'+[Guid]::NewGuid().ToString('N'))
+    $fixtureParent=Join-Path $local ('Temp\roo-industries-f12-'+[Guid]::NewGuid().ToString('N'))
     $fixtureLocal=Join-Path $fixtureParent 'Local';[IO.Directory]::CreateDirectory($fixtureLocal)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $fixtureParent 'roo-industries-fixture.marker'),'')
     $data=Join-Path $fixtureLocal 'RooOptimizationSuite';$rules=Join-Path $data 'process-rules'
     [IO.Directory]::CreateDirectory($data)|Out-Null
     $payload=@{'settings\keep.json'='{"f12":"original settings"}';'operations\keep.txt'='F12 original undo history';'transparency\keep.txt'='F12 fixture transparency'}

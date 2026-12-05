@@ -54,7 +54,7 @@ public sealed record ApplicationCleanupRegistrations
     public int FingerprintVersion { get; init; } = 1;
 
 #if GOVERNOR_TEST_HOOKS
-    public static string DefaultFolder => TestStorage.AppStore(() => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews"));
+    public static string DefaultFolder => TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews"));
 #else
     public static string DefaultFolder => Path.Combine(BrandCompatibility.LocalDataRoot, "cleanup-reviews");
 #endif

@@ -126,7 +126,7 @@ static class ChildEnvironmentChecks
 
     static void DataRootProfile(Action<bool, string> check, string mode)
     {
-        var root = BrandCompatibility.LocalDataRoot;
+        var root = RuntimeEnvironment.LocalAppData;
         var local = Path.Combine(RuntimeEnvironment.Profile, "AppData", "Local");
         var marker = Temporary("profile");
         Directory.CreateDirectory(Path.Combine(marker, "profile", "AppData", "Local"));
@@ -143,7 +143,7 @@ static class ChildEnvironmentChecks
                 {
                     var (exit, output) = H.Child(["--child-data-root", order], variables);
                     var lines = output.Split('\n', StringSplitOptions.TrimEntries);
-                    check(exit == 0 && lines.Contains("ROOT " + root), "A process with " + label + " resolves the real data folder (" + order + "): " + output.Replace("\n", " | "));
+                    check(exit == 0 && lines.Contains("ROOT " + root), "A process with " + label + " resolves the real profile folder (" + order + "): " + output.Replace("\n", " | "));
                     if (order == "pin-first") check(lines.Contains("LOCAL " + local), "After the app pins the profile, the known-folder lookup agrees with the real profile (" + label + ")");
                 }
         }

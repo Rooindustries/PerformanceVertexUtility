@@ -10,7 +10,7 @@ public static class TestStorage
     private const string Refusal = "The test data folder must stay inside a marked test fixture folder, without links.";
     private static readonly HashSet<string> AppFiles = new(StringComparer.OrdinalIgnoreCase);
 
-    public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
+    public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(RuntimeEnvironment.Fixture(path)) : null;
 
     public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
         ? Regex.IsMatch(key, @"^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$", RegexOptions.CultureInvariant)
@@ -21,17 +21,24 @@ public static class TestStorage
 
     public const string Unset = "Test builds keep the app's data only in the run's own test folder and registry key. Set ROO_INDUSTRIES_TEST_DATA_ROOT to a folder inside a marked fixture folder and ROO_INDUSTRIES_TEST_REGISTRY_ROOT to the run's fixture key.";
 
-    public static string AppRoot
+    public static string AppRoot(Func<string, string> resolve)
     {
-        get
-        {
-            var root = DataTree ?? throw new InvalidOperationException(Unset);
-            Data(Path.GetDirectoryName(root)!);
-            return root;
-        }
+        if (DataTree is not { } root) return Redirected ? resolve(Unlinked(RuntimeEnvironment.LocalAppData)) : throw new InvalidOperationException(Unset);
+        Data(Path.GetDirectoryName(root)!);
+        return root;
     }
 
-    public static string AppStore(Func<string> path) => DataRoot is null ? throw new InvalidOperationException(Unset) : Data(path());
+    public static bool HoldsAppData(string child)
+    {
+        Data(child);
+        return DataRoot is not null || Redirected;
+    }
+
+    private static bool Redirected => Fixture(Path.GetFullPath(RuntimeEnvironment.LocalAppData)) is not null;
+
+    private static bool ProfileData(string full) => !Redirected && new[] { "RooIndustriesOptimizationSuite", BrandCompatibility.LegacyDataFolder }
+        .Select(leaf => Path.Combine(Path.GetFullPath(RuntimeEnvironment.LocalAppData), leaf))
+        .Any(folder => full.Equals(folder, StringComparison.OrdinalIgnoreCase) || full.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
 
     public static string Unlinked(string path)
     {
@@ -59,8 +66,8 @@ public static class TestStorage
 
     internal static string Data(string path)
     {
-        if (DataRoot is not { } root) return path;
         var full = Path.GetFullPath(path);
+        if (DataRoot is not { } root) return ProfileData(full) ? throw new InvalidOperationException(Unset) : path;
         var fixture = Fixture(root)!;
         var inside = full.Equals(fixture, StringComparison.OrdinalIgnoreCase)
             || full.StartsWith(fixture + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);

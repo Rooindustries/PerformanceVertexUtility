@@ -53,8 +53,8 @@ public static class DataFolder
     public static string Root => PolicyRootSecurity.Normalize(BrandCompatibility.LocalDataRoot);
 
     public static bool Holds(string child) =>
-#if ROO_INDUSTRIES_TEST_HOOKS
-        TestStorage.DataRoot is not null &&
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.HoldsAppData(child) &&
 #endif
         string.Equals(Path.GetDirectoryName(PolicyRootSecurity.Normalize(child)), Root, StringComparison.OrdinalIgnoreCase);
 

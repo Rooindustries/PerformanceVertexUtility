@@ -14,16 +14,12 @@ public static class CustomTweaks
     public static void UseCustomSettingsFixture(string fixture) =>
         fixtureStore = Path.Combine(TestStorage.Folder(Path.GetDirectoryName(Path.GetFullPath(fixture))!), "settings", "custom-windows-settings.json");
     private static string Store => fixtureStore is { } store ? TestStorage.Data(TestStorage.Folder(store))
-        : TestStorage.AppStore(() => Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json"));
-    private static bool Unset => fixtureStore is null && TestStorage.DataRoot is null;
+        : TestStorage.Data(Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json"));
 #else
     private static string Store => Path.Combine(BrandCompatibility.LocalDataRoot, "settings", "custom-windows-settings.json");
 #endif
     private static CustomTweakFile Read()
     {
-#if GOVERNOR_TEST_HOOKS
-        if (Unset) return new(1, OperationOwner.Current(), []);
-#endif
         if (!File.Exists(Store)) return new(1, OperationOwner.Current(), []);
         if (new FileInfo(Store).Length > 2097152) throw new InvalidDataException("Custom settings exceed 2 MiB.");
         var file = OperationFiles.Read<CustomTweakFile>(Store); file.Owner.Verify();
@@ -108,9 +104,6 @@ public static class CustomTweaks
     }
     public static void PruneOwnership(TweakState state)
     {
-#if GOVERNOR_TEST_HOOKS
-        if (Unset) return;
-#endif
         if (!File.Exists(Store)) return;
         using var guard = OperationFiles.Lock(Store); var current = Read();
         var held = state.Profiles.SelectMany(profile => profile.Controls ?? []).Select(claim => "ownership." + claim.Target.Id[..16].ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);

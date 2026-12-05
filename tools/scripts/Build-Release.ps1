@@ -270,8 +270,21 @@ Assert-ReleaseScripts $repoRoot $stage -TestHooks:$TestHooks
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 $netVariables = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)' })
 foreach ($variable in $netVariables) { Remove-Item -LiteralPath ('Env:\' + $variable.Name) }
-try { $smoke = ((@{ schemaVersion = 1; repoRoot = $stage } | ConvertTo-Json) | & (Get-ReleaseToolPath (Join-Path $hostOut 'Optimizer.Host.exe')) 'tweak-catalog' '-') -join "`n" }
-finally { foreach ($variable in $netVariables) { Set-Item -LiteralPath ('Env:\' + $variable.Name) -Value $variable.Value } }
+$smokeFixture = if ($TestHooks) { Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-catalog-' + [Guid]::NewGuid().ToString('N')) } else { '' }
+$savedDataRoot = $env:ROO_INDUSTRIES_TEST_DATA_ROOT
+try {
+    if ($smokeFixture) {
+        [IO.Directory]::CreateDirectory($smokeFixture) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $smokeFixture 'roo-industries-fixture.marker'), '')
+        $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $smokeFixture 'data'
+    }
+    $smoke = ((@{ schemaVersion = 1; repoRoot = $stage } | ConvertTo-Json) | & (Get-ReleaseToolPath (Join-Path $hostOut 'Optimizer.Host.exe')) 'tweak-catalog' '-') -join "`n"
+}
+finally {
+    foreach ($variable in $netVariables) { Set-Item -LiteralPath ('Env:\' + $variable.Name) -Value $variable.Value }
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT = $savedDataRoot
+    if ($smokeFixture -and (Test-Path -LiteralPath $smokeFixture)) { Remove-Item -LiteralPath $smokeFixture -Recurse -Force }
+}
 if ($LASTEXITCODE -ne 0 -or $smoke -notmatch '"status"\s*:\s*"completed"' -or $smoke -notmatch '"settings"\s*:\s*\[\s*\{') { throw 'The obfuscated helper could not read the Windows tweak catalog.' }
 Write-Host ('Smoke test: the obfuscated helper returned the Windows tweak catalog (' + $smoke.Length + ' characters).')
 

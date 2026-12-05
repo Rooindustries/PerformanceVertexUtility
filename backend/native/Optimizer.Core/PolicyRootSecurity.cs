@@ -132,11 +132,12 @@ public static class PolicyRootSecurity
     private static bool Secure(string root, ProtectedFolder kind, string? userSid, bool repairMarked)
     {
         root = Normalize(root);
-#if GOVERNOR_TEST_HOOKS
-        if (TestStorage.DataRoot is not null) TestStorage.UnlinkedTree(TestStorage.Data(root));
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
+        TestStorage.Data(root);
+        if (TestStorage.DataRoot is not null) TestStorage.UnlinkedTree(root);
 #endif
         var parent = Path.GetDirectoryName(root) ?? throw new InvalidDataException("The " + kind.Label + " needs a parent folder.");
-#if GOVERNOR_TEST_HOOKS
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
         TestStorage.Data(parent);
 #endif
         var name = Path.GetFileName(root);

@@ -13,14 +13,6 @@ public sealed class SettingsStore
 
     public SettingsStore()
     {
-#if ROO_INDUSTRIES_TEST_HOOKS
-        if (RooIndustries.Optimizer.TestStorage.DataRoot is null)
-        {
-            _filePath = "";
-            _values = new();
-            return;
-        }
-#endif
         var root = RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot;
         Directory.CreateDirectory(root);
         _filePath = Path.Combine(root, "settings.json");
@@ -31,9 +23,6 @@ public sealed class SettingsStore
 
     public string? Set(string key, string value)
     {
-#if ROO_INDUSTRIES_TEST_HOOKS
-        if (_filePath.Length == 0) return RooIndustries.Optimizer.TestStorage.Unset;
-#endif
         try
         {
             if (TryLoad(_filePath, out var latest, out var loadError, allowMissing: !_loaded))

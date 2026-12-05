@@ -18,7 +18,6 @@ static partial class DataFolderChecks
         var timer = Path.Combine(root, "operations", "windows-timer");
         var owner = OperationOwner.Current();
         var name = "RooIndustries.Timer." + OperationFiles.Hash(Encoding.UTF8.GetBytes(owner.UserSid))[..16];
-        _ = DataFolder.Root;
         Directory.CreateDirectory(parent);
         object scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
         object folder;
