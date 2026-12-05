@@ -811,17 +811,25 @@ public static class RooIndustriesHarnessKey {
 }
 '@
 }
+function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path){
+ $folder=$Kind -ne 'machine-key'
+ if($folder -and ([IO.File]::Exists((Get-HarnessLongPath $Path)) -or [IO.Directory]::Exists((Get-HarnessLongPath $Path)))){throw 'The fixture path exists before this creation; retained.'}
+ $part=[pscustomobject]@{Kind=$Kind;Path=$Path;Created=$folder;Entry=$null}
+ $AppData.Entries.Add($part)
+ return $part
+}
 function New-HarnessAppData([string]$Name){
  $appData=[pscustomobject]@{Data=$null;Entries=[Collections.Generic.List[object]]::new();Previous=@($env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT)}
  try{
   $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
-  $appData.Entries.Add((New-HarnessDirectory $marked ($Name+'-fixture') 'invocation'))
-  $appData.Entries.Add((New-HarnessText (Join-Path $marked 'roo-industries-fixture.marker') '' ($Name+'-marker') 'invocation'))
-  $appData.Data=Join-Path $marked 'data';$appData.Entries.Add((New-HarnessDirectory $appData.Data ($Name+'-data') 'invocation'))
+  $part=Add-HarnessAppDataPart $appData 'folder' $marked;$part.Entry=New-HarnessDirectory $marked ($Name+'-fixture') 'invocation'
+  $part=Add-HarnessAppDataPart $appData 'file' (Join-Path $marked 'roo-industries-fixture.marker');$part.Entry=New-HarnessText $part.Path '' ($Name+'-marker') 'invocation'
+  $appData.Data=Join-Path $marked 'data';$part=Add-HarnessAppDataPart $appData 'folder' $appData.Data;$part.Entry=New-HarnessDirectory $appData.Data ($Name+'-data') 'invocation'
   $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
   if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
+   $part=Add-HarnessAppDataPart $appData 'machine-key' $key
    if(-not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
-   $appData.Entries.Add((Add-HarnessEntry 'machine-key' @{path=$key} ($Name+'-key') 'invocation'))
+   $part.Created=$true;$part.Entry=Add-HarnessEntry 'machine-key' @{path=$key} ($Name+'-key') 'invocation'
   }
   $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$appData.Data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
   return $appData
@@ -830,6 +838,11 @@ function New-HarnessAppData([string]$Name){
 function Remove-HarnessAppData($AppData){
  if(-not$AppData){return}
  $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$AppData.Previous[0];$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$AppData.Previous[1]
- $entries=@($AppData.Entries);[array]::Reverse($entries)
- foreach($entry in $entries){Remove-HarnessEntry $entry}
+ $parts=@($AppData.Entries);[array]::Reverse($parts)
+ foreach($part in $parts){
+  if($part.Entry){Remove-HarnessEntry $part.Entry}
+  elseif($part.Created -and $part.Kind -eq 'machine-key'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($part.Path,$false)}
+  elseif($part.Created -and [IO.File]::Exists((Get-HarnessLongPath $part.Path))){[IO.File]::Delete((Get-HarnessLongPath $part.Path))}
+  elseif($part.Created -and [IO.Directory]::Exists((Get-HarnessLongPath $part.Path))){[IO.Directory]::Delete((Get-HarnessLongPath $part.Path))}
+ }
 }
