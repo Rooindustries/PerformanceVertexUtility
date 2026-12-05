@@ -121,9 +121,9 @@ if($Scenario -eq 'RequestFiles'){
     }
     $shells=@('powershell.exe')+@(Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1 -ExpandProperty Source)
     Write-Output ('Script cases run under '+($shells -join ' and '))
+    function Invoke-InShell([string]$Shell,[string]$Folder,[object[]]$Case){$ErrorActionPreference='Continue';(@(& $Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
     function Invoke-Shipped([string]$Folder,[object[]]$Case){
-        $ErrorActionPreference='Continue'
-        foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
+        foreach($shell in $shells){Invoke-InShell $shell $Folder $Case}
     }
     function Invoke-ShippedCommand([string]$Run){
         $ErrorActionPreference='Continue'
@@ -442,7 +442,7 @@ if($Scenario -eq 'RequestFiles'){
         foreach($name in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
             $treeBefore=Get-TreeState $caseRoot
             $run="Set-Location -LiteralPath '"+$caseRoot+"';& '"+(Join-Path $shipped $name)+"' -RollbackManifestPath saved-manifest.json -OutputPath '"+$out+"'"
-            $output=& {$ErrorActionPreference='Continue';foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}}
+            $output=Invoke-ShippedCommand $run
             Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$name+' given a relative path to a saved manifest that names fixture storage')
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
@@ -514,7 +514,7 @@ if($Scenario -eq 'RequestFiles'){
         $cleared=@(foreach($shell in $shells){
             $resume=Join-Path $interrupted ('dismissed-'+[IO.Path]::GetFileNameWithoutExtension($shell)+'.json')
             $null=New-InterruptedSave $resume @{schemaVersion=1;kind='bulk-uninstall-journal';status='dismissed';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;entries=@()};entries=@()}
-            $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $ordinaryPlan -ReviewSha256 $ordinarySha -JournalPath $resume -ConfirmApply -OutputPath $out 2>&1}
+            $null=Invoke-InShell $shell $shipped @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',$resume,'-ConfirmApply','-OutputPath',$out)
             if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)|ConvertFrom-Json;Remove-Item -LiteralPath $out -Force}
             ([IO.File]::ReadAllText($resume)|ConvertFrom-Json).status
         })
@@ -531,7 +531,7 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId','base-profile','-RollbackManifestPath',$malformedRecord),
             @('Restore-NvidiaNipProfile.ps1','-RollbackManifestPath',$malformedRecord))){
             $reports=@(foreach($shell in $shells){
-                $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped $case[0]) @($case[1..($case.Count-1)]) -OutputPath $out 2>&1}
+                $null=Invoke-InShell $shell $shipped (@($case)+@('-OutputPath',$out))
                 if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)|ConvertFrom-Json;Remove-Item -LiteralPath $out -Force}
             })
             Assert ($reports.Count -eq $shells.Count -and -not @($reports|Where-Object {$_.status -ne 'failed' -or "$($_.errors|ConvertTo-Json -Depth 8)".Contains($refusal)}).Count) ('A release install still writes the requested failure report when '+$case[0]+' cannot read its saved file')
@@ -651,7 +651,7 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
             Assert ($output.Count -eq $shells.Count -and -not @($output|Where-Object {$_.Contains($refusal)}).Count) ('A release install runs '+$case[0]+' with the app''s own arguments without the fixture refusal')
         }
         $bound=@(foreach($shell in $shells){
-            $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Restore-NvidiaNipProfile.ps1') -RollbackManifestPath $nvidiaRecords[$true] -OutputPath $out 2>&1}
+            $null=Invoke-InShell $shell $shipped @('Restore-NvidiaNipProfile.ps1','-RollbackManifestPath',$nvidiaRecords[$true],'-OutputPath',$out)
             if(Test-Path -LiteralPath $out){@(([IO.File]::ReadAllText($out)|ConvertFrom-Json).gates|Where-Object {$_.gateId -eq 'rollback-manifest-bound'})[0].satisfied;Remove-Item -LiteralPath $out -Force}
         })
         Assert ($bound.Count -eq $shells.Count -and -not @($bound|Where-Object {$_ -ne $true}).Count) 'A release install binds the rollback record a real NVIDIA apply saves, in the shape versions 0.10 to 0.11.2 wrote'
@@ -704,7 +704,6 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
         $notReport='a report, so nothing was written to it'
         function Test-NotReportRefusal([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($notReport)}).Count}
         function Test-Report([string]$Path){return [bool]$script:RooIndustriesReportMarker -and (Test-Path -LiteralPath $Path) -and [IO.File]::ReadAllText($Path).StartsWith($script:RooIndustriesReportMarker)}
-        function Invoke-InShell([string]$Shell,[string]$Folder,[object[]]$Case){$ErrorActionPreference='Continue';(@(& $Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
         foreach($row in @(
             @('Apply-ProcessProfile.ps1','journal.json','-RecoveryJournal','{own}','-RecoveryGeneration',('0'*32),'-ConfirmApply'),
             @('Build-StandbyMemoryHelper.ps1','source.cs','-SourcePath','{own}'),

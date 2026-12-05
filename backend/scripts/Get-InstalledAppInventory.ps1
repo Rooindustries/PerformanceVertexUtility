@@ -279,7 +279,6 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
 } elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
 
 
-
 $appArray = @($apps.ToArray() | Sort-Object appId -Unique | Sort-Object displayName, sourceType, appId)
 $sources = @($sources.ToArray() + @($appArray | Select-Object -ExpandProperty sourceType) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)
 $summary = [pscustomobject]@{
