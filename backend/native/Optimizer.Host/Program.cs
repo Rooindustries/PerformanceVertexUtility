@@ -324,6 +324,13 @@ try
 }
 catch (Exception error)
 {
+    if (args is ["policy-run", var governorRequest, ..] && governorRequest is not ("-" or ""))
+        try
+        {
+            var governorRoot = Path.GetDirectoryName(Path.GetFullPath(governorRequest))!;
+            if (PolicyRootSecurity.OwnedByAdministrators(governorRoot) && PolicyRootSecurity.WriterOf(governorRoot) is null) GovernorLog.Write(governorRoot, "The governor run failed: " + error.Message);
+        }
+        catch (Exception) { }
     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
     Environment.ExitCode = 1;
 }
