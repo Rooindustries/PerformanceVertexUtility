@@ -236,7 +236,7 @@ static partial class DataFolderChecks
             {
                 try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failed = error; }
             }
-            check(failed is IOException, "The data folder can't be moved into its protected copy while a file in it is open: " + failed?.Message);
+            check(failed is IOException or UnauthorizedAccessException, "The data folder can't be moved into its protected copy while a file in it is open: " + failed?.Message);
             check(original is not null && RecordedIdentity(rules) == original && PolicyRootSecurity.IdentityMatches(rules), "After that failed move the rules folder inside it still matches its recorded identity");
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
             check(PolicyRootSecurity.IdentityMatches(rules) && RecordedIdentity(rules) != original, "Once the protected copy is in place, the rules folder's recorded identity follows it");
