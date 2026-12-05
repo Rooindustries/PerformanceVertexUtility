@@ -18,9 +18,11 @@ static class DataRootHarness
         if (exit != 0) throw new InvalidOperationException("mklink /J failed for " + link + ": " + output);
     }
 
-    public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000)
+    public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000, Dictionary<string, string>? env = null)
     {
-        using var child = RooIndustriesJobChild.Start(new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true });
+        var start = new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var pair in env ?? []) start.Environment[pair.Key] = pair.Value;
+        using var child = RooIndustriesJobChild.Start(start);
         child.Finish(timeout, file);
         return (child.ExitCode, child.Output + child.Error);
     }

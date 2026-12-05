@@ -110,18 +110,20 @@ $counter=@'
 function ConvertFrom-Json {
     [CmdletBinding()]param([Parameter(ValueFromPipeline=$true)][string]$InputObject)
     process {
-        Add-Content -LiteralPath 'COUNTED' -Value $InputObject
+        Add-Content -LiteralPath $env:ROO_SETUP_COUNTED -Value $InputObject
         Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $InputObject
     }
 }
 '@
-function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix='',[string]$Extra=''){
+function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix='',[string]$VerdictHost=''){
     $log=Join-Path $app ($Name+'.log')
     $counted=Join-Path $app ($Name+'.converted')
-    $command=$Prefix+$counter.Replace('COUNTED',$counted)+"`n"
-    $command+="try { & '"+$Script+"' -Action "+$Action+" -AppRoot '"+$app+"' -StatePath '"+$state+"'"
-    $command+=" -LogPath '"+$log+"'"+$Extra
-    $command+="; exit `$LASTEXITCODE } catch { `$_ | Out-String | Write-Error; exit 99 }"
+    $env:ROO_SETUP_COUNTED=$counted;$env:ROO_SETUP_SCRIPT=$Script;$env:ROO_SETUP_ACTION=$Action
+    $env:ROO_SETUP_APP=$app;$env:ROO_SETUP_STATE=$state;$env:ROO_SETUP_LOG=$log;$env:ROO_SETUP_VERDICT_HOST=$VerdictHost
+    $command=$Prefix+$counter+"`n"
+    $command+='try { $setup=@{Action=$env:ROO_SETUP_ACTION;AppRoot=$env:ROO_SETUP_APP;StatePath=$env:ROO_SETUP_STATE;LogPath=$env:ROO_SETUP_LOG}'
+    $command+='; if($env:ROO_SETUP_VERDICT_HOST){$setup[''VerdictHost'']=$env:ROO_SETUP_VERDICT_HOST}'
+    $command+='; & $env:ROO_SETUP_SCRIPT @setup; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $process=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(300000)){
@@ -136,10 +138,10 @@ function Get-HostProcess {
     $all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'")
     return @($all|Where-Object {$_.ExecutablePath -ieq $hostExe})
 }
-function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Prefix='',[string]$Extra='',[switch]$Unread){
+function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Prefix='',[switch]$Unread){
     Register-ScheduledTask -TaskName $task @definition -Force|Out-Null
     Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
-    $run=Invoke-Setup $Name $Script 'Suspend' $Prefix $Extra
+    $run=Invoke-Setup $Name $Script 'Suspend' $Prefix
     $untouched=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     $left=(Get-HostProcess).Count
@@ -149,8 +151,9 @@ function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Pref
 }
 function Get-SevenVerdict([string]$Name,[string]$Prefix){
     $counted=Join-Path $app ($Name+'.converted')
-    $command=$Prefix+$counter.Replace('COUNTED',$counted)+"`n`$appRootPath='"+$app+"';`$VerdictHost=''`n. '"+$verdictCode+"'`n"
-    $command+="`$verdict=Get-GovernorRootVerdict '"+$policy+"' '"+$sid+"';if(`$null -eq `$verdict){'refused'}else{[string]`$verdict}"
+    $env:ROO_SETUP_COUNTED=$counted;$env:ROO_SETUP_APP=$app;$env:ROO_SETUP_VERDICT_CODE=$verdictCode;$env:ROO_SETUP_POLICY=$policy;$env:ROO_SETUP_SID=$sid
+    $command=$Prefix+$counter+"`n"+'$appRootPath=$env:ROO_SETUP_APP;$VerdictHost=''''' + "`n" + '. $env:ROO_SETUP_VERDICT_CODE' + "`n"
+    $command+='$verdict=Get-GovernorRootVerdict $env:ROO_SETUP_POLICY $env:ROO_SETUP_SID;if($null -eq $verdict){''refused''}else{[string]$verdict}'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     try {$answer=@(& pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1) -join ' '} catch {$answer=$_.Exception.Message}
     $converted=if(Test-Path -LiteralPath $counted){Get-Content -LiteralPath $counted -Raw}else{''}
@@ -355,7 +358,8 @@ $message='Setup launches only its own tools, by their own paths: '+($computed -j
 Check (($computed -join '|') -ceq ($tools -join '|')) $message
 $parseErrors=$null
 [void][Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$parseErrors)
-$sevenErrors=@(& pwsh -NoProfile -NonInteractive -Command "`$e=`$null;[void][Management.Automation.Language.Parser]::ParseFile('$fullSetup',[ref]`$null,[ref]`$e);`$e|ForEach-Object {`$_.Message}")
+$env:ROO_SETUP_FILE=$fullSetup
+$sevenErrors=@(& pwsh -NoProfile -NonInteractive -Command '$e=$null;[void][Management.Automation.Language.Parser]::ParseFile($env:ROO_SETUP_FILE,[ref]$null,[ref]$e);$e|ForEach-Object {$_.Message}')
 $parsed=$LASTEXITCODE -eq 0 -and @($parseErrors).Count -eq 0 -and $sevenErrors.Count -eq 0
 Check $parsed ('Setup parses with no errors in this PowerShell and in PowerShell 7: '+((@($parseErrors|ForEach-Object {$_.Message})+$sevenErrors) -join ', '))
 $hash=(Get-FileHash -LiteralPath $fullSetup -Algorithm SHA256).Hash
@@ -444,7 +448,7 @@ try {
     $message='Full setup logs a worker diagnostic with line breaks and control characters as one escaped line: '
     Check ($synced.exit -eq 2 -and $escaped) ($message+$synced.log)
     Remove-Item -LiteralPath $worker
-    $incoming=" -VerdictHost '"+(Join-Path $incomingDirectory 'Optimizer.Host.exe')+"'"
+    $incoming=Join-Path $incomingDirectory 'Optimizer.Host.exe'
     $catalog=Join-Path $app 'backend\profiles\protected-processes.json'
     Remove-Item -LiteralPath $catalog
     $suspended=Invoke-Setup 'repair-suspend' $fullSetup 'Suspend' $clm $incoming

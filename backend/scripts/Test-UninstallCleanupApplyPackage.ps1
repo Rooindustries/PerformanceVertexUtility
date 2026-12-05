@@ -395,10 +395,10 @@ try {
     $trusted = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
     if ($trusted.status -ne 'success') { Write-Host ($trusted | ConvertTo-Json -Depth 12) }
     Assert ($trusted.status -eq 'success') 'A backup in the real protected data folder is restored'
-    $replace = "Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'"
-    $replace += "; [IO.Directory]::CreateDirectory('" + $swapRoot + "') | Out-Null"
-    $replace += "; foreach (`$name in 'rollback.json','" + $script:RooIndustriesFixtureMarker + "') { [IO.File]::WriteAllText('" + $swapRoot + "\' + `$name, [IO.File]::ReadAllText('" + $swapAway + "\' + `$name)) }"
-    $swapped = Invoke-RooIndustriesStandard $replace
+    $replace = 'Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME'
+    $replace += '; [IO.Directory]::CreateDirectory($env:ROO_STANDARD_PATH) | Out-Null'
+    $replace += '; foreach ($name in ''rollback.json'', $env:ROO_STANDARD_MARKER) { [IO.File]::WriteAllText($env:ROO_STANDARD_PATH + ''\'' + $name, [IO.File]::ReadAllText($env:ROO_STANDARD_AWAY + ''\'' + $name)) }'
+    $swapped = Invoke-RooIndustriesStandard $replace @{ PATH = $swapRoot; NAME = (Split-Path $swapAway -Leaf); AWAY = $swapAway; MARKER = $script:RooIndustriesFixtureMarker }
     $replaced = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
     $gate = @($replaced.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($swapped -eq 'DONE' -and $replaced.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($replaced.gates | Where-Object { $_.blocking }).Count -eq 1) ("A replaced data folder isn't trusted: its recent backup is refused by the protection gate alone (" + $swapped + ')')
@@ -406,7 +406,7 @@ try {
     New-RooIndustriesFixtureFolder $swapOther
     Set-FixtureProtection $swapOther ([DateTime]::UtcNow.AddMinutes(-1))
     Copy-Item -LiteralPath $a.RollbackManifestPath -Destination (Join-Path $swapOther 'rollback.json')
-    $moved = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $swapOther + "' -NewName '" + (Split-Path $swapRoot -Leaf) + "'")
+    $moved = Invoke-RooIndustriesStandard 'Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME' @{ PATH = $swapOther; NAME = (Split-Path $swapRoot -Leaf) }
     $other = Read-Result (& $restoreScript -RollbackManifestPath $swapManifest @realRestore)
     $gate = @($other.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($moved -eq 'DONE' -and $other.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($other.gates | Where-Object { $_.blocking }).Count -eq 1) ("Another protected folder moved into the path isn't trusted either (" + $moved + ')')
@@ -423,7 +423,7 @@ try {
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
         while (-not $watch.Reached.WaitOne(200) -and -not $heldRestore.HasExited -and [DateTime]::UtcNow -lt $deadline) { }
         $reachedCopy = $watch.Reached.WaitOne(0) -and -not $heldRestore.HasExited
-        $during = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $swapRoot + "' -NewName '" + (Split-Path $swapAway -Leaf) + "'")
+        $during = Invoke-RooIndustriesStandard 'Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME' @{ PATH = $swapRoot; NAME = (Split-Path $swapAway -Leaf) }
     } finally { $watch.Dispose() }
     if (-not $heldRestore.WaitForExit(90000)) { $heldRestore.Kill(); throw 'The held restore did not finish.' }
     $kept = Get-Content -LiteralPath $heldOutput -Raw | ConvertFrom-Json
@@ -434,7 +434,7 @@ try {
         Protect-RooIndustriesFixtureFolder $folder $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
     }
     Remove-Item -LiteralPath $keyRoot -Recurse -Force
-    $movedIn = Invoke-RooIndustriesStandard ("Rename-Item -LiteralPath '" + $keyOther + "' -NewName '" + (Split-Path $keyRoot -Leaf) + "'")
+    $movedIn = Invoke-RooIndustriesStandard 'Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME' @{ PATH = $keyOther; NAME = (Split-Path $keyRoot -Leaf) }
     $case = New-Case 'moved-in'; $a = $case.args
     $a.Remove('FixtureMarkerKey')
     $a.BackupRoot = Join-Path $keyRoot 'backup'; $a.RollbackManifestPath = Join-Path $keyRoot 'backup\rollback.json'
