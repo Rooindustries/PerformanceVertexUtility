@@ -238,14 +238,13 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','shader-cache-cleanup','-ShaderCacheRoot',$folder,'-AllowDisposableFixtureApply'),
             @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply')
         )
-        $treeBefore=Get-TreeState $caseRoot
         foreach($case in $scriptCases){
+            $treeBefore=Get-TreeState $caseRoot
             $ErrorActionPreference='Continue'
             $output=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped $case[0]) @($case[1..($case.Count-1)]) 2>&1|ForEach-Object {[string]$_})
             $ErrorActionPreference='Stop'
-            Assert (($output -join '').Contains($refusal)) ('A release install refuses '+$case[0]+' '+($case|Where-Object {$_ -like '-*'})+' with the named message')
+            Assert (($output -join '').Contains($refusal) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$case[0]+' '+($case|Where-Object {$_ -like '-*'})+' with the named message and changes no file')
         }
-        Assert ((Get-TreeState $caseRoot) -ceq $treeBefore) 'Refused fixture inputs to the shipped scripts change no file'
         Assert (-not (Test-Path -LiteralPath ('HKCU:\'+$key)) -and -not (Test-Path -LiteralPath ('HKLM:\'+$key))) 'Refused fixture inputs to the shipped scripts create no registry key'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
