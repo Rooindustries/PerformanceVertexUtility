@@ -134,7 +134,7 @@ function Get-RooIndustriesProcessPolicyCommandLineFallback {
 
 function Resolve-RooIndustriesProcessPolicyStateRoot {
     param([string]$StateRoot)
-    $resolvedStateRoot = if ([string]::IsNullOrWhiteSpace($StateRoot)) { Get-RooIndustriesInstallStateRoot } else { Resolve-RooIndustriesPath $StateRoot '' }
+    $resolvedStateRoot = Resolve-RooIndustriesStateRoot $StateRoot
     return [System.IO.Path]::GetFullPath((Join-Path $resolvedStateRoot $script:RooIndustriesProcessPolicyStateFolderName))
 }
 

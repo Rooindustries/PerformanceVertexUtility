@@ -4,7 +4,7 @@ $script:RooIndustriesGameTuneStateFolderName = 'game-tune-sessions'
 
 function Resolve-RooIndustriesGameTuneStateRoot {
     param([string]$StateRoot)
-    $resolvedStateRoot = if ([string]::IsNullOrWhiteSpace($StateRoot)) { Get-RooIndustriesInstallStateRoot } else { Resolve-RooIndustriesPath $StateRoot '' }
+    $resolvedStateRoot = Resolve-RooIndustriesStateRoot $StateRoot
     return [System.IO.Path]::GetFullPath((Join-Path $resolvedStateRoot $script:RooIndustriesGameTuneStateFolderName))
 }
 

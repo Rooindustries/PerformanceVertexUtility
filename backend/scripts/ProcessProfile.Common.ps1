@@ -40,10 +40,11 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
-function Get-RooIndustriesInstallStateRoot {
+function Resolve-RooIndustriesStateRoot {
+    param([string]$StateRoot)
     $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-    $state = Join-Path $root 'backend\state'
-    Assert-RooIndustriesInstallFolder $root $state
+    $state = if ([string]::IsNullOrWhiteSpace($StateRoot)) { Join-Path $root 'backend\state' } else { Resolve-RooIndustriesPath $StateRoot '' }
+    if ($state -ieq $root -or $state.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { Assert-RooIndustriesInstallFolder $root $state }
     return $state
 }
 

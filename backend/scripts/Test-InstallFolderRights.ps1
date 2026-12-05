@@ -76,6 +76,7 @@ function Assert-Admin([string]$App,[string]$Label){
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
 }
+$errors=[Collections.Generic.List[object]]::new()
 try {
     New-Item -ItemType Directory -Path $work,$parent|Out-Null
     $acl=Get-Acl -LiteralPath $parent
@@ -130,11 +131,14 @@ try {
     $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $dev 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $dev -StatePath (Join-Path $dev 'setup\governor-suspended.json') 2>&1|Out-String
     $ErrorActionPreference='Stop'
     Check ($LASTEXITCODE -ne 0 -and ($text -replace '\s') -like '*becauseitsinstallfolderisnotprotected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
+} catch {
+    $errors.Add($_)
 } finally {
-    foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){Uninstall $app.FullName}
-    if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}
-    foreach($folder in $parent,$work){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
+    foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
+    try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
+    foreach($folder in $parent,$work){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
+if($errors.Count){throw $errors[0]}
 Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
 exit 0

@@ -265,8 +265,7 @@ try {
         if ($journalBackupPath) {
             $backupPath = $journalBackupPath
         } else {
-            $defaultStateRoot = Join-Path $PSScriptRoot '..\state'
-            $resolvedStateRoot = Resolve-RooIndustriesPath $StateRoot $defaultStateRoot
+            $resolvedStateRoot = Resolve-RooIndustriesStateRoot $StateRoot
             $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' $backupId)) 'backup.json'
         }
         Ensure-RooIndustriesDirectory (Split-Path $backupPath -Parent)

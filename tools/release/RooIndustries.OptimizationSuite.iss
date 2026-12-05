@@ -101,7 +101,7 @@ var
   GovernorResumed: Boolean;
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
-  InstallFolderRefused: Boolean;
+  InstallFolderTrusted: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
@@ -199,8 +199,8 @@ begin
     Log('The install folder check could not start: ' + GetExceptionMessage);
     Result := False;
   end;
+  InstallFolderTrusted := Result;
   if Result or (SetupFolderRefusal <> '') then exit;
-  InstallFolderRefused := True;
   if not LoadStringFromFile(Report, Problem) or (Problem = '') then Problem := 'setup could not check it';
   SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + String(Problem) + '), so programs without administrator rights could have changed it.';
   Log(SetupFolderRefusal);
@@ -314,7 +314,7 @@ begin
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
-  if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
+  if SavedSettingsCopyClosed and InstallFolderTrusted and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
@@ -325,7 +325,7 @@ begin
   if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
-    if FileExists(AppPath) and not InstallFolderRefused then
+    if FileExists(AppPath) and InstallFolderTrusted then
     begin
       if Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Relaunched the app after update setup.')
