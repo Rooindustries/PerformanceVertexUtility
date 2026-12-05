@@ -366,6 +366,7 @@ def validate(root: Path, contracts_only: bool = False):
                 failures.append(f'Negative control failed: {label} did not match the fixture switch check result')
         test_settings = runpy.run_path(str(Path(__file__).with_name('check_test_settings.py')))
         failures.extend(test_settings['check'](root))
+        failures.extend(test_settings['build_mark'](root))
         for label, passed in test_settings['negative_controls']().items():
             if not passed:
                 failures.append(f'Negative control failed: {label} did not match the test settings check result')

@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
-Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -DotNetPath $DotNetPath
+Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if($Action -eq 'Save' -and -not $ConfirmApply){throw 'Confirm the new cleanup exclusion list before saving it.'}
 $hostDirectory=Join-Path $root 'backend\bin\optimizer'

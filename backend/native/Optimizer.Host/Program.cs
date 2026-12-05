@@ -6,9 +6,6 @@ using RooIndustries.Optimizer;
 
 try
 {
-#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
-    if (args is ["fixture-authority"]) { Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "completed", data = new { testHooks = true } }, OperationFiles.Json)); return; }
-#endif
 #if GOVERNOR_TEST_HOOKS
     if (args is ["--timer-worker" or "--timer-autostart", var timerPath] && TestStorage.DataTree is not null) TestStorage.UnlinkedTree(timerPath);
 #endif

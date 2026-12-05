@@ -173,7 +173,7 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
 
 function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch]$AllowAppHooks) {
     $marks = @('GovernorRunRecord', 'governor-runs', 'UseCustomSettingsFixture', 'FixtureRestoreStore')
-    if (-not $AllowAppHooks) { $marks += '-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'fixture-authority', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'FixturePoints', 'TweakFixturePath' }
+    if (-not $AllowAppHooks) { $marks += '-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'roo-industries-test-build', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'FixturePoints', 'TweakFixturePath' }
     $hooked = @(foreach ($path in $Assemblies) {
         $bytes = [IO.File]::ReadAllBytes((Get-ReleaseToolPath $path))
         $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) + [Text.Encoding]::UTF8.GetString($bytes)

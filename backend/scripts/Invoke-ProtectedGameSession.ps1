@@ -10,7 +10,7 @@ $dotNetOverride=$DotNetPath
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
-Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -HostDirectory $HostDirectory -DotNetPath $DotNetPath
+Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -HostDirectory $HostDirectory
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
 if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build-OptimizerHost.ps1 must build the native session helper first.'}
 $hostCommand=Get-RooIndustriesHostCommand $HostDirectory $DotNetPath

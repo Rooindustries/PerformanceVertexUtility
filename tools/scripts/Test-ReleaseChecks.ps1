@@ -56,7 +56,7 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('FixtureRestoreStore'))
     $restore = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'FixtureRestoreStore'
     Assert $restore 'The build refuses the helper restore-point fixture switch'
-    $appHooks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'fixture-authority', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'FixturePoints', 'TweakFixturePath')
+    $appHooks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'roo-industries-test-build', '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_', 'FixturePoints', 'TweakFixturePath')
     foreach ($member in $appHooks) {
         [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes($member))
         $refused = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly } $member

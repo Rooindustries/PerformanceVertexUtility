@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-Use-RooIndustriesFixtureData -Fixture:([bool]$FixturePath) -AllowFixtureExecution:$AllowFixtureExecution -DotNetPath $DotNetPath
+Use-RooIndustriesFixtureData -Fixture:([bool]$FixturePath) -AllowFixtureExecution:$AllowFixtureExecution
 $hostPath=Join-Path $root 'backend/bin/optimizer/Optimizer.Host.dll'
 if(-not(Test-Path -LiteralPath $hostPath)){throw 'Build the optimizer helper with backend/scripts/Build-OptimizerHost.ps1 first.'}
 $hostCommand=Get-RooIndustriesHostCommand (Split-Path $hostPath -Parent) $DotNetPath

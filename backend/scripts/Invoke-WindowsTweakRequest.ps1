@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 if($FixturePath -and -not $AllowFixtureExecution){throw 'FixturePath requires AllowFixtureExecution.'}
-Use-RooIndustriesFixtureData -Fixture:([bool]$FixturePath) -AllowFixtureExecution:$AllowFixtureExecution -DotNetPath $DotNetPath
+Use-RooIndustriesFixtureData -Fixture:([bool]$FixturePath) -AllowFixtureExecution:$AllowFixtureExecution
 if(-not $RequestPath){
     if($Action -ne 'Preview'){throw 'RequestPath is required.'}
     & (Join-Path $PSScriptRoot 'Invoke-WindowsTweaks.ps1') -Action Catalog -DotNetPath $DotNetPath -FixturePath $FixturePath -AllowFixtureExecution:$AllowFixtureExecution

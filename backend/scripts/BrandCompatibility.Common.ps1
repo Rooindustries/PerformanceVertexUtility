@@ -92,26 +92,19 @@ function Get-RooIndustriesHostCommand([string]$HostDirectory,[string]$DotNetPath
     return [pscustomobject]@{Path=$DotNetPath;Arguments=@(Join-Path $HostDirectory 'Optimizer.Host.dll')}
 }
 
-function Test-RooIndustriesTestHost([string]$HostDirectory,[string]$DotNetPath) {
-    if(-not $script:RooIndustriesTestHosts){$script:RooIndustriesTestHosts=@{}}
-    $previousRoot=$env:DOTNET_ROOT
-    $answer=$false
-    try {
-        $command=Get-RooIndustriesHostCommand $HostDirectory $DotNetPath
-        $name=$command.Path+'|'+($command.Arguments -join '|')
-        if($script:RooIndustriesTestHosts.ContainsKey($name)){return $script:RooIndustriesTestHosts[$name]}
-        if($command.Arguments.Count -and [IO.Path]::IsPathRooted($command.Path)){$env:DOTNET_ROOT=Split-Path $command.Path -Parent}
-        $output=& $command.Path @($command.Arguments) 'fixture-authority'
-        $answer=$LASTEXITCODE -eq 0 -and (@($output) -join "`n"|ConvertFrom-Json).data.testHooks -eq $true
-        $script:RooIndustriesTestHosts[$name]=$answer
-    } catch {} finally {$env:DOTNET_ROOT=$previousRoot}
-    return $answer
+function Test-RooIndustriesTestHost([string]$HostDirectory) {
+    if(-not $HostDirectory){$HostDirectory=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'}
+    $assembly=Join-Path ([IO.Path]::GetFullPath($HostDirectory)) 'Optimizer.Host.dll'
+    if(-not [IO.File]::Exists($assembly)){return $false}
+    $build=[Diagnostics.FileVersionInfo]::GetVersionInfo($assembly)
+    if($build.OriginalFilename -cne 'Optimizer.Host.dll'){throw 'The app helper''s build could not be read. Install the app again.'}
+    return $build.Comments -ceq 'roo-industries-test-build'
 }
 
-function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureMarkerKey,[switch]$AllowFixtureExecution,[switch]$Fixture,[string]$HostDirectory,[string]$DotNetPath) {
+function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureMarkerKey,[switch]$AllowFixtureExecution,[switch]$Fixture,[string]$HostDirectory) {
     if(-not $FixtureDataRoot -and -not $FixtureMarkerKey -and -not $Fixture){return}
     if(-not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
-    if(-not (Test-RooIndustriesTestHost $HostDirectory $DotNetPath)){throw 'Fixture arguments are accepted only beside a test build of the app helper.'}
+    if(-not (Test-RooIndustriesTestHost $HostDirectory)){throw 'Fixture arguments are accepted only beside a test build of the app helper.'}
     if(-not $FixtureDataRoot -and -not $FixtureMarkerKey){return}
     if($FixtureDataRoot -and -not (Test-RooIndustriesFixturePath $FixtureDataRoot -Recurse)){throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'}
     $script:RooIndustriesFixtureData=@{AllowFixtureExecution=$true}
@@ -252,11 +245,15 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
 }
 
 function Get-RooIndustriesLocalDataRoot {
-    param([string]$LocalData=(Get-RooIndustriesLocalAppData),[switch]$Protected)
+    param([string]$LocalData,[switch]$Protected)
+    Assert-RooIndustriesFixtureStore FixtureDataRoot
     $fixture=(Get-RooIndustriesFixtureArguments).FixtureDataRoot
-    if($fixture -and -not $PSBoundParameters.ContainsKey('LocalData')){return $fixture}
-    if(-not $PSBoundParameters.ContainsKey('LocalData')){
-        Assert-RooIndustriesFixtureStore FixtureDataRoot
+    if($PSBoundParameters.ContainsKey('LocalData')){
+        if($fixture -and -not (Test-RooIndustriesFixturePath $LocalData -Recurse)){throw 'With a test folder, the data folder must stay inside a marked test fixture folder.'}
+    }
+    elseif($fixture){return $fixture}
+    else{
+        $LocalData=Get-RooIndustriesLocalAppData
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})

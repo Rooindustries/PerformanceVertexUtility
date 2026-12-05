@@ -109,6 +109,15 @@ def check(root: Path | str, reviewed: dict[str, tuple[str, str]] | None = None) 
     return failures + compiler_ban(root)
 
 
+def build_mark(root: Path | str) -> list[str]:
+    root = Path(root)
+    host = re.search(r'<Description Condition="[^"]*TestHooks[^"]*">([^<]+)</Description>', (root / 'backend/native/Optimizer.Host/Optimizer.Host.csproj').read_text(encoding='utf-8'))
+    decider = re.search(r"\.Comments -ceq '([^']+)'", (root / 'backend/scripts/BrandCompatibility.Common.ps1').read_text(encoding='utf-8'))
+    if host and decider and host.group(1) == decider.group(1):
+        return []
+    return ['backend/native/Optimizer.Host/Optimizer.Host.csproj: the build mark a test helper carries must be the one Test-RooIndustriesTestHost reads']
+
+
 def negative_controls() -> dict[str, bool]:
     store = 'tools/validation/X/C.cs'
     script = 'tools/validation/X/Run.ps1'
@@ -152,6 +161,6 @@ def negative_controls() -> dict[str, bool]:
 
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
-    problems = check(root) + [f'Negative control failed: {label}' for label, passed in negative_controls().items() if not passed]
+    problems = check(root) + build_mark(root) + [f'Negative control failed: {label}' for label, passed in negative_controls().items() if not passed]
     print('\n'.join(problems) or 'Test settings check passed')
     raise SystemExit(1 if problems else 0)
