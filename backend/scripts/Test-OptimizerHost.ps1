@@ -338,7 +338,7 @@ if($Scenario -eq 'RequestFiles'){
         foreach($name in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
             $treeBefore=Get-TreeState $caseRoot
             $run="Set-Location -LiteralPath '"+$caseRoot+"';& '"+(Join-Path $shipped $name)+"' -RollbackManifestPath saved-manifest.json -OutputPath '"+$out+"'"
-            $output=foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
+            $output=& {$ErrorActionPreference='Continue';foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}}
             Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$name+' given a relative path to a saved manifest that names fixture storage')
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
@@ -347,7 +347,7 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText((Join-Path $pauseState 'test-pause-ms.txt'),'60000')
         [IO.File]::WriteAllText((Join-Path $install 'backend\test-hooks.enabled'),'')
         $pauseRun="`$ErrorActionPreference='Stop';. '"+(Join-Path $shipped 'GameTuneSession.Common.ps1')+"';function Start-Sleep {'slept'};function Test-Path {`$global:probed='probed';Microsoft.PowerShell.Management\Test-Path @args};Wait-RooIndustriesGameTuneTestPause '"+$pauseState+"';`$global:probed;'checked'"
-        $pause=@(foreach($shell in $shells){@(& $shell -NoProfile -NonInteractive -Command $pauseRun 2>&1|ForEach-Object {[string]$_}) -join ''})
+        $pause=@(& {$ErrorActionPreference='Continue';foreach($shell in $shells){@(& $shell -NoProfile -NonInteractive -Command $pauseRun 2>&1|ForEach-Object {[string]$_}) -join ''}})
         Assert ($pause.Count -eq $shells.Count -and -not @($pause|Where-Object {-not $_.Contains('checked') -or $_.Contains('slept') -or $_.Contains('probed')}).Count) 'A release install ignores the Game Tune test pause marker and state file without looking for them'
         $inventory=@('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution')
         $variantHost=Join-Path $caseRoot 'variant\backend\bin\optimizer'
