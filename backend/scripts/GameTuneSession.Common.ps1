@@ -518,5 +518,5 @@ function Select-RooIndustriesGameTuneReviewedChanges {
 
 function Wait-RooIndustriesGameTuneTestPause([string]$StateRoot) {
     $pauseFile = Join-Path $StateRoot 'test-pause-ms.txt'
-    if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf) -and (Test-Path -LiteralPath $pauseFile -PathType Leaf) -and (Test-RooIndustriesFixtureBuild)) { Start-Sleep -Milliseconds ([Math]::Min([int]((Get-Content -LiteralPath $pauseFile -Raw) -as [int]), 60000)) }
+    if ((Test-RooIndustriesFixtureBuild) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf) -and (Test-Path -LiteralPath $pauseFile -PathType Leaf)) { Start-Sleep -Milliseconds ([Math]::Min([int]((Get-Content -LiteralPath $pauseFile -Raw) -as [int]), 60000)) }
 }

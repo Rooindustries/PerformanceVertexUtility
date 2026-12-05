@@ -12,7 +12,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
-Assert-RooIndustriesFixtureBuild (@($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $QueueJournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
+Assert-RooIndustriesFixtureBuild @($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
@@ -21,6 +21,8 @@ try {
     $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
     $uninstallKey=if($FixtureUninstallKey){Assert-RooIndustriesFixtureKey $FixtureUninstallKey}else{''}
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
+    $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
+    Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
     $entries=@($queue.plan.entries|Where-Object {$_.appId -ceq $AppId})
@@ -28,8 +30,6 @@ try {
     if($entries.Count -ne 1 -or $states.Count -ne 1){throw 'App identity is not unique in the removal journal.'}
     $entry=$entries[0];$state=$states[0]
     if($entry.protected -or -not $state.registrationAbsent -or $state.state -notin @('removed','already-absent')){throw 'Official removal must be reconciled before leftover cleanup.'}
-    $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
-    Assert-RooIndustriesFixtureSource $QueueJournalPath $removedFrom
     if(($removedFrom[0] -or $removedFrom[1]) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
     if($removedFrom[0]){$removedFrom[0]=Assert-RooIndustriesBulkFixtureRoot $removedFrom[0]}
     $present=Test-RooIndustriesBulkAppPresent $entry.identity @removedFrom
@@ -90,7 +90,7 @@ try {
         $result.status=$applied.status;$result.dryRun=$applied.dryRun;$result.data=$applied
         $result.errors=@($applied.errors)
     }
-} catch {$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
+} catch {if(Test-RooIndustriesFixtureRefusal $_){throw};$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
 finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
 if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){Write-RooIndustriesOperationJson $result $OutputPath}
 $result|ConvertTo-Json -Depth 32

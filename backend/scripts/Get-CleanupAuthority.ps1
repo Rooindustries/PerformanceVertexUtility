@@ -4,9 +4,12 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[ordered]@{appId=$AppId;providerIdentityHash='';owner=(Get-RooIndustriesOperationOwner);providerQueryComplete=$false;
     registrationPresent=$null;rebootPending=$null;removerRunning=$null;removalResolved=$null;errors=@()}
-Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $QueueJournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
+Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution)
 try {
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
+    $fixtureRoot=[string]$queue.plan.fixtureRoot
+    $uninstallKey=[string]$queue.plan.fixtureUninstallKey
+    Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
     if($queue.schemaVersion -ne 1 -or $queue.kind -ne 'bulk-uninstall-journal'){throw 'A versioned removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
     $entries=@($queue.plan.entries|Where-Object {$_.appId -ceq $AppId})
@@ -14,9 +17,6 @@ try {
     if($entries.Count -ne 1 -or $states.Count -ne 1){throw 'App identity is not unique in the queue.'}
     $entry=$entries[0];$state=$states[0]
     if($entry.entryId -cne $state.entryId -or $entry.protected -isnot [bool] -or $entry.protected){throw 'Entry binding or protection state does not authorize cleanup.'}
-    $fixtureRoot=[string]$queue.plan.fixtureRoot
-    $uninstallKey=[string]$queue.plan.fixtureUninstallKey
-    Assert-RooIndustriesFixtureSource $QueueJournalPath @($fixtureRoot,$uninstallKey)
     if(($fixtureRoot -or $uninstallKey) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
     if($fixtureRoot){$fixtureRoot=Assert-RooIndustriesBulkFixtureRoot $fixtureRoot}
     Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey

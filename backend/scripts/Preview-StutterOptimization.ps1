@@ -161,7 +161,7 @@ function New-ServicePauseContract {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($MemorySnapshotPath, $TimerSnapshotPath, $PowerPlanSnapshotPath, $ServiceInventoryPath)
+Assert-RooIndustriesFixtureBuild @($ShaderCacheRoot, $MemorySnapshotPath, $TimerSnapshotPath, $PowerPlanSnapshotPath, $ServiceInventoryPath)
 try {
     $ids = if ($OptimizationId -eq 'all') { @($script:RooIndustriesStutterOptimizationIds) } else { @($OptimizationId) }
     $contracts = New-Object System.Collections.Generic.List[object]

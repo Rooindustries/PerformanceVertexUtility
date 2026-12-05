@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $RequestPath 'fixtureRoot','allowFixtureExecution'))
+Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution)
 try {
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
@@ -17,6 +17,7 @@ try {
         return
     }
     $request=(Read-RooIndustriesOperationJson $RequestPath).data
+    Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]
@@ -54,7 +55,6 @@ try {
     }
     foreach($property in $request.PSObject.Properties){if($allowed -notcontains $property.Name){throw "Unknown optimizer request field: $($property.Name)"}}
     Assert-RooIndustriesDistinctOperationPaths @($RequestPath,[string]$request.outputPath)
-    Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}

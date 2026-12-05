@@ -6,8 +6,9 @@ param(
 )
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
+$hostOverride=$HostDirectory
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-Assert-RooIndustriesFixtureBuild @($DotNetPath)
+Assert-RooIndustriesFixtureBuild @($DotNetPath, $HostDirectory)
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
@@ -158,7 +159,7 @@ if($Action -eq 'RemoveAll'){
         $root=Join-Path $directory.FullName 'session'
         if(-not(Test-Path -LiteralPath (Join-Path $root 'session.json')) -and -not(Test-Path -LiteralPath (Join-Path $root 'worker-request.json'))){continue}
         try{
-            $result=(& $PSCommandPath -Action Stop -SessionRoot $root -HostDirectory $HostDirectory -DotNetPath $dotNetOverride -ConfirmApply)|ConvertFrom-Json
+            $result=(& $PSCommandPath -Action Stop -SessionRoot $root -HostDirectory $hostOverride -DotNetPath $dotNetOverride -ConfirmApply)|ConvertFrom-Json
             if(-not(Test-Restored $result.data.worker)){throw 'The session still needs recovery; its saved state and task were kept.'}
             $results+=@{sessionRoot=$root;status='restored'}
         }

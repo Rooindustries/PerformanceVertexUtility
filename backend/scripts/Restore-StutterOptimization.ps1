@@ -8,12 +8,13 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 
-Assert-RooIndustriesFixtureBuild (@($AllowDisposableFixtureApply)+@(Get-RooIndustriesSavedValues $RollbackManifestPath 'fixtureRoot'))
+Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply)
 try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
+    Assert-RooIndustriesFixtureBuild @($fixtureRoot)
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
         $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
@@ -79,6 +80,7 @@ try {
     }
     Write-RooIndustriesJsonOutput $result $OutputPath
 } catch {
+    if(Test-RooIndustriesFixtureRefusal $_){throw}
     $errorResult = [pscustomobject]@{
         actionId = 'performance.stutterOptimization.restore'
         schemaVersion = 1

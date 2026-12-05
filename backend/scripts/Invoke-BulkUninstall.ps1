@@ -29,11 +29,10 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action
 $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
-Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution,$FixtureClaimRoot)+@(Get-RooIndustriesSavedValues $InputPath 'data.fixtureRoot','data.fixtureUninstallKey')+@(Get-RooIndustriesSavedValues $JournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
+Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution,$FixtureClaimRoot)
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
-    $outputSafe=$true
     $JournalPath=[IO.Path]::GetFullPath($JournalPath)
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
@@ -46,6 +45,8 @@ try {
         if($journal.kind -ne 'bulk-uninstall-journal'){throw 'Input is not a bulk uninstall journal.'}
         $plan=$journal.plan
     }
+    Assert-RooIndustriesFixtureBuild @($plan.fixtureRoot,$plan.fixtureUninstallKey)
+    $outputSafe=$true
     Assert-RooIndustriesOperationOwner $plan.owner
     $sources=@($JournalPath)+@(if($Action -eq 'Apply'){$InputPath})
     $fixtureRoot,$uninstallKey=Get-BulkFixtureStorage $plan $sources

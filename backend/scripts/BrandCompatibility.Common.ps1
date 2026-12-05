@@ -164,12 +164,8 @@ function Assert-RooIndustriesFixtureBuild([object[]]$Inputs) {
     if(@($Inputs|Where-Object {$_}).Count -and -not (Test-RooIndustriesFixtureBuild)){throw 'This build of the app does not accept test fixtures.'}
 }
 
-function Get-RooIndustriesSavedValues([string]$Path,[string[]]$Names) {
-    try {
-        $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-        try {$saved=[IO.StreamReader]::new($stream).ReadToEnd()|ConvertFrom-Json} finally {$stream.Dispose()}
-    } catch {return}
-    foreach($name in $Names){$value=$saved;foreach($part in $name.Split('.')){$value=$value.$part};$value}
+function Test-RooIndustriesFixtureRefusal([Management.Automation.ErrorRecord]$Failure) {
+    return $Failure.Exception.Message -ceq 'This build of the app does not accept test fixtures.'
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
