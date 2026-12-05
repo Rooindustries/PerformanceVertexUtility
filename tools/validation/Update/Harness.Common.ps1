@@ -811,26 +811,25 @@ public static class RooIndustriesHarnessKey {
 }
 '@
 }
-function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path){
- $folder=$Kind -ne 'machine-key'
- if($folder -and ([IO.File]::Exists((Get-HarnessLongPath $Path)) -or [IO.Directory]::Exists((Get-HarnessLongPath $Path)))){throw 'The fixture path exists before this creation; retained.'}
- $part=[pscustomobject]@{Kind=$Kind;Path=$Path;Created=$folder;Entry=$null}
+function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path,[string]$Purpose){
+ $part=[pscustomobject]@{Kind=$Kind;Path=$Path;Identity=$null;Entry=$null}
  $AppData.Entries.Add($part)
- return $part
+ switch($Kind){
+  'folder'{[RooIndustriesHarnessWindow]::CreateDirectory((Get-HarnessLongPath $Path));$part.Identity=Get-HarnessFolderIdentity $Path}
+  'file'{$probe=[RooIndustriesValidationOwnership.ProbeFile]::Text((Get-HarnessLongPath $Path),'');try{$probe.Identity.path=(Get-HarnessPlainPath $Path);$part.Identity=$probe.Identity}finally{$probe.Dispose()}}
+  'machine-key'{if(-not[RooIndustriesHarnessKey]::CreateNew($Path)){throw ('The fixture registry key already exists; it will not be reused: '+$Path)};$part.Identity=@{path=$Path}}
+ }
+ $part.Entry=Add-HarnessEntry $Kind $part.Identity $Purpose 'invocation'
 }
 function New-HarnessAppData([string]$Name){
  $appData=[pscustomobject]@{Data=$null;Entries=[Collections.Generic.List[object]]::new();Previous=@($env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT)}
  try{
   $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
-  $part=Add-HarnessAppDataPart $appData 'folder' $marked;$part.Entry=New-HarnessDirectory $marked ($Name+'-fixture') 'invocation'
-  $part=Add-HarnessAppDataPart $appData 'file' (Join-Path $marked 'roo-industries-fixture.marker');$part.Entry=New-HarnessText $part.Path '' ($Name+'-marker') 'invocation'
-  $appData.Data=Join-Path $marked 'data';$part=Add-HarnessAppDataPart $appData 'folder' $appData.Data;$part.Entry=New-HarnessDirectory $appData.Data ($Name+'-data') 'invocation'
+  Add-HarnessAppDataPart $appData 'folder' $marked ($Name+'-fixture')
+  Add-HarnessAppDataPart $appData 'file' (Join-Path $marked 'roo-industries-fixture.marker') ($Name+'-marker')
+  $appData.Data=Join-Path $marked 'data';Add-HarnessAppDataPart $appData 'folder' $appData.Data ($Name+'-data')
   $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
-  if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
-   $part=Add-HarnessAppDataPart $appData 'machine-key' $key
-   if(-not[RooIndustriesHarnessKey]::CreateNew($key)){throw ('The fixture registry key already exists; it will not be reused: '+$key)}
-   $part.Created=$true;$part.Entry=Add-HarnessEntry 'machine-key' @{path=$key} ($Name+'-key') 'invocation'
-  }
+  if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Add-HarnessAppDataPart $appData 'machine-key' $key ($Name+'-key')}
   $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$appData.Data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
   return $appData
  }catch{Remove-HarnessAppData $appData;throw}
@@ -841,8 +840,8 @@ function Remove-HarnessAppData($AppData){
  $parts=@($AppData.Entries);[array]::Reverse($parts)
  foreach($part in $parts){
   if($part.Entry){Remove-HarnessEntry $part.Entry}
-  elseif($part.Created -and $part.Kind -eq 'machine-key'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($part.Path,$false)}
-  elseif($part.Created -and [IO.File]::Exists((Get-HarnessLongPath $part.Path))){[IO.File]::Delete((Get-HarnessLongPath $part.Path))}
-  elseif($part.Created -and [IO.Directory]::Exists((Get-HarnessLongPath $part.Path))){[IO.Directory]::Delete((Get-HarnessLongPath $part.Path))}
+  elseif($part.Identity -and $part.Kind -eq 'machine-key'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($part.Path,$false)}
+  elseif($part.Identity -and $part.Kind -eq 'file' -and [IO.File]::Exists((Get-HarnessLongPath $part.Path))){[RooIndustriesValidationOwnership.ProbeFile]::Open((Get-HarnessLongPath $part.Path),$part.Identity.id,$part.Identity.hash).Remove()}
+  elseif($part.Identity -and $part.Kind -eq 'folder' -and [IO.Directory]::Exists((Get-HarnessLongPath $part.Path)) -and (Get-HarnessFolderIdentity $part.Path).creationTimeFileTimeUtc -ceq $part.Identity.creationTimeFileTimeUtc){[IO.Directory]::Delete((Get-HarnessLongPath $part.Path))}
  }
 }
