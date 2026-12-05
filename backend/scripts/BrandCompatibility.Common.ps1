@@ -119,6 +119,10 @@ function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureM
     if($FixtureMarkerKey){$script:RooIndustriesFixtureData.FixtureMarkerKey=Assert-RooIndustriesFixtureKey $FixtureMarkerKey}
 }
 
+function Assert-RooIndustriesFixtureStore([string]$Field) {
+    if(-not (Get-RooIndustriesFixtureArguments)[$Field] -and (Test-RooIndustriesTestHost)){throw 'Test builds keep the app''s data only in the run''s own test folder and registry key. Pass the run''s fixture data folder and marker key with AllowFixtureExecution.'}
+}
+
 function Get-RooIndustriesFixtureArguments {
     $data=Get-Variable RooIndustriesFixtureData -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if($data){return $data.Clone()}
@@ -135,6 +139,7 @@ function Invoke-RooIndustriesFixtureHost([scriptblock]$Command) {
 
 function Get-RooIndustriesMarkerKey {
     $FixtureMarkerKey=(Get-RooIndustriesFixtureArguments).FixtureMarkerKey
+    Assert-RooIndustriesFixtureStore FixtureMarkerKey
     if(-not $FixtureMarkerKey){return 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
     return 'HKLM:\'+(Assert-RooIndustriesFixtureKey $FixtureMarkerKey)
 }
@@ -251,6 +256,7 @@ function Get-RooIndustriesLocalDataRoot {
     $fixture=(Get-RooIndustriesFixtureArguments).FixtureDataRoot
     if($fixture -and -not $PSBoundParameters.ContainsKey('LocalData')){return $fixture}
     if(-not $PSBoundParameters.ContainsKey('LocalData')){
+        Assert-RooIndustriesFixtureStore FixtureDataRoot
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey) -ErrorAction SilentlyContinue
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})

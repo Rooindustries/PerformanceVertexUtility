@@ -111,17 +111,15 @@ try
     var applyResult = await applying;
     savedRollback = applyResult.RecoveryPath;
     var json = applyResult.Value;
-    Check(!string.IsNullOrWhiteSpace(json), "Switching apps while Apply prepares still runs the approved cleanup" + (string.IsNullOrWhiteSpace(json) ? ": " + applyResult.Error : ""));
-    using var applied = JsonDocument.Parse(json!);
-    var status = applied.RootElement.GetProperty("status").GetString();
-    if (status != "success") Console.WriteLine(json);
-    Check(status == "success", "Client app identity, hashes and approvals satisfy the executor");
-    Check(!File.Exists(original) && File.Exists(later) && File.ReadAllText(otherApp) == "other app original", "Apply removes only the reviewed app's target after discovery and the selected app change");
-    var rollback = applied.RootElement.GetProperty("rollback").GetProperty("rollbackManifestPath").GetString()!;
-    recoveryRoot = Path.GetDirectoryName(rollback);
-    Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
     if (args is [_, _, "--release-app"])
     {
+        using var refusal = JsonDocument.Parse(json ?? "{}");
+        var unset = refusal.RootElement.TryGetProperty("errors", out var applyErrors) && applyErrors.EnumerateArray()
+            .Any(error => error.GetProperty("message").GetString()?.Contains("only in the run's own test folder and registry key", StringComparison.Ordinal) == true);
+        var unchanged = File.ReadAllText(original) == "reviewed original" && File.ReadAllText(later) == "unreviewed original" && File.ReadAllText(otherApp) == "other app original"
+            && savedRollback is not null && !File.Exists(savedRollback) && !Directory.Exists(Path.Combine(Path.GetDirectoryName(savedRollback)!, "backup"));
+        Check(unset && unchanged, "The app built without test hooks cannot apply cleanup beside a test helper without a fixture, and nothing changes" + (unset && unchanged ? "" : ": " + (json ?? applyResult.Error)));
+        recoveryRoot = Path.GetDirectoryName(savedRollback);
         var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
         var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
         File.WriteAllText(restoreBackup, "fixture backup");
@@ -141,6 +139,15 @@ try
         }
         return;
     }
+    Check(!string.IsNullOrWhiteSpace(json), "Switching apps while Apply prepares still runs the approved cleanup" + (string.IsNullOrWhiteSpace(json) ? ": " + applyResult.Error : ""));
+    using var applied = JsonDocument.Parse(json!);
+    var status = applied.RootElement.GetProperty("status").GetString();
+    if (status != "success") Console.WriteLine(json);
+    Check(status == "success", "Client app identity, hashes and approvals satisfy the executor");
+    Check(!File.Exists(original) && File.Exists(later) && File.ReadAllText(otherApp) == "other app original", "Apply removes only the reviewed app's target after discovery and the selected app change");
+    var rollback = applied.RootElement.GetProperty("rollback").GetProperty("rollbackManifestPath").GetString()!;
+    recoveryRoot = Path.GetDirectoryName(rollback);
+    Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
     var restored = await service.RestoreUninstallCleanupTextAsync(rollback);
     using var restore = JsonDocument.Parse(restored!);
     Check(restore.RootElement.GetProperty("status").GetString() == "success" && File.ReadAllText(original) == "reviewed original", "Client restores the original bytes through the real restore command");
