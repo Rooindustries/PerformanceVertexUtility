@@ -2,7 +2,8 @@ param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][s
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir|Out-Null
 $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $work|Out-Null
+$cases=Join-Path $env:ProgramFiles ('roo-industries-setup-proof-'+[Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work,$cases|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
 $setupLimit=125000
@@ -155,10 +156,12 @@ $wrapper
 "@
     $fixturePath=Join-Path $work 'SetupEventProof.iss';[IO.File]::WriteAllText($fixturePath,$fixture,[Text.UTF8Encoding]::new($false))
     Compile $fixturePath 'SetupEventProof'
-    foreach($case in @('reparse-parent','unc','valid')){
-        try{[FolderFixture]::Begin($work,$(if($case -eq 'valid'){'redirect-string'}else{$case}),'setup');$sid=[FolderFixture]::Sid}finally{[FolderFixture]::End()}
-        $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
-        $caseRoot=Join-Path $work $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
+    foreach($case in @('reparse-parent','unc','valid','user-writable')){
+        $scenario=if($case -in 'valid','user-writable'){'redirect-string'}else{$case}
+        try{[FolderFixture]::Begin($work,$scenario,'setup');$sid=[FolderFixture]::Sid}finally{[FolderFixture]::End()}
+        $hive=Join-Path $work ($scenario+'-setup-users.hive')
+        $caseRoot=Join-Path $cases $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
+        if($case -eq 'user-writable'){$acl=Get-Acl -LiteralPath $caseRoot;$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('S-1-5-32-545','Modify','ContainerInherit,ObjectInherit','None','Allow')));Set-Acl -LiteralPath $caseRoot -AclObject $acl}
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -179,7 +182,10 @@ $wrapper
         finally{$child.Dispose()}
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
-        if($case -eq 'valid'){
+        if($case -eq 'user-writable'){
+            Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report.Contains('result=Standard users can change '+$app+', so setup did not run its helper from there. Install the app in a folder only administrators can change, such as Program Files. No files were changed.')) 'A user-writable install folder: PrepareToInstall refuses before any helper runs' $report
+            Check ($payload -ceq 'original payload' -and $report -match '(?m)^suspended=0' -and $calls -eq '' -and -not (Test-Path -LiteralPath (Join-Path $app 'setup'))) 'A user-writable install folder keeps the existing file, creates no setup folder and never suspends or resumes' ($payload+' '+$calls)
+        }elseif($case -eq 'valid'){
             Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend\r?$') 'Valid AppData reaches the real Suspend and marks GovernorSuspended' $report
             Check ($payload -ceq 'replacement payload' -and $calls -match '(?m)^Resume\r?$') 'Valid AppData installs the fixture payload and resumes after install' $calls
         }else{
@@ -190,8 +196,8 @@ $wrapper
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
+    foreach($folder in @($work,$cases)){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Continue}}
 }
-Check (-not(Test-Path -LiteralPath $work)) 'The compiled private installer and hive fixtures are removed'
+Check (-not(Test-Path -LiteralPath $work) -and -not(Test-Path -LiteralPath $cases)) 'The compiled private installer and hive fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

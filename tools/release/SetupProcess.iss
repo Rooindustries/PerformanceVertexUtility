@@ -356,8 +356,151 @@ begin
   Result := RunProcess(FileName, Parameters, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
 
+function lstrlenW(Text: Cardinal): Integer; external 'lstrlenW@kernel32.dll stdcall';
+function lstrcpynW(Target: String; Text: Cardinal; Count: Integer): Cardinal; external 'lstrcpynW@kernel32.dll stdcall';
+function GetNamedSecurityInfo(Path: String; ObjectType, Information: DWORD; var Owner: Cardinal; Group: Cardinal; var Dacl: Cardinal; Sacl: Cardinal; var Descriptor: Cardinal): DWORD; external 'GetNamedSecurityInfoW@advapi32.dll stdcall';
+function SetNamedSecurityInfo(Path: String; ObjectType, Information: DWORD; Owner, Group, Dacl, Sacl: Cardinal): DWORD; external 'SetNamedSecurityInfoW@advapi32.dll stdcall';
+function ConvertStringSecurityDescriptor(Text: String; Revision: DWORD; var Descriptor: Cardinal; Size: Cardinal): BOOL; external 'ConvertStringSecurityDescriptorToSecurityDescriptorW@advapi32.dll stdcall';
+function GetSecurityDescriptorOwner(Descriptor: Cardinal; var Owner: Cardinal; var Defaulted: BOOL): BOOL; external 'GetSecurityDescriptorOwner@advapi32.dll stdcall';
+function GetSecurityDescriptorDacl(Descriptor: Cardinal; var Present: BOOL; var Dacl: Cardinal; var Defaulted: BOOL): BOOL; external 'GetSecurityDescriptorDacl@advapi32.dll stdcall';
+function GetAce(Acl: Cardinal; Index: DWORD; var Ace: Cardinal): BOOL; external 'GetAce@advapi32.dll stdcall';
+function ConvertSidToStringSid(Sid: Cardinal; var Text: Cardinal): BOOL; external 'ConvertSidToStringSidW@advapi32.dll stdcall';
+function LocalFree(Memory: Cardinal): Cardinal; external 'LocalFree@kernel32.dll stdcall';
+procedure ReadDword(var Value: DWORD; Source: Cardinal; Size: Cardinal); external 'RtlMoveMemory@kernel32.dll stdcall';
+
+var
+  ScriptRefusal: String;
+
+function SidText(const Sid: Cardinal): String;
+var
+  Text: Cardinal;
+  Size: Integer;
+begin
+  Result := '';
+  if not ConvertSidToStringSid(Sid, Text) then
+    exit;
+  Size := lstrlenW(Text);
+  SetLength(Result, Size + 1);
+  lstrcpynW(Result, Text, Size + 1);
+  SetLength(Result, Size);
+  LocalFree(Text);
+end;
+
+function TrustedSid(const Sid: String): Boolean;
+begin
+  Result := (Sid = 'S-1-5-18') or (Sid = 'S-1-5-32-544') or (Sid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');
+end;
+
+function TrustedEntry(const Path: String; const Root: Boolean): Boolean;
+var
+  Owner, Dacl, Descriptor, Ace: Cardinal;
+  Count, Header, Mask, Kind: DWORD;
+  Index: Integer;
+  Sid: String;
+  InheritOnly: Boolean;
+begin
+  Result := False;
+  if (FolderAttributes(Path) = $FFFFFFFF) or (not Root and ((FolderAttributes(Path) and $400) <> 0)) then
+    exit;
+  if GetNamedSecurityInfo(Path, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0 then
+    exit;
+  try
+    if (Dacl = 0) or not TrustedSid(SidText(Owner)) then
+      exit;
+    ReadDword(Count, Dacl + 4, 4);
+    for Index := 0 to Integer(Count and $FFFF) - 1 do
+    begin
+      if not GetAce(Dacl, Index, Ace) then
+        exit;
+      ReadDword(Header, Ace, 4);
+      ReadDword(Mask, Ace + 4, 4);
+      Kind := Header and $FF;
+      InheritOnly := (Header and $800) <> 0;
+      Sid := '';
+      if (Kind = 0) or (Kind = 9) then
+        Sid := SidText(Ace + 8);
+      if not ((Kind = 1) or (Kind = 6) or (Kind = 10) or (Kind = 12) or TrustedSid(Sid)) then
+      begin
+        if Root and not InheritOnly and ((Mask and $100C0040) <> 0) then
+          exit;
+        if not Root and not (InheritOnly and (Sid = 'S-1-3-0')) and ((Mask and $500D0156) <> 0) then
+          exit;
+      end;
+    end;
+    Result := True;
+  finally
+    LocalFree(Descriptor);
+  end;
+end;
+
+procedure RefuseScriptFolder(const Path: String);
+begin
+  ScriptRefusal := 'Standard users can change ' + Path + ', so setup did not run its helper from there.';
+  Log(ScriptRefusal);
+end;
+
+function TrustedChain(Path: String): Boolean;
+var
+  Parent: String;
+begin
+  repeat
+    Parent := ExtractFileDir(Path);
+    Result := TrustedEntry(Path, Length(Parent) >= Length(Path));
+    if not Result then
+      RefuseScriptFolder(Path);
+    if not Result or (Length(Parent) >= Length(Path)) then
+      exit;
+    Path := Parent;
+  until False;
+end;
+
+function TrustedFolder(const Folder: String): Boolean;
+var
+  Find: TFindRec;
+begin
+  Result := TrustedChain(Folder);
+  if Result and FindFirst(Folder + '\*', Find) then
+  try
+    repeat
+      if (Find.Name <> '.') and (Find.Name <> '..') and not TrustedEntry(Folder + '\' + Find.Name, False) then
+      begin
+        RefuseScriptFolder(Folder + '\' + Find.Name);
+        Result := False;
+      end;
+    until not Result or not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+function ProtectFolder(const Folder: String): Boolean;
+var
+  Descriptor, Owner, Dacl: Cardinal;
+  Present, Defaulted: BOOL;
+begin
+  Result := False;
+  if not ForceDirectories(ExtractFileDir(Folder)) or not TrustedChain(ExtractFileDir(Folder)) or not ForceDirectories(Folder) then
+    exit;
+  if (FolderAttributes(Folder) and $400) <> 0 then
+  begin
+    RefuseScriptFolder(Folder);
+    exit;
+  end;
+  if not ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
+    exit;
+  try
+    if GetSecurityDescriptorOwner(Descriptor, Owner, Defaulted) and GetSecurityDescriptorDacl(Descriptor, Present, Dacl, Defaulted) then
+      Result := SetNamedSecurityInfo(Folder, 1, $80000005, Owner, 0, Dacl, 0) = 0;
+  finally
+    LocalFree(Descriptor);
+  end;
+  Result := Result and TrustedFolder(Folder);
+end;
+
 function RunPowerShellFile(const Script, Arguments, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
+  if not TrustedFolder(ExtractFileDir(Script)) or not TrustedChain(TempFolder) then
+    RaiseException(ScriptRefusal);
   Result := RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
@@ -370,7 +513,7 @@ begin
   if not FileExists(AppPath) then exit;
   Code := 0;
   try
-    RunPowerShellFile(SetupScript, '-Action CloseSavedSettings -AppRoot "' + ExtractFileDir(ExtractFileDir(AppPath)) + '"', ExpandConstant('{tmp}'),
+    RunPowerShellFile(SetupScript, '-Action CloseSavedSettings -AppRoot "' + ExtractFileDir(ExtractFileDir(AppPath)) + '"', ExtractFileDir(SetupScript),
       EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExtractFileDir(SetupScript) + '\RooIndustriesProcessStop.cs'),
       60000, Code);
   except
@@ -383,8 +526,6 @@ function SetEnvironmentVariable(Name: String; Value: String): Boolean; external 
 function RemoveEnvironmentVariable(Name: String; Value: Cardinal): Boolean; external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 function GetEnvironmentStringsW: Cardinal; external 'GetEnvironmentStringsW@kernel32.dll stdcall';
 function FreeEnvironmentStringsW(Block: Cardinal): Boolean; external 'FreeEnvironmentStringsW@kernel32.dll stdcall';
-function lstrlenW(Text: Cardinal): Integer; external 'lstrlenW@kernel32.dll stdcall';
-function lstrcpynW(Target: String; Text: Cardinal; Count: Integer): Cardinal; external 'lstrcpynW@kernel32.dll stdcall';
 
 function HasClearedPrefix(const Name: String): Boolean;
 var

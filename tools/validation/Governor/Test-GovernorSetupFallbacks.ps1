@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
+﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon','Watchdog')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
@@ -14,7 +14,7 @@ $id=[Guid]::NewGuid().ToString('N').Substring(0,12)
 $started=Get-Date
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $local=[Environment]::GetFolderPath('LocalApplicationData')
-$work=Join-Path $env:SystemRoot ('Temp\roo-industries-setup-check-'+$id)
+$work=Join-Path $env:ProgramFiles ('roo-industries-setup-check-'+$id)
 $appRoot=Join-Path $work 'Roo Industries café 日本'
 $policyRoot=Join-Path $local ('RooIndustriesSetupCheck-'+$id+' café 日本\process-rules')
 function New-TaskName{return 'RooIndustriesOptimizationSuite.ProcessRules.'+[Guid]::NewGuid().ToString('N').Substring(0,20).ToUpperInvariant()}
@@ -178,6 +178,7 @@ OutputBaseFilename=SetupPayloadCheck
 [Files]
 $files
 [Code]
+#include "$repo\tools\release\SetupProcess.iss"
 var SetupFolder: String;
 $prepare
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -224,6 +225,80 @@ end;
                 Check $(if($case.accepted){$run.exit -eq 0}else{$run.exit -ne 0 -and $run.log -match 'AppData'}) ('Setup '+$(if($case.accepted){'accepts AppData beside'}else{'refuses AppData inside'})+' a custom install outside Program Files') ('exit='+$run.exit+' '+$run.log)
             }
         } finally {$appRoot=$originalApp;$copy=$originalCopy}
+    }
+
+    if($Scenario -in @('All','Watchdog')){
+        $repo=Split-Path (Split-Path (Split-Path $Script -Parent) -Parent) -Parent
+        $installer=[IO.File]::ReadAllText((Join-Path $repo 'tools\release\RooIndustries.OptimizationSuite.iss'))
+        $code=$installer.Substring($installer.IndexOf('[Code]')+6).Replace('#include "SetupProcess.iss"','#include "'+(Join-Path $repo 'tools\release\SetupProcess.iss')+'"')
+        $files=@([regex]::Matches($installer,'(?m)^Source: .*; Flags: dontcopy\r?$')|ForEach-Object {$_.Value.TrimEnd()}) -join "`r`n"
+        $source=Join-Path $work 'watchdog-payload'
+        New-Item -ItemType Directory -Force -Path (Join-Path $source 'backend\scripts'),(Join-Path $source 'backend\native\ProcessOutput')|Out-Null
+        Copy-Item -LiteralPath $Script,(Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $source 'backend\scripts')
+        Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination (Join-Path $source 'backend\native\ProcessOutput')
+        [IO.File]::WriteAllText((Join-Path $source 'marker.txt'),'installed')
+        $hashes=@('backend\scripts\Invoke-GovernorSetup.ps1','backend\scripts\BrandCompatibility.Common.ps1','backend\native\ProcessOutput\RooIndustriesProcessStop.cs')|ForEach-Object {(Get-FileHash -LiteralPath (Join-Path $source $_) -Algorithm SHA256).Hash}
+        $fixture=@"
+#define AppName "Roo Industries setup recovery check"
+#define AppExe "RooIndustries.OptimizationSuite.App.exe"
+#define AppVersion "0.0.1"
+#define SourceDir "$source"
+#define GovernorSetupHash "$($hashes[0])"
+#define GovernorSetupCommonHash "$($hashes[1])"
+#define ProcessStopHash "$($hashes[2])"
+[Setup]
+AppId=RooIndustriesSetupRecoveryCheck$id
+AppName={#AppName}
+AppVersion={#AppVersion}
+DefaultDirName=$appRoot
+UsePreviousAppDir=no
+Uninstallable=no
+PrivilegesRequired=admin
+DisableProgramGroupPage=yes
+DisableDirPage=yes
+OutputDir=$work
+OutputBaseFilename=SetupRecoveryCheck
+[Files]
+$files
+Source: "{#SourceDir}\marker.txt"; DestDir: "{app}"; Flags: ignoreversion
+[Code]
+$code
+"@
+        $iss=Join-Path $work 'SetupRecoveryCheck.iss'
+        Set-Content -LiteralPath $iss -Value $fixture -Encoding UTF8
+        $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),(Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
+        if(-not $iscc){throw 'Inno Setup 6 was not found.'}
+        & $iscc /Q $iss
+        if($LASTEXITCODE -ne 0){throw 'The real installer code did not compile in the setup recovery fixture.'}
+        $setupFolder=Join-Path $appRoot 'setup'
+        Register-FakeGovernor
+        Set-Fixture $false $true $false
+        foreach($worker in 'failed','completed'){
+            Set-Worker $worker
+            $innoLog=Join-Path $OutDir ('setup-recovery-'+$worker+'-inno.log')
+            $install=Start-Process -FilePath (Join-Path $work 'SetupRecoveryCheck.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$innoLog+'"') -PassThru -Wait
+            $text=Get-Content -LiteralPath $innoLog -Raw
+            $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+            if($worker -eq 'failed'){
+                $wait=if($recovery){[string]@($recovery.Actions)[0].Arguments}else{''}
+                $file=[regex]::Match($wait,'-File ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
+                $acl=if(Test-Path -LiteralPath $setupFolder){Get-Acl -LiteralPath $setupFolder}else{$null}
+                Check ($install.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $appRoot 'marker.txt')) -and $text -match 'Governor Resume finished with exit code 2' -and $null -ne $recovery) 'A real setup run whose governor Resume fails installs, keeps the recovery task and ends' ("exit="+$install.ExitCode+" "+$text)
+                Check ($file -and (Test-Path -LiteralPath $file -PathType Leaf) -and $text -match 'Kept .* because setup recovery still runs the governor setup script from there') 'After setup ends, the script the recovery task runs is still there' $wait
+                Check ($acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($acl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'The folder the SYSTEM recovery task runs from stays administrator- and SYSTEM-only' $(if($acl){$acl.Sddl}else{'missing'})
+                Disable-ScheduledTask -TaskName $taskName|Out-Null
+                Start-ScheduledTask -TaskName $watchdog
+                $clock=[Diagnostics.Stopwatch]::StartNew()
+                while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 500}
+                Check ($null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled') 'The kept recovery task runs to the end after setup: it turns the governor back on and removes itself' ([string](Get-ScheduledTask -TaskName $taskName).State)
+            } else {
+                Check ($install.ExitCode -eq 0 -and $null -eq $recovery -and -not (Test-Path -LiteralPath $setupFolder) -and $text -match 'Governor Resume finished with exit code 0') 'A real setup run whose governor Resume succeeds removes the recovery task and its setup folder' ("exit="+$install.ExitCode+" "+$text)
+            }
+        }
+        Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+        Remove-Item -LiteralPath (Join-Path $work 'state.json'),(Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Force -ErrorAction SilentlyContinue
     }
 
     if($Scenario -in @('All','FolderDrive')){

@@ -117,12 +117,14 @@ public static class RuntimeEnvironment
     {
         if (!Release) return;
         var entry = Path.GetFullPath(script);
-        for (var directory = false; Path.GetDirectoryName(entry) is { } parent; entry = parent, directory = true)
+        for (var directory = false; ; entry = Path.GetDirectoryName(entry)!, directory = true)
         {
+            var root = Path.GetDirectoryName(entry) is null;
             bool trusted;
-            try { trusted = PolicyRootSecurity.AdministratorOnlyEntry(entry, directory); }
+            try { trusted = root ? PolicyRootSecurity.ProtectedRoot(entry) : PolicyRootSecurity.AdministratorOnlyEntry(entry, directory); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { trusted = false; }
             if (!trusted) throw new UnauthorizedAccessException("The app's PowerShell helper " + script + " is not in an administrator-only folder, so it was not run. Install the app again.");
+            if (root) return;
         }
     }
 

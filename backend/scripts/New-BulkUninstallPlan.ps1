@@ -45,7 +45,8 @@ try {
             $rawArguments=Get-RooIndustriesMsiUninstallArguments $productCode -Quiet:$Quiet;$mode='raw'
             $exitPolicy='windows-installer'
         } elseif ($identity.kind -eq 'appx') {
-            $start=Get-RooIndustriesPowerShellStart (Join-Path $PSScriptRoot 'Remove-RooIndustriesAppx.ps1') @('-UserSid',[string]$identity.userSid,'-Package',[string]$identity.packageFullName)
+            $remover=Join-Path $PSScriptRoot 'Remove-RooIndustriesAppx.ps1'
+            $start=Get-RooIndustriesPowerShellStart $remover
             $exe=$start.filePath
             $arguments=$start.arguments
         } else {
@@ -68,6 +69,7 @@ try {
             risk=$classification.risk; dependencyReasons=@($classification.reasons)
         }
         $entry.commandLine=Get-RooIndustriesBulkCommandLine $entry
+        if ($identity.kind -eq 'appx') {$entry|Add-Member -NotePropertyName scriptSha256 -NotePropertyValue (Get-RooIndustriesBulkExecutableHash $remover)}
         $entries.Add($entry)|Out-Null
     }
     $result.status='preview'

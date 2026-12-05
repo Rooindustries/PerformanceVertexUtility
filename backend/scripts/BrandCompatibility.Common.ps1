@@ -453,8 +453,8 @@ function Get-RooIndustriesPowerShellStart {
     if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
     $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
     return @{
-        filePath = Join-Path $PSHOME 'powershell.exe'
+        filePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
         arguments = $all
-        commandLine = (@($all | ForEach-Object { if ($_ -match '[\s"]') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+        commandLine = (@($all | ForEach-Object { if ($_ -match '^$|[\s"]') { '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
     }
 }

@@ -7,6 +7,12 @@ if (-not $IsccPath) {
 if (-not $IsccPath) { throw 'Inno Setup 6 was not found.' }
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
+$protected = Join-Path $env:ProgramFiles ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
+$letters = @([char[]](82..90) | Where-Object { -not (Test-Path -LiteralPath ([string]$_ + ':\')) } | Select-Object -First 2 | ForEach-Object { [string]$_ + ':' })
+$subst = Join-Path ([Environment]::SystemDirectory) 'subst.exe'
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'This check needs an administrator PowerShell.' }
+if ($letters.Count -lt 2) { throw 'This check needs two free drive letters between R and Z.' }
+function Set-Folder([string]$Path, [string]$Sddl) { $acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetSecurityDescriptorSddlForm($Sddl); [IO.Directory]::CreateDirectory($Path) | Out-Null; Set-Acl -LiteralPath $Path -AclObject $acl }
 if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
@@ -15,10 +21,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $work
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
-    $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
+    $named = Join-Path $protected ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
     $copy = Join-Path $named 'app\RooIndustriesSetupCloseFixture.exe'
     [IO.Directory]::CreateDirectory((Split-Path $copy)) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $named 'temp')) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $named 'setup')) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $work 'Invoke-GovernorSetup.ps1'), (Join-Path $work 'RooIndustriesProcessStop.cs') -Destination (Join-Path $named 'setup')
     Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main() { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $copy -OutputType ConsoleApplication
     $start = [Diagnostics.ProcessStartInfo]::new($copy)
     $start.UseShellExecute = $false
@@ -28,13 +36,43 @@ try {
     try {
         $env:TEMP = Join-Path $named 'temp'
         $env:TMP = $env:TEMP
-        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
+        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/closescript="' + (Join-Path $named 'setup\Invoke-GovernorSetup.ps1') + '"'), ('/close="' + $copy + '"')) -PassThru
     } finally { $env:TEMP, $env:TMP = $savedTemp }
     try {
         $close.WaitForExit()
         $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
         Assert ($closeReport -contains 'close=1' -and $held.WaitForExit(15000)) ('Setup closes a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too: ' + ($closeReport -join ' '))
     } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
+    $trust = Join-Path $protected 'trust'
+    $adminOnly = 'O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    [IO.File]::WriteAllText((Join-Path $work 'probe.ps1'), "Set-Content -LiteralPath (Join-Path `$PSScriptRoot 'ran.txt') 'ran'`r`nexit 5`r`n")
+    [IO.Directory]::CreateDirectory((Join-Path $trust 'ok\setup')) | Out-Null
+    Set-Folder (Join-Path $trust 'open') ($adminOnly + '(A;OICI;0x1301bf;;;BU)')
+    [IO.Directory]::CreateDirectory((Join-Path $trust 'open\setup')) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $work 'probe.ps1') -Destination (Join-Path $trust 'open\setup')
+    Set-Folder (Join-Path $trust 'loose') $adminOnly
+    Copy-Item -LiteralPath (Join-Path $work 'probe.ps1') -Destination (Join-Path $trust 'loose')
+    $loose = Get-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1'); $loose.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('S-1-5-32-545', 'Write', 'Allow'))); Set-Acl -LiteralPath (Join-Path $trust 'loose\probe.ps1') -AclObject $loose
+    New-Item -ItemType Junction -Path (Join-Path $trust 'linked') -Target (Join-Path $trust 'ok\setup') | Out-Null
+    Set-Folder (Join-Path $trust 'rootopen') ($adminOnly + '(A;OICI;0x1200a9;;;BU)(A;;0x40;;;BU)')
+    Set-Folder (Join-Path $trust 'rootopen\setup') $adminOnly
+    Copy-Item -LiteralPath (Join-Path $work 'probe.ps1') -Destination (Join-Path $trust 'rootopen\setup')
+    Set-Folder (Join-Path $trust 'rootok') ($adminOnly + '(A;OICI;0x1200a9;;;BU)(A;OICIIO;0x1301bf;;;AU)(A;;0x4;;;AU)')
+    & $subst $letters[0] (Join-Path $trust 'rootopen'); & $subst $letters[1] (Join-Path $trust 'rootok')
+    $check = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/trust="' + $trust + '"'), ('/openroot=' + $letters[0]), ('/okroot=' + $letters[1])) -PassThru
+    $check.WaitForExit()
+    $trustReport = @(Get-Content -LiteralPath (Join-Path $work 'trust-report.txt'))
+    function Refusal([string]$Path) { ' Standard users can change ' + $Path + ', so setup did not run its helper from there.' }
+    $ok = Join-Path $trust 'ok\setup'
+    $made = Get-Acl -LiteralPath $ok
+    Assert ($trustReport -contains ('protect ' + $ok + ' 1 ') -and $made.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and $made.AreAccessRulesProtected -and -not @($made.Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18', 'S-1-5-32-544' }).Count) ('Setup makes its helper folder administrator- and SYSTEM-only: ' + $made.Sddl)
+    Assert ($trustReport -contains ('run ' + $ok + '\probe.ps1 in ' + $ok + ' ran=1 exit=5')) 'Setup runs a helper from that folder and passes its exit code through'
+    Assert ($trustReport -contains ('protect ' + (Join-Path $trust 'open\setup') + ' 0' + (Refusal (Join-Path $trust 'open'))) -and $trustReport -contains ('run ' + (Join-Path $trust 'open\setup\probe.ps1') + ' in ' + (Join-Path $trust 'open\setup') + ' refused' + (Refusal (Join-Path $trust 'open\setup'))) -and -not (Test-Path -LiteralPath (Join-Path $trust 'open\setup\ran.txt'))) 'Setup refuses a helper folder whose install folder standard users can change, and never runs the helper'
+    Assert ($trustReport -contains ('run ' + (Join-Path $trust 'loose\probe.ps1') + ' in ' + (Join-Path $trust 'loose') + ' refused' + (Refusal (Join-Path $trust 'loose\probe.ps1'))) -and -not (Test-Path -LiteralPath (Join-Path $trust 'loose\ran.txt'))) 'Setup refuses a helper file standard users can change in an administrator-only folder'
+    Assert ($trustReport -contains ('protect ' + (Join-Path $trust 'linked') + ' 0' + (Refusal (Join-Path $trust 'linked'))) -and $trustReport -contains ('run ' + (Join-Path $trust 'linked\probe.ps1') + ' in ' + (Join-Path $trust 'linked') + ' refused' + (Refusal (Join-Path $trust 'linked')))) 'Setup refuses a helper folder that is a link'
+    Assert ($trustReport -contains ('protect ' + $letters[0] + '\setup 0' + (Refusal ($letters[0] + '\'))) -and $trustReport -contains ('run ' + $letters[0] + '\setup\probe.ps1 in ' + $letters[0] + '\setup refused' + (Refusal ($letters[0] + '\'))) -and -not (Test-Path -LiteralPath (Join-Path $trust 'rootopen\setup\ran.txt'))) 'Setup refuses a drive whose root lets standard users delete or rename what it holds'
+    Assert ($trustReport -contains ('protect ' + $letters[1] + '\setup 1 ') -and $trustReport -contains ('run ' + $letters[1] + '\setup\probe.ps1 in ' + $letters[1] + '\setup ran=1 exit=5')) 'Setup accepts a drive whose root lets standard users only add folders, as the Windows drive does'
+    Assert ($trustReport -contains ('run ' + $ok + '\probe.ps1 in ' + $work + ' refused' + (Refusal $work))) 'Setup refuses a temp folder standard users can change'
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
@@ -77,6 +115,8 @@ try {
     $plain = @($report | Where-Object { $_ -match '^D ran=1 exit=0 ms=(\d+)$' })
     Assert ($plain.Count -eq 1 -and [int]([regex]::Match($plain[0], '\d+$').Value) -ge 11000) 'Setup''s plain wait on the same kind of script has no limit'
 } finally {
-    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    foreach ($letter in $letters) { if (Test-Path -LiteralPath ($letter + '\')) { & $subst $letter /D } }
+    if (Test-Path -LiteralPath (Join-Path $protected 'trust\linked')) { [IO.Directory]::Delete((Join-Path $protected 'trust\linked')) }
+    foreach ($folder in @($work, $protected)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
 }
-Assert (-not (Test-Path -LiteralPath $work)) 'The setup process check removes its folder'
+Assert (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $protected) -and -not @($letters | Where-Object { Test-Path -LiteralPath ($_ + '\') }).Count) 'The setup process check removes its folders and drive letters'
