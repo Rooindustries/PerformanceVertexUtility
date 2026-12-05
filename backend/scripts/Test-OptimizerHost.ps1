@@ -251,6 +251,8 @@ if($Scenario -eq 'RequestFiles'){
         try {Assert-ReleaseRefusesFixtures $repoRoot $install} catch {$built=$_.Exception.Message} finally {Remove-Item -LiteralPath (Split-Path $smuggled -Parent) -Recurse -Force}
         Assert ($built -clike '*accept test fixtures: app\RooIndustries.OptimizationSuite.App.dll.') 'The release build fails when any file it ships carries the fixtures allowed mark'
         Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles') -Destination (Join-Path $install 'backend') -Recurse
+        [IO.Directory]::CreateDirectory((Join-Path $install 'backend\catalogs'))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\catalogs\nvidia-profile-inspector-nip-catalog.json') -Destination (Join-Path $install 'backend\catalogs')
         $shipped=Join-Path $install 'backend\scripts'
         [IO.Directory]::CreateDirectory($shipped)|Out-Null
         $listed=@(Get-Content -LiteralPath (Join-Path $repoRoot 'tools\release\shipped-scripts.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_ -and -not $_.StartsWith('#')})
@@ -314,6 +316,13 @@ if($Scenario -eq 'RequestFiles'){
         $replayShas=@($replayOfficial,$replayCleanup|ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash})
         $replayManifest=Join-Path $caseRoot 'replay-manifest.json'
         [IO.File]::WriteAllText($replayManifest,(@{schemaVersion=1;appId='fixture';officialPreviewSha256=$replayShas[0];cleanupManifestSha256=$replayShas[1];fixtureRoot=$folder;status='success';executionStarted=$true;officialRunnerAttempted=$true;fileBackups=@()}|ConvertTo-Json -Compress))
+        $nvidiaExport=Join-Path $caseRoot 'nvidia-export.nip'
+        [IO.File]::WriteAllText($nvidiaExport,'inert')
+        $nvidiaRecords=@{}
+        foreach($real in $true,$false){
+            $nvidiaRecords[$real]=Join-Path $caseRoot ('nvidia-'+$(if($real){'real'}else{'mock'})+'-rollback.json')
+            [IO.File]::WriteAllText($nvidiaRecords[$real],([ordered]@{manifestId='nvidia-nip-rollback-base-profile-20260101-000000';schemaVersion=1;productName='Roo Industries';actionId='drivers.nvidiaNip.rollbackManifest';profileId='base-profile';profileName='Base profile';createdAtUtc='2026-01-01T00:00:00Z';exportPath=$nvidiaExport;exportCommand=$null;restoreActionId='drivers.nvidiaNip.restoreProfile';rollbackSupported=$true;exportBeforeImportRequired=$true;exportCompleted=$true;importAttempted=$true;importCompleted=$true;nvpiExecutionAllowedNow=$real}|ConvertTo-Json -Compress))
+        }
         $scriptCases=@(
             @('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution'),
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',$probe,'-AppId','fixture','-AllowFixtureExecution'),
@@ -415,6 +424,9 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$emptyKeyJournal,'-AppId','fixture'),
             @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$emptyKeyPlan,'-ReviewSha256',$emptyKeySha,'-JournalPath',(Join-Path $caseRoot 'empty-key-apply.json'),'-ConfirmApply'),
             @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$emptyShaderManifest),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$emptyKeyPlan,'-ReviewSha256',('0'*64),'-JournalPath',(Join-Path $caseRoot 'stale-apply.json'),'-ConfirmApply'),
+            @('Restore-NvidiaNipProfile.ps1','-RollbackManifestPath',$nvidiaRecords[$false]),
+            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId','base-profile','-RollbackManifestPath',$nvidiaRecords[$false]),
             @('Invoke-UninstallCleanupApplyPackage.ps1','-OfficialPreviewPath',$replayOfficial,'-CleanupManifestPath',$replayCleanup,'-RollbackManifestPath',$replayManifest,'-BackupRoot',(Join-Path $caseRoot 'replay-backup'),'-ApprovedAppId','fixture','-AllowedOfficialExecutablePath',$remover,'-OfficialPreviewSha256',$replayShas[0],'-CleanupManifestSha256',$replayShas[1],'-OfficialUninstallCommandApproved','-CleanupDeletionManifestApproved')
         )
         foreach($case in $scriptCases){
@@ -459,10 +471,12 @@ if($Scenario -eq 'RequestFiles'){
         $owner=Get-RooIndustriesOperationOwner
         $interrupted=Join-Path $caseRoot 'interrupted'
         [IO.Directory]::CreateDirectory($interrupted)|Out-Null
+        $saves=@{}
         function New-InterruptedSave([string]$Final,$Value){
             $temp=$Final+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
             [IO.File]::WriteAllText($temp,($Value|ConvertTo-Json -Depth 8 -Compress))
             [IO.File]::SetLastWriteTimeUtc($temp,[DateTime]::UtcNow.AddMinutes(-1))
+            $saves[$Final]=$temp
             return $temp
         }
         $fixtureQueueSave=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';plan=@{queueId='interrupted';owner=$owner;fixtureRoot=$folder;entries=@()};entries=@()}
@@ -470,21 +484,27 @@ if($Scenario -eq 'RequestFiles'){
         $null=New-InterruptedSave (Join-Path $interrupted 'request.json') @{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder}
         foreach($name in 'authority','leftovers','status'){$null=New-InterruptedSave (Join-Path $interrupted ($name+'.json')) $fixtureQueueSave}
         $null=New-InterruptedSave (Join-Path $interrupted 'resume.json') @{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;fixtureRoot=$folder;entries=@()};entries=@()}
+        $bothPlan=New-InterruptedSave (Join-Path $interrupted 'both-plan.json') @{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='ordinary';owner=$owner;entries=@()}}
+        $null=New-InterruptedSave (Join-Path $interrupted 'both-journal.json') @{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256='';plan=@{queueId='ordinary';owner=$owner;fixtureRoot='';fixtureUninstallKey='';entries=@()};entries=@()}
         $recoveryCases=@(
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',(Join-Path $interrupted 'authority.json'),'-AppId','fixture'),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',(Join-Path $interrupted 'leftovers.json'),'-AppId','fixture'),
             @('Invoke-BulkUninstall.ps1','-JournalPath',(Join-Path $interrupted 'status.json')),
             @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',(Join-Path $interrupted 'plan.json'),'-ReviewSha256',(Get-FileHash -LiteralPath $interruptedPlan -Algorithm SHA256).Hash,'-JournalPath',(Join-Path $caseRoot 'interrupted-apply.json'),'-ConfirmApply'),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',(Join-Path $interrupted 'request.json')),
-            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',(Join-Path $interrupted 'resume.json'),'-ConfirmApply')
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',(Join-Path $interrupted 'resume.json'),'-ConfirmApply'),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',(Join-Path $interrupted 'both-plan.json'),'-ReviewSha256',(Get-FileHash -LiteralPath $bothPlan -Algorithm SHA256).Hash,'-JournalPath',(Join-Path $interrupted 'both-journal.json'),'-ConfirmApply')
         )
         foreach($case in $recoveryCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
+            $finals=@($case|Where-Object {$saves.ContainsKey("$_")})
             $treeBefore=Get-TreeState $caseRoot
             $null=Get-FileEvents
             $output=Invoke-Shipped $shipped $case
-            $touched=@(Get-FileEvents)
-            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $touched.Count -eq 0) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' '+[IO.Path]::GetFileName($case[-1])+' that names fixture storage before it recovers the file into place or creates any file'+$(if($touched.Count){': '+($touched -join ', ')}))
+            $touched=@(Get-FileEvents|Where-Object {$_ -notin @($finals)+@($finals|ForEach-Object {$saves[$_]})})
+            foreach($final in $finals){if((Test-Path -LiteralPath $final) -and -not (Test-Path -LiteralPath $saves[$final])){[IO.File]::Move($final,$saves[$final])}}
+            $null=Get-FileEvents
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $touched.Count -eq 0) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' '+(@($finals|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ' and ')+' that names fixture storage, moves only those saved bytes into place and creates no other file'+$(if($touched.Count){': '+($touched -join ', ')}))
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
         $ordinaryQueue=Join-Path $interrupted 'ordinary.json'
@@ -522,10 +542,16 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-BulkUninstall.ps1','-JournalPath',$ordinaryJournal),
             @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$ordinaryManifest),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$appRequest),
-            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Apply','-ProfileId','base-profile','-ExecutorMode','Preview','-ConfirmApply'))){
+            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Apply','-ProfileId','base-profile','-ExecutorMode','Preview','-ConfirmApply'),
+            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId','base-profile','-RollbackManifestPath',$nvidiaRecords[$true]))){
             $output=Invoke-Shipped $shipped $case
             Assert ($output.Count -eq $shells.Count -and -not @($output|Where-Object {$_.Contains($refusal)}).Count) ('A release install runs '+$case[0]+' with the app''s own arguments without the fixture refusal')
         }
+        $bound=@(foreach($shell in $shells){
+            $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Restore-NvidiaNipProfile.ps1') -RollbackManifestPath $nvidiaRecords[$true] -OutputPath $out 2>&1}
+            if(Test-Path -LiteralPath $out){@(([IO.File]::ReadAllText($out)|ConvertFrom-Json).gates|Where-Object {$_.gateId -eq 'rollback-manifest-bound'})[0].satisfied;Remove-Item -LiteralPath $out -Force}
+        })
+        Assert ($bound.Count -eq $shells.Count -and -not @($bound|Where-Object {$_ -ne $true}).Count) 'A release install binds the rollback record a real NVIDIA apply saves, in the shape versions 0.10 to 0.11.2 wrote'
         $pauseState=Join-Path $caseRoot 'game-tune-state'
         [IO.Directory]::CreateDirectory($pauseState)|Out-Null
         [IO.File]::WriteAllText((Join-Path $pauseState 'test-pause-ms.txt'),'60000')
