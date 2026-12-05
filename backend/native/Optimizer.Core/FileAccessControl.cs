@@ -27,7 +27,7 @@ public static class FileAccessControl
     }
     internal static string FixturePath(string path)
     {
-        path = FileLease.NormalizePath(path);
+        path = FileLease.NormalizePath(RuntimeEnvironment.Fixture(path));
         var relative = Path.GetRelativePath(Path.GetTempPath(), path).Split(Path.DirectorySeparatorChar);
         if (relative.Length < 2 || !System.Text.RegularExpressions.Regex.IsMatch(relative[0], "^roo-industries-file-controls-[a-f0-9]{32}$")) throw new InvalidDataException("File permission fixtures must remain in their disposable temporary root.");
         return path;

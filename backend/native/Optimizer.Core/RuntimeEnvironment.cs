@@ -59,6 +59,13 @@ public static class RuntimeEnvironment
     public static readonly bool Release = false;
 #endif
 
+    public static string Fixture(string path) =>
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
+        path;
+#else
+        Release ? throw new InvalidDataException("This build of the app does not accept test fixtures.") : path;
+#endif
+
     private static readonly string[] MachineNames = ["OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"];
     private static readonly string[] DeveloperPrefixes = [BrandCompatibility.LegacyEnvironmentPrefix];
     private static readonly string[] DeveloperNames = ["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_X86", "DOTNET_ROOT_ARM64", "DOTNET_ROOT(x86)"];
