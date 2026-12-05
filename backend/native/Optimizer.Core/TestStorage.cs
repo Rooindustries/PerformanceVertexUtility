@@ -34,6 +34,7 @@ public static class TestStorage
 
     public static bool HoldsAppData(string child)
     {
+        if (DataRoot is null) _ = RegistryRoot;
         Data(child);
         return DataRoot is not null || Redirected;
     }
