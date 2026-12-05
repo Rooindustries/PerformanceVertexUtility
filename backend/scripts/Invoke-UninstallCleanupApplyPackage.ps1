@@ -11,7 +11,6 @@ param(
     [string]$OfficialRunnerWorkingDirectory = '',
     [string[]]$ExactTargetAllowlist = @(),
     [string]$BackupRoot = '',
-    [string]$DataRoot = '',
     [string]$RollbackManifestPath = '',
     [string]$OutputPath = '',
     [int]$TimeoutSeconds = 30,
@@ -154,8 +153,7 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
-    if ($DataRoot -and $FixtureDataRoot -and [IO.Path]::GetFullPath($DataRoot) -ine [IO.Path]::GetFullPath($FixtureDataRoot)) { throw 'DataRoot and FixtureDataRoot name different folders.' }
-    Use-RooIndustriesFixtureData $(if ($FixtureDataRoot) { $FixtureDataRoot } else { $DataRoot }) $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -Fixture:([bool]$FixtureRoot)
+    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -Fixture:([bool]$FixtureRoot)
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data

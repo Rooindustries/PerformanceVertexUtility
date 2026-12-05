@@ -113,12 +113,9 @@ public sealed partial class LiveDataService
     private static readonly JsonSerializerOptions JsonOptions = JsonTolerance.CreateOptions();
     private readonly Lazy<OptimizerService> _operations;
 
-    private readonly string? _operationsRoot;
-
     public LiveDataService(BackendLocator locator, string? recoveryDirectory = null, string? operationsRoot = null)
     {
         _locator = locator;
-        _operationsRoot = operationsRoot;
         _operations = new(() => new OptimizerService(locator, operationsRoot));
         _recoveryDirectory = recoveryDirectory ?? Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "settings");
         _recoveryKey = Path.GetFullPath(_recoveryDirectory);
@@ -687,7 +684,6 @@ public sealed partial class LiveDataService
                 ("-BackupRoot", Path.Combine(runRoot, "backup")),
                 ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
             };
-            if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
             {
