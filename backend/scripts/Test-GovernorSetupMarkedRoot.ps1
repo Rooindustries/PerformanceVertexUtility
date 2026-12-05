@@ -353,11 +353,13 @@ $tools=@(
 $computed=@($calls|Where-Object {$_ -like 'computed *'})
 $message='Setup launches only its own tools, by their own paths: '+($computed -join ', ')
 Check (($computed -join '|') -ceq ($tools -join '|')) $message
-$pinFile=Join-Path $repoRoot 'tools/validation/Governor/setup-token-pin.txt'
-$pin=& (Join-Path $repoRoot 'tools/validation/Governor/Get-SetupTokenPin.ps1')
-$pinned=[IO.File]::ReadAllText($pinFile).Replace("`r`n","`n")
-$changed=@(Compare-Object ($pinned -split "`n") ($pin -split "`n") -CaseSensitive|ForEach-Object {$_.SideIndicator+' '+$_.InputObject})
-Check ($pin -ceq $pinned) ('Setup''s whole parsed script matches its pinned token listing: '+($changed -join ', '))
+$parseErrors=$null
+[void][Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$parseErrors)
+$sevenErrors=@(& pwsh -NoProfile -NonInteractive -Command "`$e=`$null;[void][Management.Automation.Language.Parser]::ParseFile('$fullSetup',[ref]`$null,[ref]`$e);`$e|ForEach-Object {`$_.Message}")
+$parsed=$LASTEXITCODE -eq 0 -and @($parseErrors).Count -eq 0 -and $sevenErrors.Count -eq 0
+Check $parsed ('Setup parses with no errors in this PowerShell and in PowerShell 7: '+((@($parseErrors|ForEach-Object {$_.Message})+$sevenErrors) -join ', '))
+$hash=(Get-FileHash -LiteralPath $fullSetup -Algorithm SHA256).Hash
+Check ($hash -eq '7DC0429E4A30EDEAEA97859755E98ECFED8A7184378A3EC7BCEB73B76109B7C1') ('Setup''s exact bytes match their pinned SHA-256: '+$hash)
 try {
     $hostDirectory=Join-Path $app 'backend\bin\optimizer'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
