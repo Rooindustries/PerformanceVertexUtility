@@ -96,6 +96,7 @@ function Get-StandbyHelperBuildPlan {
 }
 
 try {
+    Use-RooIndustriesFixtureData -Fixture:$AllowDisposableFixtureApply -AllowFixtureExecution:$AllowDisposableFixtureApply
     $realRequested = [bool]$AllowRealSystemExecution
     $requiresRealFlag = ($OptimizationId -in @('timer-resolution','power-plan') -or (-not [string]::IsNullOrWhiteSpace($ServiceShimPath)) -or ($OptimizationId -eq 'shader-cache-cleanup' -and [bool]$ConfirmApply))
     $gates = @(

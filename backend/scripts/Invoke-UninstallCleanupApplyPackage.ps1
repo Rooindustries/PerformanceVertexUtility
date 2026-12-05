@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$OfficialPreviewPath = '',
     [string]$CleanupManifestPath = '',

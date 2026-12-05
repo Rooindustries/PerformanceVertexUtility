@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
+$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 $caseEvidence = New-Object System.Collections.Generic.List[object]
@@ -68,7 +70,7 @@ function Get-PathEvidence {
 
 function Invoke-RestoreCase {
     param([object]$Case)
-    $result = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $Case.manifest -ConfirmApply -AllowDisposableFixtureApply)
+    $result = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $Case.manifest -ConfirmApply -AllowDisposableFixtureApply)
     $manifest = Get-Content -LiteralPath $Case.manifest -Raw | ConvertFrom-Json
     $caseEvidence.Add([pscustomobject]@{
         name = $Case.name; manifest = $manifest; result = $result
@@ -131,14 +133,14 @@ try {
         warnings = @(); errors = @()
     } | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
-    $apply = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -FixtureRoot $tempRoot -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved)
+    $apply = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -FixtureRoot $tempRoot -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved)
     if ($apply.status -eq 'success' -and $apply.summary.deletedCount -eq 2 -and -not (Test-Path -LiteralPath $folderTarget) -and -not (Test-Path -LiteralPath $fileTarget) -and (Test-Path -LiteralPath $apply.rollback.rollbackManifestPath)) {
         Add-Pass 'Cleanup fixture apply backed up and deleted disposable file and folder targets'
     } else {
         Add-Failure 'Cleanup fixture apply did not produce expected backup/delete state'
     }
 
-    $restore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $apply.rollback.rollbackManifestPath -ConfirmApply -AllowDisposableFixtureApply)
+    $restore = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $apply.rollback.rollbackManifestPath -ConfirmApply -AllowDisposableFixtureApply)
     if ($restore.status -eq 'success' -and $restore.summary.restoredCount -eq 2 -and (Test-Path -LiteralPath $folderFile) -and (Test-Path -LiteralPath $fileTarget) -and (Get-Content -LiteralPath $folderFile -Raw).Trim() -eq 'folder payload' -and (Get-Content -LiteralPath $fileTarget -Raw).Trim() -eq 'file payload') {
         Add-Pass 'Cleanup fixture restore rehydrated copied file and folder backups through rollback manifest'
     } else {
@@ -274,7 +276,7 @@ try {
     try {
         [IO.Directory]::CreateDirectory($plainRoot) | Out-Null
         $plainArgs = @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $manifestPath; FixtureRoot = $plainRoot }
-        $plainPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') @plainArgs)
+        $plainPreview = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-UninstallCleanupExecution.ps1') @plainArgs)
         $plainGate = @($plainPreview.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
         if ($plainGate.Count -eq 1 -and $plainGate[0].name -eq 'Fixture root is inside temp' -and $plainGate[0].satisfied) {
             Add-Pass 'Without the disposable fixture switch, cleanup fixture preview keeps its earlier temp-root gate'
@@ -282,7 +284,7 @@ try {
         $plainManifest = Join-Path $plainRoot 'rollback.json'
         foreach ($case in @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))) {
             ([pscustomobject]@{ manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @() } | ConvertTo-Json) | Set-Content -LiteralPath $plainManifest -Encoding UTF8
-            $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
+            $plainRestore = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $plainManifest -ConfirmApply)
             $restoreGate = @($plainRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
             $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp' -and $restoreGate[0].reason -eq 'Fixture restore root must be under the OS temp path.' -and $restoreGate[0].satisfied -eq $case[2]
             if ($plainRestore.status -eq 'blocked' -and $earlierRestore) {
@@ -314,7 +316,7 @@ try {
         $approvals = @{ ConfirmApply = $true; AllowDisposableFixtureApply = $true }
         $approvals += @{ OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true }
         $approvals += @{ OfficialPreviewPath = $officialPath; CleanupManifestPath = $linkedManifest; FixtureRoot = $applyCase.root }
-        $executor = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1'
+        $executor = Join-Path $scriptsRoot 'Invoke-UninstallCleanupExecution.ps1'
         $applyCase.result = ConvertFrom-ScriptJson (& $executor @approvals)
         $restoreCase = $linkCases[1]
         $replacement = Join-Path $tempRoot 'linked-restore-backup.txt'
@@ -325,7 +327,7 @@ try {
         $rollback += @{ fileBackups = @($backup) }
         $rollbackPath = Join-Path $tempRoot 'linked-rollback.json'
         $rollback | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rollbackPath -Encoding UTF8
-        $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+        $restoreScript = Join-Path $scriptsRoot 'Restore-UninstallCleanupExecution.ps1'
         $restoreCase.result = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $rollbackPath -ConfirmApply -AllowDisposableFixtureApply)
         $labels = @{ 'linked-apply' = 'apply through a linked fixture root'; 'linked-restore' = 'restore into a linked fixture root' }
         foreach ($case in $linkCases) {
@@ -376,6 +378,7 @@ $evidence = [ordered]@{
 $evidence | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $EvidencePath -Encoding UTF8
 Write-Host "Evidence: $EvidencePath"
 
+Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Uninstall cleanup restore validation completed. $($passes.Count) checks passed."

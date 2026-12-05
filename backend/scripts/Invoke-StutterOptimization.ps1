@@ -23,6 +23,7 @@ $rollbackManifestPath = $null
 $resolvedBackupRoot = $null
 
 try {
+    Use-RooIndustriesFixtureData -Fixture:$AllowDisposableFixtureApply -AllowFixtureExecution:$AllowDisposableFixtureApply
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId

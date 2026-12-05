@@ -57,7 +57,7 @@ try {
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }
-    Use-RooIndustriesFixtureData '' $FixtureMarkerKey -AllowFixtureExecution:$AllowDisposableFixtureApply
+    Use-RooIndustriesFixtureData '' $FixtureMarkerKey -AllowFixtureExecution:$AllowDisposableFixtureApply -Fixture:$AllowDisposableFixtureApply
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath

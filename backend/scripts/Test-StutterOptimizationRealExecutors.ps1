@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
+$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -72,7 +74,7 @@ $cleanupDone = $false
 try {
     New-RooIndustriesFixtureFolder $tempRoot
 
-    $timer = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId timer-resolution -ConfirmApply -AllowRealSystemExecution -UserApproved -TimerDurationMilliseconds 50 -TimeoutSeconds 10)
+    $timer = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId timer-resolution -ConfirmApply -AllowRealSystemExecution -UserApproved -TimerDurationMilliseconds 50 -TimeoutSeconds 10)
     $timerStep = @($timer.executionSequence | Where-Object { $_.step -eq 'timer-resolution-bounded-session' }) | Select-Object -First 1
     $timerSuccess = ($timer.status -eq 'success')
     $timerLimitedWithEvidence = ($timer.status -eq 'capability-limited' -and (Test-TimerCapabilityFailureEvidence $timer))
@@ -82,7 +84,7 @@ try {
         Add-Failure 'Timer resolution real executor did not prove bounded restore behavior or exact failure evidence'
     }
 
-    $power = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId power-plan -ConfirmApply -AllowRealSystemExecution -UserApproved -TimeoutSeconds 15)
+    $power = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId power-plan -ConfirmApply -AllowRealSystemExecution -UserApproved -TimeoutSeconds 15)
     $powerSuccess = ($power.status -eq 'success')
     $powerLimitedWithEvidence = ($power.status -eq 'capability-limited' -and (Test-PowerCapabilityFailureEvidence $power))
     if (($powerSuccess -or $powerLimitedWithEvidence) -and $power.capabilities.exportImportPathUsed -eq $true -and $power.summary.willPersist -eq $false -and $power.summary.willLaunchForbiddenUtility -eq $false -and $power.summary.nextEngineeringStep -and ($power.capabilities.restoreAttempted -eq $true -or $powerLimitedWithEvidence) -and -not (Test-Path -LiteralPath ([string]$power.capabilities.temporaryPowFilePath))) {
@@ -91,7 +93,7 @@ try {
         Add-Failure 'Power plan real executor did not prove export/import reversible flow or exact failure evidence'
     }
 
-    $standby = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId standby-memory -UserApproved)
+    $standby = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId standby-memory -UserApproved)
     if ($standby.status -eq 'helper-required' -and $standby.capabilities.readOnlyCountersImplemented -eq $true -and $standby.capabilities.oneShotClearRunnerScaffolded -eq $true -and $standby.capabilities.helperSourceExists -eq $true -and $standby.capabilities.helperBuildScriptExists -eq $true -and $standby.capabilities.helperBuildPlan.capabilities.sourceExists -eq $true -and $standby.capabilities.helperElevationCommand -and $standby.summary.nextEngineeringStep) {
         Add-Pass 'Standby memory executor reports read-only counters, helper source, build plan, and elevation command'
     } else {
@@ -100,7 +102,7 @@ try {
     $standbyBuildPlan = $standby.capabilities.helperBuildPlan
     if ($standbyBuildPlan.capabilities.toolchainDetected -eq $true) {
         $helperOutput = Join-Path $tempRoot 'standby-helper\RooIndustriesStandbyMemoryHelper.exe'
-        $helperBuild = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Build-StandbyMemoryHelper.ps1') -Build -HelperOutputPath $helperOutput -TimeoutSeconds 30)
+        $helperBuild = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Build-StandbyMemoryHelper.ps1') -Build -HelperOutputPath $helperOutput -TimeoutSeconds 30)
         if ($helperBuild.status -eq 'success' -and $helperBuild.capabilities.buildSucceeded -eq $true -and $helperBuild.capabilities.helperLaunchAttempted -eq $false -and (Test-Path -LiteralPath $helperOutput)) {
             Add-Pass 'Standby memory helper builds to a disposable temp executable when csc toolchain is present'
         } else {
@@ -119,20 +121,20 @@ try {
     New-Item -ItemType Directory -Path $shaderCacheRoot -Force | Out-Null
     $shaderFile = Join-Path $shaderCacheRoot 'a.bin'
     Set-Content -LiteralPath $shaderFile -Value 'shader cache' -Encoding UTF8
-    $shader = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderRoot -UserApproved)
+    $shader = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderRoot -UserApproved)
     if ($shader.status -eq 'success' -and $shader.capabilities.realPathPlannerImplemented -eq $true -and $shader.capabilities.sameBackupDeleteRestorePlanner -eq $true -and $shader.capabilities.realDeletionAttempted -eq $false -and (Test-Path -LiteralPath $shaderFile)) {
         Add-Pass 'Shader cache real-path readiness uses backup/delete/restore planner without deleting real-path files'
     } else {
         Add-Failure 'Shader cache real-path readiness did not preserve files or expose planner proof'
     }
-    $unapprovedDelete = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderCacheRoot -ConfirmApply -AllowRealSystemExecution)
+    $unapprovedDelete = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderCacheRoot -ConfirmApply -AllowRealSystemExecution)
     $approvalGate = @($unapprovedDelete.gates | Where-Object { $_.gateId -eq 'explicit-user-approval' })
     if ($unapprovedDelete.status -eq 'blocked' -and $approvalGate.Count -eq 1 -and $approvalGate[0].blocking -and $unapprovedDelete.capabilities.approvalGatedDeletePathExecuted -eq $false -and (Test-Path -LiteralPath $shaderFile)) {
         Add-Pass 'Shader cache real executor keeps files when explicit approval is missing'
     } else {
         Add-Failure 'Shader cache real executor deleted files without explicit approval'
     }
-    $realExecutor = Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1'
+    $realExecutor = Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1'
     $realApproval = @{ OptimizationId = 'shader-cache-cleanup'; ShaderCacheRoot = $shaderCacheRoot; ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
     $unswitchedDelete = ConvertFrom-ScriptJson (& $realExecutor @realApproval)
     if ($unswitchedDelete.capabilities.approvalGatedDeletePathExecuted -eq $false -and (Test-Path -LiteralPath $shaderFile)) {
@@ -147,7 +149,7 @@ try {
     } else {
         Add-Failure 'Shader cache real executor did not validate approval-gated delete path'
     }
-    $shaderRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $rollbackPath -ConfirmApply -AllowDisposableFixtureApply)
+    $shaderRestore = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $rollbackPath -ConfirmApply -AllowDisposableFixtureApply)
     if ($shaderRestore.status -eq 'success' -and (Test-Path -LiteralPath $shaderFile)) {
         Add-Pass 'Shader cache approval-gated delete path restores through rollback manifest'
     } else {
@@ -155,7 +157,7 @@ try {
     }
 
     $serviceName = (Get-Service | Select-Object -First 1).Name
-    $service = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName $serviceName -UserApproved)
+    $service = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName $serviceName -UserApproved)
     $serviceRecord = @($service.executionSequence[0].services) | Select-Object -First 1
     if ($service.status -eq 'success' -and $service.capabilities.serviceAnalyzerImplemented -eq $true -and $service.capabilities.realPauseRunnerLayerReady -eq $true -and $service.capabilities.realPauseAttempted -eq $false -and $serviceRecord.exists -eq $true) {
         Add-Pass 'Service pause real executor analyzes service status and dependencies without pausing real service'
@@ -169,7 +171,7 @@ param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
 (`$Rest -join '|') | Add-Content -LiteralPath '$($serviceLog.Replace("'", "''"))'
 exit 0
 "@ | Set-Content -LiteralPath $serviceShim -Encoding UTF8
-    $serviceShimRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName 'FixtureService' -ServiceShimPath $serviceShim -ConfirmApply -AllowRealSystemExecution -UserApproved)
+    $serviceShimRun = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName 'FixtureService' -ServiceShimPath $serviceShim -ConfirmApply -AllowRealSystemExecution -UserApproved)
     $shimLog = if (Test-Path -LiteralPath $serviceLog) { @(Get-Content -LiteralPath $serviceLog) } else { @() }
     if ($serviceShimRun.status -eq 'success' -and $serviceShimRun.capabilities.serviceShimRunnerExecuted -eq $true -and $shimLog.Count -eq 3 -and $shimLog[0] -match 'service-backup' -and $shimLog[1] -match 'service-pause' -and $shimLog[2] -match 'service-restore') {
         Add-Pass 'Service pause real executor validates backup/pause/restore runner through harmless shim'
@@ -201,6 +203,7 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 
 Add-Pass 'Stutter real executor validation did not launch gaming toggles, WinUtil, cleanup, registry, service edit, driver, or forbidden tweak utilities'
 
+Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Stutter real executor validation completed. $($passes.Count) checks passed."

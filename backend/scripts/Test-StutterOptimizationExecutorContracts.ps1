@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
+$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -73,21 +75,21 @@ try {
     $mockShim = Join-Path $tempRoot 'stutter-mock.ps1'
     New-StutterRunnerShim $mockShim $mockLog
 
-    $preview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory)
+    $preview = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory)
     if ($preview.status -eq 'preview' -and $preview.summary.willRunMockRunner -eq $false -and $preview.summary.willRunRealSystemAction -eq $false -and @($preview.executionSequence).Count -eq 0) {
         Add-Pass 'Stutter optimization executor default call is preview-only and runs no command'
     } else {
         Add-Failure 'Stutter optimization executor default call was not preview-only'
     }
 
-    $standby = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory -ExecutorMode Mock -MockRunnerPath $mockShim -ConfirmApply -UserApproved -BackupCompleted)
+    $standby = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory -ExecutorMode Mock -MockRunnerPath $mockShim -ConfirmApply -UserApproved -BackupCompleted)
     if ($standby.status -eq 'success' -and $standby.summary.willRunMockRunner -eq $true -and $standby.summary.willRunRealSystemAction -eq $false -and @($standby.executionSequence).Count -eq 1 -and @($standby.executionSequence)[0].step -eq 'standby-clear') {
         Add-Pass 'Stutter executor mock path abstracts standby memory clearing without real system action'
     } else {
         Add-Failure 'Stutter executor standby mock path did not expose expected contract'
     }
 
-    $timer = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId timer-resolution -ExecutorMode Mock -MockRunnerPath $mockShim -ConfirmApply -UserApproved -BackupCompleted)
+    $timer = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId timer-resolution -ExecutorMode Mock -MockRunnerPath $mockShim -ConfirmApply -UserApproved -BackupCompleted)
     if ($timer.status -eq 'success' -and @($timer.executionSequence).Count -eq 2 -and @($timer.executionSequence)[0].step -eq 'timer-start' -and @($timer.executionSequence)[1].step -eq 'timer-stop-restore') {
         Add-Pass 'Stutter executor mock path proves timer start and restore lifecycle'
     } else {
@@ -96,14 +98,14 @@ try {
 
     $powerPlan = Join-Path $tempRoot 'UltimateFixture.pow'
     Set-Content -LiteralPath $powerPlan -Value 'fixture power plan' -Encoding UTF8
-    $power = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId power-plan -ExecutorMode Mock -MockRunnerPath $mockShim -PowerPlanPath $powerPlan -PowerSchemeGuid '11111111-2222-3333-4444-555555555555' -ExactTargetAllowlist $powerPlan -ConfirmApply -UserApproved -BackupCompleted)
+    $power = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId power-plan -ExecutorMode Mock -MockRunnerPath $mockShim -PowerPlanPath $powerPlan -PowerSchemeGuid '11111111-2222-3333-4444-555555555555' -ExactTargetAllowlist $powerPlan -ConfirmApply -UserApproved -BackupCompleted)
     if ($power.status -eq 'success' -and @($power.executionSequence).Count -eq 3 -and @($power.executionSequence)[0].step -eq 'power-import' -and @($power.executionSequence)[1].step -eq 'power-select' -and @($power.executionSequence)[2].step -eq 'power-restore') {
         Add-Pass 'Stutter executor mock path proves power plan import, selection, and restore contract'
     } else {
         Add-Failure 'Stutter executor power plan mock path did not prove import/select/restore'
     }
 
-    $service = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId service-pause-preview -ExecutorMode Mock -MockRunnerPath $mockShim -ServiceName @('FixtureUpdater') -ConfirmApply -UserApproved -BackupCompleted)
+    $service = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId service-pause-preview -ExecutorMode Mock -MockRunnerPath $mockShim -ServiceName @('FixtureUpdater') -ConfirmApply -UserApproved -BackupCompleted)
     if ($service.status -eq 'success' -and @($service.executionSequence).Count -eq 2 -and @($service.executionSequence)[0].step -eq 'service-pause' -and @($service.executionSequence)[1].step -eq 'service-restore') {
         Add-Pass 'Stutter executor mock path proves service pause and restore contract'
     } else {
@@ -118,7 +120,7 @@ try {
     Set-Content -LiteralPath $shaderFileA -Value 'nvidia cache' -Encoding UTF8
     Set-Content -LiteralPath $shaderFileB -Value 'directx cache' -Encoding UTF8
 
-    $blockedFixture = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -ConfirmApply -UserApproved -BackupCompleted)
+    $blockedFixture = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -ConfirmApply -UserApproved -BackupCompleted)
     $fixtureFlagGate = @($blockedFixture.gates | Where-Object { $_.gateId -eq 'fixture-explicit-flag' }) | Select-Object -First 1
     if ($blockedFixture.status -eq 'blocked' -and $fixtureFlagGate.blocking -eq $true -and @(Get-ChildItem -LiteralPath $shaderRoot -Recurse -File).Count -eq 2) {
         Add-Pass 'Stutter executor blocks shader fixture apply without disposable-fixture flag'
@@ -127,14 +129,14 @@ try {
     }
 
     $fixtureRollback = Join-Path $tempRoot 'shader-executor-rollback.json'
-    $fixture = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -RollbackManifestPath $fixtureRollback -ConfirmApply -UserApproved -BackupCompleted -AllowDisposableFixtureApply)
+    $fixture = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -RollbackManifestPath $fixtureRollback -ConfirmApply -UserApproved -BackupCompleted -AllowDisposableFixtureApply)
     if ($fixture.status -eq 'success' -and $fixture.summary.willRunFixtureApply -eq $true -and $fixture.summary.willRunRealSystemAction -eq $false -and $fixture.summary.willLaunchUtilities -eq $false -and @($fixture.executionSequence).Count -eq 1 -and (Test-Path -LiteralPath $fixtureRollback) -and @(Get-ChildItem -LiteralPath $shaderRoot -File -Recurse | Where-Object { $_.FullName -notlike '*_roo-shader-cache-backup*' }).Count -eq 0) {
         Add-Pass 'Stutter executor fixture path deletes only disposable shader cache files and writes rollback manifest'
     } else {
         Add-Failure 'Stutter executor shader fixture path did not produce expected disposable cleanup proof'
     }
     $restorePath = [string]$fixture.rollbackManifest.fixtureRollback.rollbackManifestPath
-    $restore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $restorePath -ConfirmApply -AllowDisposableFixtureApply)
+    $restore = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Restore-StutterOptimization.ps1') -RollbackManifestPath $restorePath -ConfirmApply -AllowDisposableFixtureApply)
     if ($restore.status -eq 'success' -and $restore.summary.restoredCount -eq 2 -and @(Get-ChildItem -LiteralPath $shaderRoot -Recurse -File | Where-Object { $_.FullName -notlike '*_roo-shader-cache-backup*' }).Count -eq 2) {
         Add-Pass 'Stutter executor fixture rollback rehydrates disposable shader cache files'
     } else {
@@ -144,7 +146,7 @@ try {
     $shortRoot = Join-Path ([IO.Path]::GetPathRoot($tempRoot)) ('rl' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $longRollback = Join-Path $shortRoot (('m' * 216) + '.json')
     try {
-        $long = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -RollbackManifestPath $longRollback -ConfirmApply -UserApproved -BackupCompleted -AllowDisposableFixtureApply)
+        $long = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId shader-cache-cleanup -ExecutorMode Fixture -ShaderCacheRoot $shaderRoot -ExactTargetAllowlist @($shaderFileA, $shaderFileB) -RollbackManifestPath $longRollback -ConfirmApply -UserApproved -BackupCompleted -AllowDisposableFixtureApply)
         if ($long.status -eq 'success' -and (Test-Path -LiteralPath $longRollback)) {
             Add-Pass 'Stutter executor saves a rollback manifest whose name is 221 characters long'
         } else {
@@ -154,7 +156,7 @@ try {
         if (Test-Path -LiteralPath $shortRoot) { Remove-Item -LiteralPath $shortRoot -Recurse -Force }
     }
 
-    $realRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory -ExecutorMode Real -ConfirmApply -UserApproved -BackupCompleted -AllowRealSystemExecution)
+    $realRun = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationExecutor.ps1') -OptimizationId standby-memory -ExecutorMode Real -ConfirmApply -UserApproved -BackupCompleted -AllowRealSystemExecution)
     $realGate = @($realRun.gates | Where-Object { $_.gateId -eq 'real-system-runner-implemented' }) | Select-Object -First 1
     if ($realRun.status -ne 'blocked' -and $realGate.satisfied -eq $true -and $realRun.capabilities.realSystemRunnerImplemented -eq $true -and $realRun.summary.willRunRealSystemAction -eq $true) {
         Add-Pass 'Stutter executor real mode delegates to implemented per-action real executor'
@@ -193,6 +195,7 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 
 Add-Pass 'Stutter executor validation did not launch gaming toggles, WinUtil, timer, power, service, cleanup, or tweak utilities'
 
+Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Stutter executor validation completed. $($passes.Count) checks passed."
