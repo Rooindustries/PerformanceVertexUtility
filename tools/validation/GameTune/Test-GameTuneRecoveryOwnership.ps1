@@ -13,6 +13,8 @@ New-Item -ItemType Directory -Path $engine -Force | Out-Null
 foreach ($name in @('GameTuneSession.Common.ps1', 'ProcessProfile.Common.ps1', 'GovernorOwnership.Common.ps1', 'BrandCompatibility.Common.ps1', 'OperationState.Common.ps1', 'Stop-GameTuneSession.ps1', 'Get-GameTuneSessionStatus.ps1')) {
     Copy-Item -LiteralPath (Join-Path $Source "backend/scripts/$name") -Destination (Join-Path $engine $name)
 }
+New-Item -ItemType Directory -Path (Join-Path $Out 'bin/optimizer') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'backend/bin/optimizer/Optimizer.Core.dll') -Destination (Join-Path $Out 'bin/optimizer')
 Add-Type -TypeDefinition @'
 using System;
 public static class RooIndustriesNativeProcessControl {

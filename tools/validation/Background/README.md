@@ -141,7 +141,11 @@ in-memory process reads and writes, ends the script between two control writes t
 a kill would, then asks the real Restore rules (`Get-RooIndustriesAppliedControlValue`
 and `Split-RooIndustriesLeftAsSetRestoreChanges`) about the backup left on disk. Every
 control written before the cut must be restorable, and every unwritten one must need no
-write. Pass `-Source` to check another source copy.
+write. Pass `-Source` to check another source copy. The copied scripts read the
+development helper the way a development install does, so build it into the source's
+`backend/bin/optimizer` first (`backend/scripts/Build-OptimizerHost.ps1` on Windows; on Linux
+`dotnet build backend/native/Optimizer.Core/Optimizer.Core.csproj -p:EnableWindowsTargeting=true
+-o backend/bin/optimizer`).
 
 Direction checks must catch Windows CPU enum values being mistaken for priority
 order, a low CPU value suppressing independently needed I/O or memory changes,

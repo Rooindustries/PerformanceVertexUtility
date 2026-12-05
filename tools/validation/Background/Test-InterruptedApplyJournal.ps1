@@ -9,6 +9,8 @@ $checks = New-Object System.Collections.Generic.List[object]
 $engine = Join-Path $Out 'engine'
 New-Item -ItemType Directory -Path $engine -Force | Out-Null
 Copy-Item -Path (Join-Path $Source 'backend/scripts/*.ps1') -Destination $engine
+New-Item -ItemType Directory -Path (Join-Path $Out 'bin/optimizer') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'backend/bin/optimizer/Optimizer.Core.dll') -Destination (Join-Path $Out 'bin/optimizer')
 @'
 if ($env:ROO_INDUSTRIES_APPLY_FIXTURE) { $global:RooIndustriesApplyFixture = Get-Content -LiteralPath $env:ROO_INDUSTRIES_APPLY_FIXTURE -Raw | ConvertFrom-Json }
 function Get-Process {

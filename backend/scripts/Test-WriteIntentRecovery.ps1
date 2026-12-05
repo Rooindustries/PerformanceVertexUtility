@@ -359,6 +359,8 @@ try {
     $patched = Join-Path $root 'readback-throws'
     Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $patched 'scripts') -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $patched 'profiles') -Recurse
+    [IO.Directory]::CreateDirectory((Join-Path $patched 'bin\optimizer')) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\bin\optimizer\Optimizer.Core.dll') -Destination (Join-Path $patched 'bin\optimizer')
     $writer = Join-Path $patched 'scripts\ProcessProfile.Common.ps1'
     $readback = '        $actual = Get-RooIndustriesProcessControlReadback $Process $control'
     $text = [IO.File]::ReadAllText($writer)
