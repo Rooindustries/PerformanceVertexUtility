@@ -72,7 +72,7 @@ try {
     $coreText=[Text.Encoding]::Unicode.GetString($core)+[Text.Encoding]::Unicode.GetString($core,1,$core.Length-1)
     Assert ($coreText.Contains('roo-industries-fixture.marker')) 'The test helper carries the tweak fixture folder'
     $fixture=Join-Path $work 'fixture.json'
-    $null=& $wrapper -Action CreateFixture -FixturePath $fixture -ConfirmApply -DotNetPath $DotNetPath
+    $null=& $wrapper -Action CreateFixture -FixturePath $fixture -ConfirmApply -DotNetPath $DotNetPath -AllowFixtureExecution
     $OutputEncoding=[Text.UTF8Encoding]::new($false)
     $constructor=Join-Path $work 'constructor.json'
     $edge=@{Section='User';Path='SOFTWARE\Policies\Microsoft\Edge';Name='AIGenThemesEnabled';ValueOn='1';ValueOff='0'}
@@ -155,8 +155,8 @@ try {
     Assert ($replayed.status -eq 'completed' -and -not $replayed.changed -and $replayed.evidence.data.replayed) 'Capability retry reports that it did not write settings again'
     $empty=Join-Path $work 'empty.json';[IO.File]::WriteAllText($empty,'[]')
     $restore=Join-Path $work 'restore.json'
-    $null=& $wrapper -Action Preview -FixturePath $fixture -ProfileId 'route-test' -SelectionsPath $empty -OutputPath $restore -DotNetPath $DotNetPath
-    $restored=Read-Json (& $wrapper -Action Restore -FixturePath $fixture -PreviewPath $restore -ReviewHash (Get-FileHash $restore).Hash -ConfirmApply -DotNetPath $DotNetPath)
+    $null=& $wrapper -Action Preview -FixturePath $fixture -ProfileId 'route-test' -SelectionsPath $empty -OutputPath $restore -DotNetPath $DotNetPath -AllowFixtureExecution
+    $restored=Read-Json (& $wrapper -Action Restore -FixturePath $fixture -PreviewPath $restore -ReviewHash (Get-FileHash $restore).Hash -ConfirmApply -DotNetPath $DotNetPath -AllowFixtureExecution)
     Assert ($restored.status -eq 'completed' -and $restored.data.state.profiles.Count -eq 0) 'Explicit empty selection restores the profile through the public wrapper'
     $raw=[IO.File]::ReadAllText($fixture)|ConvertFrom-Json
     Assert (@($raw.keys.PSObject.Properties).Count -eq 0) 'Public restore removes the fixture-created setting keys'

@@ -10,13 +10,12 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
-Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
+Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -DotNetPath $DotNetPath
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if($Action -eq 'Save' -and -not $ConfirmApply){throw 'Confirm the new cleanup exclusion list before saving it.'}
 $hostDirectory=Join-Path $root 'backend\bin\optimizer'
-$hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
-if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))){$DotNetPath=Join-Path $hostDirectory 'Optimizer.Host.exe';$hostArgs=@()}
-if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $hostDirectory}
+$hostCommand=Get-RooIndustriesHostCommand $hostDirectory $DotNetPath
+$DotNetPath=$hostCommand.Path;$hostArgs=$hostCommand.Arguments
 $hostDll=Join-Path $root 'backend\bin\optimizer\Optimizer.Host.dll'
 if(-not(Test-Path $hostDll)){throw 'Build the cleanup host with backend\scripts\Build-OptimizerHost.ps1 before using exclusions.'}
 $request=@{schemaVersion=1;repoRoot=$root}

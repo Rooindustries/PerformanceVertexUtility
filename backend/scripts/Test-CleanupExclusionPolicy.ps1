@@ -23,6 +23,7 @@ try {
     $policy=Join-Path $dataRoot 'cleanup-exclusions.json'
     $owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     function Save-Policy($Document){if($null -eq $Document){if(Test-Path -LiteralPath $policy){Remove-Item -LiteralPath $policy}}elseif($Document -is [string]){[IO.File]::WriteAllText($policy,$Document)}else{[IO.File]::WriteAllText($policy,($Document|ConvertTo-Json -Depth 8))}}
+    function Assert-Exclusions([string[]]$Targets){& {function Get-RooIndustriesLocalDataRoot {param([switch]$Protected) $dataRoot};Assert-RooIndustriesCleanupExclusions -Targets $Targets}}
     function Get-CheckCount{if(Test-Path -LiteralPath $calls){@(Get-Content -LiteralPath $calls).Count}else{0}}
     $cases=@(
         @{name='no saved list';document=$null;checked=$false},
@@ -35,13 +36,13 @@ try {
     foreach($case in $cases){
         Save-Policy $case.document
         $before=Get-CheckCount
-        Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt') -DataRoot $dataRoot
+        Assert-Exclusions @('C:\Cleanup\target.txt')
         $checked=(Get-CheckCount) -gt $before
         Assert ($checked -eq $case.checked) ("Cleanup "+$(if($case.checked){'asks the exclusion host'}else{'skips the exclusion host'})+" for "+$case.name)
     }
     Save-Policy @{schemaVersion=1;owner=$owner;exclusions=@{paths=@('C:\Keep\data.txt');registry=@()}}
     $before=Get-CheckCount
-    Assert-RooIndustriesCleanupExclusions -Targets @() -DataRoot $dataRoot
+    Assert-Exclusions @()
     Assert ((Get-CheckCount) -eq $before) 'Cleanup with no targets needs no exclusion check'
     $outside=Join-Path $root 'outside'
     $linked=Join-Path $root 'linked-data'

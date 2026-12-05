@@ -84,28 +84,34 @@ function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
     throw 'A saved file that names test fixture storage must stay in a test fixture folder.'
 }
 
-function Test-RooIndustriesTestHost {
-    $known=Get-Variable RooIndustriesTestHost -Scope Script -ValueOnly -ErrorAction SilentlyContinue
-    if($null -ne $known){return $known}
-    $hostDirectory=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'
+function Get-RooIndustriesHostCommand([string]$HostDirectory,[string]$DotNetPath) {
+    if(-not $HostDirectory){$HostDirectory=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'}
+    $HostDirectory=[IO.Path]::GetFullPath($HostDirectory)
+    if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll'))){return [pscustomobject]@{Path=(Join-Path $HostDirectory 'Optimizer.Host.exe');Arguments=@()}}
+    if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
+    return [pscustomobject]@{Path=$DotNetPath;Arguments=@(Join-Path $HostDirectory 'Optimizer.Host.dll')}
+}
+
+function Test-RooIndustriesTestHost([string]$HostDirectory,[string]$DotNetPath) {
+    if(-not $script:RooIndustriesTestHosts){$script:RooIndustriesTestHosts=@{}}
     $previousRoot=$env:DOTNET_ROOT
     $answer=$false
     try {
-        $output=if(Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll')){& (Join-Path $hostDirectory 'Optimizer.Host.exe') 'fixture-authority'}else{
-            $dotnet=Get-RooIndustriesDevelopmentDotNet $hostDirectory
-            $env:DOTNET_ROOT=Split-Path $dotnet -Parent
-            & $dotnet (Join-Path $hostDirectory 'Optimizer.Host.dll') 'fixture-authority'
-        }
+        $command=Get-RooIndustriesHostCommand $HostDirectory $DotNetPath
+        $name=$command.Path+'|'+($command.Arguments -join '|')
+        if($script:RooIndustriesTestHosts.ContainsKey($name)){return $script:RooIndustriesTestHosts[$name]}
+        if($command.Arguments.Count -and [IO.Path]::IsPathRooted($command.Path)){$env:DOTNET_ROOT=Split-Path $command.Path -Parent}
+        $output=& $command.Path @($command.Arguments) 'fixture-authority'
         $answer=$LASTEXITCODE -eq 0 -and (@($output) -join "`n"|ConvertFrom-Json).data.testHooks -eq $true
+        $script:RooIndustriesTestHosts[$name]=$answer
     } catch {} finally {$env:DOTNET_ROOT=$previousRoot}
-    $script:RooIndustriesTestHost=$answer
     return $answer
 }
 
-function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureMarkerKey,[switch]$AllowFixtureExecution,[switch]$Fixture) {
+function Use-RooIndustriesFixtureData([string]$FixtureDataRoot,[string]$FixtureMarkerKey,[switch]$AllowFixtureExecution,[switch]$Fixture,[string]$HostDirectory,[string]$DotNetPath) {
     if(-not $FixtureDataRoot -and -not $FixtureMarkerKey -and -not $Fixture){return}
     if(-not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
-    if(-not (Test-RooIndustriesTestHost)){throw 'Fixture arguments are accepted only beside a test build of the app helper.'}
+    if(-not (Test-RooIndustriesTestHost $HostDirectory $DotNetPath)){throw 'Fixture arguments are accepted only beside a test build of the app helper.'}
     if(-not $FixtureDataRoot -and -not $FixtureMarkerKey){return}
     if($FixtureDataRoot -and -not (Test-RooIndustriesFixturePath $FixtureDataRoot -Recurse)){throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'}
     $script:RooIndustriesFixtureData=@{AllowFixtureExecution=$true}

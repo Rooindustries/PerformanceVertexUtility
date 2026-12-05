@@ -80,9 +80,8 @@ try {
         }
     }
 
-    $dataRoot = if ($FixtureDataRoot) { Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot } else { '' }
     $fileTargets = @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
-    Assert-RooIndustriesCleanupExclusions $fileTargets -DataRoot $dataRoot
+    Assert-RooIndustriesCleanupExclusions $fileTargets
     $fileBackups = New-Object System.Collections.Generic.List[object]
     $registryExports = New-Object System.Collections.Generic.List[object]
     $serviceBackups = New-Object System.Collections.Generic.List[object]

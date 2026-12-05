@@ -2,15 +2,16 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Catalog','Status','Preview','Apply','Restore','CreateFixture')][string]$Action,
     [string]$ProfileId='', [string]$SelectionsPath='', [string]$PresetId='',
     [string]$PreviewPath='', [string]$ReviewHash='', [string]$OutputPath='',
-    [string]$FixturePath='', [switch]$ConfirmApply, [switch]$AcceptDataLoss, [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE
+    [string]$FixturePath='', [switch]$ConfirmApply, [switch]$AcceptDataLoss, [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE, [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+Use-RooIndustriesFixtureData -Fixture:([bool]$FixturePath) -AllowFixtureExecution:$AllowFixtureExecution -DotNetPath $DotNetPath
 $hostPath=Join-Path $root 'backend/bin/optimizer/Optimizer.Host.dll'
 if(-not(Test-Path -LiteralPath $hostPath)){throw 'Build the optimizer helper with backend/scripts/Build-OptimizerHost.ps1 first.'}
-$hostArgs=@($hostPath)
-if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path (Split-Path $hostPath -Parent) 'hostpolicy.dll'))){$DotNetPath=Join-Path (Split-Path $hostPath -Parent) 'Optimizer.Host.exe';$hostArgs=@()}
-if(-not $DotNetPath){. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1');$DotNetPath=Get-RooIndustriesDevelopmentDotNet (Split-Path $hostPath -Parent)}
+$hostCommand=Get-RooIndustriesHostCommand (Split-Path $hostPath -Parent) $DotNetPath
+$DotNetPath=$hostCommand.Path;$hostArgs=$hostCommand.Arguments
 foreach($name in @('SelectionsPath','PreviewPath','OutputPath','FixturePath')){
     $value=Get-Variable -Name $name -ValueOnly
     if($value){Set-Variable -Name $name -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)}

@@ -116,7 +116,7 @@ function Copy-ApplyPackageBackup {
 function Remove-ApplyPackageTarget {
     param([object]$Item)
     $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
-    Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
+    Assert-RooIndustriesCleanupExclusions @($target)
     if (Test-Path -LiteralPath $target) {
         Remove-Item -LiteralPath $target -Recurse -Force
         return $true
@@ -154,7 +154,8 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
-    Use-RooIndustriesFixtureData $FixtureDataRoot $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution
+    if ($DataRoot -and $FixtureDataRoot -and [IO.Path]::GetFullPath($DataRoot) -ine [IO.Path]::GetFullPath($FixtureDataRoot)) { throw 'DataRoot and FixtureDataRoot name different folders.' }
+    Use-RooIndustriesFixtureData $(if ($FixtureDataRoot) { $FixtureDataRoot } else { $DataRoot }) $FixtureMarkerKey -AllowFixtureExecution:$AllowFixtureExecution -Fixture:([bool]$FixtureRoot)
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data
@@ -164,7 +165,7 @@ try {
     $command = if ($commands.Count -eq 1) { $commands[0] } else { $null }
     $items = @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'items')
     $fileFolderItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -in @('file','folder') })
-    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
+    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target })
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
     $reviewItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $reviewRequired = [bool](Get-RooIndustriesUninstallPropertyValue $command 'reviewRequired' $true)
@@ -189,7 +190,7 @@ try {
     $itemsProperty = $cleanupManifest.PSObject.Properties['items']
     $exactTargetsApproved = if (@($fileFolderItems).Count -eq 0) { $hasOfficialCommand -and $null -ne $itemsProperty -and $itemsProperty.Value -is [array] } else { Test-ApplyPackageTargetAllowlist $fileFolderItems $ExactTargetAllowlist }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
-        Join-Path $(if ($DataRoot) { $DataRoot } else { Get-RooIndustriesLocalDataRoot -Protected }) ('cleanup-backups\' + [guid]::NewGuid().ToString('N'))
+        Join-Path (Get-RooIndustriesLocalDataRoot -Protected) ('cleanup-backups\' + [guid]::NewGuid().ToString('N'))
     } else { [System.IO.Path]::GetFullPath($BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { [System.IO.Path]::GetFullPath($RollbackManifestPath) }
     $replayingSavedRun = $false

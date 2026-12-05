@@ -704,9 +704,9 @@ function Assert-RooIndustriesBulkFixtureRoot {
 }
 
 function Assert-RooIndustriesCleanupExclusions {
-    param([string[]]$Targets,[string]$DataRoot='')
+    param([string[]]$Targets)
     if(@($Targets).Count -eq 0){return}
-    if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
+    $DataRoot=Get-RooIndustriesLocalDataRoot -Protected
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
     try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}
     catch [System.Management.Automation.ItemNotFoundException] {return}

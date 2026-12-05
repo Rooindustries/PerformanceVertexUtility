@@ -243,7 +243,7 @@ function New-Case([string]$Name) {
     Write-Input $official $officialPath; Write-Input $manifest $manifestPath
     $args = @{OfficialPreviewPath=$officialPath; CleanupManifestPath=$manifestPath; ApprovedAppId='fixture:app'; ExecutorMode='Real';
         ExactTargetAllowlist=$targets; BackupRoot=(Join-Path $root 'backup'); RollbackManifestPath=(Join-Path $root 'backup\rollback.json');
-        ConfirmApply=$true; OfficialUninstallCommandApproved=$true; CleanupDeletionManifestApproved=$true; UserApproved=$true; AllowRealSystemExecution=$true; FixtureRoot=$tempRoot; AllowFixtureClaims=$true; DataRoot=$dataRoot;
+        ConfirmApply=$true; OfficialUninstallCommandApproved=$true; CleanupDeletionManifestApproved=$true; UserApproved=$true; AllowRealSystemExecution=$true; FixtureRoot=$tempRoot; AllowFixtureClaims=$true; FixtureDataRoot=$dataRoot; AllowFixtureExecution=$true;
         OfficialPreviewSha256=(Get-FileHash $officialPath -Algorithm SHA256).Hash; CleanupManifestSha256=(Get-FileHash $manifestPath -Algorithm SHA256).Hash }
     return @{root=$root; targets=$targets; official=$official; manifest=$manifest; args=$args}
 }
@@ -311,9 +311,11 @@ try {
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $dotnet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
-    $restoreScript = Join-Path (New-RooIndustriesTestBackend $repoRoot (Join-Path $tempRoot 'app') $dotnet) 'Restore-UninstallCleanupExecution.ps1'
+    $testScripts = New-RooIndustriesTestBackend $repoRoot (Join-Path $tempRoot 'app') $dotnet
+    $restoreScript = Join-Path $testScripts 'Restore-UninstallCleanupExecution.ps1'
+    $applyScript = Join-Path $testScripts 'Invoke-UninstallCleanupApplyPackage.ps1'
     $case=New-Case 'preview'; $a=$case.args
-    $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot)
+    $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -FixtureDataRoot $dataRoot -AllowFixtureExecution)
     Assert ($preview.status -eq 'preview' -and (Test-Path $case.targets[0]) -and -not (Test-Path $a.BackupRoot)) 'Default preview writes no backup or deletion state'
     Assert ($preview.approval.officialPreviewSha256 -eq $a.OfficialPreviewSha256) 'Preview binds approval to the exact input bytes'
     $vanished=New-Case 'targets-disappeared'; $vanishedArgs=$vanished.args
