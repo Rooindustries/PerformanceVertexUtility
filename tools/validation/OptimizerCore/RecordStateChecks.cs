@@ -151,7 +151,8 @@ static class RecordStateChecks
         decided[Path.Combine(parity, "missing")] = "none";
         decided[unreadable] = "error";
         var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
-        var locks = new[] { (new DirectoryInfo(unreadable), FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes), (new DirectoryInfo(Path.GetDirectoryName(unreadable)!), FileSystemRights.ListDirectory) }
+        var seen = Directory.CreateDirectory(Path.Combine(parity, "seen")).FullName;
+        var locks = new[] { (new DirectoryInfo(unreadable), FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes), (new DirectoryInfo(Path.GetDirectoryName(unreadable)!), FileSystemRights.ListDirectory), (new DirectoryInfo(seen), FileSystemRights.ListDirectory) }
             .Select(item => (folder: item.Item1, rule: new FileSystemAccessRule(everyone, item.Item2, AccessControlType.Deny))).ToArray();
         var deletes = Directory.CreateDirectory(Path.Combine(parity, "deletes")).FullName;
         var undo = Path.Combine(deletes, "undo.json");
@@ -160,7 +161,8 @@ static class RecordStateChecks
         foreach (var name in copies.Concat(["undo.json.0123ABCD.tmp", "undo.json.tmp", "undo.json.extra.0123abcd.tmp", "other.json.0123abcd.tmp", OperationFiles.TemporaryPrefix("other.json") + "0123abcd.tmp"]))
             File.WriteAllText(Path.Combine(deletes, name), "{}");
         File.SetAttributes(Path.Combine(deletes, copies[0]), FileAttributes.Hidden);
-        var removed = new[] { "held-native.json", "free-native.json", "held-shell.json", "free-shell.json" }.Select(name => Path.Combine(deletes, name)).ToArray();
+        var removed = new[] { "held-native.json", "free-native.json", "held-shell.json", "free-shell.json" }.Select(name => Path.Combine(deletes, name))
+            .Concat(new[] { "seen-native.json", "seen-shell.json" }.Select(name => Path.Combine(seen, name))).ToArray();
         foreach (var record in removed)
         {
             File.WriteAllText(record, "{}");
@@ -174,7 +176,7 @@ static class RecordStateChecks
             + ";foreach($folder in ($env:ROO_INDUSTRIES_DECIDE -split '\\|')){'decide|'+$folder+'|'+$(try {$null=Get-RooIndustriesOperationStates $folder '*.json';if(@(Get-RooIndustriesOperationListing $folder '*.json').Count){'present'}else{'none'}} catch {'error'})}"
             + ";Get-RooIndustriesOperationTemporaries $env:ROO_INDUSTRIES_UNDO|ForEach-Object {'copy|'+$_.Name}"
             + ";foreach($item in ($env:ROO_INDUSTRIES_DELETES -split '\\|')){$lease=Lock-RooIndustriesOperation $item;$outcome=$(try {Remove-RooIndustriesOperationRecord $item $lease;'deleted'} catch {'failed'});$lease.Dispose();"
-            + "'delete|'+[IO.Path]::GetFileName($item).Replace('-shell','')+'|'+$outcome+'|'+$(if([IO.File]::Exists($item)){'kept'}else{'gone'})+'|'+@(Get-RooIndustriesOperationTemporaries $item).Count}";
+            + "'delete|'+[IO.Path]::GetFileName($item).Replace('-shell','')+'|'+$outcome+'|'+$(if([IO.File]::Exists($item)){'kept'}else{'gone'})+'|'+$(try {@(Get-RooIndustriesOperationTemporaries $item).Count} catch {'unknown'})}";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
@@ -225,17 +227,23 @@ static class RecordStateChecks
             "Both classifiers count the same files as copies of a record, hidden and differently cased ones included"
             + " | PowerShell: " + string.Join(", ", twinCopies) + " | native: " + string.Join(", ", nativeCopies) + " | " + error);
         var twinDeleted = Tagged("delete|");
-        check(twinDeleted.SetEquals(nativeDeleted) && nativeDeleted.SetEquals(["delete|held.json|failed|kept|1", "delete|free.json|deleted|gone|0"]),
-            "Both deletes remove every copy of a record before the record, and fail and keep the record when a copy is held open"
-            + " | PowerShell: " + string.Join(", ", twinDeleted) + " | native: " + string.Join(", ", nativeDeleted) + " | " + error);
+        foreach (var (records, expected, label) in new[] {
+            (new[] { "held", "free" }, new[] { "delete|held.json|failed|kept|1", "delete|free.json|deleted|gone|0" }, "Both deletes remove every copy of a record before the record, and fail and keep the record when a copy is held open"),
+            (new[] { "seen" }, new[] { "delete|seen.json|failed|kept|unknown" }, "Both deletes fail and keep the record when its folder can be seen but not listed") })
+        {
+            bool Mine(string line) => records.Contains(line.Split('|')[1].Replace(".json", ""));
+            var (shell, app) = (twinDeleted.Where(Mine).ToHashSet(StringComparer.Ordinal), nativeDeleted.Where(Mine).ToHashSet(StringComparer.Ordinal));
+            check(shell.SetEquals(app) && app.SetEquals(expected), label + " | PowerShell: " + string.Join(", ", shell) + " | native: " + string.Join(", ", app) + " | " + error);
+        }
     }
 
     private static string Remove(string record)
     {
         string outcome;
-        using (var lease = OperationFiles.Lock(record))
-            try { OperationFiles.Delete(record, lease); outcome = "deleted"; } catch (IOException) { outcome = "failed"; }
-        return "delete|" + Path.GetFileName(record).Replace("-native", "") + "|" + outcome + "|" + (File.Exists(record) ? "kept" : "gone") + "|" + OperationFiles.Temporaries(record).Count();
+        try { OperationFiles.Delete(record); outcome = "deleted"; } catch (Exception error) { outcome = error is IOException ? "failed" : error.GetType().Name; }
+        string copies;
+        try { copies = OperationFiles.Temporaries(record).Count().ToString(); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { copies = "unknown"; }
+        return "delete|" + Path.GetFileName(record).Replace("-native", "") + "|" + outcome + "|" + (File.Exists(record) ? "kept" : "gone") + "|" + copies;
     }
 
     private static string Decide(string folder)

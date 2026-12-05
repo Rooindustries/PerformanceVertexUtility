@@ -407,6 +407,12 @@ try {
             if($seen -ne $unknown){$probe.label+': '+$seen}
         }
         Assert (@($unlisted).Count -eq 0) ('Resume leaves every listed governor task whose rules it cannot read as found, starts nothing and keeps setup recovery, also with no setup record for it and after setup refused to suspend: '+(@($unlisted) -join '; '))
+        $savedOn='synced=False registered=False enabled=True started=False removed=False unreadable=True missing=False enables=1'
+        $turnedOn=foreach($run in @{route='full';user='other';sid='S-1-5-21-1-2-3-1000'},@{route='full';user='current';sid='S-1-5-21-1-2-3-1001'},@{route='scheduler';user='current';sid='S-1-5-21-1-2-3-1001'}){
+            $seen=& $cycle $run.sid $run.route @{suspend='present';resume='denied';summary=$read} -With @{on=$true;running=$true}
+            if($seen -ne $savedOn){$run.route+' route, '+$run.user+' user: '+$seen}
+        }
+        Assert (@($turnedOn).Count -eq 0) ('Resume puts a running task Suspend saved as on back on when its rules folder has become unreadable, starts nothing itself and keeps setup recovery, for this Windows user and another and on the Task Scheduler-only route: '+(@($turnedOn) -join '; '))
         $older=[IO.Directory]::CreateDirectory((Join-Path $root 'setup-older-worker')).FullName
         $olderWorker=Join-Path $older 'Invoke-ProcessPolicyWorker.ps1'
         [IO.File]::WriteAllText($olderWorker,'param([string]$Action,[string]$PolicyRoot,[switch]$ConfirmApply) Add-Content -LiteralPath (Join-Path $PSScriptRoot ''starts.txt'') -Value $Action')

@@ -46,12 +46,12 @@ function Invoke-ChildQueue([hashtable]$Arguments,[string]$Prelude,[string]$Direc
     if(Test-Path -LiteralPath $log){return @(Get-Content -LiteralPath $log)}
     return @()
 }
-function New-Case([string]$Name,[string]$FirstMode='remove',[int]$FirstExit=0,[switch]$Unquoted,[switch]$BrokenExe,[switch]$ExeInBin) {
+function New-Case([string]$Name,[string]$FirstMode='remove',[int]$FirstExit=0,[switch]$Unquoted,[switch]$BrokenExe,[switch]$ExeInBin,[string]$Journal='') {
     $directory=Join-Path $root $Name;[IO.Directory]::CreateDirectory($directory)|Out-Null
     $exe=if($ExeInBin){Join-Path $directory 'bin\Roo Industries Bulk Removal Fixture.exe'}else{Join-Path $directory 'Roo Industries Bulk Removal Fixture.exe'}
     [IO.Directory]::CreateDirectory((Split-Path $exe -Parent))|Out-Null;Copy-Item -LiteralPath $script:fixtureExe -Destination $exe
     if($BrokenExe){[IO.File]::WriteAllText($exe,'This fixture is not a Windows program.')}
-    $journalPath=Join-Path $directory 'journal.json';$counter=Join-Path $directory 'launch count.txt'
+    $journalPath=if($Journal){$Journal}else{Join-Path $directory 'journal.json'};$counter=Join-Path $directory 'launch count.txt'
     $apps=@();$markers=@()
     foreach($i in 1..2){
         $marker=Join-Path $directory "installed $i.txt";[IO.File]::WriteAllText($marker,'installed');$markers+=@($marker)
@@ -271,6 +271,19 @@ public class RooIndustriesBulkFixture {
     [IO.File]::Move($cancelMarker,$carriedCancel);[IO.File]::SetLastWriteTimeUtc($carriedCancel,[DateTime]::UtcNow.AddSeconds(-30))
     $resume=Read-Result (& $runScript @a)
     Assert ($resume.status -eq 'cleanup-review-required' -and (Get-Content $case.counter).Count -eq 2 -and -not(Test-RooIndustriesOperationWriteStarted $cancelMarker)) 'A confirmed resume retires a cancel marker left under its temporary name and executes only the untouched remainder'
+    $queue=[IO.Directory]::CreateDirectory((Join-Path $root 'unlisted-queue')).FullName
+    $case=New-Case 'unlisted' 'cancel' -Journal (Join-Path $queue 'journal.json');$a=$case.args
+    $null=Read-Result (& $runScript @a)
+    $cancelMarker=$a.JournalPath+'.cancel'
+    if(Test-Path -LiteralPath $cancelMarker){Remove-Item -LiteralPath $cancelMarker -Force}
+    Write-RooIndustriesOperationJson ([pscustomobject]@{canceled=$true}) $cancelMarker
+    $cancelCopy=New-RooIndustriesTemporaryPath $cancelMarker
+    [IO.File]::Copy($cancelMarker,$cancelCopy);[IO.File]::SetLastWriteTimeUtc($cancelCopy,[DateTime]::UtcNow.AddSeconds(-30))
+    $folder=[IO.DirectoryInfo]::new($queue);$rule=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),'ListDirectory','Deny')
+    $acl=$folder.GetAccessControl('Access');$acl.AddAccessRule($rule);$folder.SetAccessControl($acl)
+    try {$refused=Read-Result (& $runScript @a)} finally {$acl=$folder.GetAccessControl('Access');[void]$acl.RemoveAccessRule($rule);$folder.SetAccessControl($acl)}
+    $kept=Read-RooIndustriesOperationJson $cancelMarker -Optional
+    Assert ($refused.status -eq 'failed' -and [string]@($refused.errors)[0].message -like '*could not be listed, so the record stays*' -and [IO.File]::Exists($cancelMarker) -and $kept.data.canceled -and @(Get-Content $case.counter).Count -eq 1) ('When the queue folder can be seen but not listed, a confirmed resume fails, keeps the cancel marker and runs nothing, and a later read returns the marker: '+$refused.status+' '+[string]@($refused.errors)[0].message)
     $case=New-Case 'contradictory-success' 'keep';$a=$case.args
     $uncertain=Read-Result (& $runScript @a)
     Assert ($uncertain.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0]) -and $uncertain.data.entries[1].attemptCount -eq 0) 'Exit zero with the exact registration still present does not prove removal'
