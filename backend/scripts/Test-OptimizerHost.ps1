@@ -130,8 +130,19 @@ if($Scenario -eq 'RequestFiles'){
         foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $Run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
     }
     function Test-Refused([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($refusal)}).Count}
+    function Get-FileEvents {
+        Start-Sleep -Milliseconds 250
+        $seen=@(Get-Event|Where-Object {$_.SourceIdentifier -like 'request-files-*'})
+        foreach($event in $seen){Remove-Event -EventIdentifier $event.EventIdentifier}
+        return @($seen|ForEach-Object {$_.SourceEventArgs.FullPath})
+    }
+    $watcher=$null
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
+        $watcher=[IO.FileSystemWatcher]::new($caseRoot)
+        $watcher.IncludeSubdirectories=$true
+        foreach($kind in 'Created','Changed','Deleted','Renamed'){$null=Register-ObjectEvent -InputObject $watcher -EventName $kind -SourceIdentifier ('request-files-'+$kind)}
+        $watcher.EnableRaisingEvents=$true
         $install=Join-Path $caseRoot 'install'
         $releaseHost=Join-Path $install 'backend\bin\optimizer'
         $buildRoot=$caseRoot+'-build'
@@ -287,6 +298,22 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText($emptyRequest,(@{schemaVersion=1;appIds=@('fixture');inventoryPath='';outputPath=$out}|ConvertTo-Json -Compress))
         $zeroRequest=Join-Path $caseRoot 'zero-request.json'
         [IO.File]::WriteAllText($zeroRequest,(@{schemaVersion=1;inputPath=$probe;reviewSha256=('0'*64);journalPath=(Join-Path $caseRoot 'zero-journal.json');timeoutSeconds=0;outputPath=$out}|ConvertTo-Json -Compress))
+        $emptyKeyJournal=Join-Path $caseRoot 'empty-key-journal.json'
+        [IO.File]::WriteAllText($emptyKeyJournal,(@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';plan=@{queueId='ordinary';owner=(Get-RooIndustriesOperationOwner);fixtureRoot='';fixtureUninstallKey='';entries=@()};entries=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $emptyKeyPlan=Join-Path $caseRoot 'empty-key-plan.json'
+        [IO.File]::WriteAllText($emptyKeyPlan,(@{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='ordinary';owner=(Get-RooIndustriesOperationOwner);fixtureRoot='';fixtureUninstallKey='';entries=@()}}|ConvertTo-Json -Depth 6 -Compress))
+        $emptyKeySha=(Get-FileHash -LiteralPath $emptyKeyPlan -Algorithm SHA256).Hash
+        $emptyShaderManifest=Join-Path $caseRoot 'empty-shader-manifest.json'
+        [IO.File]::WriteAllText($emptyShaderManifest,(@{optimizationId='shader-cache-cleanup';fixtureRoot='';fileBackups=@()}|ConvertTo-Json -Compress))
+        $remover=Join-Path $caseRoot 'replay-remover.txt'
+        [IO.File]::WriteAllText($remover,'inert')
+        $replayOfficial=Join-Path $caseRoot 'replay-official.json'
+        [IO.File]::WriteAllText($replayOfficial,(@{schemaVersion=1;status='preview';commands=@(@{appId='fixture';displayName='Fixture';executable=$remover;arguments=@();commandLine=('"'+$remover+'"');executableSha256=('0'*64);blocked=$false;protected=$false;reviewRequired=$false});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $replayCleanup=Join-Path $caseRoot 'replay-cleanup.json'
+        [IO.File]::WriteAllText($replayCleanup,(@{schemaVersion=1;appId='fixture';items=@();errors=@()}|ConvertTo-Json -Compress))
+        $replayShas=@($replayOfficial,$replayCleanup|ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash})
+        $replayManifest=Join-Path $caseRoot 'replay-manifest.json'
+        [IO.File]::WriteAllText($replayManifest,(@{schemaVersion=1;appId='fixture';officialPreviewSha256=$replayShas[0];cleanupManifestSha256=$replayShas[1];fixtureRoot=$folder;status='success';executionStarted=$true;officialRunnerAttempted=$true;fileBackups=@()}|ConvertTo-Json -Compress))
         $scriptCases=@(
             @('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution'),
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',$probe,'-AppId','fixture','-AllowFixtureExecution'),
@@ -382,14 +409,22 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',$fixtureQueue,'-ConfirmApply'),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$falseRequest),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$emptyRequest),
-            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Apply','-RequestPath',$zeroRequest,'-ConfirmApply')
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Apply','-RequestPath',$zeroRequest,'-ConfirmApply'),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$emptyKeyJournal),
+            @('Get-CleanupAuthority.ps1','-QueueJournalPath',$emptyKeyJournal,'-AppId','fixture'),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$emptyKeyJournal,'-AppId','fixture'),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$emptyKeyPlan,'-ReviewSha256',$emptyKeySha,'-JournalPath',(Join-Path $caseRoot 'empty-key-apply.json'),'-ConfirmApply'),
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$emptyShaderManifest),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','-OfficialPreviewPath',$replayOfficial,'-CleanupManifestPath',$replayCleanup,'-RollbackManifestPath',$replayManifest,'-BackupRoot',(Join-Path $caseRoot 'replay-backup'),'-ApprovedAppId','fixture','-AllowedOfficialExecutablePath',$remover,'-OfficialPreviewSha256',$replayShas[0],'-CleanupManifestSha256',$replayShas[1],'-OfficialUninstallCommandApproved','-CleanupDeletionManifestApproved')
         )
         foreach($case in $scriptCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
             $treeBefore=Get-TreeState $caseRoot
             $opensBefore=$opens.opened
+            $null=Get-FileEvents
             $output=Invoke-Shipped $shipped $case
-            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $opens.opened -eq $opensBefore) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+(@($case|Where-Object {"$_".StartsWith($caseRoot) -and "$_".EndsWith('.json')}|ForEach-Object {' ('+[IO.Path]::GetFileName($_)+')'}) -join '')+' with the named message before it '+$(if($case -contains $probe){'opens the saved file or '})+'writes any file')
+            $touched=@(Get-FileEvents)
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $opens.opened -eq $opensBefore -and $touched.Count -eq 0) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+(@($case|Where-Object {"$_".StartsWith($caseRoot) -and "$_".EndsWith('.json')}|ForEach-Object {' ('+[IO.Path]::GetFileName($_)+')'}) -join '')+' with the named message before it '+$(if($case -contains $probe){'opens the saved file or '})+'writes any file, even for a moment'+$(if($touched.Count){': '+($touched -join ', ')}))
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
         foreach($name in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
@@ -434,24 +469,36 @@ if($Scenario -eq 'RequestFiles'){
         $interruptedPlan=New-InterruptedSave (Join-Path $interrupted 'plan.json') @{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='interrupted';owner=$owner;fixtureRoot=$folder;entries=@()}}
         $null=New-InterruptedSave (Join-Path $interrupted 'request.json') @{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder}
         foreach($name in 'authority','leftovers','status'){$null=New-InterruptedSave (Join-Path $interrupted ($name+'.json')) $fixtureQueueSave}
+        $null=New-InterruptedSave (Join-Path $interrupted 'resume.json') @{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;fixtureRoot=$folder;entries=@()};entries=@()}
         $recoveryCases=@(
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',(Join-Path $interrupted 'authority.json'),'-AppId','fixture'),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',(Join-Path $interrupted 'leftovers.json'),'-AppId','fixture'),
             @('Invoke-BulkUninstall.ps1','-JournalPath',(Join-Path $interrupted 'status.json')),
             @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',(Join-Path $interrupted 'plan.json'),'-ReviewSha256',(Get-FileHash -LiteralPath $interruptedPlan -Algorithm SHA256).Hash,'-JournalPath',(Join-Path $caseRoot 'interrupted-apply.json'),'-ConfirmApply'),
-            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',(Join-Path $interrupted 'request.json'))
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',(Join-Path $interrupted 'request.json')),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',(Join-Path $interrupted 'resume.json'),'-ConfirmApply')
         )
         foreach($case in $recoveryCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
             $treeBefore=Get-TreeState $caseRoot
+            $null=Get-FileEvents
             $output=Invoke-Shipped $shipped $case
-            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' that names fixture storage before it recovers the file into place')
+            $touched=@(Get-FileEvents)
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $touched.Count -eq 0) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' '+[IO.Path]::GetFileName($case[-1])+' that names fixture storage before it recovers the file into place or creates any file'+$(if($touched.Count){': '+($touched -join ', ')}))
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
         $ordinaryQueue=Join-Path $interrupted 'ordinary.json'
         $null=New-InterruptedSave $ordinaryQueue @{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';plan=@{queueId='interrupted';owner=$owner;entries=@()};entries=@()}
         $output=Invoke-Shipped $shipped @('Get-CleanupAuthority.ps1','-QueueJournalPath',$ordinaryQueue,'-AppId','fixture')
         Assert ((Test-Path -LiteralPath $ordinaryQueue -PathType Leaf) -and -not @($output|Where-Object {$_.Contains($refusal)}).Count) 'A release install still recovers an interrupted ordinary save into place'
+        $cleared=@(foreach($shell in $shells){
+            $resume=Join-Path $interrupted ('dismissed-'+[IO.Path]::GetFileNameWithoutExtension($shell)+'.json')
+            $null=New-InterruptedSave $resume @{schemaVersion=1;kind='bulk-uninstall-journal';status='dismissed';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;entries=@()};entries=@()}
+            $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $ordinaryPlan -ReviewSha256 $ordinarySha -JournalPath $resume -ConfirmApply -OutputPath $out 2>&1}
+            if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)|ConvertFrom-Json;Remove-Item -LiteralPath $out -Force}
+            ([IO.File]::ReadAllText($resume)|ConvertFrom-Json).status
+        })
+        Assert ($cleared.Count -eq 2*$shells.Count -and -not @($cleared|Where-Object {$_ -isnot [string] -and ($_.status -ne 'failed' -or "$($_.errors.message)" -notlike '*was cleared*')}).Count -and -not @($cleared|Where-Object {$_ -is [string] -and $_ -ne 'dismissed'}).Count) 'A confirmed Apply resumes a cleared list from its interrupted save and keeps it cleared'
         Remove-Item -LiteralPath $interrupted -Recurse -Force
         $missing=Join-Path $caseRoot 'missing\saved.json'
         foreach($case in @(
@@ -467,7 +514,13 @@ if($Scenario -eq 'RequestFiles'){
         }
         $appRequest=Join-Path $caseRoot 'app-request.json'
         [IO.File]::WriteAllText($appRequest,(@{schemaVersion=1;appIds=@('fixture');includeAllAppxUsers=$false}|ConvertTo-Json -Compress))
+        $ordinaryJournal=Join-Path $caseRoot 'ordinary-journal.json'
+        [IO.File]::WriteAllText($ordinaryJournal,(@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;fixtureRoot='';entries=@()};entries=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $ordinaryManifest=Join-Path $caseRoot 'ordinary-manifest.json'
+        [IO.File]::WriteAllText($ordinaryManifest,(@{manifestId='ordinary';fixtureRoot='';realSystemRollback=$true;fileBackups=@()}|ConvertTo-Json -Compress))
         foreach($case in @(
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$ordinaryJournal),
+            @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$ordinaryManifest),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$appRequest),
             @('Invoke-NvidiaNipExecutor.ps1','-Operation','Apply','-ProfileId','base-profile','-ExecutorMode','Preview','-ConfirmApply'))){
             $output=Invoke-Shipped $shipped $case
@@ -535,6 +588,7 @@ if($Scenario -eq 'RequestFiles'){
             }
         } finally {foreach($process in $background){if(-not $process.HasExited){$process.Kill();$process.WaitForExit()}}}
     } finally {
+        if($watcher){foreach($kind in 'Created','Changed','Deleted','Renamed'){Unregister-Event -SourceIdentifier ('request-files-'+$kind) -ErrorAction SilentlyContinue};$watcher.Dispose()}
         if($listening){$opens.stop=$true;$stopper=[IO.Pipes.NamedPipeClientStream]::new('.',$probeName,[IO.Pipes.PipeDirection]::In);try {$stopper.Connect(5000)} catch {} finally {$stopper.Dispose()};$null=$listening.AsyncWaitHandle.WaitOne(5000);$listener.Dispose()}
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         foreach($leftover in $caseRoot,$buildRoot){if($leftover -and (Test-Path -LiteralPath $leftover)){Remove-Item -LiteralPath $leftover -Recurse -Force}}
