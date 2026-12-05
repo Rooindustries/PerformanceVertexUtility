@@ -10,6 +10,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+Assert-RooIndustriesFixtureBuild @($PSBoundParameters['DotNetPath'])
 try {
 if($Action -ne 'Status' -and -not $ConfirmApply){throw 'Confirm the governor operation before changing it.'}
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

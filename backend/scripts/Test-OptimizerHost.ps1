@@ -308,7 +308,8 @@ if($Scenario -eq 'RequestFiles'){
             @('Measure-RooIndustriesBackendFootprint.ps1','-ReadyPath',(Join-Path $caseRoot 'ready.txt')),
             @('Measure-RooIndustriesBackendFootprint.ps1','-BudgetProfilePath',$shim),
             @('Invoke-CleanupExclusions.ps1','-DotNetPath',$shim),
-            @('Invoke-ProtectedGameSession.ps1','-Action','Status','-DotNetPath',$shim)
+            @('Invoke-ProtectedGameSession.ps1','-Action','Status','-DotNetPath',$shim),
+            @('Invoke-ProcessPolicyWorker.ps1','-Action','Status','-PolicyRoot',(Join-Path $caseRoot 'policy'),'-DotNetPath',$shim)
         )
         foreach($case in $scriptCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
