@@ -3,8 +3,6 @@ using RooIndustries.Optimizer;
 using Microsoft.Win32;
 var scratch=args[0]; var scenario=args[1];
 FolderFixture.Begin(scratch,scenario,"core");
-Directory.CreateDirectory(Path.Combine(scratch,"protected-temp"));
-typeof(RuntimeEnvironment).GetField("_protectedTemp",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.SetValue(null,Path.Combine(scratch,"protected-temp"));
 var oracle=scenario is "clean" or "redirect" or "redirect-string" or "absent" or "guid-only"?FolderFixture.Oracle(false):"not applicable";
 if(scenario=="cache-poison")Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 string? local=null,roaming=null,root=null,temp=null;bool refused=false;string message="";string? architecture=null;bool pins=true;

@@ -22,6 +22,7 @@ def main():
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
     marker = ''
     failures = []
+    copied = False
     try:
         windows.enter_host_lease(args.host, args.expected_machine, receipt)
         try:
@@ -37,13 +38,20 @@ def main():
         except ValueError as error:
             failures.append(str(error))
         marker = next((line for line in output.splitlines() if line.startswith('ROO_INDUSTRIES_TWEAK_READS ')), '')
-        evidence = re.search(r' detections=\S+ (.+)$', marker)
+        evidence = re.search(r' detections=(\d+|not read) (.+)$', marker)
         if not evidence:
             failures.append('The capture printed no evidence folder.')
         else:
-            windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + evidence.group(1).replace('\\', '/'), str(args.out_dir / 'evidence')],
+            if evidence.group(1) == 'not read':
+                failures.append('The capture did not read Defender, so new detections were not checked.')
+            windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + evidence.group(2).replace('\\', '/'), str(args.out_dir / 'evidence')],
                                   timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+            copied = True
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        failures.append(f'The run stopped early: {error}')
     finally:
+        if not copied:
+            failures.append('The capture evidence was not copied from the Windows frame before it was cleaned up.')
         clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         try:
             closed = windows.invoke(args.host, args.expected_machine, clear, timeout=windows.CLEANUP_TIMEOUT)

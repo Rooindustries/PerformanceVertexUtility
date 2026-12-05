@@ -12,17 +12,18 @@ $sharedRootMade=-not (Test-Path -LiteralPath $sharedRoot)
 if(Test-Path -LiteralPath $shared){throw 'The shared helper temp folder already exists; the check does not reuse it.'}
 $id=[Guid]::NewGuid().ToString('N')
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$id)
-$dataRoot=Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite')
 $registryRoot='Software\RooIndustriesWideTempFixture-'+$id
 $work=Join-Path $OutDir 'runner'
 $result=Join-Path $OutDir 'helper.json'
-New-Item -ItemType Directory -Path $work,(Split-Path $dataRoot)|Out-Null
+$cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
+New-Item -ItemType Directory -Path $work,$fixture|Out-Null
 [IO.File]::WriteAllText((Join-Path $fixture 'roo-industries-fixture.marker'),$id)
-function Invoke-Helper{
+function Invoke-Helper($Case){
     if(Test-Path -LiteralPath $result){Remove-Item -LiteralPath $result -Force}
-    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataRoot
+    New-Item -ItemType Directory -Force -Path (Split-Path $Case.root)|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot
-    try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result 2>&1|Out-String}
+    try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
     finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
     return [pscustomobject]@{crash=$text}
@@ -31,39 +32,47 @@ try{
     [IO.File]::WriteAllText((Join-Path $work 'WideDataFolderTemp.csproj'),'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include="'+(Join-Path $Source 'backend\native\Optimizer.Core\Optimizer.Core.csproj')+'" /></ItemGroup></Project>')
     [IO.File]::WriteAllText((Join-Path $work 'Program.cs'),@'
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Text.Json;
 using RooIndustries.Optimizer;
-object result;
-try
+object Launch()
 {
-    var root = DataFolder.Ensure();
-    Directory.CreateDirectory(Path.Combine(root, "temp"));
-    var start = RuntimeEnvironment.PowerShell(args[0], [("-Index", "0")]);
-    using var process = Process.Start(start)!;
-    var output = process.StandardOutput.ReadToEndAsync();
-    var error = process.StandardError.ReadToEndAsync();
-    process.WaitForExit();
-    result = new { root, temp = start.Environment["TEMP"], exit = process.ExitCode, output = output.Result.Trim(), error = error.Result.Trim() };
+    try
+    {
+        var start = RuntimeEnvironment.PowerShell(args[0], [("-Index", "0")]);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        var made = new DirectoryInfo(start.Environment["TEMP"]!).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
+        return new { temp = start.Environment["TEMP"], made, exit = process.ExitCode, output = output.Result.Trim(), error = error.Result.Trim() };
+    }
+    catch (Exception error) { return new { refused = error.Message }; }
 }
-catch (Exception error) { result = new { refused = error.Message }; }
-File.WriteAllText(args[1], JsonSerializer.Serialize(result));
+var root = DataFolder.Ensure();
+if (args[2] == "temp") Directory.CreateDirectory(Path.Combine(root, "temp"));
+var first = Launch();
+var shared = RuntimeEnvironment.SharedTempFolder;
+if (Directory.Exists(shared)) Directory.Delete(shared, true);
+var squat = new DirectorySecurity();
+squat.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)");
+new DirectoryInfo(shared).Create(squat);
+File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = Launch() }));
 '@)
     $build=& $DotNetPath build (Join-Path $work 'WideDataFolderTemp.csproj') -c Release -o (Join-Path $work 'bin') -p:GovernorTestHooks=true --nologo 2>&1|Out-String
     if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText((Join-Path $OutDir 'build.log'),$build);throw 'The helper runner did not build; see build.log'}
-    $first=Invoke-Helper
-    $text=$first|ConvertTo-Json -Compress
-    Check ($first.root -eq $dataRoot) 'The app''s data folder has characters outside the system code page' $text
-    Check ($first.exit -eq 0 -and $first.output -and -not $first.error) 'A helper the app starts compiles its C# and runs' $text
-    $acl=if(Test-Path -LiteralPath $shared){Get-Acl -LiteralPath $shared}
-    $others=if($acl){@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'})}
-    Check ($first.temp -eq $shared -and $acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) 'That helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM' ($text+' '+$(if($acl){$acl.Sddl}))
-    if(Test-Path -LiteralPath $shared){Remove-Item -LiteralPath $shared -Recurse -Force}
-    $squat=[Security.AccessControl.DirectorySecurity]::new()
-    $squat.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
-    [IO.Directory]::CreateDirectory($shared,$squat)|Out-Null
-    $second=Invoke-Helper
-    Check ($second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) 'A shared temp folder that standard users can change is refused with a plain message, and no helper runs' ($second|ConvertTo-Json -Compress)
-    Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') 'The app leaves that folder as it found it'
+    foreach($case in $cases){
+        $run=Invoke-Helper $case
+        $text=$run|ConvertTo-Json -Compress -Depth 4
+        $made=[Security.AccessControl.DirectorySecurity]::new()
+        if($run.first.made){$made.SetSecurityDescriptorSddlForm($run.first.made)}
+        $others=@($made.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'})
+        Check ($run.root -eq $case.root -and $run.first.exit -eq 0 -and $run.first.output -and -not $run.first.error) ('With the '+$case.name+' data folder, a helper the app starts compiles its C# and runs') $text
+        Check ($run.first.temp -eq $shared -and $run.first.made -and $made.AreAccessRulesProtected -and $made.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
+        Check ($run.second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) ('With the '+$case.name+' data folder, once standard users can change the shared temp folder, the same app refuses its next helper with a plain message') $text
+        Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
+        Remove-Item -LiteralPath $shared -Recurse -Force
+    }
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
 }finally{

@@ -447,7 +447,7 @@ try{
    $script:defenderOld=@{version=$OldVersion;from=$baselineFrom;images=@($install)+@($script:setupReceipts.Identity.imagePath)}
    SeedTester
    $oldApp=$script:owned;$script:defenderOld.app=$oldApp
-   $published=DownloadPublished
+   $published=DownloadPublished;$script:defenderOld.fresh=@($published)
    $script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
    try{Wizard $published 'published' $release.payload.version}catch{
     if(-not$CandidateInstaller -or $_.Exception.Message -notlike 'SmartScreen shown;*'){throw}
@@ -486,7 +486,7 @@ try{
    SeedTester
    $folder=Join-Path $updates $release.payload.version
    New-HarnessDirectory $folder 'candidate-ota-cache' 'invocation'|Out-Null
-   $candidate=Join-Path $folder ([IO.Path]::GetFileName($CandidateInstaller));Copy-HarnessFile $CandidateInstaller $candidate 'candidate-ota-cache' 'invocation'|Out-Null
+   $candidate=Join-Path $folder ([IO.Path]::GetFileName($CandidateInstaller));Copy-HarnessFile $CandidateInstaller $candidate 'candidate-ota-cache' 'invocation'|Out-Null;$script:defenderOld.fresh=@($candidate)
    $oldApp=$script:owned;$script:defenderOld.app=$oldApp;$script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
    $script:appLogCursor=Get-ShippedLogCursor $logPath;$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
    $result=Get-HarnessOutputPath $directory 'handoff.json'
@@ -555,7 +555,7 @@ try{
    Shot 'live-installer-ready'
    $downloads=@(UpdateFiles|Where-Object {$_.path -match '\.exe$'})
    if($downloads.Count -ne 1){throw 'Expected one newly downloaded installer.'}
-   $download=$downloads[0];Register-HarnessCache $release.payload.version|Out-Null;$created=(Get-HarnessItem $download.path).CreationTimeUtc
+   $download=$downloads[0];$script:defenderOld.fresh=@($download.path);Register-HarnessCache $release.payload.version|Out-Null;$created=(Get-HarnessItem $download.path).CreationTimeUtc
    Check 'installer was created after this app launch' @{created=$created;appStarted=$script:app.StartTime.ToUniversalTime()} ($created -ge $script:app.StartTime.ToUniversalTime())
    Save 'live-download.json' @{file=$download;secondsFromLaunch=([DateTime]::UtcNow-$launched).TotalSeconds;automaticDownloads=$toggle;checkButtonPressed=$false;status=$ready;texts=@(Texts)}
    Check 'startup live download exactly signed published bytes' $download ($download.bytes -eq $item.size -and $download.sha256 -ieq $item.sha256) 'live-download.json'

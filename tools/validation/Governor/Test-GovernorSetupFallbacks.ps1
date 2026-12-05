@@ -273,6 +273,12 @@ $code
         if(-not $iscc){throw 'Inno Setup 6 was not found.'}
         & $iscc /Q $iss
         if($LASTEXITCODE -ne 0){throw 'The real installer code did not compile in the setup recovery fixture.'}
+        $retrySource=Join-Path $work 'watchdog-retry-payload'
+        Copy-Item -LiteralPath $source -Destination $retrySource -Recurse
+        [IO.File]::AppendAllText((Join-Path $retrySource 'backend\scripts\Invoke-GovernorSetup.ps1'),"`r`n")
+        Set-Content -LiteralPath (Join-Path $work 'SetupRetryCheck.iss') -Value $fixture.Replace($source,$retrySource).Replace('SetupRecoveryCheck','SetupRetryCheck').Replace($hashes[0],('0'*64)) -Encoding UTF8
+        & $iscc /Q (Join-Path $work 'SetupRetryCheck.iss')
+        if($LASTEXITCODE -ne 0){throw 'The real installer code did not compile in the setup retry fixture.'}
         $setupFolder=Join-Path $appRoot 'setup'
         Register-FakeGovernor
         Set-Fixture $false $true $false
@@ -288,13 +294,21 @@ $code
                 $acl=if(Test-Path -LiteralPath $setupFolder){Get-Acl -LiteralPath $setupFolder}else{$null}
                 Check ($install.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $appRoot 'marker.txt')) -and $text -match 'Governor Resume finished with exit code 2' -and $null -ne $recovery) 'A real setup run whose governor Resume fails installs, keeps the recovery task and ends' ("exit="+$install.ExitCode+" "+$text)
                 Check ($file -and (Test-Path -LiteralPath $file -PathType Leaf) -and $text -match 'Kept .* because setup recovery still runs the governor setup script from there') 'After setup ends, the script the recovery task runs is still there' $wait
-                Check ($text.Contains('Helpers use '+$helperTemp+' for temporary files') -and -not (Test-Path -LiteralPath $helperTemp)) 'Setup gives its helpers a temp folder Windows can pass to them when the install folder has characters it cannot, and removes that folder when it ends' $text
+                $tempAcl=if(Test-Path -LiteralPath $helperTemp){Get-Acl -LiteralPath $helperTemp}else{$null}
+                Check ($tempAcl -and $tempAcl.AreAccessRulesProtected -and $tempAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($tempAcl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'Setup gives its helpers the administrator- and SYSTEM-only ProgramData temp folder and keeps it when it ends' $(if($tempAcl){$tempAcl.Sddl}else{'missing'})
                 Check ($acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($acl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'The folder the SYSTEM recovery task runs from stays administrator- and SYSTEM-only' $(if($acl){$acl.Sddl}else{'missing'})
+                $verified=if($file -and (Test-Path -LiteralPath $file -PathType Leaf)){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}else{''}
+                $names=@(Get-ChildItem -LiteralPath $setupFolder -Force|ForEach-Object Name|Sort-Object) -join '|'
+                $retryLog=Join-Path $OutDir 'setup-recovery-retry-inno.log'
+                $retry=Start-Process -FilePath (Join-Path $work 'SetupRetryCheck.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$retryLog+'"') -PassThru -Wait
+                $after=if(Test-Path -LiteralPath $file -PathType Leaf){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}else{'missing'}
+                $still=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+                Check ($retry.ExitCode -ne 0 -and $verified -ceq $hashes[0] -and $after -ceq $verified -and (@(Get-ChildItem -LiteralPath $setupFolder -Force|ForEach-Object Name|Sort-Object) -join '|') -ceq $names -and $still -and [string]@($still.Actions)[0].Arguments -ceq $wait) 'A second setup whose helper copy fails while the recovery task is registered keeps the verified script and the folder it runs from' ('exit='+$retry.ExitCode+' before='+$verified+' after='+$after+' '+(Get-Content -LiteralPath $retryLog -Raw))
                 Disable-ScheduledTask -TaskName $taskName|Out-Null
                 Start-ScheduledTask -TaskName $watchdog
                 $clock=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 500}
-                Check ($null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled') 'The kept recovery task runs to the end after setup: it turns the governor back on and removes itself' ([string](Get-ScheduledTask -TaskName $taskName).State)
+                Check ($null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled') 'The kept recovery task runs to the end after both setups: it turns the governor back on and removes itself' ([string](Get-ScheduledTask -TaskName $taskName).State)
             } else {
                 Check ($install.ExitCode -eq 0 -and $null -eq $recovery -and -not (Test-Path -LiteralPath $setupFolder) -and $text -match 'Governor Resume finished with exit code 0') 'A real setup run whose governor Resume succeeds removes the recovery task and its setup folder' ("exit="+$install.ExitCode+" "+$text)
             }

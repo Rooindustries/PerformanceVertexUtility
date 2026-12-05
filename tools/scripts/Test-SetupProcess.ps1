@@ -14,8 +14,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if ($letters.Count -lt 2) { throw 'This check needs two free drive letters between R and Z.' }
 $helperTemp = Join-Path $env:ProgramData 'RooIndustriesOptimizationSuite\temp'
 $helperRoot = Split-Path $helperTemp
-$helperRootMade = -not (Test-Path -LiteralPath $helperRoot)
-if (Test-Path -LiteralPath $helperTemp) { throw 'This check needs a PC without the setup helper temp folder.' }
+if (Test-Path -LiteralPath $helperRoot) { throw 'This check needs a PC without the setup helper temp folder or its parent.' }
 $wideName = 'jp ' + [char]0x65E5 + [char]0x672C
 try { [void][Text.Encoding]::GetEncoding([Text.Encoding]::Default.CodePage, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback).GetBytes($wideName); throw ('This check needs a Windows language for non-Unicode programs that cannot spell ' + $wideName + '.') } catch [Text.EncoderFallbackException] { }
 function Set-Folder([string]$Path, [string]$Sddl) { $acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetSecurityDescriptorSddlForm($Sddl); [IO.Directory]::CreateDirectory($Path) | Out-Null; Set-Acl -LiteralPath $Path -AclObject $acl }
@@ -78,20 +77,32 @@ try {
     Assert ($trustReport -contains ('protect ' + (Join-Path $trust 'linked') + ' 0' + (Refusal (Join-Path $trust 'linked'))) -and $trustReport -contains ('run ' + (Join-Path $trust 'linked\probe.ps1') + ' in ' + (Join-Path $trust 'linked') + ' refused' + (Refusal (Join-Path $trust 'linked')))) 'Setup refuses a helper folder that is a link'
     Assert ($trustReport -contains ('protect ' + $letters[0] + '\setup 0' + (Refusal ($letters[0] + '\'))) -and $trustReport -contains ('run ' + $letters[0] + '\setup\probe.ps1 in ' + $letters[0] + '\setup refused' + (Refusal ($letters[0] + '\'))) -and -not (Test-Path -LiteralPath (Join-Path $trust 'rootopen\setup\ran.txt'))) 'Setup refuses a drive whose root lets standard users delete or rename what it holds'
     Assert ($trustReport -contains ('protect ' + $letters[1] + '\setup 1 ') -and $trustReport -contains ('run ' + $letters[1] + '\setup\probe.ps1 in ' + $letters[1] + '\setup ran=1 exit=5')) 'Setup accepts a drive whose root lets standard users only add folders, as the Windows drive does'
-    Assert ($trustReport -contains ('run ' + $ok + '\probe.ps1 in ' + $work + ' refused' + (Refusal $work))) 'Setup refuses a temp folder standard users can change'
     $wide = Join-Path $protected ($wideName + '\setup')
     Set-Folder $wide $adminOnly
     [IO.File]::WriteAllText((Join-Path $wide 'temp-probe.ps1'), "`$ErrorActionPreference = 'Stop'`r`nAdd-Type -TypeDefinition 'public static class RooIndustriesTempProbe { public static int Code() { return 6; } }'`r`n[IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'temp.txt'), `$env:TEMP + '|' + (Get-Acl -LiteralPath `$env:TEMP).Sddl)`r`nexit [RooIndustriesTempProbe]::Code()`r`n")
-    function Invoke-Wide { $run = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/wide="' + $wide + '"')) -PassThru; $run.WaitForExit(); @(Get-Content -LiteralPath (Join-Path $work 'wide-report.txt')) }
+    function Invoke-Mode([string]$Mode, [string]$Report) { $run = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), $Mode) -PassThru; $run.WaitForExit(); @(Get-Content -LiteralPath (Join-Path $work $Report)) }
+    function Invoke-Wide { if (Test-Path -LiteralPath (Join-Path $wide 'temp.txt')) { [IO.File]::Delete((Join-Path $wide 'temp.txt')) }; Invoke-Mode ('/wide="' + $wide + '"') 'wide-report.txt' }
     $wideReport = Invoke-Wide
     $seen = @(if (Test-Path -LiteralPath (Join-Path $wide 'temp.txt')) { [IO.File]::ReadAllText((Join-Path $wide 'temp.txt')).Split('|') } else { '', '' })
     $used = New-Object Security.AccessControl.DirectorySecurity
     if ($seen[1]) { $used.SetSecurityDescriptorSddlForm($seen[1]) }
-    Assert ($wideReport -contains 'wide ran=1 exit=6' -and $seen[0] -ceq $helperTemp -and $used.AreAccessRulesProtected -and $used.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($used.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' }).Count -and -not (Test-Path -LiteralPath $helperTemp)) ('A helper whose setup folder Windows cannot pass to it compiles code in an administrator- and SYSTEM-only temp folder it can, which setup removes afterwards: ' + ($wideReport -join ' ') + ' ' + ($seen -join ' '))
-    [IO.File]::Delete((Join-Path $wide 'temp.txt'))
+    Assert ($wideReport -contains 'wide ran=1 exit=6' -and $seen[0] -ceq $helperTemp -and $used.AreAccessRulesProtected -and $used.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($used.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544' }).Count -and (Test-Path -LiteralPath $helperTemp)) ('A helper whose setup folder Windows cannot pass to it compiles code in the administrator- and SYSTEM-only ProgramData temp folder, which setup keeps: ' + ($wideReport -join ' ') + ' ' + ($seen -join ' '))
+    $cleanupReport = Invoke-Mode '/cleanup=1' 'cleanup-report.txt'
+    Assert ($cleanupReport -contains 'cleanup temp=0 parent=0') ('Uninstall removes the empty helper temp folder and parent that setup made: ' + ($cleanupReport -join ' '))
     Set-Folder $helperTemp ($adminOnly + '(A;OICI;0x1301bf;;;BU)')
+    $squatted = (Get-Acl -LiteralPath $helperTemp).Sddl
     $wideReport = Invoke-Wide
     Assert ($wideReport -contains ('wide refused Another account created or can change ' + $helperTemp + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.') -and -not (Test-Path -LiteralPath (Join-Path $wide 'temp.txt'))) ('Setup refuses a helper temp folder standard users can change, and never runs the helper: ' + ($wideReport -join ' '))
+    $cleanupReport = Invoke-Mode '/cleanup=1' 'cleanup-report.txt'
+    Assert ($cleanupReport -contains 'cleanup temp=1 parent=1' -and (Get-Acl -LiteralPath $helperTemp).Sddl -ceq $squatted -and -not @(Get-ChildItem -LiteralPath $helperTemp -Force).Count) ('Setup and uninstall leave that folder as they found it: ' + ($cleanupReport -join ' '))
+    Remove-Item -LiteralPath $helperTemp -Recurse -Force
+    Set-Folder $helperTemp ($adminOnly + '(A;OICI;0x1200a9;;;BU)')
+    $kept = (Get-Acl -LiteralPath $helperTemp).Sddl, (Get-Acl -LiteralPath $helperRoot).Sddl
+    $wideReport = Invoke-Wide
+    $seen = @(if (Test-Path -LiteralPath (Join-Path $wide 'temp.txt')) { [IO.File]::ReadAllText((Join-Path $wide 'temp.txt')).Split('|') } else { '', '' })
+    $empty = (Test-Path -LiteralPath $helperTemp) -and -not @(Get-ChildItem -LiteralPath $helperTemp -Force).Count
+    $cleanupReport = Invoke-Mode '/cleanup=1' 'cleanup-report.txt'
+    Assert ($wideReport -contains 'wide ran=1 exit=6' -and $seen[0] -ceq $helperTemp -and $empty -and $cleanupReport -contains 'cleanup temp=1 parent=1' -and (Get-Acl -LiteralPath $helperTemp).Sddl -ceq $kept[0] -and (Get-Acl -LiteralPath $helperRoot).Sddl -ceq $kept[1]) ('An empty helper temp folder and parent that setup did not make are used as they are and survive setup and uninstall: ' + ($wideReport -join ' ') + ' ' + ($cleanupReport -join ' ') + ' ' + ($seen -join ' '))
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
@@ -103,7 +114,7 @@ try {
     Assert ($report -contains 'A ran=1 exit=7' -or @($report | Where-Object { $_ -like 'A ran=1 exit=7 ms=*' }).Count -eq 1) 'A bounded run reports the exit code of a script that finishes'
     Assert ($env['SystemRoot'] -ceq $windows -and $env['windir'] -ceq $windows) 'The script sees the real Windows folder, not the marker'
     Assert ($env['PATH'] -ceq ($system + ';' + $windows + ';' + $system + '\Wbem;' + $system + '\WindowsPowerShell\v1.0')) 'The script sees only the system folders on PATH'
-    Assert ($env['TEMP'] -ceq (Join-Path $work 'setup-temp') -and $env['TMP'] -ceq $env['TEMP']) 'The script sees the setup folder as its temp folder'
+    Assert ($env['TEMP'] -ceq $helperTemp -and $env['TMP'] -ceq $env['TEMP']) 'The script sees the administrator-only ProgramData temp folder as its temp folder, not the folder setup passed'
     Assert ($env['ComSpec'] -ceq (Join-Path $system 'cmd.exe') -and $env['SystemDrive'] -ceq [IO.Path]::GetPathRoot($windows).TrimEnd('\')) 'The script sees the real command interpreter and system drive'
     Assert (-not $env.ContainsKey('DOTNET_gcServer') -and -not $env.ContainsKey('COMPlus_gcServer')) 'The script does not see inherited runtime tuning names'
     Assert (@($env.Values | Where-Object { $_ -like ($work + '\marker*') }).Count -eq 0) 'No marker value reaches the script'
@@ -138,6 +149,6 @@ try {
     if (Test-Path -LiteralPath (Join-Path $protected 'trust\linked')) { [IO.Directory]::Delete((Join-Path $protected 'trust\linked')) }
     foreach ($folder in @($work, $protected)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
     if (Test-Path -LiteralPath $helperTemp) { Remove-Item -LiteralPath $helperTemp -Recurse -Force }
-    if ($helperRootMade -and (Test-Path -LiteralPath $helperRoot) -and -not @(Get-ChildItem -LiteralPath $helperRoot -Force).Count) { Remove-Item -LiteralPath $helperRoot -Force }
+    if ((Test-Path -LiteralPath $helperRoot) -and -not @(Get-ChildItem -LiteralPath $helperRoot -Force).Count) { Remove-Item -LiteralPath $helperRoot -Force }
 }
-Assert (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $protected) -and -not (Test-Path -LiteralPath $helperTemp) -and -not @($letters | Where-Object { Test-Path -LiteralPath ($_ + '\') }).Count) 'The setup process check removes its folders and drive letters'
+Assert (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $protected) -and -not (Test-Path -LiteralPath $helperRoot) -and -not @($letters | Where-Object { Test-Path -LiteralPath ($_ + '\') }).Count) 'The setup process check removes its folders and drive letters'

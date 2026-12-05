@@ -83,7 +83,6 @@ Filename: "{sys}\notepad.exe"; Parameters: """{app}\README-BETA.txt"""; Descript
 Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinstall skipifsilent nowait unchecked runascurrentuser
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\setup"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
@@ -178,37 +177,12 @@ begin
 end;
 
 function PrepareSetupFolder: Boolean;
-var
-  Script: String;
 begin
   SetupFolder := ExpandConstant('{app}\setup');
-  Result := ForceDirectories(ExtractFileDir(SetupFolder)) and TrustedChain(ExtractFileDir(SetupFolder));
-  if not Result then
-    exit;
-  if DirExists(SetupFolder) then
-    DelTree(SetupFolder, True, True, True);
-  Result := ProtectFolder(SetupFolder);
-  if not Result then
-    exit;
-  ExtractTemporaryFile('Invoke-GovernorSetup.ps1');
-  Script := SetupFolder + '\Invoke-GovernorSetup.ps1';
-  Result := FileCopy(ExpandConstant('{tmp}\Invoke-GovernorSetup.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupHash}') = 0);
-  if not Result then
-  begin
-    Log('The copied Governor setup script did not match the installer.');
-    exit;
-  end;
-  ExtractTemporaryFile('BrandCompatibility.Common.ps1');
-  Script := SetupFolder + '\BrandCompatibility.Common.ps1';
-  Result := FileCopy(ExpandConstant('{tmp}\BrandCompatibility.Common.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupCommonHash}') = 0);
-  if Result then
-  begin
-    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
-    Script := SetupFolder + '\RooIndustriesProcessStop.cs';
-    Result := FileCopy(ExpandConstant('{tmp}\RooIndustriesProcessStop.cs'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#ProcessStopHash}') = 0);
-  end;
-  if not Result then
-    Log('The copied setup folder helper did not match the installer.');
+  Result := ForceDirectories(ExtractFileDir(SetupFolder)) and TrustedChain(ExtractFileDir(SetupFolder)) and ProtectFolder(SetupFolder) and
+    CopyVerified(SetupFolder, 'Invoke-GovernorSetup.ps1', '{#GovernorSetupHash}') and
+    CopyVerified(SetupFolder, 'BrandCompatibility.Common.ps1', '{#GovernorSetupCommonHash}') and
+    CopyVerified(SetupFolder, 'RooIndustriesProcessStop.cs', '{#ProcessStopHash}');
 end;
 
 function RunGovernorSetup(const Action: String): Boolean;
@@ -276,11 +250,15 @@ begin
   end;
 end;
 
-function WatchdogRegistered(): Boolean;
+function WatchdogRegistered(const Folder: String): Boolean;
 var
   Code: DWORD;
 begin
-  Result := not RunBounded(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"', SetupFolder, 15000, Code) or (Code = 0);
+  try
+    Result := not RunBounded(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"', Folder, 15000, Code) or (Code = 0);
+  except
+    Result := True;
+  end;
 end;
 
 procedure DeinitializeSetup();
@@ -292,12 +270,11 @@ begin
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) and TrustedChain(ExtractFileDir(SetupFolder)) then
   begin
-    if WatchdogRegistered() then
+    if WatchdogRegistered(SetupFolder) then
       Log('Kept ' + SetupFolder + ' because setup recovery still runs the governor setup script from there.')
     else
       DelTree(SetupFolder, True, True, True);
   end;
-  RemoveHelperTemp;
   if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -360,7 +337,10 @@ begin
       Code := 1;
     end;
     if LoadStringFromFile(LogPath, Output) then Log(String(Output));
-    DelTree(Folder, True, True, True);
+    if WatchdogRegistered(Folder) then
+      Log('Kept ' + Folder + ' because setup recovery still runs the governor setup script from there.')
+    else
+      DelTree(Folder, True, True, True);
     RemoveHelperTemp;
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then

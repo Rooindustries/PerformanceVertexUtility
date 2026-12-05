@@ -976,7 +976,7 @@ public static class PolicyRootSecurity
     internal static bool ProtectedRoot(string root)
     {
         using var handle = NativeFiles.OpenEntry(root, false);
-        if (NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return false;
+        if (NativeFiles.Info(handle).IsLink || NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return false;
         var security = new DirectorySecurity();
         security.SetSecurityDescriptorBinaryForm(descriptor);
         if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return false;

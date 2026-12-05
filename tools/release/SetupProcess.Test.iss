@@ -62,8 +62,15 @@ begin
     except
       Note('wide refused ' + TempRefusal);
     end;
-    RemoveHelperTemp;
     SaveStringsToFile(Work + '\wide-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
+  if ExpandConstant('{param:cleanup}') = '1' then
+  begin
+    RemoveHelperTemp;
+    Note('cleanup temp=' + IntToStr(Ord(DirExists(ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp')))) + ' parent=' + IntToStr(Ord(DirExists(ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite')))));
+    SaveStringsToFile(Work + '\cleanup-report.txt', Report, False);
     Result := False;
     exit;
   end;
@@ -89,14 +96,12 @@ begin
         FileCopy(Work + '\probe.ps1', Names[Index] + '\probe.ps1', False);
       Note('protect ' + Names[Index] + ' ' + IntToStr(Ord(Ran)) + ' ' + ScriptRefusal);
     end;
-    Names := [Names[0] + '\probe.ps1', Names[1] + '\probe.ps1', ExpandConstant('{param:trust}') + '\loose\probe.ps1', Names[2] + '\probe.ps1', Names[3] + '\probe.ps1', Names[4] + '\probe.ps1', Names[0] + '\probe.ps1'];
+    Names := [Names[0] + '\probe.ps1', Names[1] + '\probe.ps1', ExpandConstant('{param:trust}') + '\loose\probe.ps1', Names[2] + '\probe.ps1', Names[3] + '\probe.ps1', Names[4] + '\probe.ps1'];
     for Index := 0 to GetArrayLength(Names) - 1 do
     begin
       ScriptRefusal := '';
       Code := 0;
       Block := ExtractFileDir(Names[Index]);
-      if Index = 6 then
-        Block := Work;
       try
         Ran := RunPowerShellFile(Names[Index], '', Block, '', 30000, Code);
         Note('run ' + Names[Index] + ' in ' + Block + ' ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));

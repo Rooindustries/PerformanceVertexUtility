@@ -252,7 +252,7 @@ function Receive-ProcessTrace{
  Invoke-HarnessLedger {param($ledger)
   foreach($event in $batch){
    if(@($ledger.entries|Where-Object {$_.kind -eq 'trace' -and $_.identity.eventNonce -ceq $event.EventNonce}).Count){continue}
-   $ledger.entries=@($ledger.entries)+@([pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce=$script:Harness.Nonce;kind='trace';identity=[pscustomobject]@{eventNonce=$event.EventNonce;traceNonce=$event.TraceNonce;processId=$event.ProcessId;parentProcessId=$event.ParentProcessId;processName=$event.ProcessName;timeCreatedFileTimeUtc=$event.TimeCreatedFileTimeUtc;imagePath=$event.ImagePath;creationTimeFileTimeUtc=$event.CreationTimeFileTimeUtc};purpose='process-start';lifetime='invocation';metadata=$null;createdAtUtc=$event.ReceivedAtUtc;state='active';cleanupError=$null})
+   $ledger.entries=@($ledger.entries)+@([pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce=$script:Harness.Nonce;kind='trace';identity=[pscustomobject]@{eventNonce=$event.EventNonce;traceNonce=$event.TraceNonce;processId=$event.ProcessId;parentProcessId=$event.ParentProcessId;processName=$event.ProcessName;timeCreatedFileTimeUtc=$event.TimeCreatedFileTimeUtc;imagePath=$event.ImagePath;creationTimeFileTimeUtc=$event.CreationTimeFileTimeUtc;parentCreationTimeFileTimeUtc=$event.ParentCreationTimeFileTimeUtc};purpose='process-start';lifetime='invocation';metadata=$null;createdAtUtc=$event.ReceivedAtUtc;state='active';cleanupError=$null})
   }
  }|Out-Null
  $trace.Receiver.Acknowledge($batch.Count)
@@ -758,68 +758,60 @@ function Get-HarnessDefender{
  @{readUtc=[DateTime]::UtcNow.ToString('o');product=[string]$status.AMProductVersion;engine=[string]$status.AMEngineVersion;signatures=[string]$status.AntivirusSignatureVersion;realTime=[bool]$status.RealTimeProtectionEnabled;behavior=[bool]$status.BehaviorMonitorEnabled;tamper=[bool]$status.IsTamperProtected;detections=@(Get-MpThreatDetection|ForEach-Object {[string]$_.DetectionID})}
 }
 $script:HarnessReleaseThreats=@{'0.11.2-beta'=@('Behavior:Win32/PShellCobStager.A')}
-function Get-HarnessDetectionRoot($Resources,$Events,$Roots,[string]$Image){
+function Get-HarnessDetectionRoot($Resources,$Events,$Roots,$Fresh,[string]$Image){
  $names=@{}
  foreach($named in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^behavior:_process: (?:.*\\)?([^\\]+), pid:(\d+):\d+$')}|Where-Object Success)){$names[[int]$named.Groups[2].Value]=$named.Groups[1].Value}
  $first=$null
  foreach($process in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^process:_pid:(\d+),ProcessStart:(\d+)$')}|Where-Object Success)){
   $id=[int]$process.Groups[1].Value
   $name=if($names.ContainsKey($id)){$names[$id]}else{[regex]::Match($Image,'[^\\]+$').Value}
-  $root=Get-HarnessProcessRoot $id ([long]$process.Groups[2].Value) $name $Events $Roots
+  $root=Get-HarnessProcessRoot $id ([long]$process.Groups[2].Value) $name $Events $Roots $Fresh
   if(-not$root){return $null}
   if(-not$first){$first=$root}
  }
  return $first
 }
-function Get-HarnessProcessRoot([int]$Id,[long]$Born,[string]$Name,$Events,$Roots){
- $self=@($Roots|Where-Object {$_.identity.pid -eq $id -and [long]$_.identity.creationTimeFileTimeUtc -eq $born})
- if($self.Count){return $self[0].identity}
- $births=@((Get-HarnessBirthMatch @($Events|Where-Object {-not$Name -or $_.identity.processName -ieq $Name}) $id $born).matches)
- $exact=@($births|Where-Object {$_.identity.creationTimeFileTimeUtc -and [long]$_.identity.creationTimeFileTimeUtc -eq $born})
- if($exact.Count){$births=$exact}
- $first=$null
- foreach($birth in $births){
-  $root=Get-HarnessTraceRoot $birth $Events $Roots
-  if(-not$root){return $null}
-  if(-not$first){$first=$root}
- }
- return $first
-}
-function Get-HarnessTraceRoot($Cursor,$Events,$Roots){
+function Get-HarnessProcessRoot([int]$Id,[long]$Born,[string]$Name,$Events,$Roots,$Fresh){
  for($hop=0;$hop -lt 64;$hop++){
-  $parent=[int]$cursor.identity.parentProcessId;$time=[long]$cursor.identity.timeCreatedFileTimeUtc
-  $starts=@($Events|Where-Object {$_.identity.processId -eq $parent -and [long]$_.identity.timeCreatedFileTimeUtc -le $time}|Sort-Object {[long]$_.identity.timeCreatedFileTimeUtc} -Descending)
-  foreach($root in @($Roots|Where-Object {$_.identity.pid -eq $parent -and [long]$_.identity.creationTimeFileTimeUtc -le $time})){
-   $rootBorn=[long]$root.identity.creationTimeFileTimeUtc
-   if(-not@($starts|Where-Object {[long]$_.identity.timeCreatedFileTimeUtc -gt $rootBorn+100000000}).Count){return $root.identity}
-  }
-  if(-not$starts.Count){return $null}
-  $cursor=$starts[0]
+  $starts=@((Get-HarnessBirthMatch @($Events|Where-Object {-not$Name -or $_.identity.processName -ieq $Name}) $Id $Born).matches|Where-Object {-not$_.identity.creationTimeFileTimeUtc -or [long]$_.identity.creationTimeFileTimeUtc -eq $Born})
+  if(@($Fresh.instances|Where-Object {$_.pid -eq $Id -and [long]$_.creationTimeFileTimeUtc -eq $Born}).Count -or @($starts|Where-Object {$Fresh.names -contains $_.identity.processName}).Count){return $null}
+  $self=@($Roots|Where-Object {$_.identity.pid -eq $Id -and [long]$_.identity.creationTimeFileTimeUtc -eq $Born})
+  if($self.Count){return $self[0].identity}
+  $links=@($starts|ForEach-Object {if($_.identity.parentCreationTimeFileTimeUtc -and [long]$_.identity.parentCreationTimeFileTimeUtc -le $Born){[string]$_.identity.parentProcessId+':'+$_.identity.parentCreationTimeFileTimeUtc}else{''}}|Sort-Object -Unique)
+  if($links.Count -ne 1 -or -not$links[0]){return $null}
+  $Id=[int]$links[0].Split(':')[0];$Born=[long]$links[0].Split(':')[1];$Name=''
  }
  return $null
+}
+function Test-HarnessImageUnder([string]$Image,$Paths){
+ $image=Get-HarnessLongPath $Image
+ return [bool]@($Paths|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count
 }
 function Compare-HarnessDefender($Before,$Old=$null){
  Start-Sleep -Seconds 15
  $after=Get-HarnessDefender
  $start=[DateTime]::Parse($Before.readUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
- $events=@();$roots=@();$threats=@();$from=$start;$until=$null
+ $events=@();$roots=@();$threats=@();$fresh=@{instances=@();names=@()};$newImages=@();$from=$start;$until=$null
  if($Old){
   Receive-ProcessTrace
   if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
   if($Old.app){if($Old.app.process.HasExited){$until=$Old.app.process.ExitTime.ToUniversalTime()}}elseif($Old.until){$until=([DateTime]$Old.until).ToUniversalTime()}
   $threats=@($script:HarnessReleaseThreats[[string]$Old.version])
   $images=@($Old.images|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
+  $newImages=@($Old.fresh|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
   $entries=@(Get-HarnessEntries|Where-Object nonce -CEQ $script:Harness.Nonce)
   $events=@($entries|Where-Object kind -EQ 'trace')
   $started=@($events|Where-Object {$_.identity.imagePath -and $_.identity.creationTimeFileTimeUtc -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -ge -10000000 -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -le 100000000}|ForEach-Object {[pscustomobject]@{identity=[pscustomobject]@{pid=$_.identity.processId;creationTimeFileTimeUtc=$_.identity.creationTimeFileTimeUtc;imagePath=$_.identity.imagePath}}})
-  $roots=@(@($entries|Where-Object kind -EQ 'process')+$started|Where-Object {$_.identity.imagePath -and [long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and (-not$until -or [long]$_.identity.creationTimeFileTimeUtc -le $until.ToFileTimeUtc())}|Where-Object {$image=Get-HarnessLongPath ([string]$_.identity.imagePath);@($images|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count})
+  $known=@(@($entries|Where-Object kind -EQ 'process')+$started|Where-Object {$_.identity.imagePath})
+  $roots=@($known|Where-Object {[long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and (-not$until -or [long]$_.identity.creationTimeFileTimeUtc -lt $until.ToFileTimeUtc()) -and (Test-HarnessImageUnder ([string]$_.identity.imagePath) $images)})
+  $fresh=@{instances=@($known|Where-Object {Test-HarnessImageUnder ([string]$_.identity.imagePath) $newImages}|ForEach-Object identity);names=@($newImages|ForEach-Object {[regex]::Match($_,'[^\\]+$').Value})}
  }
  $names=@{};foreach($threat in @(Get-MpThreat)){$names[[string]$threat.ThreatID]=[string]$threat.ThreatName}
  $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
   $at=if($_.InitialDetectionTime){([DateTime]$_.InitialDetectionTime).ToUniversalTime()}else{$null}
   $name=$names[[string]$_.ThreatID]
-  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots ([string]$_.ProcessName)}
-  $reason=if(-not$at -or $at -lt $start){'it has no detection time after the first Defender read'}elseif(-not$Old){'this run has no old release'}elseif($at -lt $from -or ($until -and $at -gt $until)){'it is outside the old release''s phase'}elseif($threats -cnotcontains $name){'this threat is not recorded for '+$Old.version}elseif(-not$root){'its process does not descend from a '+$Old.version+' process'}else{''}
+  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots $fresh ([string]$_.ProcessName)}
+  $reason=if(-not$at -or $at -lt $start){'it has no detection time after the first Defender read'}elseif(-not$Old){'this run has no old release'}elseif($at -lt $from -or ($until -and $at -ge $until)){'it is outside the old release''s phase'}elseif($threats -cnotcontains $name){'this threat is not recorded for '+$Old.version}elseif(-not$root){'its process does not descend from a '+$Old.version+' process'}else{''}
   @{old=-not$reason;reason=$reason;id=[string]$_.DetectionID;threat=$name;threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess;oldRoot=$root}
  })
  $attributed=@($rows|Where-Object old)
@@ -828,7 +820,7 @@ function Compare-HarnessDefender($Before,$Old=$null){
   foreach($row in @($rows|Where-Object {-not$_.old})){'Defender detection '+$row.threat+' at '+$row.utc+' on '+$row.process+' fails the run: '+$row.reason+'.'}
  )
  $release=$null
- if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;images=$images;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
+ if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;images=$images;newImages=$newImages;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
  @{before=$Before;after=$after;oldRelease=$release;detections=$rows;oldVersion=@{count=$attributed.Count;names=@($attributed|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
 }
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){

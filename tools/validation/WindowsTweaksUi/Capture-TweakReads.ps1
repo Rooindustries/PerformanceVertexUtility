@@ -30,22 +30,29 @@ if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
 $refusals=@('Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.')
 $reasons=@(
- ,@("This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation.")
- ,@('This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.')
- ,@('Office was not detected. You can save this choice before installing it.')
- ,@('This Windows service is not installed.')
- ,@('This Windows task is not installed.')
- ,@("Windows links this file to other copies, so its permissions can't be changed safely here.")
- ,@('The current adapter does not expose this option. You can save a choice for a compatible adapter.')
- ,@('No devices expose this setting.')
- ,@('',' is not installed on this PC.')
- ,@('This is a Windows driver. It cannot be started or stopped while Windows is running: ','')
- ,@("Windows doesn't let administrators change the ",' of this service: ','')
- ,@('',' is not available with this Windows version.')
- ,@('This legacy Edge setting is not available with Chromium Edge installed.')
- ,@('Microsoft Defender Antivirus is not available with its service stopped. Windows stops it when another antivirus takes over.')
+ "This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation."
+ 'This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.'
+ 'Office was not detected. You can save this choice before installing it.'
+ 'This Windows service is not installed.'
+ 'This Windows task is not installed.'
+ "Windows links this file to other copies, so its permissions can't be changed safely here."
+ 'The current adapter does not expose this option. You can save a choice for a compatible adapter.'
+ 'No devices expose this setting.'
+ 'This legacy Edge setting is not available with Chromium Edge installed.'
+ 'Microsoft Defender Antivirus is not available with its service stopped. Windows stops it when another antivirus takes over.'
 )
-$reasonPatterns=@($reasons|ForEach-Object {'^'+((@($_)|ForEach-Object {[regex]::Escape($_)}) -join '[^\r\n]+')+'$'})
+$fragments=@(' is not installed on this PC.','This is a Windows driver. It cannot be started or stopped while Windows is running: ',"Windows doesn't let administrators change the ",' of this service: ',' is not available with this Windows version.')
+$features=([Management.Automation.Language.Parser]::ParseFile((Join-Path $Source 'backend\native\Optimizer.Core\WindowsControls.ps1'),[ref]$null,[ref]$null).Find({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$script:Commands'},$true)).Right.Expression.SafeGetValue()
+$files=@{};foreach($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $Source 'backend\native\Optimizer.Core\FileAccessControl.cs')),'"([a-z-]+)" => Path\.Combine\([^;]+?, @?"([^"]+)"\),')){$files[$match.Groups[1].Value]=[regex]::Match($match.Groups[2].Value,'[^\\]+$').Value}
+$stated=@{}
+foreach($setting in ([IO.File]::ReadAllText((Join-Path $Source 'backend\catalogs\windows-tweaks.json'))|ConvertFrom-Json).settings){
+ $stated[$setting.id]=@(foreach($address in @($setting.options|ForEach-Object {$_.controls}|ForEach-Object {$_.address}|Where-Object {$_})){
+  if($address.kind -ceq 'service' -and $address.property -ceq 'running'){'This is a Windows driver. It cannot be started or stopped while Windows is running: '+$address.target}
+  elseif($address.kind -ceq 'service'){"Windows doesn't let administrators change the "+$address.property.Replace('-',' ')+' of this service: '+$address.target}
+  if($address.kind -ceq 'file-acl' -and $files.ContainsKey([string]$address.target)){$files[[string]$address.target]+' is not installed on this PC.'}
+  if($features.ContainsKey([string]$address.kind)){@($features[[string]$address.kind])[0]+' is not available with this Windows version.'}
+ })
+}
 $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
 $app=$null;$appPid=$null;$defender=$null;$watch=@()
@@ -63,7 +70,7 @@ function Helpers{
 }
 try{
  foreach($text in $refusals){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this refusal: '+$text)}}
- foreach($text in @($reasons|ForEach-Object {$_}|Where-Object {$_})){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs'),(Join-Path $Source 'backend\native\Optimizer.Core\*.ps1'),(Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\ViewModels\WindowsTweaksViewModel.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this reason: '+$text)}}
+ foreach($text in @($reasons)+$fragments){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs'),(Join-Path $Source 'backend\native\Optimizer.Core\*.ps1'),(Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\ViewModels\WindowsTweaksViewModel.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this reason: '+$text)}}
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
  Ensure-HarnessOutputDirectory (Join-Path $Source 'backend\bin')
@@ -118,7 +125,7 @@ try{
  $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
  $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
  $unread=@($notRead|Where-Object {$_ -notin $refused})
- $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {$text=$_;@($reasonPatterns|Where-Object {$text -cmatch $_}).Count})[0]}})
+ $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {(@($reasons)+@($stated[$row.id])) -ccontains $_})[0]}})
  $unexplained=@($unavailable|Where-Object {-not$_.reason})
  $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
@@ -141,6 +148,7 @@ try{
  if($defender){
   try{$evidence.defender=Compare-HarnessDefender $defender;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
  }
+ if(-not$evidence.defender){$evidence.failures.Add('Defender was not read after the run, so new detections were not checked.')}
  $status=$(if($evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status
  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
  Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' refused='+$refused.Count+' unavailable='+$unavailable.Count+' unexplained='+$unexplained.Count+' helperOutputFailures='+$broken.Count+' unfinishedHelpers='+$unfinished.Count+'/'+$helpers.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)

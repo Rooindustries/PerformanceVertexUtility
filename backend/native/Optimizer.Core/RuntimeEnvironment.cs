@@ -62,7 +62,6 @@ public static class RuntimeEnvironment
     private static readonly string[] MachineNames = ["OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"];
     private static readonly string[] DeveloperPrefixes = [BrandCompatibility.LegacyEnvironmentPrefix];
     private static readonly string[] DeveloperNames = ["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_X86", "DOTNET_ROOT_ARM64", "DOTNET_ROOT(x86)"];
-    private static string? _protectedTemp;
 
     private static string ModulePath => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules") + ";" +
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsPowerShell", "Modules");
@@ -221,8 +220,8 @@ public static class RuntimeEnvironment
         var commonFiles = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
         var profileDrive = Path.GetPathRoot(profile)!.TrimEnd('\\');
         var systemDrive = Path.GetPathRoot(windows)!.TrimEnd('\\');
-        var programData = ProfileListFolder("ProgramData", systemDrive) ?? Path.Combine(systemDrive + "\\", "ProgramData");
-        var temp = userTemp ?? ProtectedTemp(windows);
+        var programData = ProgramData(systemDrive);
+        var temp = userTemp ?? ProtectedTemp();
         var child = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = windows, ["windir"] = windows, ["SystemDrive"] = systemDrive, ["ComSpec"] = Path.Combine(system, "cmd.exe"),
@@ -320,41 +319,21 @@ public static class RuntimeEnvironment
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();
 
-    private static string ProtectedTemp(string windows)
+    private static string ProtectedTemp()
     {
-        var cached = _protectedTemp;
-        if (cached is not null && Directory.Exists(cached)) return cached;
-        string? data = null;
-        try
-        {
-            var root = DataFolder.Root;
-            var folder = Path.Combine(root, "temp");
-            if (Directory.Exists(folder) && !new DirectoryInfo(folder).Attributes.HasFlag(FileAttributes.ReparsePoint) && DataFolder.Secured(root)) data = folder;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or System.Security.SecurityException) { }
-        if (data is not null) return AnsiPath(data) || !PolicyRootSecurity.Elevated() ? _protectedTemp = data : SharedTemp();
         // A standard user can create files in Windows\Temp but not read them back, so its scripts (Add-Type compiles there) use the user's own temp,
         // made again if the user moved TEMP elsewhere and removed it.
-        if (PolicyRootSecurity.Elevated()) return Path.Combine(windows, "Temp");
-        Directory.CreateDirectory(UserTemp);
-        return UserTemp;
-    }
-
-    public static string SharedTempFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RooIndustriesOptimizationSuite", "temp");
-
-    public static bool AnsiPath(string path) => GetACP() == 65001 || WideCharToMultiByte(0, 0x400, path, path.Length, IntPtr.Zero, 0, IntPtr.Zero, out var replaced) > 0 && !replaced;
-
-    private static string SharedTemp()
-    {
+        if (!PolicyRootSecurity.Elevated())
+        {
+            Directory.CreateDirectory(UserTemp);
+            return UserTemp;
+        }
         var folder = SharedTempFolder;
-        if (!AnsiPath(folder))
-            throw new InvalidOperationException("The app could not give its helpers a temporary folder, because " + folder + " has characters outside the language Windows uses for non-Unicode programs. Change that language in Region settings, then try again.");
         var security = new System.Security.AccessControl.DirectorySecurity();
         security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
-            new DirectoryInfo(folder).Create(security);
+            foreach (var level in new[] { Path.GetDirectoryName(folder)!, folder }) new DirectoryInfo(level).Create(security);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         if (!PolicyRootSecurity.SharedFolder(folder))
@@ -362,11 +341,9 @@ public static class RuntimeEnvironment
         return folder;
     }
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetACP();
+    public static string SharedTempFolder => Path.Combine(ProgramData(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows))!.TrimEnd('\\')), "RooIndustriesOptimizationSuite", "temp");
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern int WideCharToMultiByte(uint codePage, uint flags, string text, int length, IntPtr buffer, int size, IntPtr defaultCharacter, out bool usedDefault);
+    private static string ProgramData(string systemDrive) => ProfileListFolder("ProgramData", systemDrive) ?? Path.Combine(systemDrive + "\\", "ProgramData");
 
     private static string UserDomain()
     {

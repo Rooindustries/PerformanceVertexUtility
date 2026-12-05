@@ -9,7 +9,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
 {
     public sealed class StartRecord
     {
-        public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc, ImagePath, CreationTimeFileTimeUtc;
+        public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc, ImagePath, CreationTimeFileTimeUtc, ParentCreationTimeFileTimeUtc;
         public int ProcessId, ParentProcessId;
     }
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
@@ -46,10 +46,22 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
                 TimeCreatedFileTimeUtc = Convert.ToInt64(value["TIME_CREATED"], CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
                 ReceivedAtUtc = DateTime.UtcNow.ToString("o")
             };
+            record.ParentCreationTimeFileTimeUtc = Created(record.ParentProcessId);
             Identify(record);
             lock (gate) pending.Enqueue(record);
         }
         catch (Exception failure) { error = failure.ToString(); }
+    }
+    static string Created(int processId)
+    {
+        var process = OpenProcess(0x1000, false, processId);
+        if (process == IntPtr.Zero) return null;
+        try
+        {
+            long creation, exit, kernel, user;
+            return GetProcessTimes(process, out creation, out exit, out kernel, out user) ? creation.ToString(CultureInfo.InvariantCulture) : null;
+        }
+        finally { CloseHandle(process); }
     }
     static void Identify(StartRecord record)
     {

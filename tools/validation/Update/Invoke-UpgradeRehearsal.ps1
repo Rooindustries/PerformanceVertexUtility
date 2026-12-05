@@ -246,7 +246,7 @@ try{
  Check 'old app accepts signed candidate' @{status=$ready} ($ready -ceq ('Version '+$NewVersion+' is ready to install'))
  Shot 'before-old-ready';$oldApp=$script:owned
  Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 10 'Install confirmation'|Out-Null
- Start-Recording;Follow;Start-Sleep -Seconds 3
+ Start-Recording;Follow;WaitFor {$script:recording.state.frames -ge 15} 30 'three seconds of recording before Install'|Out-Null
  $script:appLogCursor=Get-ShippedLogCursor (Join-Path $data 'logs\app.log');$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
  $script:recording.state.w=0;Start-Sleep -Milliseconds 300
  Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
@@ -257,7 +257,7 @@ try{
  Check 'real updater pending record matches both versions' $pending ($pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $NewVersion -and $pending.logPath -ieq (Join-Path $updates ('install-'+$NewVersion+'.log')))
  if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'}
  $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed
- Attach;Follow;Settings;$updated=WaitStatus ('Updated to version '+$NewVersion) 120;Start-Sleep -Seconds 3;Stop-Recording;Shot 'after-new-settings'
+ Attach;Follow;Settings;$updated=WaitStatus ('Updated to version '+$NewVersion) 120;$shown=$script:recording.state.frames;WaitFor {$script:recording.state.frames -ge $shown+15} 30 'three seconds of recording after the update'|Out-Null;Stop-Recording;Shot 'after-new-settings'
  Check 'new version relaunched with the updated banner' @{status=$updated;pid=$script:app.Id;path=$script:app.Path} ($updated -ceq ('Updated to version '+$NewVersion) -and $script:app.Path -ieq $exe)
  Check 'pending record consumed' @{exists=(Test-HarnessPath $pendingPath)} (-not(Test-HarnessPath $pendingPath))
  $gone=CacheAbsentWithin $NewVersion;Check 'installed update cache removed' $gone $gone.absent
@@ -309,7 +309,7 @@ try{
   if(-not$final){$final=Confirm-RehearsalPreset $stateEntry.metadata.preset;foreach($reason in $final.errors){$cleanup.Add($reason)}}
   $rows=@($script:preset.rows);for($i=0;$i -lt $final.values.Count;$i++){$rows[$i].final=$final.values[$i]};$script:preset.keyFinal=$final.key
  }
- try{$defender=Compare-HarnessDefender $script:defender @{version=$OldVersion;images=@($install,$old);app=$oldApp};Save 'defender.json' $defender;$script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures}});Save 'checks.json' @($script:checks);foreach($reason in $defender.failures){$cleanup.Add($reason)}}catch{$cleanup.Add('Defender could not be read: '+$_.Exception.Message)}
+ try{$defender=Compare-HarnessDefender $script:defender @{version=$OldVersion;images=@($install,$old);fresh=@($candidate);app=$oldApp};Save 'defender.json' $defender;$script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures}});Save 'checks.json' @($script:checks);foreach($reason in $defender.failures){$cleanup.Add($reason)}}catch{$cleanup.Add('Defender could not be read: '+$_.Exception.Message)}
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $installExists=$(try{Test-HarnessPath $install}catch{$cleanup.Add('The installation folder could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $restored=[bool]($stateEntry.metadata.restored -and $stateEntry.state -ceq 'restored')

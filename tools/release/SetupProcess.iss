@@ -111,9 +111,8 @@ function FolderAttributes(Path: String): DWORD; external 'GetFileAttributesW@ker
 function FolderDriveType(Path: String): DWORD; external 'GetDriveTypeW@kernel32.dll stdcall';
 function FolderFullPath(Path: String; Size: DWORD; Buffer: String; Part: DWORD): DWORD; external 'GetFullPathNameW@kernel32.dll stdcall';
 function FolderLongPath(Path: String; Buffer: String; Size: DWORD): DWORD; external 'GetLongPathNameW@kernel32.dll stdcall';
-function GetACP: Cardinal; external 'GetACP@kernel32.dll stdcall';
-function WideCharToMultiByte(CodePage, Flags: Cardinal; Text: String; TextLength: Integer; Buffer: Cardinal; BufferSize: Integer; DefaultChar: Cardinal; var UsedDefault: Integer): Integer; external 'WideCharToMultiByte@kernel32.dll stdcall';
 function CreateDirectoryW(Path: String; var Attributes: TSecurityAttributes): BOOL; external 'CreateDirectoryW@kernel32.dll stdcall';
+function MoveFileEx(Existing, New: String; Flags: DWORD): Boolean; external 'MoveFileExW@kernel32.dll stdcall';
 
 var
   SetupFolderRefusal: String;
@@ -204,15 +203,7 @@ begin
   end;
 end;
 
-function AnsiPath(const Path: String): Boolean;
-var
-  UsedDefault: Integer;
-begin
-  UsedDefault := 0;
-  Result := (GetACP = 65001) or ((WideCharToMultiByte(0, $400, Path, Length(Path), 0, 0, 0, UsedDefault) > 0) and (UsedDefault = 0));
-end;
-
-function HelperTemp(const Folder: String): String; forward;
+function HelperTemp: String; forward;
 
 function SetupEnvironment(const TempFolder, Values: String): String;
 var
@@ -220,9 +211,7 @@ var
   Token: THandle;
   Size: DWORD;
 begin
-  Temp := HelperTemp(TempFolder);
-  if Temp = '' then
-    Temp := TempFolder;
+  Temp := HelperTemp;
   Token := 0;
   if not OpenProcessToken(GetCurrentProcess, 8, Token) then
     RaiseException('Windows could not read the setup user token.');
@@ -387,25 +376,34 @@ function GetSecurityDescriptorOwner(Descriptor: Cardinal; var Owner: Cardinal; v
 function GetSecurityDescriptorDacl(Descriptor: Cardinal; var Present: BOOL; var Dacl: Cardinal; var Defaulted: BOOL): BOOL; external 'GetSecurityDescriptorDacl@advapi32.dll stdcall';
 function GetAce(Acl: Cardinal; Index: DWORD; var Ace: Cardinal): BOOL; external 'GetAce@advapi32.dll stdcall';
 function ConvertSidToStringSid(Sid: Cardinal; var Text: Cardinal): BOOL; external 'ConvertSidToStringSidW@advapi32.dll stdcall';
+function ConvertSecurityDescriptorToString(Descriptor: Cardinal; Revision, Information: DWORD; var Text: Cardinal; Size: Cardinal): BOOL; external 'ConvertSecurityDescriptorToStringSecurityDescriptorW@advapi32.dll stdcall';
 function LocalFree(Memory: Cardinal): Cardinal; external 'LocalFree@kernel32.dll stdcall';
 procedure ReadDword(var Value: DWORD; Source: Cardinal; Size: Cardinal); external 'RtlMoveMemory@kernel32.dll stdcall';
 
 var
   ScriptRefusal: String;
 
-function SidText(const Sid: Cardinal): String;
+const
+  HelperDescriptor = 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)';
+
+function LocalText(const Text: Cardinal): String;
 var
-  Text: Cardinal;
   Size: Integer;
 begin
-  Result := '';
-  if not ConvertSidToStringSid(Sid, Text) then
-    exit;
   Size := lstrlenW(Text);
   SetLength(Result, Size + 1);
   lstrcpynW(Result, Text, Size + 1);
   SetLength(Result, Size);
   LocalFree(Text);
+end;
+
+function SidText(const Sid: Cardinal): String;
+var
+  Text: Cardinal;
+begin
+  Result := '';
+  if ConvertSidToStringSid(Sid, Text) then
+    Result := LocalText(Text);
 end;
 
 function TrustedSid(const Sid: String): Boolean;
@@ -422,7 +420,7 @@ var
   InheritOnly: Boolean;
 begin
   Result := False;
-  if (FolderAttributes(Path) = $FFFFFFFF) or (not Root and ((FolderAttributes(Path) and $400) <> 0)) then
+  if (FolderAttributes(Path) = $FFFFFFFF) or ((FolderAttributes(Path) and $400) <> 0) then
     exit;
   if GetNamedSecurityInfo(Path, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0 then
     exit;
@@ -512,7 +510,7 @@ begin
     RefuseScriptFolder(Folder);
     exit;
   end;
-  if not ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
+  if not ConvertStringSecurityDescriptor(HelperDescriptor, 1, Descriptor, 0) then
     exit;
   try
     if GetSecurityDescriptorOwner(Descriptor, Owner, Defaulted) and GetSecurityDescriptorDacl(Descriptor, Present, Dacl, Defaulted) then
@@ -523,38 +521,48 @@ begin
   Result := Result and TrustedFolder(Folder);
 end;
 
-function HelperTemp(const Folder: String): String;
+function HelperTemp: String;
 var
   Attributes: TSecurityAttributes;
   Descriptor: Cardinal;
 begin
-  Result := Folder;
-  if AnsiPath(Result) then
-    exit;
   Result := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
-  if AnsiPath(Result) then
+  if ConvertStringSecurityDescriptor(HelperDescriptor, 1, Descriptor, 0) then
+  try
+    Attributes.nLength := 12;
+    Attributes.lpSecurityDescriptor := Descriptor;
+    Attributes.bInheritHandle := 0;
+    CreateDirectoryW(ExtractFileDir(Result), Attributes);
+    CreateDirectoryW(Result, Attributes);
+  finally
+    LocalFree(Descriptor);
+  end;
+  if not TrustedFolder(Result) then
   begin
-    if not DirExists(Result) and ForceDirectories(ExtractFileDir(Result)) then
-      if ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
-      try
-        Attributes.nLength := 12;
-        Attributes.lpSecurityDescriptor := Descriptor;
-        Attributes.bInheritHandle := 0;
-        CreateDirectoryW(Result, Attributes);
-      finally
-        LocalFree(Descriptor);
-      end;
-    if TrustedFolder(Result) then
-    begin
-      Log('Helpers use ' + Result + ' for temporary files, because Windows cannot pass ' + Folder + ' to them.');
-      exit;
-    end;
     TempRefusal := 'Another account created or can change ' + Result + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.';
-  end
-  else
-    TempRefusal := 'Setup could not give its helpers a temporary folder, because ' + Result + ' has characters outside the language Windows uses for non-Unicode programs. Change that language in Region settings, then try again.';
-  Log(TempRefusal);
-  Result := '';
+    Log(TempRefusal);
+    RaiseException(TempRefusal);
+  end;
+end;
+
+function MadeBySetup(const Folder: String): Boolean;
+var
+  Owner, Dacl, Descriptor, Text: Cardinal;
+  Sddl: String;
+begin
+  Result := False;
+  if (FolderAttributes(Folder) = $FFFFFFFF) or ((FolderAttributes(Folder) and $400) <> 0) or (GetNamedSecurityInfo(Folder, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0) then
+    exit;
+  try
+    if ConvertSecurityDescriptorToString(Descriptor, 1, 5, Text, 0) then
+    begin
+      Sddl := LocalText(Text);
+      StringChangeEx(Sddl, 'D:PAI(', 'D:P(', True);
+      Result := Sddl = HelperDescriptor;
+    end;
+  finally
+    LocalFree(Descriptor);
+  end;
 end;
 
 procedure RemoveHelperTemp;
@@ -562,16 +570,36 @@ var
   Folder: String;
 begin
   Folder := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
-  if RemoveDir(Folder) then
+  if MadeBySetup(Folder) then
+    RemoveDir(Folder);
+  if MadeBySetup(ExtractFileDir(Folder)) then
     RemoveDir(ExtractFileDir(Folder));
+end;
+
+function CopyVerified(const Folder, Name, Hash: String): Boolean;
+var
+  Target, Staged: String;
+begin
+  Target := Folder + '\' + Name;
+  Result := FileExists(Target) and (CompareText(GetSHA256OfFile(Target), Hash) = 0);
+  if Result then
+    exit;
+  ExtractTemporaryFile(Name);
+  Staged := Target + '.new';
+  DeleteFile(Staged);
+  Result := FileCopy(ExpandConstant('{tmp}\') + Name, Staged, False) and (CompareText(GetSHA256OfFile(Staged), Hash) = 0) and
+    MoveFileEx(Staged, Target, 1) and (CompareText(GetSHA256OfFile(Target), Hash) = 0);
+  if not Result then
+  begin
+    DeleteFile(Staged);
+    Log('The copied ' + Name + ' did not match the installer, so setup kept the one already in ' + Folder + '.');
+  end;
 end;
 
 function RunPowerShellFile(const Script, Arguments, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
-  if not TrustedFolder(ExtractFileDir(Script)) or not TrustedChain(TempFolder) then
+  if not TrustedFolder(ExtractFileDir(Script)) then
     RaiseException(ScriptRefusal);
-  if HelperTemp(TempFolder) = '' then
-    RaiseException(TempRefusal);
   Result := RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
