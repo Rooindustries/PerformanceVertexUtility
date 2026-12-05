@@ -72,17 +72,29 @@ public static class OperationsFolder
 
     public static PolicyRootLease Lease(string root) => PolicyRootLease.Acquire(root, Kind, deep: false);
 
-    public static PolicyRootLease LeaseContaining(string path) => Lease(ContainingRoot(path));
+    public static PolicyRootLease LeaseContaining(string path)
+    {
+        var below = new List<string>();
+        var lease = Lease(ContainingRoot(path, below));
+        try
+        {
+            for (var index = below.Count - 1; index >= 0; index--) lease.Hold(below[index]);
+        }
+        catch { lease.Dispose(); throw; }
+        return lease;
+    }
 
-    public static string ContainingRoot(string path)
+    public static string ContainingRoot(string path) => ContainingRoot(path, []);
+
+    private static string ContainingRoot(string path, List<string> below)
     {
         var full = PolicyRootSecurity.Normalize(path);
-        for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
+        for (var directory = Directory.Exists(full) ? full : Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
         {
             if (!Directory.Exists(directory)) continue;
             if (PolicyRootSecurity.WriterOf(directory) is not null) break;
-            if (PolicyRootSecurity.Problem(directory, Kind, deep: false) is not null) continue;
-            return directory;
+            if (PolicyRootSecurity.Problem(directory, Kind, deep: false) is null) return directory;
+            below.Add(directory);
         }
         throw new UnauthorizedAccessException("The game session folder is not inside the app's protected recovery folder. Open the app as an administrator and try again.");
     }

@@ -457,6 +457,22 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     Note 'rotation' ([ordered]@{seeded=$seeded;rotatedLength=$(if(Test-Path -LiteralPath $rotated){(Get-Item -LiteralPath $rotated).Length});liveLength=(Get-Item -LiteralPath $log).Length})
     Assert ((Test-Path -LiteralPath $rotated) -and (Get-Item -LiteralPath $rotated).Length -ge $seeded -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log over 256 KB is moved aside and a fresh one started, so the log stays capped'
     Assert (([IO.File]::ReadAllText($log)) -like '*Skipped a game session*') 'The fresh log holds the new entry'
+    $archive=Join-Path $script:scenarioRoot 'outside-archive.log'
+    [IO.File]::WriteAllText($archive,"archive`n")
+    [IO.File]::Delete($rotated)
+    New-Item -ItemType HardLink -Path $rotated -Target $archive|Out-Null
+    [IO.File]::WriteAllText($log,('x'*99+"`n")*3000)
+    Core 'governor-log' @{message='A rotation past a planted archive'}|Out-Null
+    Note 'plantedArchive' ([ordered]@{archive=[IO.File]::ReadAllText($archive);rotatedLength=(Get-Item -LiteralPath $rotated).Length})
+    Assert ([IO.File]::ReadAllText($archive) -eq "archive`n" -and [IO.File]::ReadAllText($rotated) -eq "archive`n") 'A governor.log.1 planted as a hard link is left as it is when the log is rotated, and the file it links to is untouched'
+    $openParent=Join-Path $script:scenarioRoot 'open-parent\process-rules'
+    [IO.Directory]::CreateDirectory($openParent)|Out-Null
+    $parentRights=(Get-Item -LiteralPath $openParent).GetAccessControl()
+    $parentRights.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
+    (Get-Item -LiteralPath $openParent).SetAccessControl($parentRights)
+    Core 'governor-log' @{message='A log folder under a parent a standard user can change'} $openParent|Out-Null
+    Note 'openParentEntries' @(Get-ChildItem -LiteralPath $openParent -Force|ForEach-Object {$_.Name})
+    Assert (-not (Test-Path -LiteralPath (Join-Path $openParent 'logs'))) 'No log folder is created inside a rules folder a standard user can change'
     $openRules=Join-Path $script:scenarioRoot 'open-log\process-rules'
     $openLogs=Join-Path $openRules 'logs'
     $outside=Join-Path $script:scenarioRoot 'outside.log'
@@ -474,4 +490,41 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
         Assert ([IO.File]::ReadAllText($outside) -eq "outside`n" -and ($entries -join ',') -eq 'governor.log') ('Nothing is written through a governor.log planted as a '+$kind+' in a log folder a standard user can change')
         [IO.File]::Delete((Join-Path $openLogs 'governor.log'))
     }
+}
+
+function Test-ScenarioGovernorLogText {
+    $local=Join-Path $script:scenarioRoot ('Zo'+[char]0xEB)
+    $rules=Join-Path $local 'process-rules'
+    [IO.Directory]::CreateDirectory($local)|Out-Null
+    Core 'policy-secure' @{} $rules|Out-Null
+    $scripts=New-ClaimsScriptFixture (New-ClaimsRepo) $false
+    $message='Skipped a damaged saved rule: Caf'+[char]0xE9+'.json '+[char]0x2713
+    $body=('$env:ROO_INDUSTRIES_DOTNET_EXE=''{0}'';. ''{1}'';function Get-RooIndustriesLocalDataRoot {{''{2}''}};Write-RooIndustriesGovernorOwnershipLog ''{3}''' -f $DotNetPath,(Join-Path $scripts 'GovernorOwnership.Common.ps1'),$local,$message)
+    $child=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))) -WindowStyle Hidden -PassThru
+    $script:probes.Add($child)
+    $child.WaitForExit(120000)|Out-Null
+    $log=Join-Path $rules 'logs\governor.log'
+    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log,[Text.Encoding]::UTF8)}else{''}
+    Note 'textLog' ([ordered]@{exit=$child.ExitCode;log=$text})
+    Assert ($text.Contains($message)) 'From Windows PowerShell 5.1, a governor log line reaches a rules folder with an accented name with its accented and symbol characters intact'
+}
+
+function Test-ScenarioSessionErrorUnderLease {
+    $session=New-GameSession (New-GameContext)
+    [IO.Directory]::CreateDirectory($session.root)|Out-Null
+    $failure=Join-Path $session.root 'worker-error.json'
+    [IO.File]::WriteAllText($failure+'.pause','')
+    $start=Start-GameSession ([pscustomobject]@{file=$session.file;hash='0';root=$session.root}) -Later
+    $paused=Wait-Until {Test-Path -LiteralPath ($failure+'.paused')} 60 50
+    Assert ($null -ne $paused) 'The worker failed and is saving its reason'
+    $aside=$session.root+'-moved'
+    $attempt=try {[IO.Directory]::Move($session.root,$aside);'moved'} catch {'refused: '+$_.Exception.Message}
+    if(Test-Path -LiteralPath $aside){[IO.Directory]::Move($aside,$session.root)}
+    [IO.File]::Delete($failure+'.pause')
+    $start.WaitForExit(90000)|Out-Null
+    $said=if(Test-Path -LiteralPath ($session.root+'.start.log')){[IO.File]::ReadAllText($session.root+'.start.log')}else{''}
+    $status=Core 'protected-session-status' @{sessionRoot=$session.root}
+    Note 'sessionErrorUnderLease' ([ordered]@{attempt=$attempt;start=$said;hostRunning=$status.hostRunning;state=$status.state})
+    Assert ($attempt -like 'refused*') 'While the worker saves its reason, its session folder is held and cannot be moved away'
+    Assert ($said -like '*Session startup failed: Reviewed operation bytes changed*' -and $status.hostRunning -eq $false -and $null -eq $status.state) 'Start reports the reason the worker saved, and status shows the start as ended'
 }

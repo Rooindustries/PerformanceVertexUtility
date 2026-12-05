@@ -224,6 +224,8 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
+            using var parent = NativeFiles.PinDirectory(policyRoot);
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(parent, policyRoot, true)) return;
             Directory.CreateDirectory(folder);
             using var pinned = NativeFiles.PinDirectory(folder);
             if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return;
