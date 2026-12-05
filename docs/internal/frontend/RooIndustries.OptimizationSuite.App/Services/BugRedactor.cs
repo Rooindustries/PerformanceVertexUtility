@@ -21,7 +21,8 @@ public sealed class BugRedactor
         var profile = profilePath?.TrimEnd('\\', '/');
         _own = profile?.Split('\\', '/')[^1] ?? "";
         _ownRoot = string.IsNullOrEmpty(profile) || profile.Length == _own.Length ? null : NormalizeRoot(profile[..^_own.Length]);
-        _segment = Segment(string.IsNullOrWhiteSpace(profile) ? profiles ?? [] : (profiles ?? []).Append(profile));
+        var known = (string.IsNullOrWhiteSpace(profile) ? profiles ?? [] : (profiles ?? []).Append(profile)).ToArray();
+        _segment = Segment(known.Concat(known.Select(ShortPath).OfType<string>()));
         if (!string.IsNullOrWhiteSpace(profile))
         {
             foreach (var form in new[] { profile, profile.Replace("\\", "\\\\"), profile.Replace('\\', '/') }.Distinct())
@@ -486,6 +487,18 @@ public sealed class BugRedactor
 
     private static bool Escaped(string text, int index)
         => index + 5 <= text.Length && text[index] is 'u' or 'U' && text.AsSpan(index + 1, 4).ToString().All(Uri.IsHexDigit);
+
+    private static string? ShortPath(string path)
+    {
+        path = path.Trim();
+        if (!OperatingSystem.IsWindows() || path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/')) return null;
+        var buffer = new char[32768];
+        var length = GetShortPathName(path, buffer, (uint)buffer.Length);
+        return length is > 0 and < 32768 ? new string(buffer, 0, (int)length) : null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
+    private static extern uint GetShortPathName(string longPath, char[] shortPath, uint length);
 
     private static Regex Segment(IEnumerable<string> profiles)
     {

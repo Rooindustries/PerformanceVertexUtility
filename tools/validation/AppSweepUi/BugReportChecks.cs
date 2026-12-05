@@ -1257,6 +1257,8 @@ static class BugReportChecks
         var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
         var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).FullName, "governor.log");
         var outgoing = Path.Combine(fixture, "reports", "outgoing");
+        var shared = Directory.CreateDirectory(Path.Combine(fixture, "Shared Profiles")).FullName;
+        var moved = Directory.CreateDirectory(Path.Combine(shared, "Quill Feathers")).FullName;
         var savedService = RooIndustries.OptimizationSuite.App.BugReports;
         var sender = new FakeSender { Result = new(false, 404) };
         const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";
@@ -1280,9 +1282,15 @@ static class BugReportChecks
         }
         try
         {
-            File.WriteAllLines(governor, kinds.Select(kind => "2026-12-05T10:00:00.0000000Z " + kind.Line));
+            ShortName(shared, "SHARPR~1");
+            ShortName(moved, "QUILLF~1");
+            var movedShort = ShortPath(moved);
+            check(movedShort.EndsWith(@"\SHARPR~1\QUILLF~1", StringComparison.Ordinal), "Windows reports the short 8.3 form of the relocated fixture profile");
+            File.WriteAllLines(governor, kinds.Select(kind => "2026-12-05T10:00:00.0000000Z " + kind.Line)
+                .Append("2026-12-05T10:00:00.0000000Z The session worker failed: Access to the path '" + movedShort + @"\AppData\Local\Temp\w.tmp' is denied, see " + moved + @"\AppData\x"));
             File.WriteAllText(governor + ".1", @"2026-12-04T10:00:00.0000000Z Older rotated line for C:\Users\Carol" + Environment.NewLine);
-            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7"));
+            File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-05 10:00:00 [backend] " + movedShort + @"\AppData\Local\Temp\a.tmp failed, see " + moved + @"\AppData\y" + Environment.NewLine);
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved]));
             var view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Process rules stopped working", Contact = "kai#1" };
             await view.LoadAsync();
             await view.AttachAsync();
@@ -1296,6 +1304,15 @@ static class BugReportChecks
                 && log.Contains(@"%USERPROFILE%\AppData", StringComparison.Ordinal) && log.Contains(@"<pc-name>\<user>", StringComparison.Ordinal) && log.Contains("<sid>", StringComparison.Ordinal)
                 && all.Contains("Older rotated line for %USERPROFILE%", StringComparison.Ordinal),
                 "The governor lines in the sent report name no user, profile path, PC or account");
+            using (var zip = ZipFile.OpenRead(sent.ZipPath))
+                check(!new[] { "QUILLF~1", "Quill" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase))
+                    && log.Contains(@"\<user>\AppData\Local\Temp\w.tmp", StringComparison.Ordinal) && Read(zip, "logs/app.log").Contains(@"\<user>\AppData\Local\Temp\a.tmp", StringComparison.Ordinal),
+                    "Short 8.3 forms of a known profile are redacted in the governor log and app log");
+            ShortName(moved, "");
+            ShortName(shared, "");
+            var longOnly = new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved]).Redact(ShortPath(moved) + @"\AppData\z");
+            check(ShortPath(moved).EndsWith(@"\Shared Profiles\Quill Feathers", StringComparison.Ordinal) && longOnly.EndsWith(@"\<user>\AppData\z", StringComparison.Ordinal) && !longOnly.Contains("Quill", StringComparison.Ordinal),
+                "A profile with no short name keeps its long form and is still redacted");
             using (File.Open(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) await view.AttachAsync();
             check(view.AttachmentText.StartsWith("Attached ", StringComparison.Ordinal) && Governor(Directory.GetFiles(outgoing, "*.zip").Single()).StartsWith("governor.log could not be read: ", StringComparison.Ordinal),
                 "A governor log the app cannot read is noted in the report and logs still attach");
@@ -1312,6 +1329,25 @@ static class BugReportChecks
         }
         check(!Directory.Exists(fixture), "The governor log fixture is removed");
     }
+
+    private static void ShortName(string path, string name)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("fsutil.exe") { ArgumentList = { "file", "setshortname", path, name }, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true })!;
+        var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0) throw new InvalidOperationException("fsutil could not set the fixture short name: " + output.Trim());
+    }
+
+    private static string ShortPath(string path)
+    {
+        var buffer = new char[32768];
+        var length = GetShortPathName(path, buffer, (uint)buffer.Length);
+        if (length is 0 or >= 32768) throw new IOException("Windows could not read the short path of the fixture folder.");
+        return new string(buffer, 0, (int)length);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
+    private static extern uint GetShortPathName(string longPath, char[] shortPath, uint length);
 
     private static async Task AccountFormsLargeAsync(Action<bool, string> check, BugRedactor redactor)
     {
