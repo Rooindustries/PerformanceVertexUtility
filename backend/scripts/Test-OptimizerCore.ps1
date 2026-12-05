@@ -4,10 +4,26 @@ if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.ex
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $arguments=@('run','--project',(Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'),'--configuration','Release')
-if($Area -in 'all','data-folder','operation-files','governor-restore'){$arguments+='-p:GovernorTestHooks=true'}
+$hooks=$Area -in 'all','data-folder','operation-files','governor-restore'
+if($hooks){$arguments+='-p:GovernorTestHooks=true'}
 if($Area -ne 'all'){$arguments+=@('--',('--'+$Area))+$Scenario}
-if($Evidence){
-    New-Item -ItemType Directory -Force -Path (Split-Path $Evidence -Parent)|Out-Null
-    & $DotNetPath @arguments 2>&1|Tee-Object -FilePath $Evidence
-} else {& $DotNetPath @arguments}
-exit $LASTEXITCODE
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$markerKey='Software\RooIndustriesCoreFixture-'+[Guid]::NewGuid().ToString('N')
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
+$ownedKey=$false
+try {
+    if($hooks){
+        $ownedKey=New-RooIndustriesOwnedMachineKey $markerKey
+        Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey)
+        $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
+    }
+    if($Evidence){
+        New-Item -ItemType Directory -Force -Path (Split-Path $Evidence -Parent)|Out-Null
+        & $DotNetPath @arguments 2>&1|Tee-Object -FilePath $Evidence
+    } else {& $DotNetPath @arguments}
+    $code=$LASTEXITCODE
+} finally {
+    Restore-RooIndustriesEnvironment $savedEnvironment
+    if($ownedKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
+}
+exit $code

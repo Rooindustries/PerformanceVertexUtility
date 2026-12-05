@@ -159,10 +159,11 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         if (registryTargets.Length != 0)
         {
             var receiptRoot =
-#if GOVERNOR_TEST_HOOKS
-                TestStorage.RegistryRoot ??
-#endif
+#if GOVERNOR_TEST_HOOKS || ROO_INDUSTRIES_TEST_HOOKS
+                TestStorage.RegistryRoot;
+#else
                 "Software";
+#endif
             var receipt = new RegistryAddress("CurrentUser", "Registry64",
                 receiptRoot + "\\RooIndustriesOptimizationSuite.Receipt." + operationId, "key", null);
             var preview = new RegistryCleanupEngine(Authority).Preview(context.Application.AppId, context.Authority.ProviderIdentityHash, registryTargets,

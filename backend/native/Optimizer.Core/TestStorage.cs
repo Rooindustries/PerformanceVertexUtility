@@ -12,10 +12,10 @@ public static class TestStorage
 
     public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(RuntimeEnvironment.Fixture(path)) : null;
 
-    public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
+    public static string RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
         ? Regex.IsMatch(key, @"^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$", RegexOptions.CultureInvariant)
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
-        : null;
+        : throw new InvalidOperationException(Unset);
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
 
@@ -23,7 +23,11 @@ public static class TestStorage
 
     public static string AppRoot(Func<string, string> resolve)
     {
-        if (DataTree is not { } root) return Redirected ? resolve(Unlinked(RuntimeEnvironment.LocalAppData)) : throw new InvalidOperationException(Unset);
+        if (DataTree is not { } root)
+        {
+            _ = RegistryRoot;
+            return Redirected ? resolve(Unlinked(RuntimeEnvironment.LocalAppData)) : throw new InvalidOperationException(Unset);
+        }
         Data(Path.GetDirectoryName(root)!);
         return root;
     }
