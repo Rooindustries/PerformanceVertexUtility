@@ -578,16 +578,11 @@ function Request-GovernorStop($Stop){
     }
     if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return}
     $status=Invoke-Host 'policy-status' $Task.policyRoot
-    $wasRunning=($status.hostRunning -eq $true)
-    if($wasRunning){
-        Invoke-Host 'policy-stop' $Task.policyRoot|Out-Null
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        do {Start-Sleep -Milliseconds 200;$status=Invoke-Host 'policy-status' $Task.policyRoot}while($status.hostRunning -eq $true -and $clock.Elapsed.TotalSeconds -lt 30)
-        if($status.hostRunning -eq $true){Write-Log ('Governor did not stop in time; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue}
-        else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+$status.state.status+')')}
-    } else {Write-Log ('Governor was not running for '+$Task.policyRoot)}
-    $Stop.wasRunning=$wasRunning
     $Stop.state=$status.state
+    if($status.hostRunning -ne $true){Write-Log ('Governor was not running for '+$Task.policyRoot);return}
+    Invoke-Host 'policy-stop' $Task.policyRoot|Out-Null
+    $Stop.wasRunning=$true
+    $Stop.clock=[Diagnostics.Stopwatch]::StartNew()
 }
 
 function Stop-Governors($Tasks){
@@ -723,19 +718,17 @@ switch($Action){
             catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
         $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
-        $others=@(foreach($task in $tasks){
-            Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
-            if($task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
-                try {
+        foreach($task in $tasks){Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null}
+        foreach($stop in @(Stop-Governors $tasks)){
+            $task=$stop.task
+            $own=$task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)
+            try {
+                if($stop.failure -and ($stop.clock -or -not $own)){throw $stop.failure}
+                if($own){
                     $result=Invoke-Worker 'Remove' $task.policyRoot
                     Write-Log ('Governor stopped, settings restored and task removed for '+$task.policyRoot)
-                } catch {Write-Log ('Could not stop the governor cleanly for '+$task.policyRoot+': '+$_.Exception.Message)}
-            } else {$task}
-        })
-        foreach($stop in @(Stop-Governors $others)){
-            try {if($stop.failure){throw $stop.failure}} catch {Write-Log ('Could not stop the governor of Windows user '+$stop.task.userSid+': '+$_.Exception.Message)}
-        }
-        foreach($task in $tasks){
+                }
+            } catch {Write-Log ($(if($own){'Could not stop the governor cleanly for '+$task.policyRoot}else{'Could not stop the governor of Windows user '+$task.userSid})+': '+$_.Exception.Message)}
             if(Get-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -Confirm:$false}
         }
         Stop-Leftovers @()

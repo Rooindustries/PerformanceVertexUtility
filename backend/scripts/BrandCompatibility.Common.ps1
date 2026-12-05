@@ -304,7 +304,7 @@ function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
         try {
             $code=$outcome.code
             $left=[int][Math]::Max(0,$TimeoutMilliseconds-$clock.ElapsedMilliseconds)
-            if($outcome.exited){$outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Settle($outcome.exited,$left,[ref]$code)}
+            if($outcome.exited){$outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Settle($outcome.exited,-1,[ref]$code)}
             elseif($outcome.result -eq 'Running'){$outcome.result=[string][RooIndustries.Optimization.ProcessOutput.ProcessStop]::Confirm([int]$outcome.target.processId,$outcome.handle,$left,[ref]$code)}
             $outcome.code=$code
         } catch {$outcome.result='Error';$outcome.exception=$_}

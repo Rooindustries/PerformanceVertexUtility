@@ -453,10 +453,24 @@ function Get-Process{
         $running=@($refusers|Where-Object {-not $_.HasExited}).Count
         Expect ($refused -eq 11 -and $running -eq 11 -and $clock.ElapsedMilliseconds -lt 3000) ('Eleven processes that each keep refusing the stop come back as eleven errors after one shared wait: '+$refused+' errors, '+$running+' still running, '+$clock.ElapsedMilliseconds+' ms')
         foreach($started in $refusers){$started.Kill();[void]$started.WaitForExit(5000);Release $started}
+        $lateSignal='roo-industries-late-'+[Guid]::NewGuid().ToString('N')
+        $lateGo=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$lateSignal)
+        $latePair=@((Start-Held $ender @($lateSignal,800)),(Start-Held $standIn @('wait')))
+        $targets=@($latePair|ForEach-Object {[pscustomobject]@{processId=$_.Id;created=$_.StartTime;precision=1;image=$_.Path}})
+        $latePair|ForEach-Object {Deny $_ 0x101000}
+        $debug=[RooIndustriesProcessFixture]::SetDebug($false)
+        $stopType::AfterOpenForTests=[Action[int]]{param($Id) if($Id -eq $latePair[0].Id){Start-Sleep -Milliseconds 700}}
+        $stopType::BeforeKillForTests=[Action[int]]{param($Id) if($Id -eq $latePair[0].Id){[void]$lateGo.Set()}}
+        try{$outcomes=@(Stop-RooIndustriesProcesses $targets 1000)}
+        finally{$stopType::AfterOpenForTests=$null;$stopType::BeforeKillForTests=$null;[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
+        $results=@($outcomes|ForEach-Object {[string]$_.result+' '+$_.code})
+        Expect ($results[0] -eq 'Gone 0' -and $results[1] -eq 'Error 5' -and -not $latePair[1].HasExited) ('A refusal keeps its own second after the batch spent its wait before the request (one exits 0.8 s after refusing, one keeps running): '+($results -join ', '))
+        foreach($started in $latePair){if(-not $started.HasExited){$started.Kill()};[void]$started.WaitForExit(5000);Release $started}
+        $lateGo.Dispose()
         $setupTree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'),[ref]$null,[ref]$null)
         $setupFunctions=@($setupTree.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|ForEach-Object {$_.Extent.Text}) -join "`n"
         $setupActions=$setupTree.Find({param($n)$n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Action'},$true)
-        foreach($action in 'Suspend','Remove'){
+        foreach($first in 'another Windows user','the current Windows user'){foreach($action in 'Suspend','Remove'){
             $body=@($setupActions.Clauses|Where-Object {$_.Item1.Value -eq $action})[0].Item2.Extent.Text
             $users=@(1,2|ForEach-Object {
                 $governor=Start-Held $hostExe @('wait')
@@ -464,13 +478,16 @@ function Get-Process{
                 [IO.File]::WriteAllText((Join-Path $root 'host.json'),(@{owner=@{machine='';userSid=''};host=(Identity $governor)}|ConvertTo-Json))
                 [pscustomobject]@{governor=$governor;task=[pscustomobject]@{taskName=('governor-'+$_);taskPath='\';description='';userSid=('S-1-5-21-1-1-1-100'+$_);policyRoot=$root;enabled=$true;trusted=$true}}
             })
-            $log=[Collections.Generic.List[string]]::new();$reads=@{};$script:taskReads=0;$script:usersClock=[Diagnostics.Stopwatch]::StartNew();$global:RooIndustriesKillTimes=@{}
+            $me='S-1-5-21-1-1-1-500';$own=$first -eq 'the current Windows user'
+            if($own){$users[0].task.userSid=$me}
+            $ownHost=Identity $users[0].governor
+            $log=[Collections.Generic.List[string]]::new();$reads=@{};$script:taskReads=0;$script:statusReads=0;$script:usersClock=[Diagnostics.Stopwatch]::StartNew();$global:RooIndustriesKillTimes=@{}
             Deny $users[0].governor 0x101000;$debug=[RooIndustriesProcessFixture]::SetDebug($false)
             $stopType::BeforeKillForTests=[Action[int]]{param($Id) $global:RooIndustriesKillTimes[$Id]=$script:usersClock.ElapsedMilliseconds}
             try{
                 & {
                     . ([scriptblock]::Create($setupFunctions))
-                    $me='S-1-5-21-1-1-1-500';$hostExe=Join-Path $base 'no-host.exe'
+                    $hostExe=if($own){$standIn}else{Join-Path $base 'no-host.exe'};$workerScript=$hostExe
                     function Write-Log([string]$Text){$log.Add($Text)}
                     function Get-GovernorTasks{$script:taskReads++;if($script:taskReads -eq 1){$users.task}}
                     function Test-WatchdogRegistered{$true}
@@ -479,9 +496,13 @@ function Get-Process{
                     function Disable-ScheduledTask($TaskName,$TaskPath){}
                     function Stop-ScheduledTask($TaskName,$TaskPath,$ErrorAction){}
                     function Get-ScheduledTask($TaskName,$TaskPath,$ErrorAction){}
-                    function Invoke-Host([string]$HostAction){[pscustomobject]@{secured=$true;messages=@()}}
+                    function Invoke-Host([string]$HostAction){
+                        if($HostAction -eq 'policy-status'){$script:statusReads++}
+                        [pscustomobject]@{secured=$true;messages=@();hostRunning=($HostAction -eq 'policy-status' -and $script:statusReads -eq 1);state=[pscustomobject]@{status='running';host=$ownHost}}
+                    }
+                    function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){[void](Stop-RooIndustriesProcess $ownHost.processId $ownHost.creationTimeFileTimeUtc 1 $ownHost.executablePath 10000)}
                     function Read-SetupJson([string]$Path){[IO.File]::ReadAllText($Path)|ConvertFrom-Json}
-                    function Test-Alive($Identity){$id=[int]$Identity.processId;$reads[$id]=1+$reads[$id];$reads[$id] -ne 2 -and @($users.governor|Where-Object {$_.Id -eq $id -and -not $_.HasExited}).Count -gt 0}
+                    function Test-Alive($Identity){$id=[int]$Identity.processId;$reads[$id]=1+$reads[$id];$reads[$id] -ne $(if($own -and $id -eq $users[0].governor.Id){1}else{2}) -and @($users.governor|Where-Object {$_.Id -eq $id -and -not $_.HasExited}).Count -gt 0}
                     function Stop-Leftovers{}
                     function Remove-Watchdog{}
                     function Get-Workers{}
@@ -495,9 +516,9 @@ function Get-Process{
             $times=@($users.governor|ForEach-Object {$global:RooIndustriesKillTimes[$_.Id]})
             $spread=if($null -notin $times){[int]($times[1]-$times[0])}else{-1}
             $failures=@($log|Where-Object {$_ -like 'Could not stop the governor*'}).Count
-            Expect ($spread -ge 0 -and $spread -lt 300 -and $failures -eq 1 -and $users[1].governor.WaitForExit(5000) -and -not $users[0].governor.HasExited) ('Setup asks every other Windows user governor to stop before it settles a refusal ('+$action+', the first refuses): second request after '+$spread+' ms, '+$failures+' reported')
+            Expect ($spread -ge 0 -and $spread -lt 300 -and $failures -eq 1 -and $users[1].governor.WaitForExit(5000) -and -not $users[0].governor.HasExited) ('Setup asks every governor to stop before it settles a refusal ('+$action+', '+$first+' refuses first): second request after '+$spread+' ms, '+$failures+' reported')
             foreach($started in $users.governor){if(-not $started.HasExited){$started.Kill()};[void]$started.WaitForExit(5000);Release $started}
-        }
+        }}
     }
     $loadCheck=Join-Path $base 'stop-helper-load.ps1'
     Set-Content -LiteralPath $loadCheck -Encoding ASCII -Value @'
