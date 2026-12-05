@@ -295,9 +295,11 @@ public static class TimerControl
     }
     public static void RunWorker(string launchPath)
     {
+        var full = Path.GetFullPath(launchPath);
+        var system = RootsOf(SystemControl);
+        if (!string.Equals(full, Path.Combine(system.Control, "launch.json"), StringComparison.OrdinalIgnoreCase) && !string.Equals(full, Path.Combine(system.State, "launch.json"), StringComparison.OrdinalIgnoreCase)) RuntimeEnvironment.Fixture(full);
         var launch = OperationFiles.Read<TimerLaunch>(launchPath); launch.Owner.Verify();
         var roots = RootsOf(launch.Root);
-        var full = Path.GetFullPath(launchPath);
         if (!string.Equals(full, Path.Combine(roots.Control, "launch.json"), StringComparison.OrdinalIgnoreCase) && !string.Equals(full, Path.Combine(roots.State, "launch.json"), StringComparison.OrdinalIgnoreCase) ||
             launch.AssemblyPath != Assembly.GetEntryAssembly()?.Location || OperationFiles.HashFile(launch.AssemblyPath) != launch.AssemblyHash)
             throw new InvalidDataException("The timer worker launch identity changed.");

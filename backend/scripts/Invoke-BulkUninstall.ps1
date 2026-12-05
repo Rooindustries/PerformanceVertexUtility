@@ -29,8 +29,8 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action
 $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
+Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution,$FixtureClaimRoot)+@(Get-RooIndustriesSavedValues $InputPath 'data.fixtureRoot','data.fixtureUninstallKey')+@(Get-RooIndustriesSavedValues $JournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
 try {
-    Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution,$FixtureClaimRoot)
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
     $outputSafe=$true

@@ -12,8 +12,8 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'; status='failed'; dryRun=$true; data=$null; errors=@()}
 $outputSafe=$false
+Assert-RooIndustriesFixtureBuild @($FixtureRoot,$FixtureUninstallKey,$AllowFixtureExecution)
 try {
-    Assert-RooIndustriesFixtureBuild @($FixtureRoot,$FixtureUninstallKey,$AllowFixtureExecution)
     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
     $outputSafe=$true
     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}

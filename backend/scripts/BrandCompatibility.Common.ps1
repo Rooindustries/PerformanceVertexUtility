@@ -150,11 +150,26 @@ function Get-RooIndustriesAssemblyMetadata([string]$Path) {
     return $metadata
 }
 
+function Test-RooIndustriesFixtureBuild {
+    $ErrorActionPreference='Stop'
+    $backend=Split-Path $PSScriptRoot -Parent
+    $core=Join-Path $backend 'bin\optimizer\Optimizer.Core.dll'
+    try {
+        foreach($path in $backend,(Join-Path $backend 'bin'),(Split-Path $core -Parent),$core){if([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint){return $false}}
+        return (Get-RooIndustriesAssemblyMetadata $core)['RooIndustriesFixtures'] -ceq 'allowed'
+    } catch {return $false}
+}
+
 function Assert-RooIndustriesFixtureBuild([object[]]$Inputs) {
-    if(-not @($Inputs|Where-Object {$_}).Count){return}
-    $core=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer\Optimizer.Core.dll'
-    try {$allowed=(Get-RooIndustriesAssemblyMetadata $core)['RooIndustriesFixtures'] -ceq 'allowed'} catch {$allowed=$false}
-    if(-not $allowed){throw 'This build of the app does not accept test fixtures.'}
+    if(@($Inputs|Where-Object {$_}).Count -and -not (Test-RooIndustriesFixtureBuild)){throw 'This build of the app does not accept test fixtures.'}
+}
+
+function Get-RooIndustriesSavedValues([string]$Path,[string[]]$Names) {
+    try {
+        $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {$saved=[IO.StreamReader]::new($stream).ReadToEnd()|ConvertFrom-Json} finally {$stream.Dispose()}
+    } catch {return}
+    foreach($name in $Names){$value=$saved;foreach($part in $name.Split('.')){$value=$value.$part};$value}
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {

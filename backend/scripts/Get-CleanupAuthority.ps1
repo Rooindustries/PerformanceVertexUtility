@@ -4,8 +4,8 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[ordered]@{appId=$AppId;providerIdentityHash='';owner=(Get-RooIndustriesOperationOwner);providerQueryComplete=$false;
     registrationPresent=$null;rebootPending=$null;removerRunning=$null;removalResolved=$null;errors=@()}
+Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $QueueJournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
 try {
-    Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution)
     $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
     if($queue.schemaVersion -ne 1 -or $queue.kind -ne 'bulk-uninstall-journal'){throw 'A versioned removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner

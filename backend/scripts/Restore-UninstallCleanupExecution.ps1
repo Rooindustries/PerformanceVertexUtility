@@ -53,8 +53,8 @@ function New-CleanupRestoreGate {
 $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
+Assert-RooIndustriesFixtureBuild (@($AllowDisposableFixtureApply, $FixtureMarkerKey)+@(Get-RooIndustriesSavedValues $RollbackManifestPath 'fixtureRoot'))
 try {
-    Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply, $FixtureMarkerKey)
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }

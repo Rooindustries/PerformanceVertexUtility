@@ -8,8 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 
+Assert-RooIndustriesFixtureBuild (@($AllowDisposableFixtureApply)+@(Get-RooIndustriesSavedValues $RollbackManifestPath 'fixtureRoot'))
 try {
-    Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply)
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath

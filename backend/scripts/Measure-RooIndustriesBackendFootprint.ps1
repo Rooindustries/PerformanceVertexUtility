@@ -13,6 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
 
+Assert-RooIndustriesFixtureBuild @($ReadyPath, $BudgetProfilePath)
 try {
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 300) { $SampleDurationSeconds = 300 }

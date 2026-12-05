@@ -6,8 +6,8 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+Assert-RooIndustriesFixtureBuild (@($AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $RequestPath 'fixtureRoot','allowFixtureExecution'))
 try {
-    Assert-RooIndustriesFixtureBuild @($AllowFixtureExecution)
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
         if($Feature -eq 'CpuSets'){& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId}

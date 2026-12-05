@@ -12,9 +12,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
+Assert-RooIndustriesFixtureBuild (@($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)+@(Get-RooIndustriesSavedValues $QueueJournalPath 'plan.fixtureRoot','plan.fixtureUninstallKey'))
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
-    Assert-RooIndustriesFixtureBuild @($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}

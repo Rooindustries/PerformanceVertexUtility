@@ -29,6 +29,7 @@ function Test-PathInsideTemp {
     return [System.IO.Path]::GetFullPath($Path).StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+Assert-RooIndustriesFixtureBuild @($HelperOutputPath)
 try {
     if ([string]::IsNullOrWhiteSpace($SourcePath)) {
         $SourcePath = Join-Path $PSScriptRoot '..\native\StandbyMemoryHelper\RooIndustriesStandbyMemoryHelper.cs'
