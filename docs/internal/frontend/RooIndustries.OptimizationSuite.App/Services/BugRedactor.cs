@@ -596,7 +596,7 @@ public sealed class BugRedactor
     private static readonly Regex UrlNetworkValues = new(@"[?&#;][^?&#;=\s\\""'<>]*=(?<path>(?:\\*/){2}(?:\\+/|[^:&;#\s\\""'<>])*)", Options);
     private const string LeafPunctuation = @"[ .,;!)\]}']+(?=[\s""']|$)";
     private static readonly Regex LeafEnd = new(@"\A" + LeafPunctuation, Options);
-    private static readonly Regex Email = new(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+", Options);
+    private static readonly Regex Email = new(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}[\p{L}\p{N}-]*", Options);
     private static readonly Regex Macro = new("(?:%USERPROFILE%)+", Options);
     private static readonly Regex ProfileSegment = new(RootStart + "(?=(?<root>(?:" + StandardRoots + ")" + SegmentSeparator + ")" + SegmentRun + ")", Options);
 

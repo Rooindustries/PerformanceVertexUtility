@@ -1298,7 +1298,7 @@ static class BugReportChecks
             const string Stamp = "2026-12-05T10:00:00.0000000Z ";
             File.WriteAllLines(governor, kinds.Select(kind => Stamp + kind.Line)
                 .Append(Stamp + "The session worker failed: Access to the path '" + movedShort + @"\AppData\Local\Temp\w.tmp' is denied, see " + moved + @"\AppData\x")
-                .Append(Stamp + "Skipped a game session that could not be read while checking the rule Quill.Feathers@example.com: the session is gone")
+                .Append(Stamp + "Skipped a game session that could not be read while checking the rule Quill.Feathers@example.com on pvu@1.2.3: the session is gone")
                 .Append(Stamp + "Could not read the saved rules in " + local.Replace('\\', '/') + "/RooIndustriesOptimizationSuite/process-rules (Access to the path '" + local + @"\RooIndustriesOptimizationSuite\process-rules' is denied, short " + localShort + @"\RooIndustriesOptimizationSuite\host.json)")
                 .Append(Stamp + "The governor did not start because its saved state could not be used: " + localMixed + @"\RooIndustriesOptimizationSuite\process-rules\host.json and " + movedMixed + @"\LocalAppData\host.json are in use"));
             File.WriteAllText(governor + ".1", @"2026-12-04T10:00:00.0000000Z Older rotated line for C:\Users\Carol" + Environment.NewLine);
@@ -1317,7 +1317,7 @@ static class BugReportChecks
                 all = sent.Payload + string.Concat(zip.Entries.Select(entry => Read(zip, entry.FullName)));
                 appLog = Read(zip, "logs/app.log");
             }
-            check(log.Contains("checking the rule <email>: the session is gone", StringComparison.Ordinal) && !all.Contains("example.com", StringComparison.OrdinalIgnoreCase),
+            check(log.Contains("checking the rule <email> on pvu@1.2.3: the session is gone", StringComparison.Ordinal) && !all.Contains("example.com", StringComparison.OrdinalIgnoreCase),
                 "An email address in a rule name is scrubbed from the sent governor log");
             check(log.Contains("saved rules in %LOCALAPPDATA%/RooIndustriesOptimizationSuite/process-rules (Access to the path '%LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\process-rules' is denied, short %LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\host.json)", StringComparison.Ordinal),
                 "PVU's own data folder outside the profile is scrubbed in its long, short and forward-slash spellings");
