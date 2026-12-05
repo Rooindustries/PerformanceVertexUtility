@@ -64,7 +64,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(result));
     $acl=if(Test-Path -LiteralPath $shared){Get-Acl -LiteralPath $shared}
     $others=if($acl){@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'})}
     Check ($first -and $first.temp -eq $shared -and $acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) 'That helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM' ($text+' '+$(if($acl){$acl.Sddl}))
-    Remove-Item -LiteralPath $shared -Recurse -Force
+    if(Test-Path -LiteralPath $shared){Remove-Item -LiteralPath $shared -Recurse -Force}
     $squat=[Security.AccessControl.DirectorySecurity]::new()
     $squat.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
     [IO.Directory]::CreateDirectory($shared,$squat)|Out-Null
@@ -82,10 +82,11 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(result));
             finally{$markers.Dispose()}
         }
         if(Get-LocalUser -SID $sid -ErrorAction SilentlyContinue){Remove-LocalUser -SID $sid}
-        for($try=0;$try -lt 30;$try++){
+        for($try=0;$try -lt 60;$try++){
             $userProfile=Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")
             if(-not $userProfile){break}
-            try{Remove-CimInstance -InputObject $userProfile}catch{Start-Sleep -Seconds 1}
+            if(-not $userProfile.Loaded){try{Remove-CimInstance -InputObject $userProfile -ErrorAction Stop;continue}catch{}}
+            Start-Sleep -Seconds 2
         }
     }
     if($markerKeyMade){
