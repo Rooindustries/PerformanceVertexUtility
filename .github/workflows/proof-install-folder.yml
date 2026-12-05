@@ -1,0 +1,89 @@
+name: proof-install-folder
+on: push
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: head
+            fault: ''
+            source: head
+          - name: main-before
+            fault: ''
+            source: main
+          - name: fault-setup-skips-hardening
+            fault: setup-skips-hardening
+            source: head
+          - name: fault-scan-skipped
+            fault: scan-skipped
+            source: head
+          - name: fault-state-root-skips-decider
+            fault: state-root-skips-decider
+            source: head
+          - name: fault-setup-folder-skips-decider
+            fault: setup-folder-skips-decider
+            source: head
+    name: setup (${{ matrix.name }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - if: matrix.fault != ''
+        shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - if: matrix.source == 'head'
+        shell: powershell
+        run: .\backend\scripts\Test-InstallFolderRights.ps1
+      - if: matrix.source == 'main'
+        shell: powershell
+        run: |
+          git fetch --quiet --depth 1 origin fdb26845cc52183f1d27ee424f5446f6c564326e
+          git worktree add (Join-Path $env:RUNNER_TEMP 'main') fdb26845cc52183f1d27ee424f5446f6c564326e
+          .\backend\scripts\Test-InstallFolderRights.ps1 -Source (Join-Path $env:RUNNER_TEMP 'main')
+  appdata:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1,Test-InstallFolderRights.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-setup-suites
+          path: artifacts/validation/
+  claims:
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: ['', claims-skip-decider]
+    name: claims (${{ matrix.fault || 'head' }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - if: matrix.fault != ''
+        shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        run: .\backend\scripts\Test-GovernorScenarios.ps1 -Scenario ClaimsUnprotectedRepoRefused,ClaimsRuleFirst,ClaimsUndoSetBackSession,ClaimsUnreadableSessionFile -DotNetPath (Get-Command dotnet.exe).Source -ContinueAfterFailure
