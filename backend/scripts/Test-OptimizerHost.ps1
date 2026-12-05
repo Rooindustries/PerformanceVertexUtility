@@ -465,6 +465,14 @@ if($Scenario -eq 'RequestFiles'){
             })
             Assert ($reports.Count -eq $shells.Count -and -not @($reports|Where-Object {$_.status -ne 'failed' -or "$($_.errors|ConvertTo-Json -Depth 8)".Contains($refusal)}).Count) ('A release install still writes the requested failure report when '+$case[0]+' cannot read its saved file')
         }
+        $appRequest=Join-Path $caseRoot 'app-request.json'
+        [IO.File]::WriteAllText($appRequest,(@{schemaVersion=1;appIds=@('fixture');includeAllAppxUsers=$false}|ConvertTo-Json -Compress))
+        foreach($case in @(
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$appRequest),
+            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Apply','-ProfileId','base-profile','-ExecutorMode','Preview','-ConfirmApply'))){
+            $output=Invoke-Shipped $shipped $case
+            Assert ($output.Count -eq $shells.Count -and -not @($output|Where-Object {$_.Contains($refusal)}).Count) ('A release install runs '+$case[0]+' with the app''s own arguments without the fixture refusal')
+        }
         $pauseState=Join-Path $caseRoot 'game-tune-state'
         [IO.Directory]::CreateDirectory($pauseState)|Out-Null
         [IO.File]::WriteAllText((Join-Path $pauseState 'test-pause-ms.txt'),'60000')
