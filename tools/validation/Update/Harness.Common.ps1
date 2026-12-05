@@ -789,10 +789,10 @@ function Compare-HarnessDefender($Before,$Old=$null){
   if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
   if($Old.app){if($Old.app.process.HasExited){$until=$Old.app.process.ExitTime.ToUniversalTime()}}elseif($Old.until){$until=([DateTime]$Old.until).ToUniversalTime()}
   $threats=@($script:HarnessReleaseThreats[[string]$Old.version])
-  $images=@($Old.images|Where-Object {$_}|ForEach-Object {[string]$_})
+  $images=@($Old.images|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
   $entries=@(Get-HarnessEntries|Where-Object nonce -CEQ $script:Harness.Nonce)
   $events=@($entries|Where-Object kind -EQ 'trace')
-  $roots=@($entries|Where-Object {$_.kind -eq 'process' -and $_.identity.imagePath -and [long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and (-not$until -or [long]$_.identity.creationTimeFileTimeUtc -le $until.ToFileTimeUtc())}|Where-Object {$image=[string]$_.identity.imagePath;@($images|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count})
+  $roots=@($entries|Where-Object {$_.kind -eq 'process' -and $_.identity.imagePath -and [long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and (-not$until -or [long]$_.identity.creationTimeFileTimeUtc -le $until.ToFileTimeUtc())}|Where-Object {$image=Get-HarnessLongPath ([string]$_.identity.imagePath);@($images|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count})
  }
  $names=@{};foreach($threat in @(Get-MpThreat)){$names[[string]$threat.ThreatID]=[string]$threat.ThreatName}
  $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
@@ -807,7 +807,9 @@ function Compare-HarnessDefender($Before,$Old=$null){
   foreach($read in @($Before,$after)){if(-not($read.realTime -and $read.behavior)){'Defender real-time or behavior monitoring was off at '+$read.readUtc+'.'}}
   foreach($row in @($rows|Where-Object {-not$_.old})){'Defender detection '+$row.threat+' at '+$row.utc+' on '+$row.process+' fails the run: '+$row.reason+'.'}
  )
- @{before=$Before;after=$after;oldRelease=$(if($Old){@{version=[string]$Old.version;from=$from.ToString('o');until=$(if($until){$until.ToString('o')});images=$images;threats=$threats;roots=@($roots|ForEach-Object identity)}});detections=$rows;oldVersion=@{count=$old.Count;names=@($old|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
+ $release=$null
+ if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;images=$images;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
+ @{before=$Before;after=$after;oldRelease=$release;detections=$rows;oldVersion=@{count=$old.Count;names=@($old|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
 }
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){
  $stream=[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
