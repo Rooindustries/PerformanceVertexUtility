@@ -74,6 +74,14 @@ begin
     Result := False;
     exit;
   end;
+  if ExpandConstant('{param:kept}') <> '' then
+  begin
+    RemoveSetupFolder(ExpandConstant('{param:kept}'));
+    Note('kept=' + IntToStr(Ord(DirExists(ExpandConstant('{param:kept}')))));
+    SaveStringsToFile(Work + '\kept-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
   if ExpandConstant('{param:migration}') = '1' then
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');

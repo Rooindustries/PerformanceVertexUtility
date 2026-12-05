@@ -190,19 +190,22 @@ var
   Code: DWORD;
   LogPath: String;
   Output: AnsiString;
+  Ran: Boolean;
 begin
   LogPath := SetupFolder + '\governor-setup.log';
   Code := 1;
+  Ran := False;
   try
-    Result := RunPowerShellFile(SetupFolder + '\Invoke-GovernorSetup.ps1', '-Action ' + Action +
+    Ran := RunPowerShellFile(SetupFolder + '\Invoke-GovernorSetup.ps1', '-Action ' + Action +
       ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
-      SetupFolder, '', GovernorSetupTimeout, Code) and (Code = 0);
+      SetupFolder, '', GovernorSetupTimeout, Code);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
-    Result := False;
   end;
+  Result := Ran and (Code = 0);
   if LoadStringFromFile(LogPath, Output) then Log(String(Output));
-  Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
+  if Ran then
+    Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
 end;
 
 // While saved launch settings are on, a copy of the app runs without a window and holds the app's files.
@@ -250,17 +253,6 @@ begin
   end;
 end;
 
-function WatchdogRegistered(const Folder: String): Boolean;
-var
-  Code: DWORD;
-begin
-  try
-    Result := not RunBounded(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"', Folder, 15000, Code) or (Code = 0);
-  except
-    Result := True;
-  end;
-end;
-
 procedure DeinitializeSetup();
 var
   AppPath: String;
@@ -269,12 +261,7 @@ begin
   if GovernorSuspended and not GovernorResumed then
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) and TrustedChain(ExtractFileDir(SetupFolder)) then
-  begin
-    if WatchdogRegistered(SetupFolder) then
-      Log('Kept ' + SetupFolder + ' because setup recovery still runs the governor setup script from there.')
-    else
-      DelTree(SetupFolder, True, True, True);
-  end;
+    RemoveSetupFolder(SetupFolder);
   if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -311,6 +298,7 @@ var
   Folder: String;
   LogPath: String;
   Output: AnsiString;
+  Ran: Boolean;
 begin
   if CurUninstallStep = usUninstall then
   begin
@@ -318,31 +306,30 @@ begin
     ProtectFolder(Folder);
     Code := 1;
     try
-      RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1'), '-Action RemoveAll -ConfirmApply',
-        Folder, '', GovernorSetupTimeout, Code);
+      if RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1'), '-Action RemoveAll -ConfirmApply',
+        Folder, '', GovernorSetupTimeout, Code) then
+        Log('Game session cleanup finished with exit code ' + IntToStr(Code));
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
-    Log('Game session cleanup finished with exit code ' + IntToStr(Code));
     if Code <> 0 then
       SuppressibleMsgBox('Some game launch settings could not be put back. Install the app again, choose Recover settings under Games, then uninstall it.', mbError, MB_OK, IDOK);
     LogPath := Folder + '\governor-uninstall.log';
     Code := 1;
+    Ran := False;
     try
-      RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1'), '-Action Remove -AppRoot "' +
+      Ran := RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1'), '-Action Remove -AppRoot "' +
         ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, '', GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
     if LoadStringFromFile(LogPath, Output) then Log(String(Output));
-    if WatchdogRegistered(Folder) then
-      Log('Kept ' + Folder + ' because setup recovery still runs the governor setup script from there.')
-    else
-      DelTree(Folder, True, True, True);
+    RemoveSetupFolder(Folder);
     RemoveHelperTemp;
-    Log('Governor removal finished with exit code ' + IntToStr(Code));
+    if Ran then
+      Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
     else if (Code <> 0) and (TempRefusal <> '') then

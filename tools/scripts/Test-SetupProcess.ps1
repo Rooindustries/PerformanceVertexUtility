@@ -93,6 +93,11 @@ try {
     $squatted = (Get-Acl -LiteralPath $helperTemp).Sddl
     $wideReport = Invoke-Wide
     Assert ($wideReport -contains ('wide refused Another account created or can change ' + $helperTemp + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.') -and -not (Test-Path -LiteralPath (Join-Path $wide 'temp.txt'))) ('Setup refuses a helper temp folder standard users can change, and never runs the helper: ' + ($wideReport -join ' '))
+    $keptFolder = Join-Path $work 'kept-setup'
+    [IO.Directory]::CreateDirectory($keptFolder) | Out-Null
+    $keptReport = Invoke-Mode ('/kept="' + $keptFolder + '" /LOG="' + $work + '\kept.log"') 'kept-report.txt'
+    $keptLog = [IO.File]::ReadAllText((Join-Path $work 'kept.log'))
+    Assert ($keptReport -contains 'kept=1' -and $keptLog.Contains('Kept ' + $keptFolder + ' because the governor setup watchdog check did not run: Another account created or can change ' + $helperTemp + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.') -and -not $keptLog.Contains('recovery still runs')) ('With that folder refused, setup keeps its own folder and logs that the watchdog check did not run and why: ' + ($keptReport -join ' ') + ' ' + (@($keptLog -split "`r?`n" | Where-Object { $_ -match 'Kept ' }) -join ' / '))
     $cleanupReport = Invoke-Mode '/cleanup=1' 'cleanup-report.txt'
     Assert ($cleanupReport -contains 'cleanup temp=1 parent=1' -and (Get-Acl -LiteralPath $helperTemp).Sddl -ceq $squatted -and -not @(Get-ChildItem -LiteralPath $helperTemp -Force).Count) ('Setup and uninstall leave that folder as they found it: ' + ($cleanupReport -join ' '))
     Remove-Item -LiteralPath $helperTemp -Recurse -Force

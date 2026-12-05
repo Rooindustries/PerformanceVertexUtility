@@ -333,7 +333,10 @@ begin
   Process.dwProcessId := 0;
   Process.dwThreadId := 0;
   if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder, Values), NativeSystem, Startup, Process) then
+  begin
+    Log(ExtractFileName(FileName) + ' could not start: ' + SysErrorMessage(DLLGetLastError));
     exit;
+  end;
   CloseHandle(Process.hThread);
   try
     Started := GetTickCount;
@@ -574,6 +577,22 @@ begin
     RemoveDir(Folder);
   if MadeBySetup(ExtractFileDir(Folder)) then
     RemoveDir(ExtractFileDir(Folder));
+end;
+
+procedure RemoveSetupFolder(const Folder: String);
+var
+  Code: DWORD;
+begin
+  try
+    if not RunBounded(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"', Folder, 15000, Code) then
+      Log('Kept ' + Folder + ' because the governor setup watchdog check did not finish.')
+    else if Code = 0 then
+      Log('Kept ' + Folder + ' because setup recovery still runs the governor setup script from there.')
+    else
+      DelTree(Folder, True, True, True);
+  except
+    Log('Kept ' + Folder + ' because the governor setup watchdog check did not run: ' + GetExceptionMessage);
+  end;
 end;
 
 function CopyVerified(const Folder, Name, Hash: String): Boolean;
