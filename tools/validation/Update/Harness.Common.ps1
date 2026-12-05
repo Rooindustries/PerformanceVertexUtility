@@ -758,21 +758,34 @@ function Get-HarnessDefender{
  @{readUtc=[DateTime]::UtcNow.ToString('o');product=[string]$status.AMProductVersion;engine=[string]$status.AMEngineVersion;signatures=[string]$status.AntivirusSignatureVersion;realTime=[bool]$status.RealTimeProtectionEnabled;behavior=[bool]$status.BehaviorMonitorEnabled;tamper=[bool]$status.IsTamperProtected;detections=@(Get-MpThreatDetection|ForEach-Object {[string]$_.DetectionID})}
 }
 $script:HarnessReleaseThreats=@{'0.11.2-beta'=@('Behavior:Win32/PShellCobStager.A')}
-function Get-HarnessDetectionRoot($Resources,$Events,$Roots){
+function Get-HarnessDetectionRoot($Resources,$Events,$Roots,[string]$Image){
+ $names=@{}
+ foreach($named in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^behavior:_process: (?:.*\\)?([^\\]+), pid:(\d+):\d+$')}|Where-Object Success)){$names[[int]$named.Groups[2].Value]=$named.Groups[1].Value}
  $first=$null
  foreach($process in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^process:_pid:(\d+),ProcessStart:(\d+)$')}|Where-Object Success)){
-  $root=Get-HarnessProcessRoot ([int]$process.Groups[1].Value) ([long]$process.Groups[2].Value) $Events $Roots
+  $id=[int]$process.Groups[1].Value
+  $name=if($names.ContainsKey($id)){$names[$id]}else{[regex]::Match($Image,'[^\\]+$').Value}
+  $root=Get-HarnessProcessRoot $id ([long]$process.Groups[2].Value) $name $Events $Roots
   if(-not$root){return $null}
   if(-not$first){$first=$root}
  }
  return $first
 }
-function Get-HarnessProcessRoot([int]$Id,[long]$Born,$Events,$Roots){
+function Get-HarnessProcessRoot([int]$Id,[long]$Born,[string]$Name,$Events,$Roots){
  $self=@($Roots|Where-Object {$_.identity.pid -eq $id -and [long]$_.identity.creationTimeFileTimeUtc -eq $born})
  if($self.Count){return $self[0].identity}
- $birth=Get-HarnessBirthMatch $Events $id $born
- if(-not$birth.unique){return $null}
- $cursor=$birth.matches[0]
+ $births=@((Get-HarnessBirthMatch @($Events|Where-Object {-not$Name -or $_.identity.processName -ieq $Name}) $id $born).matches)
+ $exact=@($births|Where-Object {$_.identity.creationTimeFileTimeUtc -and [long]$_.identity.creationTimeFileTimeUtc -eq $born})
+ if($exact.Count){$births=$exact}
+ $first=$null
+ foreach($birth in $births){
+  $root=Get-HarnessTraceRoot $birth $Events $Roots
+  if(-not$root){return $null}
+  if(-not$first){$first=$root}
+ }
+ return $first
+}
+function Get-HarnessTraceRoot($Cursor,$Events,$Roots){
  for($hop=0;$hop -lt 64;$hop++){
   $parent=[int]$cursor.identity.parentProcessId;$time=[long]$cursor.identity.timeCreatedFileTimeUtc
   $starts=@($Events|Where-Object {$_.identity.processId -eq $parent -and [long]$_.identity.timeCreatedFileTimeUtc -le $time}|Sort-Object {[long]$_.identity.timeCreatedFileTimeUtc} -Descending)
@@ -805,7 +818,7 @@ function Compare-HarnessDefender($Before,$Old=$null){
  $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
   $at=if($_.InitialDetectionTime){([DateTime]$_.InitialDetectionTime).ToUniversalTime()}else{$null}
   $name=$names[[string]$_.ThreatID]
-  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots}
+  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots ([string]$_.ProcessName)}
   $reason=if(-not$at -or $at -lt $start){'it has no detection time after the first Defender read'}elseif(-not$Old){'this run has no old release'}elseif($at -lt $from -or ($until -and $at -gt $until)){'it is outside the old release''s phase'}elseif($threats -cnotcontains $name){'this threat is not recorded for '+$Old.version}elseif(-not$root){'its process does not descend from a '+$Old.version+' process'}else{''}
   @{old=-not$reason;reason=$reason;id=[string]$_.DetectionID;threat=$name;threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess;oldRoot=$root}
  })
