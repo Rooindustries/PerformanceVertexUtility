@@ -259,7 +259,7 @@ static partial class DataFolderChecks
         using var worker = H.Start(["--timer-worker-fake", "--timer-worker", "--exit-on-stop", control]);
         try
         {
-            var roots = TimerControl.RootsOf(control);
+            var roots = new TimerControl.Roots(control, control);
             File.WriteAllText(Path.Combine(roots.State, "session.json"), WorkerState(roots.Control, worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
             Exception? failure = null;
             try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [roots]); }
@@ -270,7 +270,7 @@ static partial class DataFolderChecks
         finally { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
         var refusedControl = Path.Combine(H.Local, H.Name("releasefail"));
         Directory.CreateDirectory(refusedControl);
-        var refusedRoots = TimerControl.RootsOf(refusedControl);
+        var refusedRoots = new TimerControl.Roots(refusedControl, refusedControl);
         var refusedState = Path.Combine(refusedRoots.State, "session.json");
         using var refusing = H.Start(["--timer-worker-fake", "--timer-worker", "--exit-on-stop", refusedControl, refusedState]);
         try
@@ -287,7 +287,7 @@ static partial class DataFolderChecks
         {
             var goneControl = Path.Combine(H.Local, H.Name("goneatopen"));
             Directory.CreateDirectory(goneControl);
-            var goneRoots = TimerControl.RootsOf(goneControl);
+            var goneRoots = new TimerControl.Roots(goneControl, goneControl);
             var goneState = Path.Combine(goneRoots.State, "session.json");
             using var ending = H.Start(["--timer-worker-fake", "--timer-worker"]);
             try
@@ -397,7 +397,7 @@ static partial class DataFolderChecks
         {
             var control = Path.Combine(H.Local, H.Name("unverified"));
             Directory.CreateDirectory(control);
-            var roots = TimerControl.RootsOf(control);
+            var roots = new TimerControl.Roots(control, control);
             var stateFile = Path.Combine(roots.State, "session.json");
             using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
             try
