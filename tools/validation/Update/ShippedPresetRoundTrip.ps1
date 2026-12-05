@@ -10,7 +10,7 @@ function Invoke-ShippedPresetRoundTrip([string]$Scripts,[string]$State,[string]$
   if(-not$result.apply.backup.location){throw 'Background fixture Apply saved no originals.'}
   & $WhileApplied $result.apply
  }finally{
-  if(Test-Path -LiteralPath $backup){
+  if([IO.File]::Exists($backup)){
    $result.restore=(& (Join-Path $Scripts 'Restore-ProcessProfileBackup.ps1') -BackupPath $backup -ConfirmApply)|ConvertFrom-Json
    foreach($snapshot in @(([IO.File]::ReadAllText($backup)|ConvertFrom-Json).snapshots)){
     $live=Get-RooIndustriesProcessControlState ([int]$snapshot.processId) $null
