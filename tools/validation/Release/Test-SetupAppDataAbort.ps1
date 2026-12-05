@@ -74,7 +74,7 @@ exit 0
 '@
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),$recorder)
 
-    [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1'),'private Inno action recorder')
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')
     $setupHash=(Get-FileHash (Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1')).Hash
     $commonHash=(Get-FileHash (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')).Hash
     $stopSource=Join-Path $stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs'

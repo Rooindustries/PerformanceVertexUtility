@@ -101,6 +101,7 @@ var
   GovernorResumed: Boolean;
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
+  InstallFolderRefused: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
@@ -177,6 +178,34 @@ begin
   Result := True;
 end;
 
+function ProtectInstallFolder: Boolean;
+var
+  Code: DWORD;
+  Report: String;
+  Problem: AnsiString;
+begin
+  Report := ExpandConstant('{tmp}\install-folder.txt');
+  Code := 1;
+  try
+    ExtractTemporaryFile('BrandCompatibility.Common.ps1');
+    Result := RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
+      'try{. $env:ROO_INDUSTRIES_SETUP_COMMON;$p=Get-RooIndustriesInstallFolderProblem $env:ROO_INDUSTRIES_SETUP_ROOT -Protect}catch{$p=$_.Exception.Message};' +
+      '[IO.File]::WriteAllText($env:ROO_INDUSTRIES_SETUP_REPORT,$p);exit [int][bool]$p"',
+      ExpandConstant('{tmp}'),
+      EnvironmentEntry('ROO_INDUSTRIES_SETUP_COMMON', ExpandConstant('{tmp}\BrandCompatibility.Common.ps1')) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_ROOT', ExpandConstant('{app}')) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_REPORT', Report),
+      GovernorSetupTimeout, Code) and (Code = 0);
+  except
+    Log('The install folder check could not start: ' + GetExceptionMessage);
+    Result := False;
+  end;
+  if Result or (SetupFolderRefusal <> '') then exit;
+  InstallFolderRefused := True;
+  if not LoadStringFromFile(Report, Problem) or (Problem = '') then Problem := 'setup could not check it';
+  SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + String(Problem) + '), so programs without administrator rights could have changed it.';
+  Log(SetupFolderRefusal);
+end;
+
 function PrepareSetupFolder: Boolean;
 var
   Script: String;
@@ -240,6 +269,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if not ProtectInstallFolder then
+  begin
+    Result := SetupFolderRefusal + ' No files were changed.';
+    exit;
+  end;
   SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin
@@ -290,7 +324,7 @@ begin
   if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
-    if FileExists(AppPath) then
+    if FileExists(AppPath) and not InstallFolderRefused then
     begin
       if Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Relaunched the app after update setup.')
@@ -300,7 +334,7 @@ begin
     else
     begin
       AppPath := ExpandConstant('{srcexe}');
-      Log('The app executable is missing; opening update setup interactively for recovery.');
+      Log('The app could not be started from its install folder; opening update setup interactively for recovery.');
       if Exec(AppPath, '', ExtractFileDir(AppPath), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Opened interactive setup after failed update.')
       else

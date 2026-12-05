@@ -116,6 +116,8 @@ internal static class GovernorClaims
         if (!string.IsNullOrWhiteSpace(repoRoot))
         {
             var state = Path.Combine(repoRoot, "backend", "state");
+            if (PolicyRootSecurity.InstallFolderProblem(repoRoot, state) is { } problem)
+                throw new UnauthorizedAccessException("The app will not use " + state + " because its install folder is not protected (" + problem + "), so programs without administrator rights could have changed it. Run setup again to protect it.");
             Sessions(Path.Combine(state, "game-tune-sessions"), "Game priority", evidence);
             Sessions(Path.Combine(state, "process-governor-sessions"), "Background limits", evidence);
         }

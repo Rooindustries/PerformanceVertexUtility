@@ -94,22 +94,113 @@ function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKe
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
-function Assert-RooIndustriesProtectedFolder([string]$Path) {
-    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){return}
+function Get-RooIndustriesFolderProblem([string]$Path,[switch]$Inherited) {
     $trusted=@('S-1-5-32-544','S-1-5-18')
     $item=Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    $problem=if(-not $item -or -not $item.PSIsContainer){'missing'}elseif($item.Attributes -band [IO.FileAttributes]::ReparsePoint){'it is a link'}else{
-        $acl=$item.GetAccessControl()
-        if(-not $acl.AreAccessRulesProtected){'it inherits permissions'}
-        elseif($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){'it is not owned by Administrators'}
-        elseif(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){'it does not limit owner rights'}
-        elseif(-not (Test-RooIndustriesDataRootMarked $Path)){'the app never protected it'}
-        else{
-            $writers=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
-            if($writers.Count -gt 0){$writers[0].IdentityReference.Value+' can change it'}else{''}
+    if(-not $item -or -not $item.PSIsContainer){return 'missing'}
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'it is a link'}
+    $acl=$item.GetAccessControl()
+    if(-not $Inherited -and -not $acl.AreAccessRulesProtected){return 'it inherits permissions'}
+    if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return 'it is not owned by Administrators'}
+    $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow'})
+    if(@($rules|Where-Object {$_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){return 'it does not limit owner rights'}
+    $writers=@($rules|Where-Object {$trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
+    if($writers.Count -gt 0){return $writers[0].IdentityReference.Value+' can change it'}
+    return ''
+}
+
+function Assert-RooIndustriesProtectedFolder([string]$Path) {
+    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){return}
+    $problem=Get-RooIndustriesFolderProblem $Path
+    if(-not $problem -and -not (Test-RooIndustriesDataRootMarked $Path)){$problem='the app never protected it'}
+    if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
+}
+
+function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing,[string]$Reader=([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) {
+    $security=[Security.AccessControl.DirectorySecurity]::new()
+    $security.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+    $security.SetAccessRuleProtection($true,$false)
+    foreach($grant in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@($Reader,'ReadAndExecute, Synchronize'))){
+        $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$grant[0],[Security.AccessControl.FileSystemRights]$grant[1],[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
+    }
+    if($Existing){[IO.DirectoryInfo]::new($Path).SetAccessControl($security)}else{[IO.DirectoryInfo]::new($Path).Create($security)}
+    if($problem=Get-RooIndustriesFolderProblem $Path){throw ('The folder '+$Path+' could not be protected ('+$problem+').')}
+}
+
+function Get-RooIndustriesInstallItemProblem([IO.FileSystemInfo]$Item) {
+    $trusted=@('S-1-5-32-544','S-1-5-18')
+    if($Item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'is a link'}
+    $acl=$Item.GetAccessControl()
+    $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if($trusted -notcontains $owner){return 'is owned by '+$owner}
+    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        $who=$rule.IdentityReference.Value
+        if($rule.AccessControlType -ne 'Allow' -or $trusted -contains $who){continue}
+        if(-not $rule.IsInherited){return 'gives '+$who+' permissions of its own'}
+        if(([int64]$rule.FileSystemRights -band 0x500D0156) -ne 0){return 'lets '+$who+' change it'}
+    }
+    if($Item -is [IO.FileInfo]){
+        if(-not ('RooIndustriesFileLinks' -as [type])){
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesFileLinks {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
+    public static int Count(string path) {
+        using (SafeFileHandle file = CreateFileW(path, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x00200000, IntPtr.Zero)) {
+            byte[] information = new byte[52];
+            if (file.IsInvalid || !GetFileInformationByHandle(file, information)) throw new IOException("Cannot read the file's details.", Marshal.GetHRForLastWin32Error());
+            return BitConverter.ToInt32(information, 40);
         }
     }
-    if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
+}
+'@
+        }
+        if([RooIndustriesFileLinks]::Count($Item.FullName) -ne 1){return 'has another hard link'}
+    }
+    return ''
+}
+
+function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {
+    $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $Folder=[IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    if($Folder -ine $Root -and -not $Folder.StartsWith($Root+'\',[StringComparison]::OrdinalIgnoreCase)){return $Folder+' is outside '+$Root}
+    $item=Get-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue
+    if($item -and $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        $owner=$item.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if(@('S-1-5-32-544','S-1-5-18') -notcontains $owner){return $Root+' is owned by '+$owner}
+        if($Protect){New-RooIndustriesProtectedFolder $Root -Existing -Reader 'S-1-5-32-545'}
+    } elseif($Protect -and -not $item){
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Root))|Out-Null
+        New-RooIndustriesProtectedFolder $Root -Reader 'S-1-5-32-545'
+    }
+    if($problem=Get-RooIndustriesFolderProblem $Root){return $Root+' '+$problem}
+    $pending=[Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $path=$Root
+    foreach($part in @($Folder.Substring($Root.Length).Split('\')|Where-Object {$_})){
+        $path=Join-Path $path $part
+        $step=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if(-not $step){return ''}
+        if($problem=Get-RooIndustriesInstallItemProblem $step){return $path+' '+$problem}
+        if(-not $step.PSIsContainer){return $path+' is not a folder'}
+    }
+    $pending.Push([IO.DirectoryInfo]::new($Folder))
+    while($pending.Count){
+        foreach($child in $pending.Pop().GetFileSystemInfos()){
+            if($problem=Get-RooIndustriesInstallItemProblem $child){return $child.FullName+' '+$problem}
+            if($child -is [IO.DirectoryInfo]){$pending.Push($child)}
+        }
+    }
+    return ''
+}
+
+function Assert-RooIndustriesInstallFolder([string]$Root,[string]$Folder) {
+    if($problem=Get-RooIndustriesInstallFolderProblem $Root $Folder){throw ('The app will not use '+$Folder+' because its install folder is not protected ('+$problem+'), so programs without administrator rights could have changed it. Run setup again to protect it.')}
 }
 
 function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {

@@ -984,6 +984,52 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
+    public static string? InstallFolderProblem(string root, string folder)
+    {
+        root = Normalize(root);
+        folder = Normalize(folder);
+        if (!string.Equals(folder, root, StringComparison.OrdinalIgnoreCase) && !folder.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return folder + " is outside " + root;
+        var top = new DirectoryInfo(root);
+        if (!top.Exists) return root + " is missing";
+        if (top.Attributes.HasFlag(FileAttributes.ReparsePoint)) return root + " is a link";
+        var security = top.GetAccessControl();
+        if (!security.AreAccessRulesProtected) return root + " inherits permissions";
+        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return root + " is not owned by Administrators";
+        if (Writers(security) is { } writer) return writer + " can change " + root;
+        if (!Limited(security, OwnerRights)) return root + " does not limit owner rights";
+        var path = root;
+        foreach (var part in folder[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            path = Path.Combine(path, part);
+            if (NativeFiles.Probe(path) != NativeFiles.Presence.Present) return null;
+            if (InstallEntryProblem(path) is { } problem) return problem;
+            if (!Directory.Exists(path)) return path + " is not a folder";
+        }
+        var pending = new Stack<string>([folder]);
+        while (pending.Count > 0)
+            foreach (var entry in new DirectoryInfo(pending.Pop()).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+            {
+                if (InstallEntryProblem(entry.FullName) is { } problem) return problem;
+                if (entry is DirectoryInfo) pending.Push(entry.FullName);
+            }
+        return null;
+    }
+
+    private static string? InstallEntryProblem(string path)
+    {
+        using var handle = NativeFiles.OpenEntry(path, forDelete: false);
+        var info = NativeFiles.Info(handle);
+        if (info.IsLink) return path + " is a link";
+        if (!info.IsDirectory && info.Links != 1) return path + " has another hard link";
+        FileSystemSecurity security = info.IsDirectory ? new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + path + " could not be read."));
+        var owner = security.GetOwner(typeof(SecurityIdentifier));
+        if (!Trusted(owner)) return path + " is owned by " + owner;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (rule.AccessControlType == AccessControlType.Allow && !Trusted(rule.IdentityReference) && !rule.IsInherited) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
+        return Writers(security) is { } writer ? writer + " can change " + path : null;
+    }
+
     public static string? WriterOf(string directory) => Writers(new DirectoryInfo(Normalize(directory)).GetAccessControl());
 
     private static void PreserveProtection(DirectorySecurity source, string target)

@@ -30,6 +30,7 @@ function New-ClaimsRepo {
     [IO.Directory]::CreateDirectory($profiles)|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $root 'backend\state'))|Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination $profiles
+    if($problem=Get-RooIndustriesInstallFolderProblem $root -Protect){throw ('The claims repo fixture could not be protected: '+$problem)}
     return $root
 }
 
@@ -745,6 +746,13 @@ function Test-ScenarioClaimsBackgroundLimitsFirst {
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     Save-ClaimsRule (New-Rule $path @{cpuPriority='High'})|Out-Null
     Assert $true 'Session records are read from the requesting app backend only'
+}
+
+function Test-ScenarioClaimsUnprotectedRepoRefused {
+    $path=Copy-Probe 'ClaimsUnprotectedRepo.exe'
+    $repo=Join-Path $script:scenarioRoot 'unprotected-repo'
+    [IO.Directory]::CreateDirectory((Join-Path $repo 'backend\state'))|Out-Null
+    Assert-Refused {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} 'because its install folder is not protected' 'Saving a rule refuses session records under an install folder that is not protected'
 }
 
 function Test-ScenarioClaimsRuleFirst {

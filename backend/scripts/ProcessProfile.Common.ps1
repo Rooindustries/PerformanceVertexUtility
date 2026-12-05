@@ -40,6 +40,13 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
+function Get-RooIndustriesInstallStateRoot {
+    $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+    $state = Join-Path $root 'backend\state'
+    Assert-RooIndustriesInstallFolder $root $state
+    return $state
+}
+
 function Read-RooIndustriesJsonFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {

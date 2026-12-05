@@ -1,0 +1,137 @@
+param([string]$Source=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent))
+$ErrorActionPreference='Stop'
+$script:Failed=0
+function Check([bool]$Passed,[string]$Message,[string]$Detail=''){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message+$(if($Detail){': '+$Detail}))}}
+if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Installing setup needs administrator rights';return}
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){Write-Output 'SKIP Setup installs the app and adds a Windows user only on disposable GitHub-hosted runners';return}
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+$main='fdb26845cc52183f1d27ee424f5446f6c564326e'
+$drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+if($drive -ieq [IO.Path]::GetPathRoot([Environment]::SystemDirectory)){throw 'The runner has no second drive for a custom install folder.'}
+$id=[Guid]::NewGuid().ToString('N').Substring(0,10)
+$parent=Join-Path $drive ('roo-industries-install-'+$id)
+$work=Join-Path $env:RUNNER_TEMP ('roo-industries-install-work-'+$id)
+$user='rooinst'+$id
+$bytes=New-Object byte[] 18;[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$password=[Convert]::ToBase64String($bytes)+'aA1!'
+$iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
+if(-not $iscc){throw 'Inno Setup 6 was not found'}
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+public static class StandardUserPlant {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LogonUser(string user, string domain, string password, int type, int provider, out SafeAccessTokenHandle token);
+    public static string Plant(string user, string password, string path) {
+        SafeAccessTokenHandle token;
+        if (!LogonUser(user, ".", password, 3, 0, out token)) throw new Win32Exception();
+        using (token) {
+            return WindowsIdentity.RunImpersonated(token, () => {
+                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, "planted by a standard user"); return "created"; }
+                catch (UnauthorizedAccessException error) { return "refused: " + error.Message; }
+            });
+        }
+    }
+}
+'@
+function Plant([string]$Path){[StandardUserPlant]::Plant($user,$password,$Path)}
+function Stage([string]$From,[string]$Version){
+    $stage=Join-Path $work ('stage-'+$Version)
+    foreach($file in 'backend\scripts\BrandCompatibility.Common.ps1','backend\native\ProcessOutput\RooIndustriesProcessStop.cs','assets\brand\roo-industries\favicon.ico'){
+        New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $stage $file) -Parent)|Out-Null
+        Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $stage $file)
+    }
+    Copy-Item -LiteralPath (Join-Path $From 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+    [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action)`r`nexit 0`r`n")
+    [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
+    $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
+    $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version),(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss'))
+    $text=(& $iscc @arguments 2>&1|Out-String)
+    if($LASTEXITCODE -ne 0){throw ('Setup '+$Version+' did not compile: '+$text)}
+    return Join-Path $work ('setup-'+$Version+'.exe')
+}
+function Install([string]$Setup,[string]$App,[string]$Label){
+    $log=Join-Path $work ($Label+'.log')
+    $process=Start-Process -FilePath $Setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$App+'" /LOG="'+$log+'"') -PassThru
+    if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
+    return [pscustomobject]@{exit=$process.ExitCode;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''})}
+}
+function Uninstall([string]$App){
+    $uninstaller=Join-Path $App 'unins000.exe'
+    if(-not (Test-Path -LiteralPath $uninstaller)){return}
+    Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+    $deadline=[DateTime]::UtcNow.AddMinutes(5)
+    while((Test-Path -LiteralPath $uninstaller) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
+    if(Test-Path -LiteralPath $uninstaller){throw ('The uninstaller did not finish for '+$App)}
+}
+function Snapshot([string]$App){@(Get-ChildItem -LiteralPath $App -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$(if($_.PSIsContainer){'folder'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+function Assert-Admin([string]$App,[string]$Label){
+    Check (-not (Get-RooIndustriesInstallFolderProblem $App)) ($Label+': only administrators can change the install folder') (Get-RooIndustriesInstallFolderProblem $App)
+    foreach($target in @('planted.txt','setup\planted.txt','backend\state\planted.txt')){
+        $outcome=Plant (Join-Path $App $target)
+        Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
+    }
+}
+try {
+    New-Item -ItemType Directory -Path $work,$parent|Out-Null
+    $acl=Get-Acl -LiteralPath $parent
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545','Modify','ContainerInherit, ObjectInherit','None','Allow'))
+    Set-Acl -LiteralPath $parent -AclObject $acl
+    New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
+    if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
+    Check ((Plant (Join-Path $parent 'probe.txt')) -eq 'created') 'The standard user can write to the custom drive folder before any install'
+    $older=Join-Path $work 'older'
+    New-Item -ItemType Directory -Path $older|Out-Null
+    & git -C $Source fetch --quiet --depth 1 origin $main
+    if($LASTEXITCODE -ne 0){throw 'The earlier version could not be fetched'}
+    & git -C $Source archive --format=tar -o (Join-Path $work 'older.tar') $main -- tools/release backend/scripts/BrandCompatibility.Common.ps1 backend/native/ProcessOutput/RooIndustriesProcessStop.cs assets/brand/roo-industries/favicon.ico LICENSE
+    if($LASTEXITCODE -ne 0){throw 'The earlier version could not be unpacked'}
+    & tar.exe -xf (Join-Path $work 'older.tar') -C $older
+    $oldSetup=Stage $older '0.9.0'
+    $newSetup=Stage $Source '0.10.0'
+
+    $fresh=Join-Path $parent 'fresh'
+    $run=Install $newSetup $fresh 'fresh'
+    Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $fresh 'payload.txt')) -eq '0.10.0') 'A fresh install to a folder on another drive succeeds' $run.exit
+    Assert-Admin $fresh 'Fresh install'
+    Uninstall $fresh
+
+    $planted=Join-Path $parent 'planted'
+    $run=Install $oldSetup $planted 'planted-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $outcome=Plant (Join-Path $planted 'backend\planted.ps1')
+    Check ($outcome -eq 'created') 'The earlier version leaves its custom install folder open to a standard user' $outcome
+    $before=Snapshot $planted
+    $run=Install $newSetup $planted 'planted-upgrade'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$planted+' because it is not protected (*backend\planted.ps1 is owned by *No files were changed.*')) 'The upgrade refuses a custom install folder with a file a standard user added and names the folder' $run.exit
+    Check ((Snapshot $planted) -ceq $before) 'The refused upgrade changes no file in the install folder'
+    Uninstall $planted
+
+    $clean=Join-Path $parent 'clean'
+    $run=Install $oldSetup $clean 'clean-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $run=Install $newSetup $clean 'clean-upgrade'
+    Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $clean 'payload.txt')) -eq '0.10.0') 'The upgrade of a clean earlier custom install succeeds' $run.exit
+    Assert-Admin $clean 'Upgraded install'
+    Uninstall $clean
+
+    $dev=Join-Path $parent 'dev'
+    New-Item -ItemType Directory -Path (Join-Path $dev 'backend')|Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts') -Destination (Join-Path $dev 'backend\scripts') -Recurse
+    foreach($site in @(@('GameTuneSession.Common.ps1','Resolve-RooIndustriesGameTuneStateRoot'),@('ProcessGovernor.Common.ps1','Resolve-RooIndustriesProcessGovernorStateRoot'),@('ProcessPolicy.Common.ps1','Resolve-RooIndustriesProcessPolicyStateRoot'))){
+        $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('try{. '''+(Join-Path $dev ('backend\scripts\'+$site[0]))+''';'+$site[1]+' '''';''USED''}catch{$_.Exception.Message}') 2>&1|Out-String
+        Check ($text -like '*because its install folder is not protected*') ($site[1]+' refuses the state folder of an install folder a standard user can change') $text
+    }
+    $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $dev 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $dev -StatePath (Join-Path $dev 'setup\governor-suspended.json') 2>&1|Out-String
+    Check ($LASTEXITCODE -ne 0 -and $text -like '*because its install folder is not protected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
+} finally {
+    foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){Uninstall $app.FullName}
+    if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}
+    foreach($folder in $parent,$work){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
+}
+Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
+if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}

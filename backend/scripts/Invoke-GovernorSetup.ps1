@@ -373,6 +373,11 @@ if($full){
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
 }
+foreach($given in @($StatePath,$LogPath|Where-Object {$_}|ForEach-Object {Resolve-PathText $_})){
+    if(-not (Test-StartsWith $given ($appRootPath+'\'))){continue}
+    if(-not $script:SetupCommonLoaded){throw ('Setup can only check '+(Split-Path $given -Parent)+' when PowerShell runs in full language mode.')}
+    Assert-RooIndustriesInstallFolder $appRootPath (Split-Path $given -Parent)
+}
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
