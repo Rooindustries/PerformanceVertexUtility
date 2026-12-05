@@ -129,6 +129,24 @@ namespace RooIndustries.Optimization.CpuSets
         }
     }
 
+    public static class InstanceState
+    {
+        public static string Decide(uint wait, long born, long created)
+        {
+            if (born <= 0) return "unchecked";
+            if (wait == 0) return "ended";
+            if (wait != 258) return "unchecked";
+            return born == created ? "running" : "replaced";
+        }
+
+        internal static string Read(ProcessHandle handle, out long born)
+        {
+            long exit, kernel, user;
+            if (!Native.GetProcessTimes(handle, out born, out exit, out kernel, out user)) born = 0;
+            return Decide(Native.WaitForSingleObject(handle, 0), born, born);
+        }
+    }
+
     // Retain one minimally privileged handle from identity verification through read/write/readback.
     public sealed class Target : IDisposable
     {
@@ -148,12 +166,10 @@ namespace RooIndustries.Optimization.CpuSets
 
         public ProcessIdentity Identity()
         {
-            uint wait = Native.WaitForSingleObject(handle, 0);
-            if (wait == 0) throw new InvalidOperationException("The target process has exited.");
-            if (wait != 258) throw new NativeFailure("WaitForSingleObject", Marshal.GetLastWin32Error(), access);
-            long creation, exit, kernel, user;
-            if (!Native.GetProcessTimes(handle, out creation, out exit, out kernel, out user))
-                throw new NativeFailure("GetProcessTimes", Marshal.GetLastWin32Error(), access);
+            long creation;
+            string state = InstanceState.Read(handle, out creation);
+            if (state == "ended") throw new InvalidOperationException("The target process has exited.");
+            if (state != "running") throw new NativeFailure("WaitForSingleObject", Marshal.GetLastWin32Error(), access);
             uint capacity = 32768;
             StringBuilder image = new StringBuilder((int)capacity);
             if (!Native.QueryFullProcessImageName(handle, 0, image, ref capacity))

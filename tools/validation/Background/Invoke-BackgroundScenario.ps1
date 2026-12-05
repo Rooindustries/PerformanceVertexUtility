@@ -93,14 +93,16 @@ try {
     Save ($flow+'-restore.json') $restore;Save ($flow+'-restored.json') (ReadAll);foreach($p in $fixtures){Equal (Read $p) ($before|Where-Object pid -eq $p.Id)}
    }
    $updater.PriorityClass='Idle';[RooIndustriesBackgroundOracle]::SetIo($updater,0);[RooIndustriesBackgroundOracle]::SetMemory($updater,1)
+   $lock=Enter-RooIndustriesProcessInstanceLock $updater.Id ([Diagnostics.Stopwatch]::new()) (ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesProcessStartTimeUtc $updater))
    foreach($control in 'priorityClass','ioPriority','memoryPriority'){
     $target=switch($control){'priorityClass'{'BelowNormal'};'ioPriority'{'Low'};'memoryPriority'{2}}
     $change=New-RooIndustriesControlChange $control 'Normal' $target 'setPriority' 'Captured before the external lowering.'
     $change|Add-Member -NotePropertyName priorityDirection -NotePropertyValue 'lower'
-    $errorText=$null;try{Invoke-RooIndustriesProcessControlChange $updater $change}catch{$errorText=$_.Exception.Message}
+    $errorText=$null;try{Invoke-RooIndustriesProcessControlChange $updater $change $lock}catch{$errorText=$_.Exception.Message}
     if(-not$errorText -or $errorText -notmatch 'already lower' -or $change.outcome -ne 'failed'){throw 'Fresh write did not refuse an externally lowered value'}
     Save ('fresh-'+$control+'.json') @{change=$change;error=$errorText;readback=(Read $updater)}
    }
+   Exit-RooIndustriesProcessInstanceLock $lock
   }
   'placement-origins' {
    $results=@()

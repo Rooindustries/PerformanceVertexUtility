@@ -108,7 +108,7 @@ function Invoke-Body([string]$backend,[string]$scriptName,[hashtable]$arguments,
     $script:RestoreE2ELateMutationGuard=[pscustomobject]@{actual=$realMutator.ScriptBlock;input=$MutationGuard}
     $lateGuardInstalled=$true
     function Invoke-RooIndustriesProcessControlChange {
-     param([Diagnostics.Process]$Process,[object]$Change)
+     param([Diagnostics.Process]$Process,[object]$Change,[object]$Lock)
      $guard=$script:RestoreE2ELateMutationGuard
      $selected=$null
      $backendHandle=[IntPtr]::Zero
@@ -129,7 +129,7 @@ function Invoke-Body([string]$backend,[string]$scriptName,[hashtable]$arguments,
      $guard.input.events.Add($guardEvent) | Out-Null
      try {
       $guardEvent.enteredRealMutator=$true
-      & $guard.actual -Process $Process -Change $Change
+      & $guard.actual -Process $Process -Change $Change -Lock $Lock
       $guardEvent.returned=$true
      } catch {$guardEvent.error=$_.Exception.ToString();throw}
      finally {$guardEvent.outcome=[string]$Change.outcome}
@@ -765,19 +765,19 @@ function Invoke-LateHistory($parent,[string]$kind,[string]$field,[string]$mode,$
     }.GetNewClosure()) -FunctionName 'Test-RooIndustriesRestoreInstanceEnded'))|Out-Null
    }else{
     $lastControl=if($mode -ceq 'late-exit-release-error'){$field}else{@($lateTarget.expected)[-1]}
-    $breakpoints.Add((New-Breakpoint $context $common '^\s*if \(\$instanceHeld\)' ({
+    $breakpoints.Add((New-Breakpoint $context $common '^\s*try \{ Exit-RooIndustriesProcessInstanceLock \$instanceLock \}' ({
      try{
       $process=(Get-Variable Process -ErrorAction Stop).Value;$snapshot=(Get-Variable Snapshot -ErrorAction Stop).Value;$entry=(Get-Variable Entry -ErrorAction Stop).Value;$control=[string](Get-Variable control -ErrorAction Stop).Value
       if($control -ceq $lastControl -and $snapshot.processId -eq $lateTarget.owned.Identity.pid -and $meter.stopHits -eq 0){
        $change=(Get-Variable Change -ErrorAction Stop).Value
-       Require ((Get-Variable candidateConfirmed -ErrorAction Stop).Value -and (Get-Variable candidateRestored -ErrorAction Stop).Value -and (Get-Variable instanceHeld -ErrorAction Stop).Value -and $change.outcome -ceq 'applied') 'MISSING actual last successful Confirm/setter/held mutex.'
+       Require ((Get-Variable candidateConfirmed -ErrorAction Stop).Value -and (Get-Variable candidateRestored -ErrorAction Stop).Value -and (Get-Variable instanceLock -ErrorAction Stop).Value.held -and $change.outcome -ceq 'applied') 'MISSING actual last successful Confirm/setter/held mutex.'
        $expectedPrior=if($mode -ceq 'late-exit-release-error' -and $field -ceq 'priorityClass'){@($field)}else{@($lateTarget.expected)}
        foreach($name in $expectedPrior){Require (@($meter.readbacks|Where-Object {$_.pid -eq $snapshot.processId -and $_.control -ceq $name -and $_.change.outcome -ceq 'applied'}).Count -eq 1) 'MISSING prior actual native write/readback.'}
        $binding=Get-LateBoundIdentity $process $snapshot $entry $lateTarget $control
        $binding.change=$change;$binding.stack=@(Get-PSCallStack|ForEach-Object {@{command=$_.Command;script=$_.ScriptName;line=$_.ScriptLineNumber}})
-       if($mode -ceq 'late-exit-release-error'){$releaseKeep=[Threading.Mutex]::OpenExisting((Get-Variable name -ErrorAction Stop).Value);$meter.releaseKeep=$releaseKeep}
+       if($mode -ceq 'late-exit-release-error'){$heldLock=(Get-Variable instanceLock -ErrorAction Stop).Value;$releaseKeep=[Threading.Mutex]::OpenExisting('Local\RooProcessControls-'+$heldLock.processId+'-'+$heldLock.created);$meter.releaseKeep=$releaseKeep}
        Stop-LateOriginal $lateTarget $meter $binding
-       if($mode -ceq 'late-exit-release-error'){(Get-Variable instanceMutex -ErrorAction Stop).Value.ReleaseMutex();$meter.releaseFault=$true}
+       if($mode -ceq 'late-exit-release-error'){(Get-Variable instanceLock -ErrorAction Stop).Value.mutex.ReleaseMutex();$meter.releaseFault=$true}
       }
      }catch{$meter.injectionErrors.Add($_.Exception.ToString())|Out-Null;throw}
     }.GetNewClosure()) -FunctionName 'Confirm-RooIndustriesRestoreControl'))|Out-Null
@@ -1045,9 +1045,10 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    Save $context.backup $backup
   }
   $context.backupHash=(Get-FileHash -LiteralPath $context.backup -Algorithm SHA256).Hash
-  $setActual={param($value) $change=New-RooIndustriesControlChange $field (Read-Actual $context.process $field) $value 'restoreMemoryPriority' 'Owned fixture ordering';$change.action=switch($field){'priorityClass'{'restorePriority'};'affinityMask'{'restoreAffinity'};'ioPriority'{'restoreIoPriority'};'gpuPriority'{'restoreGpuPriority'};default{'restoreMemoryPriority'}};Invoke-RooIndustriesProcessControlChange $context.process $change}
+  $setActual={param($value) $change=New-RooIndustriesControlChange $field (Read-Actual $context.process $field) $value 'restoreMemoryPriority' 'Owned fixture ordering';$change.action=switch($field){'priorityClass'{'restorePriority'};'affinityMask'{'restoreAffinity'};'ioPriority'{'restoreIoPriority'};'gpuPriority'{'restoreGpuPriority'};default{'restoreMemoryPriority'}};$lock=Enter-RooIndustriesProcessInstanceLock $context.process.Id ([Diagnostics.Stopwatch]::new()) ([RooIndustriesValidationOwnership.Native]::Created($context.owned.handle));try{Invoke-RooIndustriesProcessControlChange $context.process $change $lock}finally{Exit-RooIndustriesProcessInstanceLock $lock}}
   $meter=@{setterAttempts=0;peerSetterAttempts=0;unlistedSetterAttempts=0;setterFailures=(New-Object System.Collections.Generic.List[object]);releases=0;abandoned=0;actor=$null;hits=0;releaseFault=$false}
   $common=Join-Path $Source 'backend\scripts\ProcessProfile.Common.ps1'
+  $ownership=Join-Path $Source 'backend\scripts\GovernorOwnership.Common.ps1'
   $setterPattern=switch($field){'priorityClass'{'^\s*\$Process.PriorityClass = \[System.Diagnostics.ProcessPriorityClass\]::\$priority'};'affinityMask'{'^\s*\$Process.ProcessorAffinity = \[IntPtr\]'};'ioPriority'{'^\s*Set-RooIndustriesProcessIoPriority \$Process \$priority'};'memoryPriority'{'^\s*Set-RooIndustriesProcessMemoryPriority \$Process \$value'};'gpuPriority'{'^\s*Set-RooIndustriesProcessGpuPriority \$Process \$priority'}}
   $null=New-Breakpoint $context $common $setterPattern ({
    $meter.setterAttempts++
@@ -1084,8 +1085,8 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    }.GetNewClosure())
   }
   if($mode -ne 'old-interleaving'){
-   $null=New-Breakpoint $context $common '^\s*try \{ \$instanceMutex.ReleaseMutex\(\)' ({$meter.releases++}.GetNewClosure())
-   $null=New-Breakpoint $context $common '^\s*\$instanceHeld = \$true' ({$meter.abandoned++}.GetNewClosure())
+   $null=New-Breakpoint $context $ownership '^\s*try \{if\(\$Lock.held\)\{\$Lock.mutex.ReleaseMutex\(\)\}\}' ({if((Get-Variable Lock -ErrorAction Stop).Value.held){$meter.releases++}}.GetNewClosure()) -FunctionName 'Exit-RooIndustriesProcessInstanceLock'
+   $null=New-Breakpoint $context $ownership '^\s*return \$true$' ({$meter.abandoned++}.GetNewClosure()) -FunctionName 'Wait-RooIndustriesMutex'
   }
   if($mode -in @('native-before','protected-launcher','protected-game')){
    if($mode -eq 'protected-launcher'){$journal=Join-Path $context.data 'operations\game-session-e2e\session\launcher-journal.json'}
@@ -1117,9 +1118,9 @@ function Run-Scenario([string]$kind,[string]$field,[string]$mode){ & {
    }.GetNewClosure())
   }
   if($mode -eq 'release-error'){
-   $null=New-Breakpoint $context $common '^\s*if \(\$instanceHeld\)' ({
-    if(-not $meter.releaseFault -and (Get-Variable control -ErrorAction Stop).Value -eq $field){$meter.releaseFault=$true;(Get-Variable instanceMutex -ErrorAction Stop).Value.ReleaseMutex()}
-   }.GetNewClosure())
+   $null=New-Breakpoint $context $common '^\s*try \{ Exit-RooIndustriesProcessInstanceLock \$instanceLock \}' ({
+    if(-not $meter.releaseFault -and (Get-Variable control -ErrorAction Stop).Value -eq $field -and (Get-Variable instanceLock -ErrorAction Stop).Value.held){$meter.releaseFault=$true;(Get-Variable instanceLock -ErrorAction Stop).Value.mutex.ReleaseMutex()}
+   }.GetNewClosure()) -FunctionName 'Confirm-RooIndustriesRestoreControl'
   }
   if($mode -eq 'readback-mismatch'){
    $null=New-Breakpoint $context $common '^\s*\$actual = Get-RooIndustriesProcessControlReadback \$Process \$control' ({if($meter.hits -eq 0 -and (Get-Variable control -ErrorAction Stop).Value -eq $field){$meter.hits++;& $directSetter $external}}.GetNewClosure())

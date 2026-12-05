@@ -17,6 +17,9 @@ sealed class PrivilegeScope : IDisposable
     public PrivilegeScope(string operation, params string[] names)
     {
         Monitor.Enter(Gate);
+#if GOVERNOR_TEST_HOOKS
+        ProcessTarget.Waiting?.Invoke("privilege");
+#endif
         try
         {
             if (!OpenProcessToken(GetCurrentProcess(), 0x28, out _token)) throw Error("OpenProcessToken");

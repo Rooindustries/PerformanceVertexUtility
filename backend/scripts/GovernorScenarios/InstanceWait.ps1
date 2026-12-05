@@ -1,5 +1,6 @@
-function Get-InstanceLockName([Diagnostics.Process]$Process){
-    return 'Local\RooProcessControls-'+$Process.Id+'-'+$Process.StartTime.ToFileTimeUtc()
+function Get-InstanceLockName([Diagnostics.Process]$Process,[long]$Created=0){
+    if($Created -le 0){$Created=$Process.StartTime.ToFileTimeUtc()}
+    return 'Local\RooProcessControls-'+$Process.Id+'-'+$Created
 }
 
 function Test-MutexFree([Threading.Mutex]$Mutex){
