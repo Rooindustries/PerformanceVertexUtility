@@ -1,0 +1,14 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+index d42f37e1..aacf70f7 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+@@ -58,8 +58,7 @@ public sealed class BugRedactor
+     public static BugRedactor Current()
+     {
+         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+-        var local = System.IO.Path.GetDirectoryName(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot)!;
+-        return new(profile, Environment.UserName, Environment.MachineName, RegisteredProfiles(), local.StartsWith(profile.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) ? null : local);
++        return new(profile, Environment.UserName, Environment.MachineName, RegisteredProfiles());
+     }
+ 
+     public static IReadOnlyList<string> RegisteredProfiles()

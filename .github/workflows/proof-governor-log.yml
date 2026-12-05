@@ -1,0 +1,32 @@
+name: proof-governor-log
+on: push
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: head
+            faults: ''
+          - group: faults-a
+            faults: drop-data,current-no-data,leaf-only,whole-only
+          - group: faults-b
+            faults: drop-email,any-drive,unbounded-tail,base
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: |
+          $faults = @('${{ matrix.faults }}'.Split(',') | Where-Object { $_ })
+          .\proof\Invoke-BugReportProof.ps1 -Fault $faults
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.group }}
+          path: artifacts/validation/

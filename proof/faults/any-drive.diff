@@ -1,0 +1,12 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+index d42f37e1..815b03da 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+@@ -530,7 +530,6 @@ public sealed class BugRedactor
+     private static string? ShortPath(string path)
+     {
+         if (!OperatingSystem.IsWindows() || path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/')) return null;
+-        if (new System.IO.DriveInfo(path[..1]).DriveType != System.IO.DriveType.Fixed) return null;
+         var buffer = new char[32768];
+         var length = GetShortPathName(path, buffer, (uint)buffer.Length);
+         return length is > 0 and < 32768 ? new string(buffer, 0, (int)length) : null;

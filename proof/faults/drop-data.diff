@@ -1,0 +1,12 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+index d42f37e1..8f0d452a 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+@@ -19,7 +19,6 @@ public sealed class BugRedactor
+         var rules = new List<(Regex, string)> { (Email, "<email>") };
+         var profile = profilePath?.TrimEnd('\\', '/');
+         var known = new List<(string Path, string Placeholder, bool Exact)>();
+-        if (!string.IsNullOrWhiteSpace(dataFolder)) known.Add((dataFolder.Trim().TrimEnd('\\', '/'), "%LOCALAPPDATA%", true));
+         if (!string.IsNullOrWhiteSpace(profile)) known.Add((profile, "%USERPROFILE%", false));
+         known.AddRange((profiles ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => (path.Trim(), User, false)));
+         _known = known.Select(item => (item.Path, Spellings(item.Path), item.Placeholder, item.Exact)).ToArray();

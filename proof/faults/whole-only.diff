@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+index d42f37e1..054f2768 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs
+@@ -22,7 +22,7 @@ public sealed class BugRedactor
+         if (!string.IsNullOrWhiteSpace(dataFolder)) known.Add((dataFolder.Trim().TrimEnd('\\', '/'), "%LOCALAPPDATA%", true));
+         if (!string.IsNullOrWhiteSpace(profile)) known.Add((profile, "%USERPROFILE%", false));
+         known.AddRange((profiles ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => (path.Trim(), User, false)));
+-        _known = known.Select(item => (item.Path, Spellings(item.Path), item.Placeholder, item.Exact)).ToArray();
++        _known = known.SelectMany(item => new[] { item.Path, ShortPath(item.Path) ?? item.Path }.Distinct().Select(path => (path, NormalizeRoot(path).Split('\\').Select(part => new[] { part }).ToArray(), item.Placeholder, item.Exact))).ToArray();
+         _segment = Segment(_known);
+         if (!string.IsNullOrWhiteSpace(profile))
+         {

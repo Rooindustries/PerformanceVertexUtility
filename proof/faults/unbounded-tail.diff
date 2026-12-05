@@ -1,0 +1,19 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 2b905782..d5d641df 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -330,11 +330,9 @@ public sealed class BugReportService
+     private static string ReadTail(string path, long maxBytes)
+     {
+         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+-        var length = stream.Length;
+-        var trimmed = length > maxBytes;
+-        if (trimmed) stream.Position = length - maxBytes;
+-        var buffer = new byte[Math.Min(maxBytes, length)];
+-        using var reader = new StreamReader(new MemoryStream(buffer, 0, stream.ReadAtLeast(buffer, buffer.Length, false)), Encoding.UTF8);
++        var trimmed = stream.Length > maxBytes;
++        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
++        using var reader = new StreamReader(stream, Encoding.UTF8);
+         var text = reader.ReadToEnd();
+         if (!trimmed) return text;
+         var newline = text.IndexOf('\n');
