@@ -185,6 +185,13 @@ function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch
     if ($hooked.Count) { throw ('Release assemblies were built with test hooks: ' + ($hooked -join '; ') + '.') }
 }
 
+function Assert-ReleaseRefusesFixtures([string]$RepoRoot, [string]$Stage) {
+    . (Join-Path $RepoRoot 'backend\scripts\BrandCompatibility.Common.ps1')
+    $root = Get-ReleaseToolPath $Stage
+    $allowed = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.dll', '.exe' -and (Get-RooIndustriesAssemblyMetadata $_.FullName)['RooIndustriesFixtures'] -ceq 'allowed' } | ForEach-Object { $_.FullName.Substring($root.Length).TrimStart('\') })
+    if ($allowed.Count) { throw ('Release files were built to accept test fixtures: ' + ($allowed -join '; ') + '.') }
+}
+
 function Compare-ReleaseVersion([string]$Left, [string]$Right) {
     $pattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
     if ($Left -notmatch $pattern) { throw "'$Left' is not a release version." }

@@ -76,6 +76,8 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
+& (Join-Path $repoRoot 'backend\scripts\Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
+if ($LASTEXITCODE -ne 0) { throw 'The development helper build failed.' }
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')

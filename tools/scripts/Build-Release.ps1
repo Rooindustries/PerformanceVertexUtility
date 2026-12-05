@@ -229,6 +229,7 @@ Get-ChildItem -LiteralPath (Get-ReleaseToolPath $stage) -Recurse -File -Filter '
 foreach ($required in @('app\RooIndustries.OptimizationSuite.App.exe', 'backend\bin\optimizer\Optimizer.Host.exe', 'backend\bin\optimizer\hostpolicy.dll', 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe', 'backend\scripts\Start-RooIndustriesHelper.cmd', 'backend\scripts\Invoke-GovernorSetup.ps1', 'backend\scripts\BrandCompatibility.Common.ps1', 'backend\samples', 'backend\catalogs\windows-tweaks.json', 'app\Microsoft.WindowsAppRuntime.dll', 'app\RooIndustries.OptimizationSuite.App.pri', 'CREDITS.md', 'LICENSE.txt')) {
     if (-not (Test-Path -LiteralPath (Get-ReleaseToolPath (Join-Path $stage $required)))) { throw "The release layout is missing $required." }
 }
+if (-not $TestHooks) { Assert-ReleaseRefusesFixtures $repoRoot $stage }
 
 $unsignedFiles = @()
 $setupSignature = $null

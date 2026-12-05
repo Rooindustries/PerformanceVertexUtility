@@ -95,7 +95,9 @@ function Get-RooIndustriesAssemblyMetadata([string]$Path) {
         throw $broken
     }
     $directories=$optional+$(if((Read-Number $optional 2) -eq 0x20B){112}else{96})
-    $meta=Get-Offset (Read-Number ((Get-Offset (Read-Number ($directories+112) 4))+8) 4)
+    $clr=Read-Number ($directories+112) 4
+    if(-not $clr){return @{}}
+    $meta=Get-Offset (Read-Number ((Get-Offset $clr)+8) 4)
     if((Read-Number $meta 4) -ne 0x424A5342){throw $broken}
     $at=$meta+16+(Read-Number ($meta+12) 4)
     $count=Read-Number ($at+2) 2;$at+=4
@@ -128,7 +130,9 @@ function Get-RooIndustriesAssemblyMetadata([string]$Path) {
     $metadata=@{}
     for($row=0;$row -lt $rows[0x0C];$row++){
         $at=$starts[12]+$row*$sizes[12]
-        if(((Read-Number $at $parent) -band 31) -ne 14){continue}
+        $owner=Read-Number $at $parent
+        if($owner -gt 46){break}
+        if($owner -ne 46){continue}
         $type=Read-Number ($at+$parent) ($sizes[12]-$parent-$blob)
         if(($type -band 7) -ne 3){continue}
         $member=Read-Number ($starts[10]+(($type -shr 3)-1)*$sizes[10]) ($sizes[10]-$string-$blob)
@@ -149,7 +153,8 @@ function Get-RooIndustriesAssemblyMetadata([string]$Path) {
 function Assert-RooIndustriesFixtureBuild([object[]]$Inputs) {
     if(-not @($Inputs|Where-Object {$_}).Count){return}
     $core=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer\Optimizer.Core.dll'
-    if([IO.File]::Exists($core) -and (Get-RooIndustriesAssemblyMetadata $core)['RooIndustriesFixtures'] -ceq 'refused'){throw 'This build of the app does not accept test fixtures.'}
+    try {$allowed=(Get-RooIndustriesAssemblyMetadata $core)['RooIndustriesFixtures'] -ceq 'allowed'} catch {$allowed=$false}
+    if(-not $allowed){throw 'This build of the app does not accept test fixtures.'}
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
