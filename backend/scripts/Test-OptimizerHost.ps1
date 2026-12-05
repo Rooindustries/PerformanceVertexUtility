@@ -425,7 +425,7 @@ if($Scenario -eq 'RequestFiles'){
         try {$output=Invoke-Shipped $shipped $inventory} finally {[Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_BACKEND_ROOT',$savedBackend,'Process')}
         Assert ((Test-Refused $output) -and (Get-TreeState $caseRoot) -ceq $treeBefore) 'A release install refuses a fixture input while an environment override points at a development helper'
         Assert (-not (Test-Path -LiteralPath ('HKCU:\'+$key)) -and -not (Test-Path -LiteralPath ('HKLM:\'+$key))) 'Refused fixture inputs to the shipped scripts create no registry key'
-        $background=@(foreach($name in 'RooFixtureUpdater','RooFixtureWebHelper'){
+        $background=@(foreach($name in 'HostFixtureUpdater','HostFixtureWebHelper'){
             $exe=Join-Path $caseRoot ($name+'.exe');Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $exe
             $process=Start-Process -FilePath $exe -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$process.PriorityClass='AboveNormal';$process
         })
