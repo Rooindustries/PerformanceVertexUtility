@@ -1,9 +1,110 @@
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 
+$script:RooIndustriesSuiteLedgers = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'RooIndustriesBaselineLedgers'
+
+function Initialize-RooIndustriesFolderIdentity {
+    if ('RooIndustriesFolderIdentity' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesFolderIdentity
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileIdInfo { public ulong Volume; public ulong Low; public ulong High; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct FileIdDescriptor
+    {
+        [FieldOffset(0)] public uint Size;
+        [FieldOffset(4)] public int Type;
+        [FieldOffset(8)] public ulong Low;
+        [FieldOffset(16)] public ulong High;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeFileHandle OpenFileById(SafeFileHandle hint, ref FileIdDescriptor id, uint access, uint share, IntPtr security, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass, out FileIdInfo info, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+    const uint ReadAttributes = 0x80;
+    const uint ShareAll = 7;
+    const uint BackupSemantics = 0x02000000;
+    const uint OpenReparsePoint = 0x00200000;
+    static string FinalPath(SafeFileHandle handle, uint flags)
+    {
+        var path = new StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, flags);
+        if (length == 0 || length >= path.Capacity) throw new Win32Exception();
+        return path.ToString();
+    }
+    static string Read(SafeFileHandle handle)
+    {
+        FileIdInfo info;
+        if (!GetFileInformationByHandleEx(handle, 18, out info, (uint)Marshal.SizeOf(typeof(FileIdInfo)))) throw new Win32Exception();
+        var volume = FinalPath(handle, 1);
+        int close = volume.IndexOf('}');
+        if (!volume.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) || close < 0) throw new IOException("No volume name for " + volume);
+        return info.Volume.ToString("x16") + ":" + info.High.ToString("x16") + info.Low.ToString("x16") + ":" + volume.Substring(10, close - 9).ToLowerInvariant();
+    }
+    static SafeFileHandle Open(string path, uint flags)
+    {
+        var handle = CreateFileW(path, ReadAttributes, ShareAll, IntPtr.Zero, 3, flags, IntPtr.Zero);
+        if (handle.IsInvalid) throw new Win32Exception();
+        return handle;
+    }
+    public static string Of(string path)
+    {
+        using (var handle = Open(path, BackupSemantics | OpenReparsePoint)) return Read(handle);
+    }
+    public static string Find(string id)
+    {
+        var parts = id.Split(':');
+        using (var hint = Open(@"\\?\Volume" + parts[2] + @"\", BackupSemantics))
+        {
+            var volume = Read(hint).Split(':');
+            if (volume[0] != parts[0] || volume[2] != parts[2]) throw new IOException("The volume " + parts[2] + " is not the one the folder was made on.");
+            var descriptor = new FileIdDescriptor();
+            descriptor.Size = 24;
+            descriptor.Type = 2;
+            descriptor.High = Convert.ToUInt64(parts[1].Substring(0, 16), 16);
+            descriptor.Low = Convert.ToUInt64(parts[1].Substring(16), 16);
+            using (var file = OpenFileById(hint, ref descriptor, ReadAttributes, ShareAll, IntPtr.Zero, BackupSemantics | OpenReparsePoint))
+            {
+                if (file.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 2 || error == 87) return null;
+                    throw new Win32Exception(error);
+                }
+                return FinalPath(file, 0);
+            }
+        }
+    }
+}
+'@
+}
+
+function Get-RooIndustriesFolderId([string]$Path) {
+    Initialize-RooIndustriesFolderIdentity
+    return [RooIndustriesFolderIdentity]::Of($Path)
+}
+
 function New-RooIndustriesFixtureFolder([string]$Path) {
+    $made = -not [IO.Directory]::Exists($Path)
     [IO.Directory]::CreateDirectory($Path)|Out-Null
     [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
+    $token = $env:ROO_INDUSTRIES_SUITE_TOKEN
+    if ($made -and $token) {
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        $line = $token + '|' + (Get-RooIndustriesFolderId $full) + '|' + $full + "`r`n"
+        [IO.File]::AppendAllText((Join-Path $script:RooIndustriesSuiteLedgers ($token + '.fixtures')), $line)
+    }
 }
 
 function Save-RooIndustriesEnvironment([string[]]$Names) {

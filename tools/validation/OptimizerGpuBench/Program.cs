@@ -146,7 +146,13 @@ static class GpuMeasurement
                 }
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            using (var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true))
+                foreach (var name in markers?.GetValueNames().Where(name => name.StartsWith(PolicyRootSecurity.MarkerName(root) + @"\", StringComparison.Ordinal)) ?? [])
+                    markers!.DeleteValue(name);
+            Directory.Delete(root, true);
+        }
         OperationFiles.Write(output, new
         {
             schemaVersion = 1, status = "completed", measuredAtUtc = DateTime.UtcNow, machine = Environment.MachineName,

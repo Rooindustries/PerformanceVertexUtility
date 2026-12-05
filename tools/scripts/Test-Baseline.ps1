@@ -30,7 +30,6 @@ $baselineProcess = [Diagnostics.Process]::GetCurrentProcess()
 $baselineProcess.PriorityClass = [Diagnostics.ProcessPriorityClass]::Normal
 Set-RooIndustriesProcessIoPriority $baselineProcess 'Normal'
 $baselineProcess.Dispose()
-$tempBefore = @(Get-ValidationTempPaths)
 $results = New-Object System.Collections.Generic.List[object]
 $outputReaderFailure = $false
 $suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700 }
@@ -76,158 +75,169 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
-foreach ($test in $testScripts) {
-    $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
-    $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
-    $recordName = $test.BaseName + '.' + $invocation + '.deadline'
-    $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
-    $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
-    Write-Host "RUN $($test.Name)"
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = 'powershell.exe'
-    $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$test.FullName)
-    if ($ScenarioShardCount -gt 1 -and (Get-Command $test.FullName).Parameters.ContainsKey('ShardCount')) {
-        $arguments += @('-ShardCount',[string]$ScenarioShardCount,'-ShardIndex',[string]$ScenarioShardIndex)
-    }
-    $start.Arguments = Join-RooIndustriesWindowsArguments $arguments
-    $start.WorkingDirectory = $repoRoot
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $ResultsRoot $recordName
-    $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
-    $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
-    $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
-    $job = [RooIndustriesJobChild]::Start($start, $true)
-    $process = $job.Process
-    $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
-    $testNotes = New-Object System.Collections.Generic.List[string]
-    $timedOut = $false
-    try { $timedOut = -not $job.TryFinish($timeoutSeconds * 1000) }
-    catch {
-        $outputReaderFailure = $true
-        $testNotes.Add($_.Exception.Message)
-    }
-    $exitCode = $null
-    $leftoverProcesses = @()
-    if ($timedOut) {
-        $tree = New-Object System.Collections.Generic.List[object]
-        $snapshot = @()
-        try {
-            $snapshot = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec 30 | ForEach-Object {
-                [pscustomobject]@{ processId=[int]$_.ProcessId; parentProcessId=[int]$_.ParentProcessId; creationDate=$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime() } else { $null }) }
-            })
-        } catch { $testNotes.Add('Process tree snapshot failed: ' + $_.Exception.Message) }
-        $rootProcess = @($snapshot | Where-Object { $_.processId -eq $process.Id })
-        $queue = New-Object System.Collections.Generic.Queue[object]
-        $seen = New-Object 'System.Collections.Generic.HashSet[int]'
-        if ($rootProcess.Count) { $queue.Enqueue($rootProcess[0]) }
-        else { $queue.Enqueue([pscustomobject]@{ processId=$process.Id; creationDate=$process.StartTime.ToUniversalTime() }) }
-        while ($queue.Count) {
-            $member = $queue.Dequeue()
-            if (-not $seen.Add($member.processId)) { continue }
-            $tree.Add($member)
-            foreach ($child in @($snapshot | Where-Object { $_.parentProcessId -eq $member.processId })) {
-                if ($child.creationDate -and $member.creationDate -and $child.creationDate -lt $member.creationDate) { continue }
-                $queue.Enqueue($child)
-            }
+. (Join-Path $PSScriptRoot 'Baseline.Ownership.ps1')
+Enter-BaselineLock
+try {
+    $abandonedLeftovers = @(Clear-AbandonedSuites)
+    $tempBefore = @(Get-ValidationTempPaths)
+    foreach ($test in $testScripts) {
+        $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
+        $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
+        $recordName = $test.BaseName + '.' + $invocation + '.deadline'
+        $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
+        $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
+        Write-Host "RUN $($test.Name)"
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = 'powershell.exe'
+        $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$test.FullName)
+        if ($ScenarioShardCount -gt 1 -and (Get-Command $test.FullName).Parameters.ContainsKey('ShardCount')) {
+            $arguments += @('-ShardCount',[string]$ScenarioShardCount,'-ShardIndex',[string]$ScenarioShardIndex)
         }
-        $killer = [Diagnostics.Process]::new()
-        try {
-            $killer.StartInfo = [Diagnostics.ProcessStartInfo]::new()
-            $killer.StartInfo.FileName = 'taskkill.exe'
-            $killer.StartInfo.Arguments = '/PID ' + $process.Id + ' /T /F'
-            $killer.StartInfo.UseShellExecute = $false
-            $killer.StartInfo.CreateNoWindow = $true
-            [void]$killer.Start()
-            if (-not $killer.WaitForExit(30000)) {
-                $testNotes.Add('taskkill did not finish within 30 seconds.')
-                $killer.Kill()
-                if (-not $killer.WaitForExit(5000)) { $testNotes.Add('taskkill did not exit after forced termination.') }
-            } elseif ($killer.ExitCode -ne 0) { $testNotes.Add('taskkill exit code: ' + $killer.ExitCode) }
-        } catch { $testNotes.Add('Process tree termination failed: ' + $_.Exception.Message) }
-        finally { $killer.Dispose() }
-        [void]$process.WaitForExit(30000)
-        try {
-            $remaining = @(Get-CimInstance Win32_Process -Property ProcessId,CreationDate -OperationTimeoutSec 30)
-            $leftoverProcesses = @(foreach ($member in $tree) {
-                foreach ($candidate in @($remaining | Where-Object { [int]$_.ProcessId -eq $member.processId })) {
-                    if (-not $member.creationDate -or -not $candidate.CreationDate) {
-                        $testNotes.Add('Process creation date unavailable; cleanup could not be verified for PID ' + $member.processId)
-                    } elseif ($candidate.CreationDate.ToUniversalTime() -eq $member.creationDate) {
-                        [pscustomobject]@{ processId=$member.processId; creationDate=$member.creationDate.ToString('o') }
-                    }
+        $start.Arguments = Join-RooIndustriesWindowsArguments $arguments
+        $start.WorkingDirectory = $repoRoot
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $ResultsRoot $recordName
+        $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $signalName
+        $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
+        $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
+        $suiteRecord = Start-SuiteRecord $test.Name
+        $start.EnvironmentVariables['ROO_INDUSTRIES_SUITE_TOKEN'] = $suiteRecord.token
+        $job = [RooIndustriesJobChild]::Start($start, $true)
+        $process = $job.Process
+        $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
+        $testNotes = New-Object System.Collections.Generic.List[string]
+        $timedOut = $false
+        try { $timedOut = -not $job.TryFinish($timeoutSeconds * 1000) }
+        catch {
+            $outputReaderFailure = $true
+            $testNotes.Add($_.Exception.Message)
+        }
+        $exitCode = $null
+        $leftoverProcesses = @()
+        if ($timedOut) {
+            $tree = New-Object System.Collections.Generic.List[object]
+            $snapshot = @()
+            try {
+                $snapshot = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec 30 | ForEach-Object {
+                    [pscustomobject]@{ processId=[int]$_.ProcessId; parentProcessId=[int]$_.ParentProcessId; creationDate=$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime() } else { $null }) }
+                })
+            } catch { $testNotes.Add('Process tree snapshot failed: ' + $_.Exception.Message) }
+            $rootProcess = @($snapshot | Where-Object { $_.processId -eq $process.Id })
+            $queue = New-Object System.Collections.Generic.Queue[object]
+            $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+            if ($rootProcess.Count) { $queue.Enqueue($rootProcess[0]) }
+            else { $queue.Enqueue([pscustomobject]@{ processId=$process.Id; creationDate=$process.StartTime.ToUniversalTime() }) }
+            while ($queue.Count) {
+                $member = $queue.Dequeue()
+                if (-not $seen.Add($member.processId)) { continue }
+                $tree.Add($member)
+                foreach ($child in @($snapshot | Where-Object { $_.parentProcessId -eq $member.processId })) {
+                    if ($child.creationDate -and $member.creationDate -and $child.creationDate -lt $member.creationDate) { continue }
+                    $queue.Enqueue($child)
                 }
-            })
-        } catch { $testNotes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
-    } else { $exitCode = $job.ExitCode }
-    try { $job.Dispose() }
-    catch {
-        $outputReaderFailure = $true
-        $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
+            }
+            $killer = [Diagnostics.Process]::new()
+            try {
+                $killer.StartInfo = [Diagnostics.ProcessStartInfo]::new()
+                $killer.StartInfo.FileName = 'taskkill.exe'
+                $killer.StartInfo.Arguments = '/PID ' + $process.Id + ' /T /F'
+                $killer.StartInfo.UseShellExecute = $false
+                $killer.StartInfo.CreateNoWindow = $true
+                [void]$killer.Start()
+                if (-not $killer.WaitForExit(30000)) {
+                    $testNotes.Add('taskkill did not finish within 30 seconds.')
+                    $killer.Kill()
+                    if (-not $killer.WaitForExit(5000)) { $testNotes.Add('taskkill did not exit after forced termination.') }
+                } elseif ($killer.ExitCode -ne 0) { $testNotes.Add('taskkill exit code: ' + $killer.ExitCode) }
+            } catch { $testNotes.Add('Process tree termination failed: ' + $_.Exception.Message) }
+            finally { $killer.Dispose() }
+            [void]$process.WaitForExit(30000)
+            try {
+                $remaining = @(Get-CimInstance Win32_Process -Property ProcessId,CreationDate -OperationTimeoutSec 30)
+                $leftoverProcesses = @(foreach ($member in $tree) {
+                    foreach ($candidate in @($remaining | Where-Object { [int]$_.ProcessId -eq $member.processId })) {
+                        if (-not $member.creationDate -or -not $candidate.CreationDate) {
+                            $testNotes.Add('Process creation date unavailable; cleanup could not be verified for PID ' + $member.processId)
+                        } elseif ($candidate.CreationDate.ToUniversalTime() -eq $member.creationDate) {
+                            [pscustomobject]@{ processId=$member.processId; creationDate=$member.creationDate.ToString('o') }
+                        }
+                    }
+                })
+            } catch { $testNotes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
+        } else { $exitCode = $job.ExitCode }
+        try { $job.Dispose() }
+        catch {
+            $outputReaderFailure = $true
+            $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
+        }
+        $watch.Stop()
+        $fired = $true
+        try { $fired = $signal.WaitOne(0) }
+        catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
+        $signal.Dispose()
+        try { [IO.File]::WriteAllText($log, $job.get_Output()) }
+        catch {
+            $outputReaderFailure = $true
+            $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
+        }
+        $errorOutput = ''
+        try { $errorOutput = $job.get_Error() }
+        catch {
+            $outputReaderFailure = $true
+            $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message)
+        }
+        if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
+        try { [IO.File]::WriteAllText($errorLog, $errorOutput) }
+        catch {
+            $outputReaderFailure = $true
+            Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
+        }
+        $job.Release()
+        $report = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
+        $shown = $report.shown
+        foreach ($problem in $report.problems) {
+            $outputReaderFailure = $true
+            Write-Host "The deadline records for $($test.Name) could not be read: $problem"
+        }
+        if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
+        $missedDeadline = $fired -or $shown.Count -ne 0
+        $machineLeftovers = @(Complete-SuiteRecord $suiteRecord)
+        if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
+        else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
+        if ($missedDeadline) {
+            Write-Host "DEADLINE $($test.Name) missed a child deadline:"
+            foreach ($item in $shown) { Write-Host $item }
+        }
+        $results.Add([pscustomobject]@{ test=$test.Name; machineLeftovers=$machineLeftovers; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
     }
-    $watch.Stop()
-    $fired = $true
-    try { $fired = $signal.WaitOne(0) }
-    catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
-    $signal.Dispose()
-    try { [IO.File]::WriteAllText($log, $job.get_Output()) }
-    catch {
-        $outputReaderFailure = $true
-        $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
+    $buildExit = $null
+    if ($BuildFrontend) {
+        & (Join-Path $PSScriptRoot 'Build-Frontend.ps1') -Configuration Release -DotNetPath $DotNetPath
+        $buildExit = $LASTEXITCODE
+        if ($buildExit -eq 0) {
+            . (Join-Path $PSScriptRoot 'Release.Checks.ps1')
+            $appProject = Join-Path $repoRoot 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
+            $helper = Join-Path $repoRoot 'backend\bin\optimizer'
+            try {
+                $frontendDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
+                $appAssembly = (& $frontendDotNet msbuild $appProject -getProperty:TargetPath -p:Configuration=Release -p:Platform=x64 | Out-String).Trim()
+                if ($LASTEXITCODE -ne 0 -or -not $appAssembly -or -not (Test-Path -LiteralPath $appAssembly)) { throw 'The release app assembly was not found.' }
+                Assert-ReleaseAssembliesWithoutTestHooks @($appAssembly, (Join-Path (Split-Path $appAssembly -Parent) 'Optimizer.Core.dll'), (Join-Path $helper 'Optimizer.Host.dll'), (Join-Path $helper 'Optimizer.Core.dll'))
+                Write-Host 'PASS The release app and helper assemblies carry no test hooks'
+            } catch { Write-Host ('FAIL ' + $_.Exception.Message); $buildExit = 1 }
+        }
     }
-    $errorOutput = ''
-    try { $errorOutput = $job.get_Error() }
-    catch {
-        $outputReaderFailure = $true
-        $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message)
-    }
-    if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
-    try { [IO.File]::WriteAllText($errorLog, $errorOutput) }
-    catch {
-        $outputReaderFailure = $true
-        Write-Host "The stderr log could not be written for $($test.Name): $($_.Exception.Message)"
-    }
-    $job.Release()
-    $report = Get-RooIndustriesDeadlineReport $ResultsRoot $recordName $signalName $errorOutput
-    $shown = $report.shown
-    foreach ($problem in $report.problems) {
-        $outputReaderFailure = $true
-        Write-Host "The deadline records for $($test.Name) could not be read: $problem"
-    }
-    if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
-    $missedDeadline = $fired -or $shown.Count -ne 0
-    if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
-    else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
-    if ($missedDeadline) {
-        Write-Host "DEADLINE $($test.Name) missed a child deadline:"
-        foreach ($item in $shown) { Write-Host $item }
-    }
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $stateRoot = Join-Path $repoRoot 'backend\state'
+    $stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }
+    $newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
+    $summary = [pscustomobject]@{ abandonedLeftovers = $abandonedLeftovers; newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut -or $_.missedDeadline}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
+    $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
+    Write-Host "Summary: $ResultsRoot\summary.json"
+    if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 -or $_.machineLeftovers.Count -gt 0 }).Count -gt 0 -or $abandonedLeftovers.Count -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }
+} finally {
+    Exit-BaselineLock
 }
-$buildExit = $null
-if ($BuildFrontend) {
-    & (Join-Path $PSScriptRoot 'Build-Frontend.ps1') -Configuration Release -DotNetPath $DotNetPath
-    $buildExit = $LASTEXITCODE
-    if ($buildExit -eq 0) {
-        . (Join-Path $PSScriptRoot 'Release.Checks.ps1')
-        $appProject = Join-Path $repoRoot 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
-        $helper = Join-Path $repoRoot 'backend\bin\optimizer'
-        try {
-            $frontendDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
-            $appAssembly = (& $frontendDotNet msbuild $appProject -getProperty:TargetPath -p:Configuration=Release -p:Platform=x64 | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or -not $appAssembly -or -not (Test-Path -LiteralPath $appAssembly)) { throw 'The release app assembly was not found.' }
-            Assert-ReleaseAssembliesWithoutTestHooks @($appAssembly, (Join-Path (Split-Path $appAssembly -Parent) 'Optimizer.Core.dll'), (Join-Path $helper 'Optimizer.Host.dll'), (Join-Path $helper 'Optimizer.Core.dll'))
-            Write-Host 'PASS The release app and helper assemblies carry no test hooks'
-        } catch { Write-Host ('FAIL ' + $_.Exception.Message); $buildExit = 1 }
-    }
-}
-$stateRoot = Join-Path $repoRoot 'backend\state'
-$stateEntries = if (Test-Path $stateRoot) { @(Get-ChildItem $stateRoot -Force -Recurse).Count } else { 0 }
-$newTempArtifacts = @(Get-ValidationTempPaths | Where-Object { $_ -notin $tempBefore })
-$summary = [pscustomobject]@{ newTempArtifacts = $newTempArtifacts; machine=$env:COMPUTERNAME; completedAtUtc=(Get-Date).ToUniversalTime().ToString('o'); testTimeoutSeconds=$TestTimeoutSeconds; shardIndex=$ShardIndex; shardCount=$ShardCount; scenarioShardIndex=$ScenarioShardIndex; scenarioShardCount=$ScenarioShardCount; outputReaderFailure=$outputReaderFailure; tests=@($results.ToArray()); failedCount=@($results.ToArray() | Where-Object {$_.exitCode -ne 0 -or $_.timedOut -or $_.missedDeadline}).Count; buildExitCode=$buildExit; stateEntries=$stateEntries }
-$summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'summary.json') -Encoding UTF8
-Write-Host "Summary: $ResultsRoot\summary.json"
-if ($summary.failedCount -gt 0 -or @($results.ToArray() | Where-Object { $_.leftoverProcesses.Count -gt 0 }).Count -gt 0 -or $outputReaderFailure -or $newTempArtifacts.Count -ne 0 -or $stateEntries -ne 0 -or ($BuildFrontend -and $buildExit -ne 0)) { exit 1 }

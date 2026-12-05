@@ -25,7 +25,6 @@ static class GameSessionChecks
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        start.Environment["DOTNET_ROOT_X64"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet");
         return Process.Start(start) ?? throw new InvalidOperationException("Owned fixture did not start.");
     }
     static uint Gpu(Process process)
@@ -172,30 +171,39 @@ static class GameSessionChecks
         {
             try
             {
+                try
+                {
+                    if (review is not null && Directory.Exists(review.SessionRoot))
+                    {
+                        var status = await service.ReadGameSessionAsync(review.SessionRoot);
+                        if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
+                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                    }
+                }
+                finally
+                {
+                    if (game is not null && !game.HasExited) { game.Kill(); game.WaitForExit(10000); }
+                    if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); launcher.WaitForExit(10000); } }
+                    game?.Dispose(); launcher?.Dispose();
+                    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
+                    File.Delete(launcherPath);
+                }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {
-                    var status = await service.ReadGameSessionAsync(review.SessionRoot);
-                    if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
-                    else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                    var watchPath = Path.Combine(review.SessionRoot, "watch.json");
+                    if (File.Exists(watchPath))
+                    {
+                        var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
+                        try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); if (watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc && !watcher.WaitForExit(15000)) throw new InvalidOperationException("Recovery watcher remains active."); }
+                        catch (ArgumentException) { }
+                    }
                 }
             }
             finally
             {
-                if (game is not null && !game.HasExited) { game.Kill(); game.WaitForExit(10000); }
-                if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); launcher.WaitForExit(10000); } }
-                game?.Dispose(); launcher?.Dispose();
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
-                File.Delete(launcherPath);
-            }
-            if (review is not null && Directory.Exists(review.SessionRoot))
-            {
-                var watchPath = Path.Combine(review.SessionRoot, "watch.json");
-                if (File.Exists(watchPath))
-                {
-                    var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                    try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); if (watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc && !watcher.WaitForExit(15000)) throw new InvalidOperationException("Recovery watcher remains active."); }
-                    catch (ArgumentException) { }
-                }
+                using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                foreach (var name in markers?.GetValueNames().Where(name => name.StartsWith(PolicyRootSecurity.MarkerName(root) + @"\", StringComparison.Ordinal)) ?? [])
+                    markers!.DeleteValue(name);
             }
             Directory.Delete(root, true);
         }

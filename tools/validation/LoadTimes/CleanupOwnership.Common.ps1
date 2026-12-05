@@ -163,6 +163,8 @@ function Register-OwnedProbeTask([string]$Name,[string]$Execute,[string]$Argumen
     $definition.RegistrationInfo.Description='Roo Industries validation ownership '+[Guid]::NewGuid().ToString('N')
     $definition.Principal.UserId=$UserId;$definition.Principal.LogonType=$LogonType;$definition.Principal.RunLevel=1
     $definition.Settings.ExecutionTimeLimit='PT'+$Minutes+'M';$definition.Settings.DisallowStartIfOnBatteries=$false;$definition.Settings.StopIfGoingOnBatteries=$false
+    $expiry=$definition.Triggers.Create(1);$expiry.StartBoundary=[DateTime]::Now.AddMinutes(-1).ToString('s')
+    $expiry.EndBoundary=[DateTime]::Now.AddMinutes($Minutes+5).ToString('s');$definition.Settings.DeleteExpiredTaskAfter='PT0S'
     $action=$definition.Actions.Create(0);$action.Path=[RooIndustriesValidationOwnership.Native]::Tool($Execute);$action.Arguments=[RooIndustriesValidationOwnership.Native]::ToolArguments($Arguments);$action.WorkingDirectory=[RooIndustriesValidationOwnership.Native]::Tool($Directory)
     $task=$folder.RegisterTaskDefinition($Name,$definition,2,$UserId,$null,$LogonType,$null)
     [pscustomobject]@{name=$Name;path='\';xml=$task.Xml;sddl=$task.GetSecurityDescriptor(7)}
