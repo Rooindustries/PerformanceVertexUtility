@@ -94,13 +94,13 @@ function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKe
     return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
-function Get-RooIndustriesFolderProblem([string]$Path,[switch]$Inherited) {
+function Get-RooIndustriesFolderProblem([string]$Path) {
     $trusted=@('S-1-5-32-544','S-1-5-18')
     $item=Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if(-not $item -or -not $item.PSIsContainer){return 'missing'}
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'it is a link'}
     $acl=$item.GetAccessControl()
-    if(-not $Inherited -and -not $acl.AreAccessRulesProtected){return 'it inherits permissions'}
+    if(-not $acl.AreAccessRulesProtected){return 'it inherits permissions'}
     if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return 'it is not owned by Administrators'}
     $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow'})
     if(@($rules|Where-Object {$_.IdentityReference.Value -eq 'S-1-3-4'}).Count -eq 0){return 'it does not limit owner rights'}
@@ -116,11 +116,11 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing,[string]$Reader=([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) {
+function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing) {
     $security=[Security.AccessControl.DirectorySecurity]::new()
     $security.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
     $security.SetAccessRuleProtection($true,$false)
-    foreach($grant in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@($Reader,'ReadAndExecute, Synchronize'))){
+    foreach($grant in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@('S-1-5-32-545','ReadAndExecute, Synchronize'))){
         $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$grant[0],[Security.AccessControl.FileSystemRights]$grant[1],[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
     }
     if($Existing){[IO.DirectoryInfo]::new($Path).SetAccessControl($security)}else{[IO.DirectoryInfo]::new($Path).Create($security)}
@@ -174,10 +174,10 @@ function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Ro
     if($item -and $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
         $owner=$item.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value
         if(@('S-1-5-32-544','S-1-5-18') -notcontains $owner){return $Root+' is owned by '+$owner}
-        if($Protect){New-RooIndustriesProtectedFolder $Root -Existing -Reader 'S-1-5-32-545'}
+        if($Protect){New-RooIndustriesProtectedFolder $Root -Existing}
     } elseif($Protect -and -not $item){
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Root))|Out-Null
-        New-RooIndustriesProtectedFolder $Root -Reader 'S-1-5-32-545'
+        New-RooIndustriesProtectedFolder $Root
     }
     if($problem=Get-RooIndustriesFolderProblem $Root){return $Root+' '+$problem}
     $pending=[Collections.Generic.Stack[IO.DirectoryInfo]]::new()
