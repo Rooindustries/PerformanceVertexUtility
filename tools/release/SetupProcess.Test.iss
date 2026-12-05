@@ -48,37 +48,8 @@ begin
   Work := ExpandConstant('{param:work}');
   if ExpandConstant('{param:close}') <> '' then
   begin
-    Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}'), ExpandConstant('{param:closescript}')))));
+    Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}')))));
     SaveStringsToFile(Work + '\close-report.txt', Report, False);
-    Result := False;
-    exit;
-  end;
-  if ExpandConstant('{param:wide}') <> '' then
-  begin
-    Code := 0;
-    try
-      Ran := RunPowerShellFile(ExpandConstant('{param:wide}') + '\temp-probe.ps1', '', ExpandConstant('{param:wide}'), '', 60000, Code);
-      Note('wide ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
-    except
-      Note('wide refused ' + TempRefusal);
-    end;
-    SaveStringsToFile(Work + '\wide-report.txt', Report, False);
-    Result := False;
-    exit;
-  end;
-  if ExpandConstant('{param:cleanup}') = '1' then
-  begin
-    RemoveHelperTemp;
-    Note('cleanup temp=' + IntToStr(Ord(DirExists(ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp')))) + ' parent=' + IntToStr(Ord(DirExists(ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite')))));
-    SaveStringsToFile(Work + '\cleanup-report.txt', Report, False);
-    Result := False;
-    exit;
-  end;
-  if ExpandConstant('{param:kept}') <> '' then
-  begin
-    RemoveSetupFolder(ExpandConstant('{param:kept}'));
-    Note('kept=' + IntToStr(Ord(DirExists(ExpandConstant('{param:kept}')))));
-    SaveStringsToFile(Work + '\kept-report.txt', Report, False);
     Result := False;
     exit;
   end;
@@ -89,35 +60,6 @@ begin
     Ran := RunBounded(Shell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Work + '\Invoke-FixtureResume.ps1" -Work "' + Work + '"', Work + '\setup-temp', 12000, Code);
     Note('migration ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
     SaveStringsToFile(Work + '\migration-report.txt', Report, False);
-    Result := False;
-    exit;
-  end;
-  if ExpandConstant('{param:trust}') <> '' then
-  begin
-    Names := [ExpandConstant('{param:trust}') + '\ok\setup', ExpandConstant('{param:trust}') + '\open\setup', ExpandConstant('{param:trust}') + '\linked',
-      ExpandConstant('{param:openroot}') + '\setup', ExpandConstant('{param:okroot}') + '\setup'];
-    for Index := 0 to GetArrayLength(Names) - 1 do
-    begin
-      ScriptRefusal := '';
-      Ran := ProtectFolder(Names[Index]);
-      if Ran then
-        FileCopy(Work + '\probe.ps1', Names[Index] + '\probe.ps1', False);
-      Note('protect ' + Names[Index] + ' ' + IntToStr(Ord(Ran)) + ' ' + ScriptRefusal);
-    end;
-    Names := [Names[0] + '\probe.ps1', Names[1] + '\probe.ps1', ExpandConstant('{param:trust}') + '\loose\probe.ps1', Names[2] + '\probe.ps1', Names[3] + '\probe.ps1', Names[4] + '\probe.ps1'];
-    for Index := 0 to GetArrayLength(Names) - 1 do
-    begin
-      ScriptRefusal := '';
-      Code := 0;
-      Block := ExtractFileDir(Names[Index]);
-      try
-        Ran := RunPowerShellFile(Names[Index], '', Block, '', 30000, Code);
-        Note('run ' + Names[Index] + ' in ' + Block + ' ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
-      except
-        Note('run ' + Names[Index] + ' in ' + Block + ' refused ' + ScriptRefusal);
-      end;
-    end;
-    SaveStringsToFile(Work + '\trust-report.txt', Report, False);
     Result := False;
     exit;
   end;

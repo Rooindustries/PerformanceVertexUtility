@@ -26,11 +26,6 @@ type
     hStdOutput: THandle;
     hStdError: THandle;
   end;
-  TSecurityAttributes = record
-    nLength: DWORD;
-    lpSecurityDescriptor: Cardinal;
-    bInheritHandle: DWORD;
-  end;
   TProcessInformation = record
     hProcess: THandle;
     hThread: THandle;
@@ -111,12 +106,9 @@ function FolderAttributes(Path: String): DWORD; external 'GetFileAttributesW@ker
 function FolderDriveType(Path: String): DWORD; external 'GetDriveTypeW@kernel32.dll stdcall';
 function FolderFullPath(Path: String; Size: DWORD; Buffer: String; Part: DWORD): DWORD; external 'GetFullPathNameW@kernel32.dll stdcall';
 function FolderLongPath(Path: String; Buffer: String; Size: DWORD): DWORD; external 'GetLongPathNameW@kernel32.dll stdcall';
-function CreateDirectoryW(Path: String; var Attributes: TSecurityAttributes): BOOL; external 'CreateDirectoryW@kernel32.dll stdcall';
-function MoveFileEx(Existing, New: String; Flags: DWORD): Boolean; external 'MoveFileExW@kernel32.dll stdcall';
 
 var
   SetupFolderRefusal: String;
-  TempRefusal: String;
 
 procedure RefuseSetupUserFolder;
 begin
@@ -203,15 +195,12 @@ begin
   end;
 end;
 
-function HelperTemp: String; forward;
-
 function SetupEnvironment(const TempFolder, Values: String): String;
 var
-  Profile, Drive, Domain, Account, PublicFolder, Architecture, Temp: String;
+  Profile, Drive, Domain, Account, PublicFolder, Architecture: String;
   Token: THandle;
   Size: DWORD;
 begin
-  Temp := HelperTemp;
   Token := 0;
   if not OpenProcessToken(GetCurrentProcess, 8, Token) then
     RaiseException('Windows could not read the setup user token.');
@@ -276,8 +265,8 @@ begin
     Values +
     EnvironmentEntry('SystemDrive', ExtractFileDrive(ExpandConstant('{win}'))) +
     EnvironmentEntry('SystemRoot', ExpandConstant('{win}')) +
-    EnvironmentEntry('TEMP', Temp) +
-    EnvironmentEntry('TMP', Temp) +
+    EnvironmentEntry('TEMP', TempFolder) +
+    EnvironmentEntry('TMP', TempFolder) +
     EnvironmentEntry('USERDOMAIN', Domain) +
     EnvironmentEntry('USERNAME', GetUserNameString) +
     EnvironmentEntry('USERPROFILE', Profile) +
@@ -333,10 +322,7 @@ begin
   Process.dwProcessId := 0;
   Process.dwThreadId := 0;
   if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder, Values), NativeSystem, Startup, Process) then
-  begin
-    Log(ExtractFileName(FileName) + ' could not start: ' + SysErrorMessage(DLLGetLastError));
     exit;
-  end;
   CloseHandle(Process.hThread);
   try
     Started := GetTickCount;
@@ -370,260 +356,7 @@ begin
   Result := RunProcess(FileName, Parameters, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
 
-function lstrlenW(Text: Cardinal): Integer; external 'lstrlenW@kernel32.dll stdcall';
-function lstrcpynW(Target: String; Text: Cardinal; Count: Integer): Cardinal; external 'lstrcpynW@kernel32.dll stdcall';
-function GetNamedSecurityInfo(Path: String; ObjectType, Information: DWORD; var Owner: Cardinal; Group: Cardinal; var Dacl: Cardinal; Sacl: Cardinal; var Descriptor: Cardinal): DWORD; external 'GetNamedSecurityInfoW@advapi32.dll stdcall';
-function SetNamedSecurityInfo(Path: String; ObjectType, Information: DWORD; Owner, Group, Dacl, Sacl: Cardinal): DWORD; external 'SetNamedSecurityInfoW@advapi32.dll stdcall';
-function ConvertStringSecurityDescriptor(Text: String; Revision: DWORD; var Descriptor: Cardinal; Size: Cardinal): BOOL; external 'ConvertStringSecurityDescriptorToSecurityDescriptorW@advapi32.dll stdcall';
-function GetSecurityDescriptorOwner(Descriptor: Cardinal; var Owner: Cardinal; var Defaulted: BOOL): BOOL; external 'GetSecurityDescriptorOwner@advapi32.dll stdcall';
-function GetSecurityDescriptorDacl(Descriptor: Cardinal; var Present: BOOL; var Dacl: Cardinal; var Defaulted: BOOL): BOOL; external 'GetSecurityDescriptorDacl@advapi32.dll stdcall';
-function GetAce(Acl: Cardinal; Index: DWORD; var Ace: Cardinal): BOOL; external 'GetAce@advapi32.dll stdcall';
-function ConvertSidToStringSid(Sid: Cardinal; var Text: Cardinal): BOOL; external 'ConvertSidToStringSidW@advapi32.dll stdcall';
-function ConvertSecurityDescriptorToString(Descriptor: Cardinal; Revision, Information: DWORD; var Text: Cardinal; Size: Cardinal): BOOL; external 'ConvertSecurityDescriptorToStringSecurityDescriptorW@advapi32.dll stdcall';
-function LocalFree(Memory: Cardinal): Cardinal; external 'LocalFree@kernel32.dll stdcall';
-procedure ReadDword(var Value: DWORD; Source: Cardinal; Size: Cardinal); external 'RtlMoveMemory@kernel32.dll stdcall';
-
-var
-  ScriptRefusal: String;
-
-const
-  HelperDescriptor = 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)';
-
-function LocalText(const Text: Cardinal): String;
-var
-  Size: Integer;
-begin
-  Size := lstrlenW(Text);
-  SetLength(Result, Size + 1);
-  lstrcpynW(Result, Text, Size + 1);
-  SetLength(Result, Size);
-  LocalFree(Text);
-end;
-
-function SidText(const Sid: Cardinal): String;
-var
-  Text: Cardinal;
-begin
-  Result := '';
-  if ConvertSidToStringSid(Sid, Text) then
-    Result := LocalText(Text);
-end;
-
-function TrustedSid(const Sid: String): Boolean;
-begin
-  Result := (Sid = 'S-1-5-18') or (Sid = 'S-1-5-32-544') or (Sid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');
-end;
-
-function TrustedEntry(const Path: String; const Above, Root: Boolean): Boolean;
-var
-  Owner, Dacl, Descriptor, Ace: Cardinal;
-  Count, Header, Mask, Kind: DWORD;
-  Index: Integer;
-  Sid: String;
-  InheritOnly: Boolean;
-begin
-  Result := False;
-  if (FolderAttributes(Path) = $FFFFFFFF) or ((FolderAttributes(Path) and $400) <> 0) then
-    exit;
-  if GetNamedSecurityInfo(Path, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0 then
-    exit;
-  try
-    if (Dacl = 0) or not TrustedSid(SidText(Owner)) then
-      exit;
-    ReadDword(Count, Dacl + 4, 4);
-    for Index := 0 to Integer(Count and $FFFF) - 1 do
-    begin
-      if not GetAce(Dacl, Index, Ace) then
-        exit;
-      ReadDword(Header, Ace, 4);
-      ReadDword(Mask, Ace + 4, 4);
-      Kind := Header and $FF;
-      InheritOnly := (Header and $800) <> 0;
-      Sid := '';
-      if (Kind = 0) or (Kind = 9) then
-        Sid := SidText(Ace + 8);
-      if not ((Kind = 1) or (Kind = 6) or (Kind = 10) or (Kind = 12) or TrustedSid(Sid)) then
-      begin
-        if Above and not InheritOnly and ((Mask and $100D0040) <> 0) then
-          exit;
-        if not Above and not (InheritOnly and (Sid = 'S-1-3-0')) and ((Mask and $500D0156) <> 0) then
-          exit;
-      end;
-    end;
-    Result := True;
-  finally
-    LocalFree(Descriptor);
-  end;
-end;
-
-procedure RefuseScriptFolder(const Path: String);
-begin
-  ScriptRefusal := 'Standard users can change ' + Path + ', so setup did not run its helper from there.';
-  Log(ScriptRefusal);
-end;
-
-function TrustedChain(Path: String): Boolean;
-var
-  Parent: String;
-  Above, Root: Boolean;
-begin
-  Above := False;
-  repeat
-    Parent := ExtractFileDir(Path);
-    Root := Length(Parent) >= Length(Path);
-    Result := TrustedEntry(Path, Above or Root, Root);
-    if not Result then
-      RefuseScriptFolder(Path);
-    if not Result or Root then
-      exit;
-    Path := Parent;
-    Above := True;
-  until False;
-end;
-
-function TrustedFolder(const Folder: String): Boolean;
-var
-  Find: TFindRec;
-begin
-  Result := TrustedChain(Folder);
-  if Result and FindFirst(Folder + '\*', Find) then
-  try
-    repeat
-      if (Find.Name <> '.') and (Find.Name <> '..') and not TrustedEntry(Folder + '\' + Find.Name, False, False) then
-      begin
-        RefuseScriptFolder(Folder + '\' + Find.Name);
-        Result := False;
-      end;
-    until not Result or not FindNext(Find);
-  finally
-    FindClose(Find);
-  end;
-end;
-
-function ProtectFolder(const Folder: String): Boolean;
-var
-  Descriptor, Owner, Dacl: Cardinal;
-  Present, Defaulted: BOOL;
-begin
-  Result := False;
-  if not ForceDirectories(ExtractFileDir(Folder)) or not TrustedChain(ExtractFileDir(Folder)) or not ForceDirectories(Folder) then
-    exit;
-  if (FolderAttributes(Folder) and $400) <> 0 then
-  begin
-    RefuseScriptFolder(Folder);
-    exit;
-  end;
-  if not ConvertStringSecurityDescriptor(HelperDescriptor, 1, Descriptor, 0) then
-    exit;
-  try
-    if GetSecurityDescriptorOwner(Descriptor, Owner, Defaulted) and GetSecurityDescriptorDacl(Descriptor, Present, Dacl, Defaulted) then
-      Result := SetNamedSecurityInfo(Folder, 1, $80000005, Owner, 0, Dacl, 0) = 0;
-  finally
-    LocalFree(Descriptor);
-  end;
-  Result := Result and TrustedFolder(Folder);
-end;
-
-function HelperTemp: String;
-var
-  Attributes: TSecurityAttributes;
-  Descriptor: Cardinal;
-begin
-  Result := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
-  if ConvertStringSecurityDescriptor(HelperDescriptor, 1, Descriptor, 0) then
-  try
-    Attributes.nLength := 12;
-    Attributes.lpSecurityDescriptor := Descriptor;
-    Attributes.bInheritHandle := 0;
-    CreateDirectoryW(ExtractFileDir(Result), Attributes);
-    CreateDirectoryW(Result, Attributes);
-  finally
-    LocalFree(Descriptor);
-  end;
-  if not TrustedFolder(Result) then
-  begin
-    TempRefusal := 'Another account created or can change ' + Result + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.';
-    Log(TempRefusal);
-    RaiseException(TempRefusal);
-  end;
-end;
-
-function MadeBySetup(const Folder: String): Boolean;
-var
-  Owner, Dacl, Descriptor, Text: Cardinal;
-  Sddl: String;
-begin
-  Result := False;
-  if (FolderAttributes(Folder) = $FFFFFFFF) or ((FolderAttributes(Folder) and $400) <> 0) or (GetNamedSecurityInfo(Folder, 1, 5, Owner, 0, Dacl, 0, Descriptor) <> 0) then
-    exit;
-  try
-    if ConvertSecurityDescriptorToString(Descriptor, 1, 5, Text, 0) then
-    begin
-      Sddl := LocalText(Text);
-      StringChangeEx(Sddl, 'D:PAI(', 'D:P(', True);
-      Result := Sddl = HelperDescriptor;
-    end;
-  finally
-    LocalFree(Descriptor);
-  end;
-end;
-
-procedure RemoveHelperTemp;
-var
-  Folder: String;
-begin
-  Folder := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
-  if MadeBySetup(Folder) then
-    RemoveDir(Folder);
-  if MadeBySetup(ExtractFileDir(Folder)) then
-    RemoveDir(ExtractFileDir(Folder));
-end;
-
-procedure RemoveSetupFolder(const Folder: String);
-var
-  Code: DWORD;
-begin
-  try
-    if not RunBounded(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"', Folder, 15000, Code) then
-      Log('Kept ' + Folder + ' because the governor setup watchdog check did not finish.')
-    else if Code = 0 then
-      Log('Kept ' + Folder + ' because setup recovery still runs the governor setup script from there.')
-    else
-      DelTree(Folder, True, True, True);
-  except
-    Log('Kept ' + Folder + ' because the governor setup watchdog check did not run: ' + GetExceptionMessage);
-  end;
-end;
-
-function CopyVerified(const Folder, Name, Hash: String): Boolean;
-var
-  Target, Staged: String;
-begin
-  Target := Folder + '\' + Name;
-  Result := FileExists(Target) and (CompareText(GetSHA256OfFile(Target), Hash) = 0);
-  if Result then
-    exit;
-  ExtractTemporaryFile(Name);
-  Staged := Target + '.new';
-  DeleteFile(Staged);
-  Result := FileCopy(ExpandConstant('{tmp}\') + Name, Staged, False) and (CompareText(GetSHA256OfFile(Staged), Hash) = 0) and
-    MoveFileEx(Staged, Target, 1) and (CompareText(GetSHA256OfFile(Target), Hash) = 0);
-  if not Result then
-  begin
-    DeleteFile(Staged);
-    Log('The copied ' + Name + ' did not match the installer, so setup kept the one already in ' + Folder + '.');
-  end;
-end;
-
-function RunPowerShellFile(const Script, Arguments, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
-begin
-  if not TrustedFolder(ExtractFileDir(Script)) then
-    RaiseException(ScriptRefusal);
-  Result := RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
-end;
-
-function CloseWindowlessCopy(const AppPath, SetupScript: String): Boolean;
+function CloseWindowlessCopy(const AppPath: String): Boolean;
 var
   Code: DWORD;
 begin
@@ -631,8 +364,18 @@ begin
   if not FileExists(AppPath) then exit;
   Code := 0;
   try
-    RunPowerShellFile(SetupScript, '-Action CloseSavedSettings -AppRoot "' + ExtractFileDir(ExtractFileDir(AppPath)) + '"', ExtractFileDir(SetupScript),
-      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExtractFileDir(SetupScript) + '\RooIndustriesProcessStop.cs'),
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
+      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
+      'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
+      'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
+      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
+      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
+      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
+      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
+      ExpandConstant('{tmp}'),
+      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
       60000, Code);
   except
     Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
@@ -644,6 +387,8 @@ function SetEnvironmentVariable(Name: String; Value: String): Boolean; external 
 function RemoveEnvironmentVariable(Name: String; Value: Cardinal): Boolean; external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 function GetEnvironmentStringsW: Cardinal; external 'GetEnvironmentStringsW@kernel32.dll stdcall';
 function FreeEnvironmentStringsW(Block: Cardinal): Boolean; external 'FreeEnvironmentStringsW@kernel32.dll stdcall';
+function lstrlenW(Text: Cardinal): Integer; external 'lstrlenW@kernel32.dll stdcall';
+function lstrcpynW(Target: String; Text: Cardinal; Count: Integer): Cardinal; external 'lstrcpynW@kernel32.dll stdcall';
 
 function HasClearedPrefix(const Name: String): Boolean;
 var

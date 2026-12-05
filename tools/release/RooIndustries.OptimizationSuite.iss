@@ -83,6 +83,7 @@ Filename: "{sys}\notepad.exe"; Parameters: """{app}\README-BETA.txt"""; Descript
 Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinstall skipifsilent nowait unchecked runascurrentuser
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\setup"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
@@ -177,12 +178,34 @@ begin
 end;
 
 function PrepareSetupFolder: Boolean;
+var
+  Script: String;
 begin
   SetupFolder := ExpandConstant('{app}\setup');
-  Result := ForceDirectories(ExtractFileDir(SetupFolder)) and TrustedChain(ExtractFileDir(SetupFolder)) and ProtectFolder(SetupFolder) and
-    CopyVerified(SetupFolder, 'Invoke-GovernorSetup.ps1', '{#GovernorSetupHash}') and
-    CopyVerified(SetupFolder, 'BrandCompatibility.Common.ps1', '{#GovernorSetupCommonHash}') and
-    CopyVerified(SetupFolder, 'RooIndustriesProcessStop.cs', '{#ProcessStopHash}');
+  if DirExists(SetupFolder) then
+    DelTree(SetupFolder, True, True, True);
+  Result := ForceDirectories(SetupFolder);
+  if not Result then
+    exit;
+  ExtractTemporaryFile('Invoke-GovernorSetup.ps1');
+  Script := SetupFolder + '\Invoke-GovernorSetup.ps1';
+  Result := FileCopy(ExpandConstant('{tmp}\Invoke-GovernorSetup.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupHash}') = 0);
+  if not Result then
+  begin
+    Log('The copied Governor setup script did not match the installer.');
+    exit;
+  end;
+  ExtractTemporaryFile('BrandCompatibility.Common.ps1');
+  Script := SetupFolder + '\BrandCompatibility.Common.ps1';
+  Result := FileCopy(ExpandConstant('{tmp}\BrandCompatibility.Common.ps1'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#GovernorSetupCommonHash}') = 0);
+  if Result then
+  begin
+    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
+    Script := SetupFolder + '\RooIndustriesProcessStop.cs';
+    Result := FileCopy(ExpandConstant('{tmp}\RooIndustriesProcessStop.cs'), Script, False) and (CompareText(GetSHA256OfFile(Script), '{#ProcessStopHash}') = 0);
+  end;
+  if not Result then
+    Log('The copied setup folder helper did not match the installer.');
 end;
 
 function RunGovernorSetup(const Action: String): Boolean;
@@ -190,43 +213,39 @@ var
   Code: DWORD;
   LogPath: String;
   Output: AnsiString;
-  Ran: Boolean;
 begin
   LogPath := SetupFolder + '\governor-setup.log';
   Code := 1;
-  Ran := False;
   try
-    Ran := RunPowerShellFile(SetupFolder + '\Invoke-GovernorSetup.ps1', '-Action ' + Action +
+    Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
       ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
-      SetupFolder, '', GovernorSetupTimeout, Code);
+      SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
+    Result := False;
   end;
-  Result := Ran and (Code = 0);
   if LoadStringFromFile(LogPath, Output) then Log(String(Output));
-  if Ran then
-    Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
+  Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
 end;
 
 // While saved launch settings are on, a copy of the app runs without a window and holds the app's files.
 // Setup ends that copy before it replaces them and starts it again afterwards.
 function CloseSavedSettingsCopy(): Boolean;
 begin
-  Result := CloseWindowlessCopy(ExpandConstant('{app}\app\{#AppExe}'), SetupFolder + '\Invoke-GovernorSetup.ps1');
+  Result := CloseWindowlessCopy(ExpandConstant('{app}\app\{#AppExe}'));
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin
     Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
-    if ScriptRefusal <> '' then
-      Result := ScriptRefusal + ' Install the app in a folder only administrators can change, such as Program Files. No files were changed.';
     exit;
   end;
-  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not RunGovernorSetup('Suspend') then
   begin
     if SetupFolderRefusal <> '' then
@@ -236,8 +255,6 @@ begin
     end;
     RunGovernorSetup('Resume');
     Result := 'Setup could not stop the Governor safely, so no files were changed. Restart Windows and run setup again.';
-    if TempRefusal <> '' then
-      Result := TempRefusal + ' No files were changed.';
   end
   else
     GovernorSuspended := True;
@@ -260,8 +277,8 @@ var
 begin
   if GovernorSuspended and not GovernorResumed then
     RunGovernorSetup('Resume');
-  if (SetupFolder <> '') and DirExists(SetupFolder) and TrustedChain(ExtractFileDir(SetupFolder)) then
-    RemoveSetupFolder(SetupFolder);
+  if (SetupFolder <> '') and DirExists(SetupFolder) then
+    DelTree(SetupFolder, True, True, True);
   if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -298,44 +315,38 @@ var
   Folder: String;
   LogPath: String;
   Output: AnsiString;
-  Ran: Boolean;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    Folder := ExpandConstant('{app}\setup');
-    ProtectFolder(Folder);
     Code := 1;
     try
-      if RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1'), '-Action RemoveAll -ConfirmApply',
-        Folder, '', GovernorSetupTimeout, Code) then
-        Log('Game session cleanup finished with exit code ' + IntToStr(Code));
+      RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1') + '" -Action RemoveAll -ConfirmApply',
+        ExpandConstant('{app}'), GovernorSetupTimeout, Code);
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
+    Log('Game session cleanup finished with exit code ' + IntToStr(Code));
     if Code <> 0 then
       SuppressibleMsgBox('Some game launch settings could not be put back. Install the app again, choose Recover settings under Games, then uninstall it.', mbError, MB_OK, IDOK);
+    Folder := ExpandConstant('{app}\setup');
+    ForceDirectories(Folder);
     LogPath := Folder + '\governor-uninstall.log';
     Code := 1;
-    Ran := False;
     try
-      Ran := RunPowerShellFile(ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1'), '-Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, '', GovernorSetupTimeout, Code);
+      RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
     if LoadStringFromFile(LogPath, Output) then Log(String(Output));
-    RemoveSetupFolder(Folder);
-    RemoveHelperTemp;
-    if Ran then
-      Log('Governor removal finished with exit code ' + IntToStr(Code));
+    DelTree(Folder, True, True, True);
+    Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
-    else if (Code <> 0) and (TempRefusal <> '') then
-      SuppressibleMsgBox(TempRefusal + ' The Governor was not removed.', mbError, MB_OK, IDOK)
-    else if (Code <> 0) and (ScriptRefusal <> '') then
-      SuppressibleMsgBox(ScriptRefusal + ' The Governor was not removed; remove the extra permissions from that folder, then run the uninstaller again.', mbError, MB_OK, IDOK)
     else if Code <> 0 then
       SuppressibleMsgBox('The Governor could not be removed completely. Restart Windows, then check Task Scheduler for tasks named RooIndustriesOptimizationSuite.ProcessRules and delete them.', mbError, MB_OK, IDOK);
   end;

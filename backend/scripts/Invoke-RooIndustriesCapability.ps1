@@ -487,6 +487,7 @@ function Invoke-RooIndustriesRoutedScript {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    foreach ($name in $start.environment.Keys) { $psi.EnvironmentVariables[$name] = $start.environment[$name] }
 
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi

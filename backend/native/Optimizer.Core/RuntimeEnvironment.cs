@@ -329,13 +329,6 @@ public static class RuntimeEnvironment
             return UserTemp;
         }
         var folder = SharedTempFolder;
-        var security = new System.Security.AccessControl.DirectorySecurity();
-        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-        try
-        {
-            foreach (var level in new[] { Path.GetDirectoryName(folder)!, folder }) new DirectoryInfo(level).Create(security);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         if (!PolicyRootSecurity.SharedFolder(folder))
             throw new UnauthorizedAccessException("Another account created or can change " + folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.");
         return folder;

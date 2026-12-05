@@ -295,7 +295,7 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
 
 function Invoke-RooIndustriesBulkEntry {
     param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='',[string]$ClaimRoot=$FixtureRoot)
-    $process=$null; $executableLease=$null; $scriptLease=$null; $claimLease=$null; $capture=$null; $tree=$null
+    $process=$null; $executableLease=$null; $scriptLease=$null; $claimLease=$null; $capture=$null; $tree=$null; $saved=@{}
     try {
         Import-RooIndustriesBulkProcessTypes
         $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
@@ -323,6 +323,8 @@ function Invoke-RooIndustriesBulkEntry {
             $sha=[Security.Cryptography.SHA256]::Create()
             try {$digest=([BitConverter]::ToString($sha.ComputeHash($scriptLease))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
             if ($digest -cne $Entry.scriptSha256 -or (Test-RooIndustriesCleanupReparsePath $script)) {throw 'The removal script changed after review. Create a fresh plan.'}
+            $helper=(Get-RooIndustriesPowerShellStart $script).environment
+            foreach($name in $helper.Keys){$saved[$name]=[Environment]::GetEnvironmentVariable($name);[Environment]::SetEnvironmentVariable($name,$helper[$name])}
             $env:ROO_INDUSTRIES_APPX_USER_SID=[string]$Entry.identity.userSid
             $env:ROO_INDUSTRIES_APPX_PACKAGE=[string]$Entry.identity.packageFullName
         }
@@ -365,6 +367,7 @@ function Invoke-RooIndustriesBulkEntry {
         if($null -ne $executableLease){$executableLease.Dispose()}
         if($null -ne $scriptLease){$scriptLease.Dispose()}
         Remove-Item -LiteralPath Env:ROO_INDUSTRIES_APPX_USER_SID,Env:ROO_INDUSTRIES_APPX_PACKAGE -ErrorAction SilentlyContinue
+        foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name])}
         if($null -ne $capture){
             $JournalEntry|Add-Member -NotePropertyName output -NotePropertyValue ([pscustomobject]@{stdout=$capture.Stdout;stderr=$capture.Stderr;truncated=$capture.Truncated}) -Force
             $capture.Dispose()

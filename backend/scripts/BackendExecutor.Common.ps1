@@ -147,6 +147,8 @@ function Invoke-RooIndustriesBackendPowerShellShim {
         throw "Mock shim not found: $resolvedShim"
     }
     $start = Get-RooIndustriesPowerShellStart $resolvedShim @(Get-RooIndustriesArray $Arguments)
+    $Environment = $Environment.Clone()
+    foreach ($name in $start.environment.Keys) { $Environment[$name] = $start.environment[$name] }
     return Invoke-RooIndustriesBackendHiddenProcess `
         -FilePath $start.filePath `
         -Arguments $start.arguments `

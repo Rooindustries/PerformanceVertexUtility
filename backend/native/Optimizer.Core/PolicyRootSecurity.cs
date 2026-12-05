@@ -963,11 +963,17 @@ public static class PolicyRootSecurity
 
     internal static bool SharedFolder(string folder)
     {
+        var levels = new List<string> { folder };
+        for (var entry = Path.GetDirectoryName(folder); entry is not null; entry = Path.GetDirectoryName(entry)) levels.Insert(0, entry);
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
         try
         {
-            if (!AdministratorOnlyEntry(folder, true)) return false;
-            for (var entry = Path.GetDirectoryName(folder); entry is not null; entry = Path.GetDirectoryName(entry))
-                if (!ProtectedRoot(entry)) return false;
+            for (var index = 0; index < levels.Count; index++)
+            {
+                if (index >= levels.Count - 2 && !Directory.Exists(levels[index]) && !File.Exists(levels[index])) new DirectoryInfo(levels[index]).Create(security);
+                if (index == levels.Count - 1 ? !AdministratorOnlyEntry(levels[index], true) : !ProtectedRoot(levels[index])) return false;
+            }
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }

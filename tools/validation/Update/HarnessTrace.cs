@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
-using System.Management;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public sealed class RooIndustriesHarnessProcessTrace : IDisposable
 {
@@ -12,45 +14,118 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc, ImagePath, CreationTimeFileTimeUtc, ParentCreationTimeFileTimeUtc;
         public int ProcessId, ParentProcessId;
     }
+    delegate void RecordCallback(IntPtr record);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int StartTraceW(out long session, string name, IntPtr properties);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int ControlTraceW(long session, string name, IntPtr properties, int code);
+    [DllImport("advapi32.dll")] static extern int EnableTraceEx2(long session, ref Guid provider, int control, byte level, long any, long all, int timeout, IntPtr parameters);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern long OpenTraceW(IntPtr logfile);
+    [DllImport("advapi32.dll")] static extern int ProcessTrace(long[] handles, int count, IntPtr start, IntPtr end);
+    [DllImport("advapi32.dll")] static extern int CloseTrace(long consumer);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int QueryDosDeviceW(string device, StringBuilder target, int size);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    static readonly Guid KernelProcess = new Guid("22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716");
+    const int PropertiesSize = 120 + 2048, LogfileSize = 448;
     readonly object gate = new object();
     readonly Queue<StartRecord> pending = new Queue<StartRecord>();
-    readonly ManagementEventWatcher watcher;
-    readonly string traceNonce;
+    readonly Dictionary<string, string> devices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    readonly string traceNonce, name;
+    readonly RecordCallback callback;
+    readonly IntPtr logfile, loggerName;
+    readonly long session, consumer = -1;
+    readonly Thread pump;
     volatile bool stopping;
+    bool disposed;
     volatile string error;
     public string Error { get { return error; } }
     public RooIndustriesHarnessProcessTrace(string traceNonce)
     {
+        if (IntPtr.Size != 8) throw new PlatformNotSupportedException("The process-start trace needs 64-bit PowerShell.");
         this.traceNonce = traceNonce;
-        watcher = new ManagementEventWatcher(new ManagementScope("\\\\.\\root\\cimv2"),
-            new WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace"));
-        watcher.EventArrived += Capture;
-        watcher.Stopped += Stopped;
-        try { watcher.Start(); }
-        catch { watcher.Dispose(); throw; }
+        name = "RooIndustriesHarnessTrace-" + traceNonce;
+        for (var letter = 'A'; letter <= 'Z'; letter++)
+        {
+            var target = new StringBuilder(1024);
+            if (QueryDosDeviceW(letter + ":", target, target.Capacity) > 0) devices[target.ToString()] = letter + ":";
+        }
+        var properties = Properties();
+        try { Check(StartTraceW(out session, name, properties)); }
+        finally { Marshal.FreeHGlobal(properties); }
+        callback = Capture;
+        logfile = Marshal.AllocHGlobal(LogfileSize);
+        loggerName = Marshal.StringToHGlobalUni(name);
+        try
+        {
+            var provider = KernelProcess;
+            Check(EnableTraceEx2(session, ref provider, 1, 4, 0x10, 0, 0, IntPtr.Zero));
+            for (var offset = 0; offset < LogfileSize; offset++) Marshal.WriteByte(logfile, offset, 0);
+            Marshal.WriteIntPtr(logfile, 8, loggerName);
+            Marshal.WriteInt32(logfile, 28, 0x100 | 0x10000000);
+            Marshal.WriteIntPtr(logfile, 424, Marshal.GetFunctionPointerForDelegate(callback));
+            consumer = OpenTraceW(logfile);
+            if (consumer == -1) throw new Win32Exception(Marshal.GetLastWin32Error());
+            pump = new Thread(Pump) { IsBackground = true };
+            pump.Start();
+        }
+        catch { Dispose(); throw; }
     }
-    void Capture(object sender, EventArrivedEventArgs args)
+    static void Check(int status) { if (status != 0) throw new Win32Exception(status); }
+    static IntPtr Properties()
+    {
+        var properties = Marshal.AllocHGlobal(PropertiesSize);
+        for (var offset = 0; offset < PropertiesSize; offset++) Marshal.WriteByte(properties, offset, 0);
+        Marshal.WriteInt32(properties, 0, PropertiesSize);
+        Marshal.WriteInt32(properties, 40, 2);
+        Marshal.WriteInt32(properties, 44, 0x20000);
+        Marshal.WriteInt32(properties, 64, 0x100);
+        Marshal.WriteInt32(properties, 68, 1);
+        Marshal.WriteInt32(properties, 116, 120);
+        return properties;
+    }
+    void Pump()
+    {
+        var status = ProcessTrace(new[] { consumer }, 1, IntPtr.Zero, IntPtr.Zero);
+        if (!stopping) error = "Process-start trace stopped: " + status;
+    }
+    void Capture(IntPtr record)
     {
         try
         {
-            var value = args.NewEvent;
-            var record = new StartRecord {
+            var provider = (Guid)Marshal.PtrToStructure(new IntPtr(record.ToInt64() + 24), typeof(Guid));
+            if (provider != KernelProcess || (Marshal.ReadInt16(record, 40) & 0xffff) != 1) return;
+            var version = Marshal.ReadByte(record, 42);
+            var length = Marshal.ReadInt16(record, 86) & 0xffff;
+            var data = Marshal.ReadIntPtr(record, 96);
+            var offset = version == 0 ? 20 : 24;
+            if (length < offset) throw new InvalidDataException("A process-start event is shorter than its fixed fields.");
+            var image = new StringBuilder();
+            for (var at = offset; at + 1 < length; at += 2)
+            {
+                var character = (char)Marshal.ReadInt16(data, at);
+                if (character == '\0') break;
+                image.Append(character);
+            }
+            var path = DosPath(image.ToString());
+            var parent = Marshal.ReadInt32(data, 12);
+            var start = new StartRecord {
                 EventNonce = Guid.NewGuid().ToString("N"), TraceNonce = traceNonce,
-                ProcessId = Convert.ToInt32(value["ProcessID"], CultureInfo.InvariantCulture),
-                ParentProcessId = Convert.ToInt32(value["ParentProcessID"], CultureInfo.InvariantCulture),
-                ProcessName = Convert.ToString(value["ProcessName"], CultureInfo.InvariantCulture),
-                TimeCreatedFileTimeUtc = Convert.ToInt64(value["TIME_CREATED"], CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
+                ProcessId = Marshal.ReadInt32(data, 0), ParentProcessId = parent,
+                ProcessName = path.Length > 0 ? Path.GetFileName(path) : null, ImagePath = path.Length > 0 ? path : null,
+                TimeCreatedFileTimeUtc = Marshal.ReadInt64(record, 16).ToString(CultureInfo.InvariantCulture),
+                CreationTimeFileTimeUtc = Marshal.ReadInt64(data, 4).ToString(CultureInfo.InvariantCulture),
+                ParentCreationTimeFileTimeUtc = Created(parent),
                 ReceivedAtUtc = DateTime.UtcNow.ToString("o")
             };
-            record.ParentCreationTimeFileTimeUtc = Created(record.ParentProcessId);
-            Identify(record);
-            lock (gate) pending.Enqueue(record);
+            lock (gate) pending.Enqueue(start);
         }
         catch (Exception failure) { error = failure.ToString(); }
+    }
+    string DosPath(string device)
+    {
+        foreach (var pair in devices)
+            if (device.StartsWith(pair.Key + "\\", StringComparison.OrdinalIgnoreCase)) return pair.Value + device.Substring(pair.Key.Length);
+        return device;
     }
     static string Created(int processId)
     {
@@ -63,30 +138,27 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         }
         finally { CloseHandle(process); }
     }
-    static void Identify(StartRecord record)
-    {
-        var process = OpenProcess(0x1000, false, record.ProcessId);
-        if (process == IntPtr.Zero) return;
-        try
-        {
-            long creation, exit, kernel, user;
-            var name = new StringBuilder(32768);
-            var size = name.Capacity;
-            if (!GetProcessTimes(process, out creation, out exit, out kernel, out user) || !QueryFullProcessImageName(process, 0, name, ref size)) return;
-            record.CreationTimeFileTimeUtc = creation.ToString(CultureInfo.InvariantCulture);
-            record.ImagePath = name.ToString(0, size);
-        }
-        finally { CloseHandle(process); }
-    }
-    void Stopped(object sender, StoppedEventArgs args)
-    {
-        if (!stopping) error = "Process-start subscription stopped: " + args.Status;
-    }
     public StartRecord[] Pending() { lock (gate) return pending.ToArray(); }
     public void Acknowledge(int count)
     {
         lock (gate) { for (int index = 0; index < count; index++) pending.Dequeue(); }
     }
-    public void Stop() { if (!stopping) { stopping = true; watcher.Stop(); } }
-    public void Dispose() { Stop(); watcher.Dispose(); }
+    public void Stop()
+    {
+        if (stopping) return;
+        stopping = true;
+        var properties = Properties();
+        try { ControlTraceW(session, null, properties, 1); }
+        finally { Marshal.FreeHGlobal(properties); }
+        if (pump != null) pump.Join();
+    }
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        Stop();
+        if (consumer != -1) CloseTrace(consumer);
+        Marshal.FreeHGlobal(loggerName);
+        Marshal.FreeHGlobal(logfile);
+    }
 }

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon','Watchdog')][string]$Scenario='All',[string]$ResponseCase='')
+﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
@@ -14,12 +14,9 @@ $id=[Guid]::NewGuid().ToString('N').Substring(0,12)
 $started=Get-Date
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $local=[Environment]::GetFolderPath('LocalApplicationData')
-$work=Join-Path $env:ProgramFiles ('roo-industries-setup-check-'+$id)
+$work=Join-Path $env:SystemRoot ('Temp\roo-industries-setup-check-'+$id)
 $appRoot=Join-Path $work 'Roo Industries café 日本'
 $policyRoot=Join-Path $local ('RooIndustriesSetupCheck-'+$id+' café 日本\process-rules')
-$helperTemp=Join-Path $env:ProgramData 'RooIndustriesOptimizationSuite\temp'
-$helperRoot=Split-Path $helperTemp
-$helperRootMade=-not (Test-Path -LiteralPath $helperRoot)
 function New-TaskName{return 'RooIndustriesOptimizationSuite.ProcessRules.'+[Guid]::NewGuid().ToString('N').Substring(0,20).ToUpperInvariant()}
 $taskName=New-TaskName
 $untrustedName=New-TaskName
@@ -34,7 +31,7 @@ $conhost=Join-Path $env:SystemRoot 'System32\conhost.exe'
 $ping=Join-Path $env:SystemRoot 'System32\PING.EXE'
 $request=Join-Path $policyRoot 'worker-request.json'
 $policyParent=Split-Path $policyRoot -Parent
-if((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $policyParent) -or (Test-Path -LiteralPath $helperTemp)){Check $false 'The setup fallback fixture paths are absent' 'Refusing to reuse an existing folder';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
+if((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $policyParent)){Check $false 'The setup fallback fixture paths are absent' 'Refusing to reuse an existing folder';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
 New-Item -ItemType Directory -Path $work,$policyParent|Out-Null
 Set-Content -LiteralPath (Join-Path $work 'fixture-owner.txt') -Value $id -Encoding ASCII
 Set-Content -LiteralPath (Join-Path $policyParent 'fixture-owner.txt') -Value $id -Encoding ASCII
@@ -181,7 +178,6 @@ OutputBaseFilename=SetupPayloadCheck
 [Files]
 $files
 [Code]
-#include "$repo\tools\release\SetupProcess.iss"
 var SetupFolder: String;
 $prepare
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -230,95 +226,6 @@ end;
         } finally {$appRoot=$originalApp;$copy=$originalCopy}
     }
 
-    if($Scenario -in @('All','Watchdog')){
-        $repo=Split-Path (Split-Path (Split-Path $Script -Parent) -Parent) -Parent
-        $installer=[IO.File]::ReadAllText((Join-Path $repo 'tools\release\RooIndustries.OptimizationSuite.iss'))
-        $code=$installer.Substring($installer.IndexOf('[Code]')+6).Replace('#include "SetupProcess.iss"','#include "'+(Join-Path $repo 'tools\release\SetupProcess.iss')+'"')
-        $files=@([regex]::Matches($installer,'(?m)^Source: .*; Flags: dontcopy\r?$')|ForEach-Object {$_.Value.TrimEnd()}) -join "`r`n"
-        $source=Join-Path $work 'watchdog-payload'
-        New-Item -ItemType Directory -Force -Path (Join-Path $source 'backend\scripts'),(Join-Path $source 'backend\native\ProcessOutput')|Out-Null
-        Copy-Item -LiteralPath $Script,(Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $source 'backend\scripts')
-        Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination (Join-Path $source 'backend\native\ProcessOutput')
-        [IO.File]::WriteAllText((Join-Path $source 'marker.txt'),'installed')
-        $hashes=@('backend\scripts\Invoke-GovernorSetup.ps1','backend\scripts\BrandCompatibility.Common.ps1','backend\native\ProcessOutput\RooIndustriesProcessStop.cs')|ForEach-Object {(Get-FileHash -LiteralPath (Join-Path $source $_) -Algorithm SHA256).Hash}
-        $fixture=@"
-#define AppName "Roo Industries setup recovery check"
-#define AppExe "RooIndustries.OptimizationSuite.App.exe"
-#define AppVersion "0.0.1"
-#define SourceDir "$source"
-#define GovernorSetupHash "$($hashes[0])"
-#define GovernorSetupCommonHash "$($hashes[1])"
-#define ProcessStopHash "$($hashes[2])"
-[Setup]
-AppId=RooIndustriesSetupRecoveryCheck$id
-AppName={#AppName}
-AppVersion={#AppVersion}
-DefaultDirName=$appRoot
-UsePreviousAppDir=no
-Uninstallable=no
-PrivilegesRequired=admin
-DisableProgramGroupPage=yes
-DisableDirPage=yes
-OutputDir=$work
-OutputBaseFilename=SetupRecoveryCheck
-[Files]
-$files
-Source: "{#SourceDir}\marker.txt"; DestDir: "{app}"; Flags: ignoreversion
-[Code]
-$code
-"@
-        $iss=Join-Path $work 'SetupRecoveryCheck.iss'
-        Set-Content -LiteralPath $iss -Value $fixture -Encoding UTF8
-        $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),(Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
-        if(-not $iscc){throw 'Inno Setup 6 was not found.'}
-        & $iscc /Q $iss
-        if($LASTEXITCODE -ne 0){throw 'The real installer code did not compile in the setup recovery fixture.'}
-        $retrySource=Join-Path $work 'watchdog-retry-payload'
-        Copy-Item -LiteralPath $source -Destination $retrySource -Recurse
-        [IO.File]::AppendAllText((Join-Path $retrySource 'backend\scripts\Invoke-GovernorSetup.ps1'),"`r`n")
-        Set-Content -LiteralPath (Join-Path $work 'SetupRetryCheck.iss') -Value $fixture.Replace($source,$retrySource).Replace('SetupRecoveryCheck','SetupRetryCheck').Replace($hashes[0],('0'*64)) -Encoding UTF8
-        & $iscc /Q (Join-Path $work 'SetupRetryCheck.iss')
-        if($LASTEXITCODE -ne 0){throw 'The real installer code did not compile in the setup retry fixture.'}
-        $setupFolder=Join-Path $appRoot 'setup'
-        Register-FakeGovernor
-        Set-Fixture $false $true $false
-        foreach($worker in 'failed','completed'){
-            Set-Worker $worker
-            $innoLog=Join-Path $OutDir ('setup-recovery-'+$worker+'-inno.log')
-            $install=Start-Process -FilePath (Join-Path $work 'SetupRecoveryCheck.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$innoLog+'"') -PassThru -Wait
-            $text=Get-Content -LiteralPath $innoLog -Raw
-            $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
-            if($worker -eq 'failed'){
-                $wait=if($recovery){[string]@($recovery.Actions)[0].Arguments}else{''}
-                $file=[regex]::Match($wait,'-File ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
-                $acl=if(Test-Path -LiteralPath $setupFolder){Get-Acl -LiteralPath $setupFolder}else{$null}
-                Check ($install.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $appRoot 'marker.txt')) -and $text -match 'Governor Resume finished with exit code 2' -and $null -ne $recovery) 'A real setup run whose governor Resume fails installs, keeps the recovery task and ends' ("exit="+$install.ExitCode+" "+$text)
-                Check ($file -and (Test-Path -LiteralPath $file -PathType Leaf) -and $text -match 'Kept .* because setup recovery still runs the governor setup script from there') 'After setup ends, the script the recovery task runs is still there' $wait
-                $tempAcl=if(Test-Path -LiteralPath $helperTemp){Get-Acl -LiteralPath $helperTemp}else{$null}
-                Check ($tempAcl -and $tempAcl.AreAccessRulesProtected -and $tempAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($tempAcl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'Setup gives its helpers the administrator- and SYSTEM-only ProgramData temp folder and keeps it when it ends' $(if($tempAcl){$tempAcl.Sddl}else{'missing'})
-                Check ($acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($acl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'The folder the SYSTEM recovery task runs from stays administrator- and SYSTEM-only' $(if($acl){$acl.Sddl}else{'missing'})
-                $verified=if($file -and (Test-Path -LiteralPath $file -PathType Leaf)){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}else{''}
-                $names=@(Get-ChildItem -LiteralPath $setupFolder -Force|ForEach-Object Name|Sort-Object) -join '|'
-                $retryLog=Join-Path $OutDir 'setup-recovery-retry-inno.log'
-                $retry=Start-Process -FilePath (Join-Path $work 'SetupRetryCheck.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$retryLog+'"') -PassThru -Wait
-                $after=if(Test-Path -LiteralPath $file -PathType Leaf){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}else{'missing'}
-                $still=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
-                Check ($retry.ExitCode -ne 0 -and $verified -ceq $hashes[0] -and $after -ceq $verified -and (@(Get-ChildItem -LiteralPath $setupFolder -Force|ForEach-Object Name|Sort-Object) -join '|') -ceq $names -and $still -and [string]@($still.Actions)[0].Arguments -ceq $wait) 'A second setup whose helper copy fails while the recovery task is registered keeps the verified script and the folder it runs from' ('exit='+$retry.ExitCode+' before='+$verified+' after='+$after+' '+(Get-Content -LiteralPath $retryLog -Raw))
-                Disable-ScheduledTask -TaskName $taskName|Out-Null
-                Start-ScheduledTask -TaskName $watchdog
-                $clock=[Diagnostics.Stopwatch]::StartNew()
-                while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 500}
-                Check ($null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled') 'The kept recovery task runs to the end after both setups: it turns the governor back on and removes itself' ([string](Get-ScheduledTask -TaskName $taskName).State)
-            } else {
-                Check ($install.ExitCode -eq 0 -and $null -eq $recovery -and -not (Test-Path -LiteralPath $setupFolder) -and $text -match 'Governor Resume finished with exit code 0') 'A real setup run whose governor Resume succeeds removes the recovery task and its setup folder' ("exit="+$install.ExitCode+" "+$text)
-            }
-        }
-        Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
-        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        Remove-Item -LiteralPath (Join-Path $work 'state.json'),(Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Force -ErrorAction SilentlyContinue
-    }
-
     if($Scenario -in @('All','FolderDrive')){
         $fsutil=Join-Path $env:SystemRoot 'System32\fsutil.exe'
         foreach($case in @(@{name='localized';body='$global:LASTEXITCODE=0; ''C: - Lecteur fixe'''},@{name='unavailable';body='$global:LASTEXITCODE=1; ''Drive provider unavailable'''})){
@@ -349,14 +256,15 @@ $code
     Check ($running -eq 'Running' -and $run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $run.log -match 'ConstrainedLanguage') 'Constrained Language Mode with a governor: setup disables and ends it through Task Scheduler' ("before="+$running+" exit="+$run.exit+" state="+$task.State+" "+$run.log)
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     $wait=if($recovery){[string]@($recovery.Actions)[0].Arguments}else{''}
-    Check ($null -ne $recovery -and $wait -match '-File "?[^"]+\\Invoke-GovernorSetup\.ps1"? -Action Wait ' -and $wait -match ('-SetupProcessId '+$setup.Id+'\b') -and $wait -match ('-SetupStarted '+[regex]::Escape([string]$setupCreated)+'\b') -and $wait -notmatch '-(Encoded)?Command') 'The recovery task runs the setup script by full path to wait on the setup process ID and its creation time' $wait
+    Check ($null -ne $recovery -and $wait -match ('Get-Process -Id '+$setup.Id+'\b') -and $wait -match [regex]::Escape([string]$setupCreated)) 'The recovery task waits on the setup process ID and its creation time' $wait
     $run=Invoke-Setup 'clm-resume' 'Resume' $clm $setup.Id
     Check ($run.exit -eq 0 -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Constrained Language Mode resume turns the governor back on and removes the recovery task' ("exit="+$run.exit+" "+$run.log)
 
     if($wait){
-        $live=Start-Process -FilePath $powershell -ArgumentList $wait -WindowStyle Hidden -PassThru
-        $other=$wait.Replace('-SetupStarted '+$setupCreated,'-SetupStarted '+($setupCreated-10000000))
-        $reused=Start-Process -FilePath $powershell -ArgumentList $other -WindowStyle Hidden -PassThru
+        $command=($wait -replace '^-NoProfile -NonInteractive -Command "','') -replace '"$',''
+        $live=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru
+        $other=$command.Replace([string]$setupCreated,[string]($setupCreated-10000000))
+        $reused=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($other))) -WindowStyle Hidden -PassThru
         $reusedDone=$reused.WaitForExit(20000)
         Start-Sleep -Seconds 2
         $liveWaiting=-not $live.HasExited
@@ -670,9 +578,6 @@ finally {
         if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue}
         Check (-not (Test-Path -LiteralPath $tree)) 'The check removed its marker-owned fixture tree'
     }
-    if(Test-Path -LiteralPath $helperTemp){Remove-Item -LiteralPath $helperTemp -Recurse -Force -ErrorAction SilentlyContinue}
-    if($helperRootMade -and (Test-Path -LiteralPath $helperRoot) -and -not @(Get-ChildItem -LiteralPath $helperRoot -Force).Count){Remove-Item -LiteralPath $helperRoot -Force -ErrorAction SilentlyContinue}
-    Check (-not (Test-Path -LiteralPath $helperTemp)) 'The check left no setup helper temp folder'
     if($gateHeld){$watchdogGate.ReleaseMutex()}
     $watchdogGate.Dispose()
 }

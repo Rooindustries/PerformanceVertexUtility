@@ -448,13 +448,50 @@ function Read-RooIndustriesSharedText([string]$Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 
+function Test-RooIndustriesHelperTempLevel([string]$Path, [bool]$Leaf) {
+    $attributes = [IO.File]::GetAttributes($Path)
+    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $security = Get-Acl -LiteralPath $Path
+    if ($trusted -notcontains $security.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    $rights = if ($Leaf) { 0x50000000 -bor [int]([Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership') } else { 0x10000000 -bor [int]([Security.AccessControl.FileSystemRights]'DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership') }
+    foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $inheritOnly = $rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+        if ($rule.AccessControlType -ne 'Allow' -or $trusted -contains $rule.IdentityReference.Value -or ($inheritOnly -and (-not $Leaf -or $rule.IdentityReference.Value -eq 'S-1-3-0'))) { continue }
+        if ([int]$rule.FileSystemRights -band $rights) { return $false }
+    }
+    return $true
+}
+
+function Get-RooIndustriesHelperTemp {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $null }
+    $folder = [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'RooIndustriesOptimizationSuite', 'temp')
+    $levels = [Collections.Generic.List[string]]::new()
+    for ($entry = $folder; $entry; $entry = Split-Path -Path $entry) { $levels.Insert(0, $entry) }
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    try {
+        for ($index = 0; $index -lt $levels.Count; $index++) {
+            if ($index -ge $levels.Count - 2 -and -not [IO.Directory]::Exists($levels[$index]) -and -not [IO.File]::Exists($levels[$index])) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($levels[$index]), $security) } else { [void][IO.Directory]::CreateDirectory($levels[$index], $security) }
+            }
+            if (-not (Test-RooIndustriesHelperTempLevel $levels[$index] ($index -eq $levels.Count - 1))) { throw 'unsafe' }
+        }
+    } catch {
+        throw ('Another account created or can change ' + $folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.")
+    }
+    return $folder
+}
+
 function Get-RooIndustriesPowerShellStart {
     param([Parameter(Mandatory = $true)][string]$Script, [string[]]$Arguments = @())
     if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
     $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
+    $temp = Get-RooIndustriesHelperTemp
     return @{
         filePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
         arguments = $all
+        environment = $(if ($temp) { @{ TEMP = $temp; TMP = $temp } } else { @{} })
         commandLine = (@($all | ForEach-Object { if ($_ -match '^$|[\s"]') { '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
     }
 }
