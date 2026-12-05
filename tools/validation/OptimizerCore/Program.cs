@@ -48,6 +48,7 @@ if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRace
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }
 #endif
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
+if (args is ["--marked-root-ensure", var ensureParent, var ensureHive]) { DataFolderChecks.EnsureChild(ensureParent, ensureHive); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
 if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, scenarios); return; }
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }

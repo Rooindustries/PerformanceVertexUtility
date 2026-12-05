@@ -14,13 +14,17 @@ static class DataRootHarness
 
     public static void Junction(string link, string target)
     {
-        var (exit, output) = Run("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"");
-        if (exit != 0) throw new InvalidOperationException("mklink /J failed for " + link + ": " + output);
+        if (Path.Exists(link)) throw new IOException("The junction path already exists: " + link);
+        Directory.CreateDirectory(link);
+        var made = DataRootChild.Native.Junction(link, Path.GetFullPath(target));
+        if (made != "CONVERTED") { Directory.Delete(link); throw new InvalidOperationException("The junction could not be made at " + link + ": " + made); }
     }
 
-    public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000)
+    public static (int Exit, string Output) Run(string file, string arguments, int timeout = 60000, Dictionary<string, string>? env = null)
     {
-        using var child = RooIndustriesJobChild.Start(new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true });
+        var start = new ProcessStartInfo(file, arguments) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var pair in env ?? []) start.Environment[pair.Key] = pair.Value;
+        using var child = RooIndustriesJobChild.Start(start);
         child.Finish(timeout, file);
         return (child.ExitCode, child.Output + child.Error);
     }
@@ -105,15 +109,24 @@ static class DataRootHarness
         return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
+    private const string StandardScript = "$env:DOTNET_ROOT=$env:ROO_INDUSTRIES_STANDARD_DOTNET_ROOT; & $env:ROO_INDUSTRIES_STANDARD_DOTNET $env:ROO_INDUSTRIES_STANDARD_DLL --child-standard @($env:ROO_INDUSTRIES_STANDARD_ARGS -split \"`n\") *> $env:ROO_INDUSTRIES_STANDARD_RESULT";
+
+    public static readonly List<string> StandardLaunches = [];
+
     public static string Standard(params string[] args)
     {
         var result = Path.Combine(Local, "RooIndustriesDataFix-std-" + Guid.NewGuid().ToString("N") + ".txt");
         var dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.GetDirectoryName(Environment.ProcessPath)!, "dotnet.exe");
         var dll = System.Reflection.Assembly.GetEntryAssembly()!.Location;
-        var script = "$env:DOTNET_ROOT=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(dotnet)!) + "; & " + RooIndustriesPowerShellText.Literal(dotnet) + " " + RooIndustriesPowerShellText.Literal(dll) + " --child-standard " + string.Join(" ", args.Select(RooIndustriesPowerShellText.Literal)) + " *> " + RooIndustriesPowerShellText.Literal(result);
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var system = Environment.SystemDirectory;
-        var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
+        var arguments = "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(StandardScript)) + "\"";
+        StandardLaunches.Add(arguments);
+        var env = new Dictionary<string, string>
+        {
+            ["ROO_INDUSTRIES_STANDARD_DOTNET_ROOT"] = Path.GetDirectoryName(dotnet)!, ["ROO_INDUSTRIES_STANDARD_DOTNET"] = dotnet, ["ROO_INDUSTRIES_STANDARD_DLL"] = dll,
+            ["ROO_INDUSTRIES_STANDARD_ARGS"] = string.Join("\n", args), ["ROO_INDUSTRIES_STANDARD_RESULT"] = result,
+        };
+        var (exit, output) = Run(Path.Combine(system, "runas.exe"), arguments, 30000, env);
         for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
         Thread.Sleep(400);
         if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
@@ -129,7 +142,7 @@ static class DataRootHarness
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);
-            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(name + "|identity", false);
             suspended?.DeleteValue(name, false);
         }
     }
@@ -220,6 +233,7 @@ static class DataRootChild
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
                     Console.WriteLine("SECURED migrated=" + migrated);
                     return;
+                case "--child-written-after": Console.WriteLine(PolicyRootSecurity.WrittenAfterProtection(args[1]) ? "AFTER" : "BEFORE"); return;
                 case "--child-secure-operations": Console.WriteLine("SECURED migrated=" + OperationsFolder.Secure(args[1])); return;
                 case "--child-resolve": Console.WriteLine("ROOT " + BrandCompatibility.DataRoot(args[1])); return;
                 case "--child-data-root":
@@ -300,7 +314,7 @@ static class DataRootChild
         }
     }
 
-    private static class Native
+    internal static class Native
     {
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, int inputSize, byte[]? output, int outputSize, out int returned, IntPtr overlapped);

@@ -27,6 +27,12 @@ static partial class DataFolderChecks
         scenarios.Add(("marked-repair-path-swap", RepairPathSwap));
         scenarios.Add(("inflight-script", InflightScript));
         scenarios.Add(("marker-repair", MarkerRepair));
+        scenarios.Add(("marker-identity", MarkerIdentity));
+        scenarios.Add(("mark-swap", MarkSwap));
+        scenarios.Add(("hold-migrated", HoldMigrated));
+        scenarios.Add(("identity-move-fails", IdentityMoveFails));
+        scenarios.Add(("start-missing", check => MarkedStartOrder(check, "missing")));
+        scenarios.Add(("start-moved-in", check => MarkedStartOrder(check, "moved-in")));
         scenarios.Add(("legacy-planted", LegacyPlanted));
         scenarios.Add(("earlier-version", EarlierVersionGate));
         scenarios.Add(("external-path", ExternalPath));
@@ -49,7 +55,7 @@ static partial class DataFolderChecks
     private static void ForgetProtectionTime(string root)
     {
         using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!;
-        key.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+        key.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false); key.DeleteValue(PolicyRootSecurity.MarkerName(root) + "|identity", false);
     }
 
     private static void MarkerRepair(Action<bool, string> check)

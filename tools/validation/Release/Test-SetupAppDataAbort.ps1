@@ -25,7 +25,7 @@ function Stop-Tree($Root,$Processes){
     }
 }
 function Compile([string]$Script,[string]$OutputName){
-    $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
+    $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DVerdictHostHash='+$verdictHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
     $text=(& $iscc @arguments 2>&1|Out-String);$code=$LASTEXITCODE
     [IO.File]::WriteAllText((Join-Path $OutDir ($OutputName+'-compile.log')),$text,[Text.UTF8Encoding]::new($false))
     Check ($code -eq 0 -and $text -notmatch '(?im)^Error') ($OutputName+' compiles with the real Inno compiler and zero errors') $text
@@ -68,8 +68,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     [IO.File]::WriteAllText((Join-Path $stage 'proof-payload.txt'),'replacement payload')
     $recorder=@'
-param([string]$Action)
-[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),$Action+"`r`n")
+param([string]$Action,[string]$VerdictHost)
+$copied=[IO.File]::Exists($VerdictHost) -and [IO.File]::ReadAllText($VerdictHost) -ceq 'incoming helper'
+[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),$Action+' '+$copied+"`r`n")
 exit 0
 '@
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),$recorder)
@@ -81,6 +82,11 @@ exit 0
     New-Item -ItemType Directory -Path (Split-Path $stopSource -Parent)|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $stopSource
     $stopHash=(Get-FileHash $stopSource).Hash
+    $helper=Join-Path $stage 'backend\bin\optimizer\Optimizer.Host.exe'
+    New-Item -ItemType Directory -Path (Split-Path $helper -Parent)|Out-Null
+    [IO.File]::WriteAllText($helper,'incoming helper')
+    $verdictBytes=[Text.Encoding]::ASCII.GetBytes((Get-FileHash $helper).Hash.ToLowerInvariant()+" optimizer.host.exe`n")
+    $verdictHash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($verdictBytes)).Replace('-','')
     $installerPath=Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss'
     $helperPath=Join-Path $Source 'tools\release\SetupProcess.iss'
     $installer=[IO.File]::ReadAllText($installerPath);$helper=[IO.File]::ReadAllText($helperPath)
@@ -149,6 +155,7 @@ OutputBaseFilename=SetupEventProof
 [Files]
 $setupFiles
 Source: "{#SourceDir}\proof-payload.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\backend\bin\optimizer\Optimizer.Host.exe"; DestDir: "{app}\backend\bin\optimizer"; Flags: ignoreversion
 [Code]
 $code
 $wrapper
@@ -180,8 +187,8 @@ $wrapper
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
         if($case -eq 'valid'){
-            Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend\r?$') 'Valid AppData reaches the real Suspend and marks GovernorSuspended' $report
-            Check ($payload -ceq 'replacement payload' -and $calls -match '(?m)^Resume\r?$') 'Valid AppData installs the fixture payload and resumes after install' $calls
+            Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend True\r?$') 'Valid AppData reaches the real Suspend with the incoming helper and marks GovernorSuspended' $reportrt
+            Check ($payload -ceq 'replacement payload' -and $calls -match '(?m)^Resume True\r?$') 'Valid AppData installs the fixture payload and resumes after install' $calls
         }else{
             Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match "(?m)^result=The app needs this Windows user's AppData folder.* No files were changed\.") ($case+' PrepareToInstall returns the refusal and stops installation') $report
             Check ($payload -ceq 'original payload' -and $report -match '(?m)^suspended=0' -and $calls -eq '') ($case+' keeps the existing file and never suspends or resumes') ($payload+' '+$calls)

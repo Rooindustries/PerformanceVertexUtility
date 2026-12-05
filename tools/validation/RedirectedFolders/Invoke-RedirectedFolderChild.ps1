@@ -16,7 +16,7 @@ try {
     if($Scenario -like 'other-*'){
         $scriptFile=Join-Path (Split-Path $Common -Parent) 'Invoke-GovernorSetup.ps1'
         $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($scriptFile,[ref]$tokens,[ref]$errors)
-        $names=@('Get-GovernorProblem','Test-GovernorAction','Test-GovernorPayload','Test-GovernorDotNet','Get-GovernorArguments','Resolve-PathText','Test-StartsWith','Get-Sid','Test-GovernorRootMarker','Get-RawRegistryValue','Get-UserLocalFolder')
+        $names=@('Get-GovernorProblem','Test-GovernorAction','Test-GovernorPayload','Test-GovernorDotNet','Get-GovernorArguments','Resolve-PathText','Test-StartsWith','Get-Sid','Test-GovernorRootMarker','Get-GovernorRootVerdict','Get-RawRegistryValue','Get-UserLocalFolder')
         foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){if($node.Name -in $names){Invoke-Expression $node.Extent.Text}}
         $full=$true;$me=[FolderFixture]::Sid;$nativeSystem=[Environment]::SystemDirectory;$appRootPath=$Scratch;$systemDirectories=@([Environment]::SystemDirectory)
         $root=Join-Path ([FolderFixture]::Folders) ('other-root\'+$Scenario+'\process-rules')
@@ -49,8 +49,8 @@ try {
     }
     elseif($Scenario -in @('protected-move','marker-missing','marker-damaged','marker-other-sid','marker-ambiguous')){$root=Get-RooIndustriesLocalDataRoot}else{$root=Get-RooIndustriesLocalDataRoot -LocalData (Join-Path ([FolderFixture]::Folders) 'redir\Local')}
 } catch {$refused=$true;$message=$_.Exception.Message}
-$expected=$Scenario -in @('install-root','short-system','reparse-parent','missing','relative','empty','unknown','unknown-absolute','system-poison','unc','dword','drive-root','windows','protected-move','marker-missing','marker-damaged','marker-other-sid','marker-ambiguous','other-mismatch','other-unmarked','other-principal')
-$expectedMessage=if($Scenario -in @('protected-move','marker-ambiguous')){'folder setting changed'}elseif($Scenario -eq 'marker-missing'){'missing or damaged'}elseif($Scenario -eq 'marker-damaged'){'not protected'}elseif($Scenario -eq 'marker-other-sid'){'marker belongs'}elseif($Scenario -in @('other-mismatch','other-unmarked')){'outside the profile'}elseif($Scenario -eq 'other-principal'){'does not run as the user'}else{'AppData folder settings'}
+$expected=$Scenario -in @('install-root','short-system','reparse-parent','missing','relative','empty','unknown','unknown-absolute','system-poison','unc','dword','drive-root','windows','protected-move','marker-missing','marker-damaged','marker-other-sid','marker-ambiguous','other-mismatch','other-unmarked','other-marker','other-principal')
+$expectedMessage=if($Scenario -in @('protected-move','marker-ambiguous')){'folder setting changed'}elseif($Scenario -eq 'marker-missing'){'missing or damaged'}elseif($Scenario -eq 'marker-damaged'){'not protected'}elseif($Scenario -eq 'marker-other-sid'){'marker belongs'}elseif($Scenario -in @('other-mismatch','other-unmarked','other-marker')){'outside the profile'}elseif($Scenario -eq 'other-principal'){'does not run as the user'}else{'AppData folder settings'}
 $kept=$Scenario -ne 'protected-move' -or (-not [IO.Directory]::Exists((Join-Path ([FolderFixture]::Local) 'RooIndustriesOptimizationSuite')) -and [IO.File]::ReadAllText((Join-Path ([FolderFixture]::Folders) 'old\Local\RooIndustriesOptimizationSuite\keep.txt')) -eq 'Keep original protected data')
 $passed=$kept -and ($refused -eq $expected) -and (-not $refused -or $message.Contains($expectedMessage)) -and ($refused -or ($local -eq [FolderFixture]::Local -and $roaming -eq [FolderFixture]::Roaming -and $temp -eq (Join-Path ([FolderFixture]::Profile) 'AppData\Local\Temp')))
 $fallback=$null;$fallbackPassed=$null

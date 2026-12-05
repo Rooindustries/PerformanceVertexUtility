@@ -47,7 +47,7 @@ static class PrunedOperationChecks
             if (Directory.Exists(parent)) Directory.Delete(parent, true);
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
-            markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + "|identity", false);
         }
         foreach (var failure in failures) Console.WriteLine(failure);
         Console.WriteLine("Pruned operation orders: " + orders);

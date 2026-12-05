@@ -163,6 +163,107 @@ static partial class DataFolderChecks
         finally { H.Forget(strayRoot); H.Delete(strayRoot); H.Sweep(strays); }
     }
 
+    private static bool Identified(string root)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+        return key?.GetValue(PolicyRootSecurity.MarkerName(root) + "|identity") is string;
+    }
+
+    private static void MarkerIdentity(Action<bool, string> check)
+    {
+        var id = H.Name("identity");
+        var root = Path.Combine(H.Local, id);
+        var away = root + "-away";
+        var other = root + "-other";
+        var upgraded = root + "-upgraded";
+        var gone = root + "-gone";
+        var damaged = root + "-damaged";
+        var unplugged = Path.Combine(root + "-unplugged", "process-rules");
+        var system = root + "-system";
+        var hive = Path.Combine(H.Local, H.Name("identity-hive"));
+        Directory.CreateDirectory(hive);
+        using var isolated = new DataRootPrivateHive(Path.Combine(hive, "machine.hive"));
+        try
+        {
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            var marker = PolicyRootSecurity.MarkerName(root);
+            string[] own;
+            var identified = Identified(root);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)!)
+            {
+                own = key.GetValueNames().Where(name => name == marker || name.StartsWith(marker + "|", StringComparison.Ordinal)).ToArray();
+                check(key.GetValueKind(marker) == RegistryValueKind.String && Equals(key.GetValue(marker), WindowsIdentity.GetCurrent().User!.Value) &&
+                    key.GetValueKind(marker + PolicyRootSecurity.ProtectedAtSuffix) == RegistryValueKind.QWord, "Older versions still read the marker: its own value is the Windows user and its protection time keeps its form");
+            }
+            Thread.Sleep(100);
+            var journal = Path.Combine(root, "journal.json");
+            File.WriteAllText(journal, "{}");
+            check(PolicyRootSecurity.WrittenAfterProtection(journal) && !PolicyRootSecurity.SavedBeforeProtection(journal), "A file in the real protected data folder is trusted");
+            var moved = H.Standard("rename", root, away);
+            var planted = H.Standard("plant", root, "journal.json|{}");
+            check(moved == "RENAMED" && planted == "PLANTED", "The data folder is replaced while the app is stopped (" + moved + ", " + planted + ")");
+            check(!PolicyRootSecurity.WrittenAfterProtection(journal) && PolicyRootSecurity.SavedBeforeProtection(journal), "A replaced data folder isn't trusted: its recent file needs the earlier-version confirmation");
+            check(identified && own.All(name => name == marker || name.Contains('|')), "The folder identity sits in its own value, which older versions skip: " + string.Join(", ", own));
+            PolicyRootSecurity.Secure(other, DataFolder.Kind);
+            Thread.Sleep(100);
+            File.WriteAllText(Path.Combine(other, "journal.json"), "{}");
+            H.Delete(root);
+            var swapped = H.Standard("rename", other, root);
+            check(swapped == "RENAMED" && PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is null && !PolicyRootSecurity.WrittenAfterProtection(journal),
+                "Another protected folder moved into the path isn't trusted either (" + swapped + ")");
+            check(H.StandardLaunches.Count > 1 && H.StandardLaunches.Distinct().Count() == 1, "Every standard-token child runs the same fixed command, with its paths passed separately");
+            Exception? taken = null;
+            try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { taken = error; }
+            check(taken is UnauthorizedAccessException && !DataFolder.Secured(root), "The app doesn't take that folder as its own: " + taken?.Message);
+            var before = PolicyRootSecurity.ProtectedAt(root);
+            PolicyRootSecurity.RepairMarkedDataRoot(root);
+            var aside = H.Aside(root);
+            check(aside.Length == 1 && File.Exists(Path.Combine(aside[0], "journal.json")) && !File.Exists(journal) && DataFolder.Secured(root) && PolicyRootSecurity.ProtectedAt(root) > before,
+                "Its repair moves that folder aside and starts a fresh one with a new identity and protection time, so its contents get no trust");
+
+            using (PrivilegeScope.FilePolicy())
+            {
+                var owned = new DirectorySecurity();
+                owned.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                owned.SetAccessRuleProtection(true, false);
+                foreach (FileSystemAccessRule rule in new DirectoryInfo(root).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))) owned.AddAccessRule(rule);
+                new DirectoryInfo(system).Create(owned);
+            }
+            var described = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
+            var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
+            var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". $env:ROO_INDUSTRIES_COMMON; Get-RooIndustriesFolderProblem $env:ROO_INDUSTRIES_FOLDER\"", env: new() { ["ROO_INDUSTRIES_COMMON"] = common, ["ROO_INDUSTRIES_FOLDER"] = system });
+            check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) == "the folder owner is not Administrators" && scripted.Trim() == "it is not owned by Administrators",
+                "A protected folder owned by SYSTEM isn't trusted, by the app or by its scripts, for its owner alone: " + scripted.Trim() + " " + described);
+
+            foreach (var folder in new[] { upgraded, gone, damaged }) PolicyRootSecurity.Secure(folder, DataFolder.Kind);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!) key.SetValue(PolicyRootSecurity.MarkerName(unplugged), WindowsIdentity.GetCurrent().User!.Value, RegistryValueKind.String);
+            using (var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!)
+                foreach (var folder in new[] { upgraded, gone, damaged }) key.DeleteValue(PolicyRootSecurity.MarkerName(folder) + "|identity", false);
+            var kept = PolicyRootSecurity.ProtectedAt(upgraded);
+            H.Delete(gone);
+            var broken = H.Standard("rename", damaged, damaged + "-old") + " " + H.Standard("plant", damaged, "journal.json|{}");
+            check(broken == "RENAMED PLANTED", "A pre-identity marked folder is replaced by a standard user (" + broken + ")");
+            var settles = H.Has(typeof(PolicyRootSecurity), "SettleMarkers");
+            check(settles, "The app settles its markers when it starts");
+            if (!settles) return;
+            H.Api(typeof(PolicyRootSecurity), "SettleMarkers");
+            check(Identified(upgraded) && PolicyRootSecurity.ProtectedAt(upgraded) == kept, "A pre-identity marker whose folder passes the check gets its identity and keeps its protection time");
+            check(!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(gone)) && PolicyRootSecurity.ProtectedAt(gone) is null, "A marker whose folder is gone is pruned at start");
+            check(PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(unplugged)), "A marker whose drive or profile folder isn't there is kept, since its folder may come back");
+            check(PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(damaged)) && !Identified(damaged) && !PolicyRootSecurity.WrittenAfterProtection(Path.Combine(damaged, "journal.json")),
+                "A pre-identity marker whose folder fails the check stays and is never trusted");
+            Exception? refused = null;
+            try { PolicyRootSecurity.Secure(damaged, DataFolder.Kind); } catch (Exception error) { refused = error; }
+            check(refused is UnauthorizedAccessException && refused.Message.Contains("changed without administrator rights"), "That folder still gets today's refusal: " + refused?.Message);
+        }
+        finally
+        {
+            H.Delete(root, away, other, upgraded, gone, damaged, damaged + "-old", system); H.Sweep(id);
+            isolated.Dispose();
+            H.Delete(hive);
+        }
+    }
+
     private static void Unreadable(Action<bool, string> check)
     {
         var id = H.Name("unreadable");

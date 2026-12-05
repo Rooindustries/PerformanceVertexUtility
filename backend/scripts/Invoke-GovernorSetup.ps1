@@ -3,7 +3,8 @@
     [Parameter(Mandatory=$true)][string]$AppRoot,
     [string]$StatePath='',
     [string]$LogPath='',
-    [int]$SetupProcessId=0
+    [int]$SetupProcessId=0,
+    [string]$VerdictHost=''
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
@@ -16,6 +17,8 @@ $powershell=Join-Path $PSHOME 'powershell.exe'
 $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
+$script:VerdictMissing=$false
+$script:RootFacts=$null
 $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
 $env:SystemRoot=Split-Path $nativeSystem -Parent
@@ -292,14 +295,137 @@ function Get-UserLocalFolder([string]$Sid){
     return (Get-Item -LiteralPath $local -Force -ErrorAction Stop).FullName.TrimEnd('\')
 }
 
+function ConvertFrom-HelperJson([string]$Text){
+    $quoted='"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*"'
+    $scalar='-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null'
+    $token=[regex]('\G[ \t\r\n]*(?:('+$quoted+')|('+$scalar+')|([{}\[\]:,]))')
+    $lone='[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]'
+    $members=@{}
+    $items=@{}
+    $names=@{}
+    $closers=@{}
+    $depth=0
+    $expect='open'
+    $at=0
+    $result=$null
+    try {
+        for($match=$token.Match($Text,0);$match.Success;$match=$token.Match($Text,$at)){
+            $at=$match.Index+$match.Length
+            $mark=$match.Groups[3].Value
+            $string=$match.Groups[1].Value
+            $literal=$match.Groups[2].Value
+            $placed=$false
+            if($expect -eq 'end'){return $null}
+            if($expect -eq 'colon'){
+                if($mark -ne ':'){return $null}
+                $expect='value'
+            } elseif($expect -eq 'next' -and $mark -eq ','){
+                $expect=if($closers[$depth] -eq '}'){'name'}else{'value'}
+            } elseif($expect -in 'next','first' -and $mark -and $mark -eq $closers[$depth]){
+                if($mark -eq '}'){$value=New-Object PSObject -Property $members[$depth]}else{$value=$items[$depth]}
+                $depth--
+                $placed=$true
+            } elseif($expect -in 'name','first' -and $closers[$depth] -eq '}'){
+                if(-not $string){return $null}
+                $name=[regex]::Unescape($string.Substring(1,$string.Length-2))
+                if($name -match $lone -or $members[$depth].ContainsKey($name)){return $null}
+                $members[$depth][$name]=$null
+                $names[$depth]=$name
+                $expect='colon'
+            } elseif($expect -in 'value','first','open'){
+                if($mark -eq '{'){$depth++;$closers[$depth]='}';$members[$depth]=@{};$expect='first'}
+                elseif($mark -eq '[' -and $expect -ne 'open'){$depth++;$closers[$depth]=']';$items[$depth]=@();$expect='first'}
+                elseif(-not $mark -and $expect -ne 'open'){
+                    if($string){$value=[regex]::Unescape($string.Substring(1,$string.Length-2))}
+                    elseif($literal -in 'true','false','null'){$value=@{true=$true;false=$false;null=$null}[$literal]}
+                    elseif($literal -match '^-?[0-9]+$'){$value=[long]$literal}
+                    else{$value=[double]$literal}
+                    if($string -and $value -match $lone){return $null}
+                    $placed=$true
+                }
+                else{return $null}
+            } else {return $null}
+            if($placed -and $depth -eq 0){$result=$value;$expect='end'}
+            elseif($placed -and $closers[$depth] -eq '}'){$members[$depth][$names[$depth]]=$value;$expect='next'}
+            elseif($placed){$items[$depth]+=,$value;$expect='next'}
+        }
+    } catch {return $null}
+    if($expect -ne 'end' -or $Text.Substring($at) -notmatch '^[ \t\r\n]*$'){return $null}
+    return $result
+}
+
+function Format-HelperText($Value){
+    $text=-join @(ConvertTo-Json -InputObject $Value -Compress)
+    foreach($code in @(0x7F..0x9F)+@(0x2028,0x2029)){$text=$text.Replace([string][char]$code,'\u'+$code.ToString('x4'))}
+    return $text
+}
+
+function Get-HostAnswerData($Answer){
+    if($Answer -isnot [Management.Automation.PSCustomObject]){return $null}
+    $version=$Answer.schemaVersion
+    if(($version -isnot [int] -and $version -isnot [long]) -or $version -ne 1){return $null}
+    if($Answer.status -isnot [string] -or $Answer.status -cne 'completed'){return $null}
+    if($Answer.data -isnot [Management.Automation.PSCustomObject]){return $null}
+    return $Answer.data
+}
+
+function Read-Utf8File([string]$Path){
+    $bytes=[byte[]]$(if($PSVersionTable.PSVersion.Major -ge 6){Get-Content -LiteralPath $Path -AsByteStream -Raw}else{Get-Content -LiteralPath $Path -Encoding Byte -Raw})
+    $at=if($bytes.Count -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF){3}else{0}
+    $text=while($at -lt $bytes.Count){
+        $lead=$bytes[$at]
+        $size=if($lead -lt 0x80){1}elseif($lead -ge 0xC2 -and $lead -le 0xDF){2}elseif($lead -ge 0xE0 -and $lead -le 0xEF){3}elseif($lead -ge 0xF0 -and $lead -le 0xF4){4}else{0}
+        if($size -eq 0 -or $at+$size -gt $bytes.Count){throw ('Not UTF-8: '+$Path)}
+        $point=$lead -band (0x7F,0x1F,0x0F,0x07)[$size-1]
+        for($next=$at+1;$next -lt $at+$size;$next++){
+            if(($bytes[$next] -band 0xC0) -ne 0x80){throw ('Not UTF-8: '+$Path)}
+            $point=$point*64+($bytes[$next] -band 0x3F)
+        }
+        if($point -lt (0,0x80,0x800,0x10000)[$size-1]){throw ('Not UTF-8: '+$Path)}
+        [char]::ConvertFromUtf32($point)
+        $at+=$size
+    }
+    return -join @($text)
+}
+
+function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
+    $hostPath=if($VerdictHost){$VerdictHost}else{Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'}
+    if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
+    $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
+    $work=Join-Path $appRootPath ('setup-verdict-'+(Get-Random))
+    $made=$false
+    try {
+        New-Item -ItemType Directory -Path $work -ErrorAction Stop|Out-Null
+        $made=$true
+        $in=Join-Path $work 'request.json'
+        $out=Join-Path $work 'answer.json'
+        Set-Content -LiteralPath $in -Value $request -Encoding UTF8
+        $start=@{FilePath=$hostPath;ArgumentList=@('governor-root-verdict','-');RedirectStandardInput=$in}
+        $start+=@{RedirectStandardOutput=$out;RedirectStandardError=(Join-Path $work 'error.txt')}
+        $process=Start-Process @start -NoNewWindow -PassThru
+        $null=$process.Handle
+        Wait-Process -InputObject $process -Timeout 30 -ErrorAction SilentlyContinue
+        if(-not $process.HasExited){
+            Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+            Wait-Process -InputObject $process -Timeout 10 -ErrorAction SilentlyContinue
+            return $null
+        }
+        if($process.ExitCode -ne 0){return $null}
+        $answer=Read-Utf8File $out
+    } catch {return $null}
+    finally {if($made){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}}
+    $data=Get-HostAnswerData (ConvertFrom-HelperJson $answer)
+    if($null -eq $data -or $data.trusted -isnot [bool]){return $null}
+    if($data.trusted -and ($data.paused -isnot [bool] -or $data.hasRules -isnot [bool])){return $null}
+    return $data
+}
+
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
-    if($full -and $script:SetupCommonLoaded){
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
-    }
-    $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
-    return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
+    $verdict=Get-GovernorRootVerdict $Root $Sid
+    if($null -eq $verdict){$script:VerdictMissing=$true;return $false}
+    if($verdict.trusted){$script:RootFacts=$verdict}
+    return $verdict.trusted
 }
 
 function Get-GovernorTasks {
@@ -310,16 +436,22 @@ function Get-GovernorTasks {
             $localPath=if($sid){Get-UserLocalFolder $sid}else{''}
             $local=if($localPath){$localPath.TrimEnd('\')+'\'}else{$null}
             $root=if($parts.Count -eq 3){Resolve-PathText $parts[2]}else{''}
+            $script:RootFacts=$null
             $problem=Get-GovernorProblem $task $parts $root $local
-            $enabled=-not $task.disabled
+            $paused=$false;$hasRules=$false
             if($problem){Write-Log ('Ignoring a task that is not a governor registered by an administrator: '+$task.taskName+' ('+$problem+')')}
+            elseif($script:RootFacts){$paused=$script:RootFacts.paused;$hasRules=$script:RootFacts.hasRules}
             else {
-                $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
+                try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
-                $enabled=$enabled -or (-not $paused -and $hasRules)
             }
-            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
+            $enabled=-not $task.disabled -or (-not $paused -and $hasRules)
+            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;paused=$paused;trusted=(-not $problem)}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
+    }
+    if($script:VerdictMissing){
+        Write-Log 'The app could not say whether a governor rules folder is protected, so setup changed no governor task'
+        throw 'The app could not say whether a governor rules folder is protected.'
     }
 }
 
@@ -435,10 +567,8 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+    $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
+    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim()}
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
@@ -446,19 +576,23 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
     foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
     $json=$request|ConvertTo-Json -Depth 5 -Compress
     $run=Start-HostProcess $HostAction $json ''
-    if($run.exitCode -ne 0 -and [string]$run.result.error.message -match "Could not find file '.*\\-'"){
+    $answer=ConvertFrom-HelperJson $run.text
+    if($run.exitCode -ne 0 -and [string]$answer.error.message -match "Could not find file '.*\\-'"){
         $directory=New-AdminOnlyDirectory (Join-Path $AppRoot ('setup-request-'+[Guid]::NewGuid().ToString('N')))
         try {
             $path=Join-Path $directory 'request.json'
             [IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
             $run=Start-HostProcess $HostAction '' $path
+            $answer=ConvertFrom-HelperJson $run.text
         } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
     }
-    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
-        $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
+    $data=Get-HostAnswerData $answer
+    if($run.exitCode -ne 0 -or $run.stderr -or $null -eq $data){
+        $reason=@($answer.error.message,$run.stderr,$run.text|Where-Object {$_})[0]
+        $reason=if($reason){Format-HelperText $reason}else{'the helper printed nothing'}
         throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    return $run.result.data
+    return $data
 }
 
 function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
@@ -467,16 +601,16 @@ function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
     $output=@(& $workerScript -Action $WorkerAction -PolicyRoot $PolicyRoot -HostDirectory (Split-Path $hostExe -Parent) -ConfirmApply 2>&1)
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=ConvertFrom-Json -InputObject $text -ErrorAction Stop} catch {}}
-    if($code -ne 0 -or $errors.Count -gt 0 -or -not $text.StartsWith('{') -or $result -isnot [pscustomobject] -or $result.status -isnot [string] -or $result.status -cne 'completed' -or $result.data -isnot [pscustomobject]){
-        $messages=@($result.errors|ForEach-Object {$_.message}|Where-Object {$_})
-        $reason=if($errors.Count){($errors -join ' ').Trim()}elseif($messages.Count){$messages -join '; '}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+$text}
+    $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
+    $answer=ConvertFrom-HelperJson $text
+    $data=Get-HostAnswerData $answer
+    if($code -ne 0 -or $errors.Count -gt 0 -or $null -eq $data){
+        $messages=@($answer.errors|ForEach-Object {$_.message}|Where-Object {$_})
+        $reason=if($errors.Count){Format-HelperText ($errors -join ' ')}elseif($messages.Count){Format-HelperText ($messages -join '; ')}elseif(-not $text){'the helper printed nothing'}else{'invalid response: '+(Format-HelperText $text)}
         if($code -ne 0){$reason='exit '+$code+': '+$reason}
         throw ($WorkerAction+' failed: '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
     }
-    return $result
+    return $data
 }
 
 function New-AdminOnlyDirectory([string]$Path){
@@ -588,7 +722,7 @@ function Stop-Governor($Task){
         $clock=[Diagnostics.Stopwatch]::StartNew()
         do {Start-Sleep -Milliseconds 200;$status=Invoke-Host 'policy-status' $Task.policyRoot}while($status.hostRunning -eq $true -and $clock.Elapsed.TotalSeconds -lt 30)
         if($status.hostRunning -eq $true){Write-Log ('Governor did not stop in time; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue}
-        else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+$status.state.status+')')}
+        else {Write-Log ('Governor stopped and restored settings for '+$Task.policyRoot+' (state '+(Format-HelperText $status.state.status)+')')}
     } else {Write-Log ('Governor was not running for '+$Task.policyRoot)}
     return [pscustomobject]@{wasRunning=$wasRunning;state=$status.state}
 }
@@ -597,8 +731,7 @@ function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
-    $settingsPath=Join-Path $Record.policyRoot 'governor.json'
-    $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
+    $paused=[bool]$Record.paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
@@ -645,6 +778,7 @@ switch($Action){
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})
                 if($match.Count -ne 1){Write-Log ('Ignoring a setup record that does not match a trusted governor task: '+$item.taskName);continue}
                 $item|Add-Member -NotePropertyName description -NotePropertyValue $match[0].description -Force
+                $item|Add-Member -NotePropertyName paused -NotePropertyValue $match[0].paused -Force
                 $records.Add($item)
             }
         }
@@ -667,8 +801,8 @@ switch($Action){
                 if($record.userSid -eq $me){
                     $supportsSync=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")
                     if($supportsSync){
-                        $result=Invoke-Worker 'Sync' $record.policyRoot
-                        Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$result.data.registered+' enabled='+$result.data.enabled+' running='+$result.data.worker.hostRunning+' paused='+$result.data.paused)
+                        $data=Invoke-Worker 'Sync' $record.policyRoot
+                        Write-Log ('Governor synced for '+$record.policyRoot+': '+(Format-HelperText ([ordered]@{registered=$data.registered;enabled=$data.enabled;running=$data.worker.hostRunning;paused=$data.paused})))
                     } elseif($record.wasRunning){
                         & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
                         Write-Log ('Earlier governor restarted for '+$record.policyRoot)
@@ -688,7 +822,7 @@ switch($Action){
             }
         }
         if(Test-Path -LiteralPath $hostExe){
-            try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
+            try {Write-Log ('Timer startup: '+(Format-HelperText (Invoke-Host 'timer-refresh-installed' '').message))}
             catch {Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
@@ -696,12 +830,13 @@ switch($Action){
         Remove-Watchdog
     }
     'Remove' {
+        $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
-            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
+            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log (Format-HelperText $message)}}
             catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
-        foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
+        foreach($task in $tasks){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
             if($task.trusted -and $task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
                 try {

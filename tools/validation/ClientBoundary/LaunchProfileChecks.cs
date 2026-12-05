@@ -1132,7 +1132,7 @@ static class LaunchProfileChecks
                 if (Directory.Exists(root)) return;
                 using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations), false);
-                markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix, false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations) + "|identity", false);
             });
             if (cleanupFault || harnessFault is not null) Console.WriteLine("Cleanup receipt: " + JsonSerializer.Serialize(new { root, tasks, processes }));
             foreach (var error in errors) Console.WriteLine("Cleanup: " + error.Message);
