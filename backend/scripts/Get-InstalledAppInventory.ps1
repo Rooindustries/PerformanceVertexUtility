@@ -1,5 +1,4 @@
 param(
-    [switch]$IncludeWinget,
     [switch]$IncludeAllAppxUsers,
     [string]$FixtureUninstallKey='',
     [switch]$AllowFixtureExecution
@@ -13,13 +12,6 @@ Assert-RooIndustriesFixtureBuild @($FixtureUninstallKey, $AllowFixtureExecution)
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($FixtureUninstallKey -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
 if ($FixtureUninstallKey) { $FixtureUninstallKey = Assert-RooIndustriesFixtureKey $FixtureUninstallKey }
-
-function Convert-ToStableId {
-    param([string]$Value)
-    if ([string]::IsNullOrWhiteSpace($Value)) { return 'unknown' }
-    $id = $Value.ToLowerInvariant() -replace '[^a-z0-9]+','-'
-    return $id.Trim('-')
-}
 
 function Convert-EstimatedSizeBytes {
     param([object]$EstimatedSizeKb)
@@ -287,51 +279,6 @@ if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
 } elseif (-not $FixtureUninstallKey) {$sourceErrors.Add('The Appx inventory provider is unavailable.')}
 
 
-if ($IncludeWinget -and -not $FixtureUninstallKey) {
-    $winget = $null
-    $installer = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1)
-    if ($installer.Count -eq 1 -and $installer[0].InstallLocation) {
-        $candidate = Join-Path $installer[0].InstallLocation 'winget.exe'
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $winget = $candidate }
-    }
-    if ($winget) {
-        $sources.Add('winget') | Out-Null
-        try {
-            $wingetPath = [string]$winget
-            $lines = @(& $wingetPath list --accept-source-agreements --disable-interactivity 2>$null)
-            foreach ($line in $lines) {
-                if ([string]::IsNullOrWhiteSpace($line)) { continue }
-                if ($line -match '^\s*Name\s+Id\s+Version') { continue }
-                if ($line -match '^\s*-{3,}') { continue }
-                $parts = @($line.Trim() -split '\s{2,}')
-                if ($parts.Count -lt 3) { continue }
-                $name = $parts[0]
-                $packageId = $parts[1]
-                $version = $parts[2]
-                $risk = Get-AppRisk $name ''
-                $apps.Add([pscustomobject]@{
-                    appId = 'winget:' + (Convert-ToStableId $packageId)
-                    displayName = $name
-                    publisher = $null
-                    version = $version
-                    installLocation = $null
-                    uninstallString = $null
-                    quietUninstallString = $null
-                    sourceType = 'winget'
-                    packageId = $packageId
-                    estimatedSizeBytes = $null
-                    installDate = $null
-                    categories = @(Get-AppCategories $name '')
-                    risk = $risk
-                    protected = $false
-                    protectionReasons = @(if ($risk -eq 'advanced') { 'Runtime or driver classification needs manual review' })
-                    startupImpact = Get-StartupImpact $name ''
-                }) | Out-Null
-            }
-        } catch {
-        }
-    }
-}
 
 $appArray = @($apps.ToArray() | Sort-Object appId -Unique | Sort-Object displayName, sourceType, appId)
 $sources = @($sources.ToArray() + @($appArray | Select-Object -ExpandProperty sourceType) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)

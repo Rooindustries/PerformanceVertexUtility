@@ -3,7 +3,6 @@ param(
     [string]$AppId,
     [string]$InventoryPath = '',
     [string]$RulesPath = '',
-    [string]$ProtectedAppsPath = '',
     [string]$PolicyPath = '',
     [string]$OutputPath = ''
 )
@@ -191,13 +190,13 @@ function Add-TaskCandidates {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($RulesPath, $ProtectedAppsPath)
+Assert-RooIndustriesFixtureBuild @($RulesPath)
 try {
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $completeProperty = $inventory.PSObject.Properties['complete']
     if ($null -ne $completeProperty -and ($completeProperty.Value -isnot [bool] -or $completeProperty.Value -ne $true)) { throw ('The installed app list could not be read completely, so folders shared with other apps cannot be ruled out. Nothing was scanned. ' + (@(Get-RooIndustriesUninstallPropertyArray $inventory 'errors') -join ' ')).Trim() }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
-    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath
+    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog
     $rules = Read-RooIndustriesLeftoverRules $RulesPath
     $app = Find-RooIndustriesInstalledApp $inventory $AppId
     if ($null -eq $app) { throw "App id not found in inventory: $AppId" }

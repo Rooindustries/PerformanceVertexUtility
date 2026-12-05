@@ -6,8 +6,7 @@ param(
     [int]$ForegroundProcessId = 0,
     [string]$OutputPath = '',
     [string]$StateRoot = '',
-    [switch]$ConfirmApply,
-    [switch]$IncludeCommandLine
+    [switch]$ConfirmApply
 )
 
 $ErrorActionPreference = 'Stop'
@@ -263,8 +262,7 @@ try {
             -ProtectedCatalog $protectedCatalog `
             -SampleIntervalMilliseconds $SampleIntervalMilliseconds `
             -ForegroundProcessId $ForegroundProcessId `
-            -MaxDurationSecondsOverride $MaxDurationSeconds `
-            -IncludeCommandLine:$IncludeCommandLine
+            -MaxDurationSecondsOverride $MaxDurationSeconds
         $warning = New-RooIndustriesIssue 'PROCESS_GOVERNOR_DRY_RUN' 'Process governor session ran in dry-run mode. No process changes were applied.' 'info' 'performance.governor' $profileId $false 'Rerun with -ConfirmApply only after reviewing the governor preview.' $null
         $poll = [pscustomobject]@{
             pollIndex = 1
@@ -398,7 +396,7 @@ try {
     while ($true) {
         $pollIndex++
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
-        $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
+        $sample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds
         $sampledAt = Get-Date
         $pollWouldRestrain = New-Object System.Collections.Generic.List[object]
         $pollChanged = New-Object System.Collections.Generic.List[object]
@@ -633,7 +631,7 @@ try {
     }
 
     if ($activeRestraints.Count -gt 0) {
-        $finalSample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
+        $finalSample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds
         $finalPollIndex = $pollIndex + 1
         $finalPollStartedAtUtc = Get-RooIndustriesUtcStamp
         $finalProcessByKey = @{}

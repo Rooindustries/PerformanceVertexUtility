@@ -5,7 +5,6 @@ param(
     [string]$BackupRoot = '',
     [string[]]$ServiceName = @(),
     [string]$ServiceShimPath = '',
-    [uint32]$TimerPeriodMilliseconds = 1,
     [int]$TimerDurationMilliseconds = 250,
     [int]$TimeoutSeconds = 15,
     [string]$OutputPath = '',
@@ -27,7 +26,6 @@ try {
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId
-            TimerPeriodMilliseconds = $TimerPeriodMilliseconds
             TimerDurationMilliseconds = $TimerDurationMilliseconds
             TimeoutSeconds = $TimeoutSeconds
         }

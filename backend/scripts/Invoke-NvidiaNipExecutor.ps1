@@ -4,8 +4,6 @@ param(
     [string]$ProfileId = 'base-profile',
     [string]$CatalogPath = '',
     [string]$HardwareInventoryPath = '',
-    [string]$NvpiExecutablePath = '',
-    [string]$NipSourcePath = '',
     [string]$ExportPath = '',
     [string]$RollbackManifestPath = '',
     [ValidateSet('Preview','Mock','Real')]
@@ -92,7 +90,7 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockNvpiShimPath, $HardwareInventoryPath, $NvpiExecutablePath, $NipSourcePath)
+Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockNvpiShimPath, $HardwareInventoryPath)
 try {
     $requestedOutputPath = $OutputPath
     $OutputPath = ''
@@ -128,8 +126,6 @@ try {
         -ProfileId $ProfileId `
         -CatalogPath $CatalogPath `
         -HardwareInventoryPath $HardwareInventoryPath `
-        -NvpiExecutablePath $NvpiExecutablePath `
-        -NipSourcePath $NipSourcePath `
         -ExportPath $ExportPath) | ConvertFrom-Json
 
     $commands = Get-RooIndustriesPropertyValue $preview 'commands' $null
@@ -146,7 +142,6 @@ try {
             -ProfileId $ProfileId `
             -CatalogPath $CatalogPath `
             -HardwareInventoryPath $HardwareInventoryPath `
-            -NvpiExecutablePath $NvpiExecutablePath `
             -RollbackManifestPath $resolvedRequestedRollbackManifestPath `
             -ExportPath $effectiveRestoreExportPath) | ConvertFrom-Json
     }

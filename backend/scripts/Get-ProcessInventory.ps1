@@ -1,7 +1,3 @@
-param(
-    [switch]$IncludeCommandLine
-)
-
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
@@ -187,7 +183,7 @@ foreach ($proc in $rawProcesses) {
         executablePath = $proc.ExecutablePath
         fileDescription = Get-ProcessFileDescription $(if ($proc.ExecutablePath) { $proc.ExecutablePath } else { Get-ProcessImageFilePath ([int]$proc.ProcessId) })
         publisher = $null
-        commandLine = if ($IncludeCommandLine) { $proc.CommandLine } else { $null }
+        commandLine = $null
         category = $category
         protection = $protection
         roleTags = @(Get-RoleTags $category $proc.Name)

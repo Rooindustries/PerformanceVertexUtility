@@ -7,7 +7,6 @@ param(
     [string]$MockDeletionShimPath = '',
     [string]$AllowedOfficialExecutablePath = '',
     [string]$OfficialRunnerWorkingDirectory = '',
-    [string]$CancellationSignalPath = '',
     [string[]]$ExactTargetAllowlist = @(),
     [string]$RollbackManifestPath = '',
     [int]$TimeoutSeconds = 30,
@@ -76,7 +75,7 @@ function Test-RunnerPathInsideTemp {
     return [System.IO.Path]::GetFullPath($Path).StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockUninstallerShimPath, $MockDeletionShimPath, $CancellationSignalPath, $BackupsAndExportsCompleted)
+Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockUninstallerShimPath, $MockDeletionShimPath, $BackupsAndExportsCompleted)
 try {
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
@@ -94,7 +93,6 @@ try {
     $allowedOfficialExecutable = if ([string]::IsNullOrWhiteSpace($AllowedOfficialExecutablePath)) { '' } else { Resolve-RooIndustriesUninstallPath $AllowedOfficialExecutablePath $AllowedOfficialExecutablePath }
     $officialRunnerWorkingDirectory = if ([string]::IsNullOrWhiteSpace($OfficialRunnerWorkingDirectory)) { '' } else { [System.IO.Path]::GetFullPath($OfficialRunnerWorkingDirectory) }
     $officialExecutableAllowlisted = (-not [string]::IsNullOrWhiteSpace($commandExecutable) -and -not [string]::IsNullOrWhiteSpace($allowedOfficialExecutable) -and [System.IO.Path]::GetFullPath($commandExecutable).Equals([System.IO.Path]::GetFullPath($allowedOfficialExecutable), [System.StringComparison]::OrdinalIgnoreCase))
-    $cancellationRequested = (-not [string]::IsNullOrWhiteSpace($CancellationSignalPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesUninstallPath $CancellationSignalPath $CancellationSignalPath)))
     $workingDirectorySafe = Test-RunnerPathInsideTemp $officialRunnerWorkingDirectory
     $exactTargetsApproved = Test-ExactTargetAllowlist $items $ExactTargetAllowlist
 
@@ -113,7 +111,6 @@ try {
         (New-RooIndustriesBackendExecutorGate 'real-system-explicit-flag' 'Real-system explicit flag supplied' $realMode ((-not $realMode) -or [bool]$AllowRealSystemExecution) 'Real uninstall and cleanup runners require -AllowRealSystemExecution beyond confirmation.' $null),
         (New-RooIndustriesBackendExecutorGate 'official-executable-allowlist' 'Official executable exactly allowlisted' $realMode ((-not $realMode) -or $officialExecutableAllowlisted) 'Real runner mode requires the preview command executable to match the exact allowlist path.' ([pscustomobject]@{ commandExecutable = $commandExecutable; allowedOfficialExecutablePath = $allowedOfficialExecutable })),
         (New-RooIndustriesBackendExecutorGate 'official-runner-working-directory-safe' 'Official runner working directory isolated' $realMode ((-not $realMode) -or $workingDirectorySafe) 'Official runner working directory must be empty or under temp during validation.' ([pscustomobject]@{ workingDirectory = $officialRunnerWorkingDirectory })),
-        (New-RooIndustriesBackendExecutorGate 'cancellation-not-requested' 'Cancellation signal absent' $realMode ((-not $realMode) -or -not $cancellationRequested) 'Cancellation signal prevents official runner start.' ([pscustomobject]@{ cancellationSignalPath = $CancellationSignalPath })),
         (New-RooIndustriesBackendExecutorGate 'real-system-runner-implemented' 'Real-system runner implemented' $realMode $true 'Real runner path is implemented behind exact executable, approval, backup/export, timeout, cancellation, and log-capture gates.' $null)
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
@@ -243,7 +240,6 @@ try {
             leftoverRunnerAttemptedCount = @($runs | Where-Object { $_.runner -eq 'leftover-deletion' -and -not $_.skipped }).Count
             leftoverRunnerCompletedCount = @($runs | Where-Object { $_.runner -eq 'leftover-deletion' -and $_.completed -eq $true }).Count
             leftoverRunnerSkippedUntilOfficialUninstallSucceeded = @($runs | Where-Object { $_.runner -eq 'leftover-deletion' -and $_.skipped }).Count -gt 0
-            cancellationRequested = $cancellationRequested
             timeoutCount = @($runs | Where-Object { $_.result.timedOut -eq $true }).Count
             nonZeroExitCount = @($runs | Where-Object { $null -ne $_.result.exitCode -and [int]$_.result.exitCode -ne 0 }).Count
             focusStealPrevented = (@($runs | Where-Object { $_.result.invocation.focusStealPrevented -eq $false }).Count -eq 0)

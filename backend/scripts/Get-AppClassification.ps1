@@ -1,7 +1,6 @@
 param(
     [string]$InventoryPath = '',
     [string]$AppId = '',
-    [string]$ProtectedAppsPath = '',
     [string]$PolicyPath = '',
     [string]$OutputPath = ''
 )
@@ -9,11 +8,10 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 
-Assert-RooIndustriesFixtureBuild @($ProtectedAppsPath)
 try {
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
-    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath
+    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog
     $apps = New-Object System.Collections.Generic.List[object]
 
     foreach ($app in @(Get-RooIndustriesUninstallPropertyArray $inventory 'apps')) {
@@ -49,7 +47,7 @@ try {
         capturedAtUtc = Get-RooIndustriesUninstallUtcStamp
         source = 'local-read-only'
         inventoryPath = if ([string]::IsNullOrWhiteSpace($InventoryPath)) { $null } else { (Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath) }
-        protectedCatalogPath = Get-RooIndustriesProtectedAppsPath $ProtectedAppsPath
+        protectedCatalogPath = Get-RooIndustriesProtectedAppsPath
         policyPath = Get-RooIndustriesUninstallPolicyPath $PolicyPath
         summary = $summary
         apps = $appArray
@@ -63,7 +61,7 @@ try {
         capturedAtUtc = Get-RooIndustriesUninstallUtcStamp
         source = 'local-read-only'
         inventoryPath = if ([string]::IsNullOrWhiteSpace($InventoryPath)) { $null } else { $InventoryPath }
-        protectedCatalogPath = Get-RooIndustriesProtectedAppsPath $ProtectedAppsPath
+        protectedCatalogPath = Get-RooIndustriesProtectedAppsPath
         policyPath = Get-RooIndustriesUninstallPolicyPath $PolicyPath
         summary = [pscustomobject]@{ appCount = 0; protectedCount = 0; blockedByDefaultCount = 0 }
         apps = @()

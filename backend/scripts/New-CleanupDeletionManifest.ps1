@@ -3,7 +3,6 @@ param(
     [string]$AppId = '',
     [string]$InventoryPath = '',
     [string[]]$ItemId = @(),
-    [switch]$IncludeNonDefault,
     [string]$PolicyPath = '',
     [string]$OutputPath = '',
     [string]$FixtureDataRoot = '',
@@ -34,14 +33,12 @@ function Get-ScanResult {
 function Test-ItemIncluded {
     param(
         [object]$Item,
-        [string[]]$ItemIds,
-        [bool]$IncludeNonDefault
+        [string[]]$ItemIds
     )
     if ([bool](Get-RooIndustriesUninstallPropertyValue $Item 'protected' $false)) { return $false }
     if ($ItemIds.Count -gt 0) {
         return ($ItemIds -contains [string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' ''))
     }
-    if ($IncludeNonDefault) { return $true }
     return [bool](Get-RooIndustriesUninstallPropertyValue $Item 'defaultSelected' $false)
 }
 
@@ -69,7 +66,7 @@ try {
     $selected = New-Object System.Collections.Generic.List[object]
     $excluded = New-Object System.Collections.Generic.List[object]
     foreach ($item in @(Get-RooIndustriesUninstallPropertyArray $scan 'items')) {
-        if (Test-ItemIncluded $item $ItemId ([bool]$IncludeNonDefault)) {
+        if (Test-ItemIncluded $item $ItemId) {
             $selected.Add($item) | Out-Null
         } else {
             $excluded.Add([pscustomobject]@{

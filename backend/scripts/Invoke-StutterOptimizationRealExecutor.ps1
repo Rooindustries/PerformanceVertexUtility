@@ -5,7 +5,6 @@ param(
     [string]$BackupRoot = '',
     [string[]]$ServiceName = @(),
     [string]$ServiceShimPath = '',
-    [uint32]$TimerPeriodMilliseconds = 1,
     [int]$TimerDurationMilliseconds = 250,
     [int]$TimeoutSeconds = 15,
     [string]$OutputPath = '',
@@ -115,7 +114,7 @@ try {
     switch ($OptimizationId) {
         'timer-resolution' {
             if ($canRunReal) {
-                $timerResult = Invoke-RooIndustriesBackendPowerShellShim -ShimPath (Join-Path $PSScriptRoot 'Invoke-TimerResolutionSession.ps1') -Arguments @('-PeriodMilliseconds', [string]$TimerPeriodMilliseconds, '-DurationMilliseconds', [string]$TimerDurationMilliseconds) -TimeoutSeconds $TimeoutSeconds
+                $timerResult = Invoke-RooIndustriesBackendPowerShellShim -ShimPath (Join-Path $PSScriptRoot 'Invoke-TimerResolutionSession.ps1') -Arguments @('-PeriodMilliseconds', '1', '-DurationMilliseconds', [string]$TimerDurationMilliseconds) -TimeoutSeconds $TimeoutSeconds
                 $timerJson = $null
                 try { $timerJson = ([string](Get-RooIndustriesPropertyValue $timerResult 'stdout' '') | ConvertFrom-Json) } catch { $timerJson = $null }
                 $sequence.Add([pscustomobject]@{ order = 1; step = 'timer-resolution-bounded-session'; result = $timerResult; parsedResult = $timerJson; completed = ($timerResult.exitCode -eq 0 -and $timerResult.timedOut -ne $true) }) | Out-Null

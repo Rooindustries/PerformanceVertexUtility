@@ -1,7 +1,6 @@
 param(
     [string]$ProfilePath = '',
     [string]$TargetGameProcessName = '',
-    [switch]$IncludeCommandLine,
     [string]$OutputPath = ''
 )
 
@@ -23,11 +22,7 @@ try {
     $protectedCatalog = Read-RooIndustriesJsonFile $protectedCatalogPath
 
     $inventoryScript = Join-Path $PSScriptRoot 'Get-ProcessInventory.ps1'
-    if ($IncludeCommandLine) {
-        $inventory = & $inventoryScript -IncludeCommandLine | ConvertFrom-Json
-    } else {
-        $inventory = & $inventoryScript | ConvertFrom-Json
-    }
+    $inventory = & $inventoryScript | ConvertFrom-Json
 
     $classified = New-Object System.Collections.Generic.List[object]
     foreach ($proc in @(Get-RooIndustriesPropertyArray $inventory 'processes')) {
@@ -44,7 +39,7 @@ try {
             executablePath = Get-RooIndustriesPropertyValue $proc 'executablePath' $null
             fileDescription = Get-RooIndustriesPropertyValue $proc 'fileDescription' $null
             publisher = Get-RooIndustriesPropertyValue $proc 'publisher' $null
-            commandLine = if ($IncludeCommandLine) { Get-RooIndustriesPropertyValue $proc 'commandLine' $null } else { $null }
+            commandLine = $null
             category = [string](Get-RooIndustriesPropertyValue $proc 'category' 'unknown')
             protection = [string](Get-RooIndustriesPropertyValue $proc 'protection' 'unknown')
             classification = $info.classification

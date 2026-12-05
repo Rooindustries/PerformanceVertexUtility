@@ -2,7 +2,6 @@ param(
     [Parameter(Mandatory = $true)]
     [string[]]$AppId,
     [string]$InventoryPath = '',
-    [string]$ProtectedAppsPath = '',
     [string]$PolicyPath = '',
     [string]$OutputPath = ''
 )
@@ -111,11 +110,10 @@ function Get-OfficialCommandPreview {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @($ProtectedAppsPath)
 try {
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
-    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath
+    $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog
     $commands = New-Object System.Collections.Generic.List[object]
     $errors = New-Object System.Collections.Generic.List[object]
 
