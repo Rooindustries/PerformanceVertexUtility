@@ -29,7 +29,6 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action
 $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
-$decideJournal={param($Saved) Assert-RooIndustriesFixtureSource $JournalPath @([string]$Saved.plan.fixtureRoot,[string]$Saved.plan.fixtureUninstallKey)}
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowFixtureExecution','FixtureClaimRoot','TimeoutSeconds'
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
@@ -39,11 +38,12 @@ try {
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
         if(-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Apply requires the reviewed plan path and SHA-256.'}
-        $input=Read-RooIndustriesOperationJson $InputPath $ReviewSha256 -Decide {param($Saved) Assert-RooIndustriesFixtureSource $InputPath @([string]$Saved.data.fixtureRoot,[string]$Saved.data.fixtureUninstallKey)}
+        $input=Read-RooIndustriesOperationJson $InputPath $ReviewSha256 -Kind bulk-plan
+        $null=Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal -Optional
         $plan=$input.data.data
         if($input.data.status -ne 'preview' -or $plan.kind -ne 'bulk-uninstall-plan'){throw 'Input is not a successful bulk removal preview.'}
     } else {
-        $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
+        $journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal).data
         if($journal.kind -ne 'bulk-uninstall-journal'){throw 'Input is not a bulk uninstall journal.'}
         $plan=$journal.plan
     }
@@ -65,7 +65,7 @@ try {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
         else {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
-            $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
+            $journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
             $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
             $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
@@ -89,8 +89,8 @@ try {
     } elseif(-not $ConfirmApply) {$result.status='preview';$result.data=$plan}
     else {
         $lease=Lock-RooIndustriesOperation $JournalPath
-        if(Test-Path -LiteralPath $JournalPath) {
-            $journal=(Read-RooIndustriesOperationJson $JournalPath -Decide $decideJournal).data
+        $journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal -Optional).data
+        if($journal) {
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}

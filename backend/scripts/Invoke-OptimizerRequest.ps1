@@ -16,12 +16,7 @@ try {
             behavior='Select exact installed app IDs to create a reviewed sequential removal plan. Leftover deletion requires a separate fresh review.'}|ConvertTo-Json}
         return
     }
-    $request=(Read-RooIndustriesOperationJson $RequestPath -Decide {
-        param($Saved)
-        $fixture=@('fixtureRoot','allowFixtureExecution','inventoryPath','timeoutSeconds'|Where-Object {$null -ne $Saved.PSObject.Properties[$_]})
-        Assert-RooIndustriesFixtureBuild -Data $fixture
-        Assert-RooIndustriesFixtureSource $RequestPath @($Saved.fixtureRoot,$Saved.allowFixtureExecution)
-    }).data
+    $request=(Read-RooIndustriesOperationJson $RequestPath -Kind optimizer-request).data
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]

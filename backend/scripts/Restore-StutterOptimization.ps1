@@ -12,9 +12,8 @@ Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply
 try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
-    $manifest = Read-RooIndustriesJsonFile $manifestPath
+    $manifest = (Read-RooIndustriesOperationJson $manifestPath -Kind stutter-rollback).data
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
-    Assert-RooIndustriesFixtureBuild -Data @($fixtureRoot)
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
         $rootIsTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse

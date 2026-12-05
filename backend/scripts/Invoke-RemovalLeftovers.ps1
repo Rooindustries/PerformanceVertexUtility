@@ -20,8 +20,7 @@ try {
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
     $null=Get-RooIndustriesMarkerKey $FixtureMarkerKey
     $uninstallKey=if($FixtureUninstallKey){Assert-RooIndustriesFixtureKey $FixtureUninstallKey}else{''}
-    $queue=(Read-RooIndustriesOperationJson $QueueJournalPath -Decide {param($Saved) Assert-RooIndustriesFixtureSource $QueueJournalPath @([string]$Saved.plan.fixtureRoot,[string]$Saved.plan.fixtureUninstallKey)}).data
-    $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
+    $queue=(Read-RooIndustriesOperationJson $QueueJournalPath -Kind bulk-journal).data
     if($queue.kind -ne 'bulk-uninstall-journal'){throw 'A bulk removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
     $entries=@($queue.plan.entries|Where-Object {$_.appId -ceq $AppId})
@@ -29,6 +28,7 @@ try {
     if($entries.Count -ne 1 -or $states.Count -ne 1){throw 'App identity is not unique in the removal journal.'}
     $entry=$entries[0];$state=$states[0]
     if($entry.protected -or -not $state.registrationAbsent -or $state.state -notin @('removed','already-absent')){throw 'Official removal must be reconciled before leftover cleanup.'}
+    $removedFrom=@([string]$queue.plan.fixtureRoot,[string]$queue.plan.fixtureUninstallKey)
     if(($removedFrom[0] -or $removedFrom[1]) -and -not $AllowFixtureExecution){throw 'Disposable plans require AllowFixtureExecution.'}
     if($removedFrom[0]){$removedFrom[0]=Assert-RooIndustriesBulkFixtureRoot $removedFrom[0]}
     $present=Test-RooIndustriesBulkAppPresent $entry.identity @removedFrom

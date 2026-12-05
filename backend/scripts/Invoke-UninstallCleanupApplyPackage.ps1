@@ -192,11 +192,11 @@ try {
     } else { [System.IO.Path]::GetFullPath($BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { [System.IO.Path]::GetFullPath($RollbackManifestPath) }
     $replayingSavedRun = $false
-    if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
-        try {
-            $saved = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
-            $replayingSavedRun = $saved.appId -ceq $appId -and $saved.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.cleanupManifestSha256 -eq $cleanupInput.sha256
-        } catch { $replayingSavedRun = $false }
+    try {
+        $saved = Read-RooIndustriesOperationJson $resolvedRollbackManifestPath -Kind cleanup-rollback -Optional
+        $replayingSavedRun = $hasOfficialCommand -and $null -ne $saved -and $saved.data.appId -ceq $appId -and $saved.data.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.data.cleanupManifestSha256 -eq $cleanupInput.sha256
+    } catch {
+        if (Test-RooIndustriesFixtureRefusal $_) { throw }
     }
 
     $safeTargets = $true
@@ -246,8 +246,8 @@ try {
     if ($canApply) {
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         $lock = [System.IO.FileStream]::new($resolvedRollbackManifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
-        if (Test-Path -LiteralPath $resolvedRollbackManifestPath) {
-            $existing = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
+        $existing = (Read-RooIndustriesOperationJson $resolvedRollbackManifestPath -Kind cleanup-rollback -Optional).data
+        if ($null -ne $existing) {
             if ($existing.appId -cne $appId -or $existing.officialPreviewSha256 -ne $officialInput.sha256 -or $existing.cleanupManifestSha256 -ne $cleanupInput.sha256) { throw 'Recovery path already belongs to another operation.' }
             $journal = $existing
             $reused = $true
@@ -348,6 +348,7 @@ try {
         }
     }
 } catch {
+    if (Test-RooIndustriesFixtureRefusal $_) { throw }
     $status = if ($executionStarted) { 'partial' } else { 'failed' }
     $errors = @((New-RooIndustriesUninstallIssue 'CLEANUP_APPLY_PACKAGE_FAILED' $_.Exception.Message 'error' 'apps.uninstallCleanupApplyPackage' $appId $true 'Inspect the recovery journal before retrying or restoring.' $null))
     if ($null -ne $journal -and -not $reused) {
