@@ -120,11 +120,9 @@ var
   Calls: AnsiString;
 begin
   SaveStringToFile(ProofWork + '\prepare.txt', 'returned=' + IntToStr(Ord(ProofReturned)) + #13#10 + 'result=' + ProofResult + #13#10 + 'suspended=' + IntToStr(Ord(GovernorSuspended)) + #13#10 + 'refusal=' + SetupFolderRefusal, False);
-  if SetupFolder <> '' then
-  begin
-    LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
-    SaveStringToFile(ProofWork + '\calls.txt', String(Calls), False);
-  end;
+  Calls := '';
+  if SetupFolder <> '' then LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
+  SaveStringToFile(ProofWork + '\calls.txt', String(Calls), False);
   ProductDeinitializeSetup();
   ProofOverride(HKCU, 0);
   ProofClose(ProofUserKey);

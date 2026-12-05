@@ -126,7 +126,9 @@ try {
         $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('try{. '''+(Join-Path $dev ('backend\scripts\'+$site[0]))+''';'+$site[1]+' '''';''USED''}catch{$_.Exception.Message}') 2>&1|Out-String
         Check ($text -like '*because its install folder is not protected*') ($site[1]+' refuses the state folder of an install folder a standard user can change') $text
     }
+    $ErrorActionPreference='Continue'
     $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $dev 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $dev -StatePath (Join-Path $dev 'setup\governor-suspended.json') 2>&1|Out-String
+    $ErrorActionPreference='Stop'
     Check ($LASTEXITCODE -ne 0 -and $text -like '*because its install folder is not protected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
 } finally {
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){Uninstall $app.FullName}

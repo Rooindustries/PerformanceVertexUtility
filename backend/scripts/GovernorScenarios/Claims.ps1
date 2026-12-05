@@ -752,6 +752,8 @@ function Test-ScenarioClaimsUnprotectedRepoRefused {
     $path=Copy-Probe 'ClaimsUnprotectedRepo.exe'
     $repo=Join-Path $script:scenarioRoot 'unprotected-repo'
     [IO.Directory]::CreateDirectory((Join-Path $repo 'backend\state'))|Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $repo 'backend\profiles'))|Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination (Join-Path $repo 'backend\profiles')
     Assert-Refused {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} 'because its install folder is not protected' 'Saving a rule refuses session records under an install folder that is not protected'
 }
 
