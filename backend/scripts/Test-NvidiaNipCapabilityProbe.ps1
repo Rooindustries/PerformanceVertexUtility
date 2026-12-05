@@ -96,7 +96,7 @@ try {
     }
 
     $success = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -NvpiExecutablePath $shimExe -ExportPath $exportPath -AllowReadOnlyNvpiProbe -PreserveProbeArtifacts)
-    if ($success.status -eq 'success' -and $success.capabilities.realNvpiProcessRunnerImplemented -eq $true -and $success.capabilities.elevationHelperExists -eq $true -and $success.capabilities.realNvpiHelpProbeAttempted -eq $true -and $success.capabilities.realNvpiExportProbeAttempted -eq $true -and $success.capabilities.realNvpiExportSucceeded -eq $true -and $success.capabilities.realNvpiImportAttempted -eq $false -and $success.summary.focusStealPrevented -eq $true -and $success.summary.stdoutCaptured -eq $true -and $success.summary.stderrCaptured -eq $true -and (Test-Path -LiteralPath $exportPath)) {
+    if ($success.status -eq 'success' -and $success.capabilities.realNvpiProcessRunnerImplemented -eq $true -and $success.capabilities.realNvpiHelpProbeAttempted -eq $true -and $success.capabilities.realNvpiExportProbeAttempted -eq $true -and $success.capabilities.realNvpiExportSucceeded -eq $true -and $success.capabilities.realNvpiImportAttempted -eq $false -and $success.summary.focusStealPrevented -eq $true -and $success.summary.stdoutCaptured -eq $true -and $success.summary.stderrCaptured -eq $true -and (Test-Path -LiteralPath $exportPath)) {
         Add-Pass 'NVIDIA capability probe runs real hidden process help/export checks and captures stdout/stderr without import'
     } else {
         Add-Failure 'NVIDIA capability probe did not prove real hidden help/export capability'

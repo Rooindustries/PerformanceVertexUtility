@@ -253,6 +253,8 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText($request,(@{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder;outputPath=$out}|ConvertTo-Json -Compress))
         $savedRequest=Join-Path $caseRoot 'saved-request.json'
         [IO.File]::WriteAllText($savedRequest,(@{schemaVersion=1;appIds=@('fixture');allowFixtureExecution=$true;outputPath=$out}|ConvertTo-Json -Compress))
+        $inventoryRequest=Join-Path $caseRoot 'inventory-request.json'
+        [IO.File]::WriteAllText($inventoryRequest,(@{schemaVersion=1;appIds=@('fixture');inventoryPath=$probe;outputPath=$out}|ConvertTo-Json -Compress))
         $reviewedPlan=Join-Path $caseRoot 'reviewed-plan.json'
         [IO.File]::WriteAllText($reviewedPlan,(@{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='fixture';owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$folder;entries=@()}}|ConvertTo-Json -Depth 6 -Compress))
         $reviewedSha=(Get-FileHash -LiteralPath $reviewedPlan -Algorithm SHA256).Hash
@@ -316,12 +318,7 @@ if($Scenario -eq 'RequestFiles'){
             @('Restore-NvidiaNipProfile.ps1','-HardwareInventoryPath',$shim),
             @('Invoke-NvidiaNipCapabilityProbe.ps1','-NvpiExecutablePath',$shim),
             @('Invoke-NvidiaNipCapabilityProbe.ps1','-PreserveProbeArtifacts'),
-            @('Invoke-UninstallCleanupRunners.ps1','-ExecutorMode','Mock','-MockUninstallerShimPath',$shim),
-            @('Invoke-UninstallCleanupRunners.ps1','-MockDeletionShimPath',$shim),
-            @('Invoke-UninstallCleanupRunners.ps1','-BackupsAndExportsCompleted'),
             @('Preview-LeftoverScan.ps1','-AppId','fixture','-RulesPath',$shim),
-            @('Measure-RooIndustriesBackendFootprint.ps1','-ReadyPath',(Join-Path $caseRoot 'ready.txt')),
-            @('Measure-RooIndustriesBackendFootprint.ps1','-BudgetProfilePath',$shim),
             @('Invoke-CleanupExclusions.ps1','-DotNetPath',$shim),
             @('Invoke-ProtectedGameSession.ps1','-Action','Status','-DotNetPath',$shim),
             @('Invoke-ProtectedGameSession.ps1','-Action','Status','-HostDirectory',$folder),
@@ -350,7 +347,22 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-NvidiaNipExecutor.ps1','-CatalogPath',$probe),
             @('Preview-NvidiaNipProfile.ps1','-CatalogPath',$probe),
             @('Restore-NvidiaNipProfile.ps1','-CatalogPath',$probe),
-            @('Invoke-ProcessPolicyWorker.ps1','-Action','Status','-PolicyRoot',(Join-Path $caseRoot 'policy'),'-DotNetPath',$shim)
+            @('Invoke-ProcessPolicyWorker.ps1','-Action','Status','-PolicyRoot',(Join-Path $caseRoot 'policy'),'-DotNetPath',$shim),
+            @('Get-GameTuneSessionStatus.ps1','-SessionId','fixture'),
+            @('Get-GameTuneSessionStatus.ps1','-SessionPath',$probe),
+            @('Get-ProcessGovernorSessionStatus.ps1','-SessionId','fixture'),
+            @('Get-ProcessGovernorSessionStatus.ps1','-SessionPath',$probe),
+            @('New-UninstallCleanupExecutionPlan.ps1','-AppId','fixture','-OfficialPreviewPath',$probe),
+            @('New-UninstallCleanupExecutionPlan.ps1','-AppId','fixture','-CleanupManifestPath',$probe),
+            @('New-BulkUninstallPlan.ps1','-AppId','fixture','-InventoryPath',$probe),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$inventoryRequest),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$probe,'-TimeoutSeconds','5'),
+            @('Invoke-NvidiaNipCapabilityProbe.ps1','-ExportPath',(Join-Path $caseRoot 'probe.nip')),
+            @('Invoke-NvidiaNipCapabilityProbe.ps1','-TimeoutSeconds','5'),
+            @('Invoke-NvidiaNipExecutor.ps1','-TimeoutSeconds','5'),
+            @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','timer-resolution','-TimerDurationMilliseconds','50'),
+            @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','power-plan','-TimeoutSeconds','5'),
+            @('Build-StandbyMemoryHelper.ps1','-TimeoutSeconds','5')
         )
         foreach($case in $scriptCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
@@ -413,6 +425,20 @@ if($Scenario -eq 'RequestFiles'){
         try {$output=Invoke-Shipped $shipped $inventory} finally {[Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_BACKEND_ROOT',$savedBackend,'Process')}
         Assert ((Test-Refused $output) -and (Get-TreeState $caseRoot) -ceq $treeBefore) 'A release install refuses a fixture input while an environment override points at a development helper'
         Assert (-not (Test-Path -LiteralPath ('HKCU:\'+$key)) -and -not (Test-Path -LiteralPath ('HKLM:\'+$key))) 'Refused fixture inputs to the shipped scripts create no registry key'
+        $background=@(foreach($name in 'RooFixtureUpdater','RooFixtureWebHelper'){
+            $exe=Join-Path $caseRoot ($name+'.exe');Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $exe
+            $process=Start-Process -FilePath $exe -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$process.PriorityClass='AboveNormal';$process
+        })
+        try {
+            $generation=[Guid]::NewGuid().ToString('N')
+            $applyJournal=Join-Path $caseRoot 'recovery\process-profile-apply.json'
+            Write-RooIndustriesOperationJson @{path=(Join-Path $caseRoot ('recovery\process-profile-backups\'+$generation+'\backup.json'));generation=$generation} $applyJournal
+            $applied=(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Apply-ProcessProfile.ps1') -ConfirmApply -Preset lower -RecoveryJournal $applyJournal -RecoveryGeneration $generation) -join "`n"|ConvertFrom-Json
+            $lowered=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
+            $restored=(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Restore-ProcessProfileBackup.ps1') -BackupPath $applied.backup.location -ConfirmApply) -join "`n"|ConvertFrom-Json
+            $after=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
+            Assert (($lowered -join ',') -ceq 'BelowNormal,BelowNormal' -and ($after -join ',') -ceq 'AboveNormal,AboveNormal' -and -not @($applied.errors).Count -and -not @($restored.errors).Count) 'A release install applies the Lower preset the way the app asks and restores it'
+        } finally {foreach($process in $background){if(-not $process.HasExited){$process.Kill();$process.WaitForExit()}}}
     } finally {
         if($listening){$opens.stop=$true;$stopper=[IO.Pipes.NamedPipeClientStream]::new('.',$probeName,[IO.Pipes.PipeDirection]::In);try {$stopper.Connect(5000)} catch {} finally {$stopper.Dispose()};$null=$listening.AsyncWaitHandle.WaitOne(5000);$listener.Dispose()}
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}

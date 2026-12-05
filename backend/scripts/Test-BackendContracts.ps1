@@ -145,7 +145,6 @@ $requiredFiles = @(
     'backend\scripts\Invoke-NvidiaNipExecutor.ps1',
     'backend\scripts\Test-NvidiaNipExecutor.ps1',
     'backend\scripts\Invoke-NvidiaNipCapabilityProbe.ps1',
-    'backend\scripts\Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1',
     'backend\scripts\Test-NvidiaNipCapabilityProbe.ps1',
     'backend\scripts\StutterOptimization.Common.ps1',
     'backend\scripts\Preview-StutterOptimization.ps1',

@@ -612,17 +612,14 @@ try{
     $path=Join-Path $directory ($name+'.exe');Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $path|Out-Null
     $fixtureOwned=Start-OwnedProcess -FilePath $path -ArgumentList '-t 127.0.0.1' -Purpose background-fixture;$script:fixtures.Add($fixtureOwned);$fixtureOwned.process
    })
-   $profile=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $install 'backend\profiles\game-session.profile.json')))|ConvertFrom-Json
-   $profile.profileId='shipped-fixture';$profile.protectedCatalogPath=Join-Path $install 'backend\profiles\protected-processes.json'
-   $profile.foregroundGame.processNames=@('RooFixtureGame.exe');$profile.targetGames=@([pscustomobject]@{gameId='fixture';processNames=@('RooFixtureGame.exe')})
-   $profile.rules=@([pscustomobject]@{ruleId='fixture-background';enabled=$true;match=@{processNames=@('RooFixtureUpdater.exe','RooFixtureWebHelper.exe','RooFixtureGame.exe','MsMpEng.exe')};action=@{actionType='setPriority';priorityClass='BelowNormal'};risk='low'})
-   $profilePath=Join-Path $directory ('profile-'+$nonce+'.json');New-HarnessText $profilePath ($profile|ConvertTo-Json -Depth 40) 'background-profile'|Out-Null
    $state=Join-Path $script:Harness.Root ('pf-'+$nonce);New-HarnessDirectory $state 'background-state'|Out-Null
    foreach($preset in 'lower','placement'){
     foreach($fixture in @($fixtureProcesses|Where-Object ProcessName -in 'RooFixtureUpdater','RooFixtureWebHelper')){$fixture.PriorityClass='AboveNormal';[RooIndustriesBackgroundOracle]::SetIo($fixture,1);[RooIndustriesBackgroundOracle]::SetMemory($fixture,3)}
     $originals=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-before.json') $originals
-    $preview=ShippedProfileCall 'Preview-ProcessProfile' @{ProfilePath=$profilePath;Preset=$preset};Save ($preset+'-preview.json') $preview
-    $apply=ShippedProfileCall 'Apply-ProcessProfile' @{ProfilePath=$profilePath;Preset=$preset;StateRoot=$state;ConfirmApply=$true};Save ($preset+'-apply.json') $apply
+    $preview=ShippedProfileCall 'Preview-ProcessProfile' @{Preset=$preset};Save ($preset+'-preview.json') $preview
+    $generation=[Guid]::NewGuid().ToString('N');$applyJournal=Join-Path $state ($preset+'\process-profile-apply.json')
+    Write-RooIndustriesOperationJson @{path=(Join-Path $state ($preset+'\process-profile-backups\'+$generation+'\backup.json'));generation=$generation} $applyJournal
+    $apply=ShippedProfileCall 'Apply-ProcessProfile' @{ConfirmApply=$true;Preset=$preset;RecoveryJournal=$applyJournal;RecoveryGeneration=$generation};Save ($preset+'-apply.json') $apply
     $placement=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-after.json') $placement
     if(-not$apply.backup.location){throw 'Background fixture Apply saved no originals.'}
     $restore=ShippedProfileCall 'Restore-ProcessProfileBackup' @{BackupPath=$apply.backup.location;ConfirmApply=$true};Save ($preset+'-restore.json') $restore

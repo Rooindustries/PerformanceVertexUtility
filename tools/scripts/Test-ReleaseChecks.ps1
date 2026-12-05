@@ -98,6 +98,10 @@ try {
     Assert (Refuses { New-Stage $copy 'absent' } 'not in backend.scripts') 'The build refuses a list entry that is not a script in the repository'
     [IO.File]::WriteAllText($list, $all + "Test-Planted.ps1`n")
     Assert (Refuses { Get-ReleaseScriptNames $copy } 'scenario, test or developer script') 'The release list itself cannot name a test script'
+    foreach ($retired in @('Invoke-UninstallCleanupRunners.ps1', 'Measure-RooIndustriesBackendFootprint.ps1', 'Start-RooIndustriesResidentSessionHost.ps1', 'ResidentSessionHost.Common.ps1')) {
+        [IO.File]::WriteAllText($list, $all + $retired + "`n")
+        Assert (Refuses { Get-ReleaseScriptNames $copy } 'scenario, test or developer script') ('The release list cannot name ' + $retired + ', which nothing in the product runs')
+    }
     [IO.File]::WriteAllText($list, $all)
     foreach ($case in @(@('0.10.0-beta', '0.9.0-beta', 1), @('0.9.0-beta', '0.10.0-beta', -1), @('0.10.0-beta', '0.10.0-beta', 0), @('0.10.0', '0.10.0-beta', 1), @('1.0.0-beta', '0.99.9', 1), @('0.9.1-beta', '0.9.0-beta', 1))) {
         Assert ((Compare-ReleaseVersion $case[0] $case[1]) -eq $case[2]) ('Version ' + $case[0] + ' compares as ' + $case[2] + ' against ' + $case[1])
