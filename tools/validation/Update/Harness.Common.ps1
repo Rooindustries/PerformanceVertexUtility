@@ -811,7 +811,7 @@ public static class RooIndustriesHarnessKey {
 }
 '@
 }
-function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path,[string]$Purpose){
+function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path,[string]$Purpose,$Metadata=$null){
  $part=[pscustomobject]@{Kind=$Kind;Path=$Path;Identity=$null;Entry=$null}
  $AppData.Entries.Add($part)
  switch($Kind){
@@ -819,20 +819,20 @@ function Add-HarnessAppDataPart($AppData,[string]$Kind,[string]$Path,[string]$Pu
   'file'{$probe=[RooIndustriesValidationOwnership.ProbeFile]::Text((Get-HarnessLongPath $Path),'');try{$probe.Identity.path=(Get-HarnessPlainPath $Path);$part.Identity=$probe.Identity}finally{$probe.Dispose()}}
   'machine-key'{if(-not[RooIndustriesHarnessKey]::CreateNew($Path)){throw ('The fixture registry key already exists; it will not be reused: '+$Path)};$part.Identity=@{path=$Path}}
  }
- $part.Entry=Add-HarnessEntry $Kind $part.Identity $Purpose 'invocation'
+ $part.Entry=Add-HarnessEntry $Kind $part.Identity $Purpose 'invocation' $Metadata
 }
 function New-HarnessAppData([string]$Name){
  $appData=[pscustomobject]@{Data=$null;Entries=[Collections.Generic.List[object]]::new();Previous=@($env:ROO_INDUSTRIES_TEST_DATA_ROOT,$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT)}
  try{
   $marked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-'+$Name+'-'+$script:Harness.Nonce)
-  Add-HarnessAppDataPart $appData 'folder' $marked ($Name+'-fixture')
+  Add-HarnessAppDataPart $appData 'folder' $marked ($Name+'-fixture') @{emptyOnly=$true}
   Add-HarnessAppDataPart $appData 'file' (Join-Path $marked 'roo-industries-fixture.marker') ($Name+'-marker')
   $appData.Data=Join-Path $marked 'data';Add-HarnessAppDataPart $appData 'folder' $appData.Data ($Name+'-data')
   $key='Software\RooIndustriesAppFixture-'+[Guid]::NewGuid().ToString('N')
   if(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Add-HarnessAppDataPart $appData 'machine-key' $key ($Name+'-key')}
   $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$appData.Data;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$key
   return $appData
- }catch{Remove-HarnessAppData $appData;throw}
+ }catch{$failure=$_.Exception.Message;try{Remove-HarnessAppData $appData}catch{throw ($failure+' Cleanup also failed: '+$_.Exception.Message)};throw}
 }
 function Remove-HarnessAppData($AppData){
  if(-not$AppData){return}
