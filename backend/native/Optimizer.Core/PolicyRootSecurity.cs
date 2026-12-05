@@ -50,7 +50,7 @@ public static class PolicyRootSecurity
     private const int GenericAll = 0x10000000, GenericWrite = 0x40000000;
     private const FileSystemRights WriteRights = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes |
         FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.WriteAttributes | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
-    private const FileSystemRights RootRights = FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+    private const FileSystemRights RootRights = FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
     private const int StrayLimit = 200;
     private const int CopyBuffer = 1 << 18;
     private static readonly JsonSerializerOptions ManifestJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -959,6 +959,18 @@ public static class PolicyRootSecurity
         FileSystemSecurity security = directory ? new DirectorySecurity() : new FileSecurity();
         security.SetSecurityDescriptorBinaryForm(descriptor);
         return Trusted(security.GetOwner(typeof(SecurityIdentifier))) && Writers(security) is null;
+    }
+
+    internal static bool SharedFolder(string folder)
+    {
+        try
+        {
+            if (!AdministratorOnlyEntry(folder, true)) return false;
+            for (var entry = Path.GetDirectoryName(folder); entry is not null; entry = Path.GetDirectoryName(entry))
+                if (!ProtectedRoot(entry)) return false;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
 
     internal static bool ProtectedRoot(string root)

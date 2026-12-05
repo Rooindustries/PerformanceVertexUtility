@@ -259,6 +259,8 @@ begin
     end;
     RunGovernorSetup('Resume');
     Result := 'Setup could not stop the Governor safely, so no files were changed. Restart Windows and run setup again.';
+    if TempRefusal <> '' then
+      Result := TempRefusal + ' No files were changed.';
   end
   else
     GovernorSuspended := True;
@@ -295,6 +297,7 @@ begin
     else
       DelTree(SetupFolder, True, True, True);
   end;
+  RemoveHelperTemp;
   if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -358,9 +361,12 @@ begin
     end;
     if LoadStringFromFile(LogPath, Output) then Log(String(Output));
     DelTree(Folder, True, True, True);
+    RemoveHelperTemp;
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
+    else if (Code <> 0) and (TempRefusal <> '') then
+      SuppressibleMsgBox(TempRefusal + ' The Governor was not removed.', mbError, MB_OK, IDOK)
     else if (Code <> 0) and (ScriptRefusal <> '') then
       SuppressibleMsgBox(ScriptRefusal + ' The Governor was not removed; remove the extra permissions from that folder, then run the uninstaller again.', mbError, MB_OK, IDOK)
     else if Code <> 0 then

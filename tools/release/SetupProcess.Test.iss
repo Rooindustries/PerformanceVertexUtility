@@ -53,6 +53,20 @@ begin
     Result := False;
     exit;
   end;
+  if ExpandConstant('{param:wide}') <> '' then
+  begin
+    Code := 0;
+    try
+      Ran := RunPowerShellFile(ExpandConstant('{param:wide}') + '\temp-probe.ps1', '', ExpandConstant('{param:wide}'), '', 60000, Code);
+      Note('wide ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
+    except
+      Note('wide refused ' + TempRefusal);
+    end;
+    RemoveHelperTemp;
+    SaveStringsToFile(Work + '\wide-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
   if ExpandConstant('{param:migration}') = '1' then
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');

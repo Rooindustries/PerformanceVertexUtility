@@ -17,6 +17,9 @@ $local=[Environment]::GetFolderPath('LocalApplicationData')
 $work=Join-Path $env:ProgramFiles ('roo-industries-setup-check-'+$id)
 $appRoot=Join-Path $work 'Roo Industries café 日本'
 $policyRoot=Join-Path $local ('RooIndustriesSetupCheck-'+$id+' café 日本\process-rules')
+$helperTemp=Join-Path $env:ProgramData 'RooIndustriesOptimizationSuite\temp'
+$helperRoot=Split-Path $helperTemp
+$helperRootMade=-not (Test-Path -LiteralPath $helperRoot)
 function New-TaskName{return 'RooIndustriesOptimizationSuite.ProcessRules.'+[Guid]::NewGuid().ToString('N').Substring(0,20).ToUpperInvariant()}
 $taskName=New-TaskName
 $untrustedName=New-TaskName
@@ -31,7 +34,7 @@ $conhost=Join-Path $env:SystemRoot 'System32\conhost.exe'
 $ping=Join-Path $env:SystemRoot 'System32\PING.EXE'
 $request=Join-Path $policyRoot 'worker-request.json'
 $policyParent=Split-Path $policyRoot -Parent
-if((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $policyParent)){Check $false 'The setup fallback fixture paths are absent' 'Refusing to reuse an existing folder';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
+if((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $policyParent) -or (Test-Path -LiteralPath $helperTemp)){Check $false 'The setup fallback fixture paths are absent' 'Refusing to reuse an existing folder';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
 New-Item -ItemType Directory -Path $work,$policyParent|Out-Null
 Set-Content -LiteralPath (Join-Path $work 'fixture-owner.txt') -Value $id -Encoding ASCII
 Set-Content -LiteralPath (Join-Path $policyParent 'fixture-owner.txt') -Value $id -Encoding ASCII
@@ -285,6 +288,7 @@ $code
                 $acl=if(Test-Path -LiteralPath $setupFolder){Get-Acl -LiteralPath $setupFolder}else{$null}
                 Check ($install.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $appRoot 'marker.txt')) -and $text -match 'Governor Resume finished with exit code 2' -and $null -ne $recovery) 'A real setup run whose governor Resume fails installs, keeps the recovery task and ends' ("exit="+$install.ExitCode+" "+$text)
                 Check ($file -and (Test-Path -LiteralPath $file -PathType Leaf) -and $text -match 'Kept .* because setup recovery still runs the governor setup script from there') 'After setup ends, the script the recovery task runs is still there' $wait
+                Check ($text.Contains('Helpers use '+$helperTemp+' for temporary files') -and -not (Test-Path -LiteralPath $helperTemp)) 'Setup gives its helpers a temp folder Windows can pass to them when the install folder has characters it cannot, and removes that folder when it ends' $text
                 Check ($acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not @($acl.Access|Where-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544'}).Count) 'The folder the SYSTEM recovery task runs from stays administrator- and SYSTEM-only' $(if($acl){$acl.Sddl}else{'missing'})
                 Disable-ScheduledTask -TaskName $taskName|Out-Null
                 Start-ScheduledTask -TaskName $watchdog
@@ -652,6 +656,9 @@ finally {
         if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue}
         Check (-not (Test-Path -LiteralPath $tree)) 'The check removed its marker-owned fixture tree'
     }
+    if(Test-Path -LiteralPath $helperTemp){Remove-Item -LiteralPath $helperTemp -Recurse -Force -ErrorAction SilentlyContinue}
+    if($helperRootMade -and (Test-Path -LiteralPath $helperRoot) -and -not @(Get-ChildItem -LiteralPath $helperRoot -Force).Count){Remove-Item -LiteralPath $helperRoot -Force -ErrorAction SilentlyContinue}
+    Check (-not (Test-Path -LiteralPath $helperTemp)) 'The check left no setup helper temp folder'
     if($gateHeld){$watchdogGate.ReleaseMutex()}
     $watchdogGate.Dispose()
 }

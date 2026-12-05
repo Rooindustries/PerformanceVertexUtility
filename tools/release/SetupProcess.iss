@@ -26,6 +26,11 @@ type
     hStdOutput: THandle;
     hStdError: THandle;
   end;
+  TSecurityAttributes = record
+    nLength: DWORD;
+    lpSecurityDescriptor: Cardinal;
+    bInheritHandle: DWORD;
+  end;
   TProcessInformation = record
     hProcess: THandle;
     hThread: THandle;
@@ -106,9 +111,13 @@ function FolderAttributes(Path: String): DWORD; external 'GetFileAttributesW@ker
 function FolderDriveType(Path: String): DWORD; external 'GetDriveTypeW@kernel32.dll stdcall';
 function FolderFullPath(Path: String; Size: DWORD; Buffer: String; Part: DWORD): DWORD; external 'GetFullPathNameW@kernel32.dll stdcall';
 function FolderLongPath(Path: String; Buffer: String; Size: DWORD): DWORD; external 'GetLongPathNameW@kernel32.dll stdcall';
+function GetACP: Cardinal; external 'GetACP@kernel32.dll stdcall';
+function WideCharToMultiByte(CodePage, Flags: Cardinal; Text: String; TextLength: Integer; Buffer: Cardinal; BufferSize: Integer; DefaultChar: Cardinal; var UsedDefault: BOOL): Integer; external 'WideCharToMultiByte@kernel32.dll stdcall';
+function CreateDirectoryW(Path: String; var Attributes: TSecurityAttributes): BOOL; external 'CreateDirectoryW@kernel32.dll stdcall';
 
 var
   SetupFolderRefusal: String;
+  TempRefusal: String;
 
 procedure RefuseSetupUserFolder;
 begin
@@ -195,12 +204,25 @@ begin
   end;
 end;
 
+function AnsiPath(const Path: String): Boolean;
+var
+  UsedDefault: BOOL;
+begin
+  UsedDefault := False;
+  Result := (GetACP = 65001) or ((WideCharToMultiByte(0, $400, Path, Length(Path), 0, 0, 0, UsedDefault) > 0) and not UsedDefault);
+end;
+
+function HelperTemp(const Folder: String): String; forward;
+
 function SetupEnvironment(const TempFolder, Values: String): String;
 var
-  Profile, Drive, Domain, Account, PublicFolder, Architecture: String;
+  Profile, Drive, Domain, Account, PublicFolder, Architecture, Temp: String;
   Token: THandle;
   Size: DWORD;
 begin
+  Temp := HelperTemp(TempFolder);
+  if Temp = '' then
+    Temp := TempFolder;
   Token := 0;
   if not OpenProcessToken(GetCurrentProcess, 8, Token) then
     RaiseException('Windows could not read the setup user token.');
@@ -265,8 +287,8 @@ begin
     Values +
     EnvironmentEntry('SystemDrive', ExtractFileDrive(ExpandConstant('{win}'))) +
     EnvironmentEntry('SystemRoot', ExpandConstant('{win}')) +
-    EnvironmentEntry('TEMP', TempFolder) +
-    EnvironmentEntry('TMP', TempFolder) +
+    EnvironmentEntry('TEMP', Temp) +
+    EnvironmentEntry('TMP', Temp) +
     EnvironmentEntry('USERDOMAIN', Domain) +
     EnvironmentEntry('USERNAME', GetUserNameString) +
     EnvironmentEntry('USERPROFILE', Profile) +
@@ -391,7 +413,7 @@ begin
   Result := (Sid = 'S-1-5-18') or (Sid = 'S-1-5-32-544') or (Sid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');
 end;
 
-function TrustedEntry(const Path: String; const Root: Boolean): Boolean;
+function TrustedEntry(const Path: String; const Above, Root: Boolean): Boolean;
 var
   Owner, Dacl, Descriptor, Ace: Cardinal;
   Count, Header, Mask, Kind: DWORD;
@@ -421,9 +443,9 @@ begin
         Sid := SidText(Ace + 8);
       if not ((Kind = 1) or (Kind = 6) or (Kind = 10) or (Kind = 12) or TrustedSid(Sid)) then
       begin
-        if Root and not InheritOnly and ((Mask and $100C0040) <> 0) then
+        if Above and not InheritOnly and ((Mask and $100D0040) <> 0) then
           exit;
-        if not Root and not (InheritOnly and (Sid = 'S-1-3-0')) and ((Mask and $500D0156) <> 0) then
+        if not Above and not (InheritOnly and (Sid = 'S-1-3-0')) and ((Mask and $500D0156) <> 0) then
           exit;
       end;
     end;
@@ -442,15 +464,19 @@ end;
 function TrustedChain(Path: String): Boolean;
 var
   Parent: String;
+  Above, Root: Boolean;
 begin
+  Above := False;
   repeat
     Parent := ExtractFileDir(Path);
-    Result := TrustedEntry(Path, Length(Parent) >= Length(Path));
+    Root := Length(Parent) >= Length(Path);
+    Result := TrustedEntry(Path, Above or Root, Root);
     if not Result then
       RefuseScriptFolder(Path);
-    if not Result or (Length(Parent) >= Length(Path)) then
+    if not Result or Root then
       exit;
     Path := Parent;
+    Above := True;
   until False;
 end;
 
@@ -462,7 +488,7 @@ begin
   if Result and FindFirst(Folder + '\*', Find) then
   try
     repeat
-      if (Find.Name <> '.') and (Find.Name <> '..') and not TrustedEntry(Folder + '\' + Find.Name, False) then
+      if (Find.Name <> '.') and (Find.Name <> '..') and not TrustedEntry(Folder + '\' + Find.Name, False, False) then
       begin
         RefuseScriptFolder(Folder + '\' + Find.Name);
         Result := False;
@@ -497,10 +523,54 @@ begin
   Result := Result and TrustedFolder(Folder);
 end;
 
+function HelperTemp(const Folder: String): String;
+var
+  Attributes: TSecurityAttributes;
+  Descriptor: Cardinal;
+begin
+  Result := Folder;
+  if AnsiPath(Result) then
+    exit;
+  Result := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
+  if AnsiPath(Result) then
+  begin
+    if not DirExists(Result) and ForceDirectories(ExtractFileDir(Result)) and ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
+    try
+      Attributes.nLength := 12;
+      Attributes.lpSecurityDescriptor := Descriptor;
+      Attributes.bInheritHandle := 0;
+      CreateDirectoryW(Result, Attributes);
+    finally
+      LocalFree(Descriptor);
+    end;
+    if TrustedFolder(Result) then
+    begin
+      Log('Helpers use ' + Result + ' for temporary files, because Windows cannot pass ' + Folder + ' to them.');
+      exit;
+    end;
+    TempRefusal := 'Another account created or can change ' + Result + ', so setup did not use it for its helpers'' temporary files. Delete that folder, then try again.';
+  end
+  else
+    TempRefusal := 'Setup could not give its helpers a temporary folder, because ' + Result + ' has characters outside the language Windows uses for non-Unicode programs. Change that language in Region settings, then try again.';
+  Log(TempRefusal);
+  Result := '';
+end;
+
+procedure RemoveHelperTemp;
+var
+  Folder: String;
+begin
+  Folder := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
+  if RemoveDir(Folder) then
+    RemoveDir(ExtractFileDir(Folder));
+end;
+
 function RunPowerShellFile(const Script, Arguments, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
   if not TrustedFolder(ExtractFileDir(Script)) or not TrustedChain(TempFolder) then
     RaiseException(ScriptRefusal);
+  if HelperTemp(TempFolder) = '' then
+    RaiseException(TempRefusal);
   Result := RunProcess(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
