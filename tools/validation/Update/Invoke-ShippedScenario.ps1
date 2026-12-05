@@ -608,6 +608,7 @@ try{
    StopApp
    . (Get-HarnessToolPath (Join-Path $install 'backend\scripts\ProcessProfile.Common.ps1'))
    . (Get-HarnessToolPath (Join-Path $install 'backend\scripts\BackgroundPlacement.Common.ps1'))
+   . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\ShippedPresetRoundTrip.ps1'))
    $fixtureProcesses=@(foreach($name in 'RooFixtureUpdater','RooFixtureWebHelper','RooFixtureGame','MsMpEng'){
     $path=Join-Path $directory ($name+'.exe');Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $path|Out-Null
     $fixtureOwned=Start-OwnedProcess -FilePath $path -ArgumentList '-t 127.0.0.1' -Purpose background-fixture;$script:fixtures.Add($fixtureOwned);$fixtureOwned.process
@@ -617,12 +618,8 @@ try{
     foreach($fixture in @($fixtureProcesses|Where-Object ProcessName -in 'RooFixtureUpdater','RooFixtureWebHelper')){$fixture.PriorityClass='AboveNormal';[RooIndustriesBackgroundOracle]::SetIo($fixture,1);[RooIndustriesBackgroundOracle]::SetMemory($fixture,3)}
     $originals=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-before.json') $originals
     $preview=ShippedProfileCall 'Preview-ProcessProfile' @{Preset=$preset};Save ($preset+'-preview.json') $preview
-    $generation=[Guid]::NewGuid().ToString('N');$applyJournal=Join-Path $state ($preset+'\process-profile-apply.json')
-    Write-RooIndustriesOperationJson @{path=(Join-Path $state ($preset+'\process-profile-backups\'+$generation+'\backup.json'));generation=$generation} $applyJournal
-    $apply=ShippedProfileCall 'Apply-ProcessProfile' @{ConfirmApply=$true;Preset=$preset;RecoveryJournal=$applyJournal;RecoveryGeneration=$generation};Save ($preset+'-apply.json') $apply
-    $placement=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-after.json') $placement
-    if(-not$apply.backup.location){throw 'Background fixture Apply saved no originals.'}
-    $restore=ShippedProfileCall 'Restore-ProcessProfileBackup' @{BackupPath=$apply.backup.location;ConfirmApply=$true};Save ($preset+'-restore.json') $restore
+    $roundTrip=Invoke-ShippedPresetRoundTrip (Get-HarnessToolPath (Join-Path $install 'backend\scripts')) $state $preset {param($apply) Save ($preset+'-apply.json') $apply;$script:placement=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-after.json') $script:placement}
+    Save ($preset+'-restore.json') $roundTrip.restore
     $restored=@($fixtureProcesses|ForEach-Object {ShippedFixtureRead $_});Save ($preset+'-restored.json') $restored
     $restoreMismatches=@()
     foreach($original in $originals){$actual=@($restored|Where-Object pid -eq $original.pid);foreach($field in 'name','path','startTimeUtc','priorityClass','affinityMask','ioPriority','memoryPriority'){if($actual.Count -ne 1 -or $actual[0].$field -ne $original.$field){$restoreMismatches+=@(@{pid=$original.pid;field=$field;expected=$original.$field;observed=$(if($actual.Count -eq 1){$actual[0].$field})})}}}

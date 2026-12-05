@@ -125,6 +125,10 @@ if($Scenario -eq 'RequestFiles'){
         $ErrorActionPreference='Continue'
         foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
     }
+    function Invoke-ShippedCommand([string]$Run){
+        $ErrorActionPreference='Continue'
+        foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $Run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
+    }
     function Test-Refused([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($refusal)}).Count}
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
@@ -272,6 +276,17 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText($savedManifest,(@{fixtureRoot=$folder;backupRoot=$folder;fileBackups=@(@{itemId='fixture';source=(Join-Path $folder 'a.txt');backupPath=(Join-Path $folder 'b.txt');type='file'})}|ConvertTo-Json -Depth 5 -Compress))
         $savedJournal=Join-Path $caseRoot 'saved-journal.json'
         [IO.File]::WriteAllText($savedJournal,(@{kind='bulk-uninstall-journal';plan=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$folder;entries=@()};entries=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $ordinaryPlan=Join-Path $caseRoot 'ordinary-plan.json'
+        [IO.File]::WriteAllText($ordinaryPlan,(@{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='ordinary';owner=(Get-RooIndustriesOperationOwner);entries=@()}}|ConvertTo-Json -Depth 6 -Compress))
+        $ordinarySha=(Get-FileHash -LiteralPath $ordinaryPlan -Algorithm SHA256).Hash
+        $fixtureQueue=Join-Path $caseRoot 'fixture-queue.json'
+        [IO.File]::WriteAllText($fixtureQueue,(@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$folder;entries=@()};entries=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $falseRequest=Join-Path $caseRoot 'false-request.json'
+        [IO.File]::WriteAllText($falseRequest,(@{schemaVersion=1;appIds=@('fixture');allowFixtureExecution=$false;outputPath=$out}|ConvertTo-Json -Compress))
+        $emptyRequest=Join-Path $caseRoot 'empty-request.json'
+        [IO.File]::WriteAllText($emptyRequest,(@{schemaVersion=1;appIds=@('fixture');inventoryPath='';outputPath=$out}|ConvertTo-Json -Compress))
+        $zeroRequest=Join-Path $caseRoot 'zero-request.json'
+        [IO.File]::WriteAllText($zeroRequest,(@{schemaVersion=1;inputPath=$probe;reviewSha256=('0'*64);journalPath=(Join-Path $caseRoot 'zero-journal.json');timeoutSeconds=0;outputPath=$out}|ConvertTo-Json -Compress))
         $scriptCases=@(
             @('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution'),
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',$probe,'-AppId','fixture','-AllowFixtureExecution'),
@@ -362,14 +377,19 @@ if($Scenario -eq 'RequestFiles'){
             @('Invoke-NvidiaNipExecutor.ps1','-TimeoutSeconds','5'),
             @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','timer-resolution','-TimerDurationMilliseconds','50'),
             @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','power-plan','-TimeoutSeconds','5'),
-            @('Build-StandbyMemoryHelper.ps1','-TimeoutSeconds','5')
+            @('Build-StandbyMemoryHelper.ps1','-TimeoutSeconds','5'),
+            @('Invoke-TimerResolutionSession.ps1','-DurationMilliseconds','50'),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',$ordinaryPlan,'-ReviewSha256',$ordinarySha,'-JournalPath',$fixtureQueue,'-ConfirmApply'),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$falseRequest),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$emptyRequest),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Apply','-RequestPath',$zeroRequest,'-ConfirmApply')
         )
         foreach($case in $scriptCases){
             if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
             $treeBefore=Get-TreeState $caseRoot
             $opensBefore=$opens.opened
             $output=Invoke-Shipped $shipped $case
-            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $opens.opened -eq $opensBefore) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+' with the named message before it '+$(if($case -contains $probe){'opens the saved file or '})+'writes any file')
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $opens.opened -eq $opensBefore) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+(@($case|Where-Object {"$_".StartsWith($caseRoot) -and "$_".EndsWith('.json')}|ForEach-Object {' ('+[IO.Path]::GetFileName($_)+')'}) -join '')+' with the named message before it '+$(if($case -contains $probe){'opens the saved file or '})+'writes any file')
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
         foreach($name in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
@@ -378,6 +398,72 @@ if($Scenario -eq 'RequestFiles'){
             $output=& {$ErrorActionPreference='Continue';foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $run 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}}
             Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$name+' given a relative path to a saved manifest that names fixture storage')
             if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
+        }
+        foreach($name in @($listed|Where-Object {$_ -like '*.ps1'})){
+            $path=Join-Path $shipped $name
+            $ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$null)
+            $parameters=@($ast.ParamBlock.Parameters)
+            $guarded=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-RooIndustriesFixtureBuild'},$true)|ForEach-Object {$_.FindAll({param($node) ($node -is [Management.Automation.Language.StringConstantExpressionAst] -or $node -is [Management.Automation.Language.VariableExpressionAst]) -and $node.Parent -isnot [Management.Automation.Language.BinaryExpressionAst] -and $node.Parent -isnot [Management.Automation.Language.MemberExpressionAst]},$true)}|ForEach-Object {if($_.Value){$_.Value}else{$_.VariablePath.UserPath}}|Where-Object {$_ -in $parameters.Name.VariablePath.UserPath}|Select-Object -Unique)
+            foreach($inputName in $guarded){
+                $required=@(foreach($parameter in $parameters){
+                    $parameterName=$parameter.Name.VariablePath.UserPath
+                    if($parameterName -eq $inputName -or -not @($parameter.Attributes|Where-Object {$_.TypeName.Name -eq 'Parameter' -and $_.NamedArguments.ArgumentName -contains 'Mandatory'}).Count){continue}
+                    $set=@($parameter.Attributes|Where-Object {$_.TypeName.Name -eq 'ValidateSet'})
+                    ' -'+$parameterName+' '''+$(if($set){$set[0].PositionalArguments[0].Value}elseif($parameter.StaticType -eq [int]){'1'}else{$probe})+''''
+                })
+                $parameter=@($parameters|Where-Object {$_.Name.VariablePath.UserPath -eq $inputName})[0]
+                $value=if($parameter.StaticType -eq [switch]){':$false'}elseif($parameter.DefaultValue -and $parameter.DefaultValue.Extent.Text -notmatch '\$(?!false|true|null)'){' '+$parameter.DefaultValue.Extent.Text}elseif($parameter.StaticType -eq [string]){" ''"}elseif($parameter.StaticType.IsArray){' @()'}else{' 0'}
+                $outputArgument=if($parameters.Name.VariablePath.UserPath -contains 'OutputPath'){" -OutputPath '"+$out+"'"}else{''}
+                $treeBefore=Get-TreeState $caseRoot
+                $opensBefore=$opens.opened
+                $refused=Invoke-ShippedCommand ("& '"+$path+"' -"+$inputName+$value+($required -join '')+$outputArgument)
+                Assert ((Test-Refused $refused) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $opens.opened -eq $opensBefore) ('A release install refuses '+$name+' -'+$inputName+' passed as'+$value+' because it was passed, whatever its value')
+                if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
+            }
+        }
+        $owner=Get-RooIndustriesOperationOwner
+        $interrupted=Join-Path $caseRoot 'interrupted'
+        [IO.Directory]::CreateDirectory($interrupted)|Out-Null
+        function New-InterruptedSave([string]$Final,$Value){
+            $temp=$Final+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+            [IO.File]::WriteAllText($temp,($Value|ConvertTo-Json -Depth 8 -Compress))
+            [IO.File]::SetLastWriteTimeUtc($temp,[DateTime]::UtcNow.AddMinutes(-1))
+            return $temp
+        }
+        $fixtureQueueSave=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';plan=@{queueId='interrupted';owner=$owner;fixtureRoot=$folder;entries=@()};entries=@()}
+        $interruptedPlan=New-InterruptedSave (Join-Path $interrupted 'plan.json') @{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='interrupted';owner=$owner;fixtureRoot=$folder;entries=@()}}
+        $null=New-InterruptedSave (Join-Path $interrupted 'request.json') @{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder}
+        foreach($name in 'authority','leftovers','status'){$null=New-InterruptedSave (Join-Path $interrupted ($name+'.json')) $fixtureQueueSave}
+        $recoveryCases=@(
+            @('Get-CleanupAuthority.ps1','-QueueJournalPath',(Join-Path $interrupted 'authority.json'),'-AppId','fixture'),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',(Join-Path $interrupted 'leftovers.json'),'-AppId','fixture'),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',(Join-Path $interrupted 'status.json')),
+            @('Invoke-BulkUninstall.ps1','-Action','Apply','-InputPath',(Join-Path $interrupted 'plan.json'),'-ReviewSha256',(Get-FileHash -LiteralPath $interruptedPlan -Algorithm SHA256).Hash,'-JournalPath',(Join-Path $caseRoot 'interrupted-apply.json'),'-ConfirmApply'),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',(Join-Path $interrupted 'request.json'))
+        )
+        foreach($case in $recoveryCases){
+            if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
+            $treeBefore=Get-TreeState $caseRoot
+            $output=Invoke-Shipped $shipped $case
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' that names fixture storage before it recovers the file into place')
+            if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
+        }
+        $ordinaryQueue=Join-Path $interrupted 'ordinary.json'
+        $null=New-InterruptedSave $ordinaryQueue @{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';plan=@{queueId='interrupted';owner=$owner;entries=@()};entries=@()}
+        $output=Invoke-Shipped $shipped @('Get-CleanupAuthority.ps1','-QueueJournalPath',$ordinaryQueue,'-AppId','fixture')
+        Assert ((Test-Path -LiteralPath $ordinaryQueue -PathType Leaf) -and -not @($output|Where-Object {$_.Contains($refusal)}).Count) 'A release install still recovers an interrupted ordinary save into place'
+        Remove-Item -LiteralPath $interrupted -Recurse -Force
+        $missing=Join-Path $caseRoot 'missing\saved.json'
+        foreach($case in @(
+            @('Invoke-BulkUninstall.ps1','-Action','Status','-JournalPath',$missing),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$missing,'-AppId','fixture'),
+            @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$missing),
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$missing))){
+            $reports=@(foreach($shell in $shells){
+                $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped $case[0]) @($case[1..($case.Count-1)]) -OutputPath $out 2>&1}
+                if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)|ConvertFrom-Json;Remove-Item -LiteralPath $out -Force}
+            })
+            Assert ($reports.Count -eq $shells.Count -and -not @($reports|Where-Object {$_.status -ne 'failed' -or "$($_.errors|ConvertTo-Json -Depth 8)".Contains($refusal)}).Count) ('A release install still writes the requested failure report when '+$case[0]+' cannot read its saved file')
         }
         $pauseState=Join-Path $caseRoot 'game-tune-state'
         [IO.Directory]::CreateDirectory($pauseState)|Out-Null
@@ -430,14 +516,15 @@ if($Scenario -eq 'RequestFiles'){
             $process=Start-Process -FilePath $exe -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$process.PriorityClass='AboveNormal';$process
         })
         try {
-            $generation=[Guid]::NewGuid().ToString('N')
-            $applyJournal=Join-Path $caseRoot 'recovery\process-profile-apply.json'
-            Write-RooIndustriesOperationJson @{path=(Join-Path $caseRoot ('recovery\process-profile-backups\'+$generation+'\backup.json'));generation=$generation} $applyJournal
-            $applied=(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Apply-ProcessProfile.ps1') -ConfirmApply -Preset lower -RecoveryJournal $applyJournal -RecoveryGeneration $generation) -join "`n"|ConvertFrom-Json
-            $lowered=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
-            $restored=(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped 'Restore-ProcessProfileBackup.ps1') -BackupPath $applied.backup.location -ConfirmApply) -join "`n"|ConvertFrom-Json
-            $after=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
-            Assert (($lowered -join ',') -ceq 'BelowNormal,BelowNormal' -and ($after -join ',') -ceq 'AboveNormal,AboveNormal' -and -not @($applied.errors).Count -and -not @($restored.errors).Count) 'A release install applies the Lower preset the way the app asks and restores it'
+            $roundTrip="`$ErrorActionPreference='Stop';. '"+(Join-Path $shipped 'ProcessProfile.Common.ps1')+"';. '"+(Join-Path $repoRoot 'tools\validation\Update\ShippedPresetRoundTrip.ps1')+"';`$ids="+(@($background|ForEach-Object {$_.Id}) -join ',')+";function Read-Lowered {Write-Host ('lowered='+(@(`$ids|ForEach-Object {[string](Get-Process -Id `$_).PriorityClass}) -join ','))}"
+            foreach($run in @(
+                @{name='A release install applies the Lower preset the way the app asks and restores it';state='lower-state';step='Read-Lowered';expect='finished'},
+                @{name='The update rehearsal restores the preset it applied when writing its receipt fails';state='receipt-state';step='Read-Lowered;throw ''receipt write failed''';expect='receipt write failed'})){
+                $text=(@(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ($roundTrip+";try{`$null=Invoke-ShippedPresetRoundTrip '"+$shipped+"' '"+(Join-Path $caseRoot $run.state)+"' lower {"+$run.step+"};'finished'}catch{'stopped: '+`$_.Exception.Message}") 2>&1|ForEach-Object {[string]$_}) -join "`n")
+                $after=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
+                Assert ($text.Contains('lowered=BelowNormal,BelowNormal') -and $text.Contains($run.expect) -and -not $text.Contains('Restore left') -and ($after -join ',') -ceq 'AboveNormal,AboveNormal') $run.name
+                foreach($process in $background){$process.PriorityClass='AboveNormal'}
+            }
         } finally {foreach($process in $background){if(-not $process.HasExited){$process.Kill();$process.WaitForExit()}}}
     } finally {
         if($listening){$opens.stop=$true;$stopper=[IO.Pipes.NamedPipeClientStream]::new('.',$probeName,[IO.Pipes.PipeDirection]::In);try {$stopper.Connect(5000)} catch {} finally {$stopper.Dispose()};$null=$listening.AsyncWaitHandle.WaitOne(5000);$listener.Dispose()}
