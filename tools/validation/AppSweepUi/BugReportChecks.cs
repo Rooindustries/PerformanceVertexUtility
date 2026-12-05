@@ -1259,19 +1259,19 @@ static class BugReportChecks
         var outgoing = Path.Combine(fixture, "reports", "outgoing");
         var savedService = RooIndustries.OptimizationSuite.App.BugReports;
         var sender = new FakeSender { Result = new(false, 404) };
-        const string Data = @"C:\Users\Zqxkai\AppData\Local\RooIndustriesOptimizationSuite";
+        const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";
         (string Marker, string Line)[] kinds =
         [
-            ("Skipped a game session", "Skipped a game session that could not be read while checking the rule Zqxkai game: " + Data + @"\game-sessions\s1 (Access to the path '" + Data + @"\game-sessions\s1\session.json' is denied for ZQX-RIG7\Zqxkai.)"),
-            ("while reading the saved rules", "Skipped a damaged saved rule while reading the saved rules. The saved rule r1.json could not be read: '" + Data + @"\process-rules\rules\r1.json' names the owner ZQX-RIG7\Zqxkai (S-1-5-21-1111-2222-3333-1001)."),
-            ("The governor did not start", "The governor did not start because its saved state could not be used: Access to the path '" + Data + @"\process-rules\host.json' is denied for ZQX-RIG7\Zqxkai."),
-            ("A governor check failed", @"A governor check failed and will be retried in 2 s: The process owned by ZQX-RIG7\Zqxkai at C:\Users\Zqxkai\Games\game.exe could not be opened."),
-            ("Checked a matching process", @"Checked a matching process: {""ProcessId"":4242,""Check"":7,""Applied"":[""cpuPriority"",""C:\\Users\\Zqxkai\\Games\\game.exe on ZQX-RIG7 for Zqxkai""],""Refused"":{}}"),
-            ("The PC name changed", @"The PC name changed: kept 3 saved rules for this Windows user (ZQX-RIG7\Zqxkai, C:\Users\Zqxkai)."),
-            ("Refused a rule change", "Refused a rule change because " + Data + @"\operations\process-active.json could not be read (The file is in use by ZQX-RIG7\Zqxkai)."),
-            ("Could not read the saved rules", "Could not read the saved rules in " + Data.Replace('\\', '/') + "/process-rules: the folder failed after 3 attempts over 2000 ms (Access to the path '" + Data + @"\process-rules' is denied for ZQX-RIG7\Zqxkai.)"),
-            ("which process settings the governor manages", "Skipped a damaged saved rule while checking which process settings the governor manages: " + Data + @"\process-rules\rules\r2.json (owner ZQX-RIG7\Zqxkai)"),
-            ("The session worker failed", "The session worker failed: System.UnauthorizedAccessException (HRESULT 0x80070005) in session 20261205-100000-ab12: Access to the path '" + Data + @"\game-sessions\20261205-100000-ab12\session.json' is denied for ZQX-RIG7\Zqxkai."),
+            ("Skipped a game session", "Skipped a game session that could not be read while checking the rule Carol game: " + Data + @"\game-sessions\s1 (Access to the path '" + Data + @"\game-sessions\s1\session.json' is denied for ZQX-RIG7\Carol.)"),
+            ("while reading the saved rules", "Skipped a damaged saved rule while reading the saved rules. The saved rule r1.json could not be read: '" + Data + @"\process-rules\rules\r1.json' names the owner ZQX-RIG7\Carol (S-1-5-21-1111-2222-3333-1001)."),
+            ("The governor did not start", "The governor did not start because its saved state could not be used: Access to the path '" + Data + @"\process-rules\host.json' is denied for ZQX-RIG7\Carol."),
+            ("A governor check failed", @"A governor check failed and will be retried in 2 s: The process owned by ZQX-RIG7\Carol at C:\Users\Carol\Games\game.exe could not be opened."),
+            ("Checked a matching process", @"Checked a matching process: {""ProcessId"":4242,""Check"":7,""Applied"":[""cpuPriority"",""C:\\Users\\Carol\\Games\\game.exe on ZQX-RIG7 for Carol""],""Refused"":{}}"),
+            ("The PC name changed", @"The PC name changed: kept 3 saved rules for this Windows user (ZQX-RIG7\Carol, C:\Users\Carol)."),
+            ("Refused a rule change", "Refused a rule change because " + Data + @"\operations\process-active.json could not be read (The file is in use by ZQX-RIG7\Carol)."),
+            ("Could not read the saved rules", "Could not read the saved rules in " + Data.Replace('\\', '/') + "/process-rules: the folder failed after 3 attempts over 2000 ms (Access to the path '" + Data + @"\process-rules' is denied for ZQX-RIG7\Carol.)"),
+            ("which process settings the governor manages", "Skipped a damaged saved rule while checking which process settings the governor manages: " + Data + @"\process-rules\rules\r2.json (owner ZQX-RIG7\Carol)"),
+            ("The session worker failed", "The session worker failed: System.UnauthorizedAccessException (HRESULT 0x80070005) in session 20261205-100000-ab12: Access to the path '" + Data + @"\game-sessions\20261205-100000-ab12\session.json' is denied for ZQX-RIG7\Carol."),
         ];
         string Governor(string zipPath)
         {
@@ -1281,8 +1281,8 @@ static class BugReportChecks
         try
         {
             File.WriteAllLines(governor, kinds.Select(kind => "2026-12-05T10:00:00.0000000Z " + kind.Line));
-            File.WriteAllText(governor + ".1", @"2026-12-04T10:00:00.0000000Z Older rotated line for C:\Users\Zqxkai" + Environment.NewLine);
-            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Zqxkai", "Zqxkai", "ZQX-RIG7"));
+            File.WriteAllText(governor + ".1", @"2026-12-04T10:00:00.0000000Z Older rotated line for C:\Users\Carol" + Environment.NewLine);
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7"));
             var view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Process rules stopped working", Contact = "kai#1" };
             await view.LoadAsync();
             await view.AttachAsync();
@@ -1292,7 +1292,7 @@ static class BugReportChecks
             check(kinds.All(kind => log.Contains(kind.Marker, StringComparison.Ordinal)), "The sent bug report carries every kind of governor log line");
             string all;
             using (var zip = ZipFile.OpenRead(sent.ZipPath)) all = sent.Payload + string.Concat(zip.Entries.Select(entry => Read(zip, entry.FullName)));
-            check(!new[] { "Zqxkai", "ZQX-RIG7", "1111-2222-3333-1001" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase))
+            check(!new[] { "Carol", "ZQX-RIG7", "1111-2222-3333-1001" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase))
                 && log.Contains(@"%USERPROFILE%\AppData", StringComparison.Ordinal) && log.Contains(@"<pc-name>\<user>", StringComparison.Ordinal) && log.Contains("<sid>", StringComparison.Ordinal)
                 && all.Contains("Older rotated line for %USERPROFILE%", StringComparison.Ordinal),
                 "The governor lines in the sent report name no user, profile path, PC or account");
