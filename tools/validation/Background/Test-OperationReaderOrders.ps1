@@ -27,10 +27,9 @@ $global:OrderState.acted += , ([pscustomobject]$dispatched | ConvertTo-Json -Dep
 
 $global:OrderDecide = ${function:Assert-RooIndustriesSavedFixtures}
 function Assert-RooIndustriesSavedFixtures([string]$Kind, [string]$Path, $Saved) {
-    $text = $global:OrderState.text
     Invoke-OrderStep
     & $global:OrderDecide $Kind $Path $Saved
-    if ($Kind) { $global:OrderState.accepted += , $text }
+    if ($Kind) { $global:OrderState.accepted += , ($Saved | ConvertTo-Json -Depth 32) }
     Invoke-OrderStep
 }
 '@ | Add-Content -LiteralPath (Join-Path $engine 'BrandCompatibility.Common.ps1')
@@ -51,7 +50,6 @@ function global:Start-Sleep { Invoke-OrderStep; Microsoft.PowerShell.Utility\Sta
 function global:ConvertFrom-Json {
     param([Parameter(ValueFromPipeline = $true)][string]$InputObject)
     process {
-        if (-not $global:OrderState.busy) { $global:OrderState.text = $InputObject }
         Invoke-OrderStep
         $InputObject | Microsoft.PowerShell.Utility\ConvertFrom-Json
     }
@@ -88,7 +86,7 @@ function Invoke-Order([string]$Start, [object[]]$Order, [string]$Directory) {
     [IO.File]::WriteAllText($target, $versions['old'].text)
     if ($Start -ne 'live') { [IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow.AddMinutes(-1)) }
     $state = $global:OrderState
-    $state.final = $final; $state.step = 0; $state.due = @{}; $state.acted = @(); $state.accepted = @(); $state.text = $null
+    $state.final = $final; $state.step = 0; $state.due = @{}; $state.acted = @(); $state.accepted = @()
     foreach ($event in @($Order)) {
         if ($event[0] -eq 0) { & $state.events[$event[1]] } else { $state.due[$event[0]] = @($state.due[$event[0]]) + $event[1] }
     }

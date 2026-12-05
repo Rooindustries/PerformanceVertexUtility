@@ -11,10 +11,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','HardwareInventoryPath'
+$pathsRejected = $false
 try {
-    $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
-    $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
-    $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))
+    $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
     $manifest = $null
     $manifestBound = $false
     if (-not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
@@ -22,6 +21,12 @@ try {
         $manifest = Read-RooIndustriesJsonFile $manifestPath
         Assert-RooIndustriesSavedFixtures nvidia-rollback $manifestPath $manifest
         $manifestExportPath = [string](Get-RooIndustriesPropertyValue $manifest 'exportPath' '')
+        $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath, $manifestExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
+    }
+    $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
+    $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
+    $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))
+    if ($null -ne $manifest) {
         $savedProfileId = [string](Get-RooIndustriesPropertyValue $manifest 'profileId' '')
         $manifestBound = (
             [string](Get-RooIndustriesPropertyValue $manifest 'actionId' '') -ceq 'drivers.nvidiaNip.rollbackManifest' -and
@@ -93,6 +98,6 @@ try {
         errors = @((New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_RESTORE_FAILED' $_.Exception.Message 'error' $ProfileId $true 'Check rollback manifest or export path.' $null))
         logs = @((New-RooIndustriesLog 'NVIDIA NIP restore contract failed.' 'error'))
     }
-    Write-RooIndustriesJsonOutput $errorResult $OutputPath
+    Write-RooIndustriesJsonOutput $errorResult (Get-RooIndustriesNvidiaReportPath $pathsRejected $OutputPath @($ExportPath, $manifestExportPath) $RollbackManifestPath)
     exit 1
 }

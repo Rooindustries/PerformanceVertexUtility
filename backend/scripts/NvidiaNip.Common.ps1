@@ -199,3 +199,32 @@ function New-RooIndustriesNvidiaNipRollbackManifest {
         nvpiExecutionAllowedNow = $false
     }
 }
+
+function Assert-RooIndustriesNvidiaSeparateFiles {
+    param([string[]]$Exports, [string[]]$Files)
+    $exportPaths = @(@($Exports) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Resolve-RooIndustriesPath $_ $_ })
+    $filePaths = @(@($Files) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Resolve-RooIndustriesPath $_ $_ })
+    foreach ($fullPath in @($exportPaths) + @($filePaths)) {
+        $item = $null
+        try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] {}
+        if ($null -ne $item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')) {
+            throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
+        }
+        for ($directory = [IO.DirectoryInfo]::new($fullPath).Parent; $null -ne $directory; $directory = $directory.Parent) {
+            $attributes = $directory.Attributes
+            if ([int]$attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
+            }
+        }
+    }
+    $keys = @(@($exportPaths | ForEach-Object { $_.TrimEnd('\', '/').ToUpperInvariant() } | Select-Object -Unique) + @($filePaths | ForEach-Object { $_.TrimEnd('\', '/').ToUpperInvariant() }))
+    if (@($keys | Select-Object -Unique).Count -ne $keys.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+}
+
+function Get-RooIndustriesNvidiaReportPath {
+    param([bool]$Rejected, [string]$OutputPath, [string[]]$Exports, [string]$RollbackManifestPath)
+    if ($Rejected -or [string]::IsNullOrWhiteSpace($OutputPath)) { return '' }
+    try { Assert-RooIndustriesNvidiaSeparateFiles $Exports @($RollbackManifestPath, $OutputPath) } catch { return '' }
+    return $OutputPath
+}

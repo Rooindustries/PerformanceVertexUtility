@@ -543,6 +543,31 @@ if($Scenario -eq 'RequestFiles'){
             [IO.File]::ReadAllText($nvidiaRecords[$true]) -ceq $recordText -and [IO.File]::ReadAllText($nvidiaExport) -ceq $exportText
         })
         Assert ($kept.Count -eq 2 -and -not @($kept|Where-Object {-not $_}).Count) 'A release install never writes the NVIDIA failure report over the rollback record or the export it names'
+        $aliasTarget=Join-Path $caseRoot 'nvidia-real'
+        $alias=Join-Path $caseRoot 'nvidia-alias'
+        $linkedExport=Join-Path $aliasTarget 'export.nip'
+        [IO.Directory]::CreateDirectory($aliasTarget)|Out-Null
+        [IO.File]::WriteAllText($linkedExport,'inert')
+        $linkedRecord=Join-Path $caseRoot 'nvidia-linked-rollback.json'
+        $linked=[IO.File]::ReadAllText($nvidiaRecords[$true])|ConvertFrom-Json
+        $linked.exportPath=Join-Path $alias 'export.nip'
+        [IO.File]::WriteAllText($linkedRecord,($linked|ConvertTo-Json -Compress))
+        try {
+            New-Item -ItemType Junction -Path $alias -Target $aliasTarget|Out-Null
+            $linkedKept=@(foreach($profileId in 'base-profile','missing-profile'){foreach($case in @(
+                @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId',$profileId,'-RollbackManifestPath',$linkedRecord,'-OutputPath',$linkedExport),
+                @('Restore-NvidiaNipProfile.ps1','-ProfileId',$profileId,'-RollbackManifestPath',$linkedRecord,'-OutputPath',$linkedExport))){
+                $null=Invoke-Shipped $shipped $case
+                [IO.File]::ReadAllText($linkedExport) -ceq 'inert'
+            }})
+        } finally {if([IO.Directory]::Exists($alias)){[IO.Directory]::Delete($alias)}}
+        Assert ($linkedKept.Count -eq 4 -and -not @($linkedKept|Where-Object {-not $_}).Count) 'A release install never writes an NVIDIA report to an output path that passes the first path check and fails a later one'
+        $onceOut=Join-Path $caseRoot 'nvidia-once-output.json'
+        $once=@(foreach($case in @(@('Invoke-NvidiaNipExecutor.ps1','-Operation Restore'),@('Restore-NvidiaNipProfile.ps1',''))){
+            $null=Invoke-ShippedCommand ("function Get-Item {if(@(`$args) -contains '"+$onceOut+"' -and ++`$global:outputChecks -eq 2){throw [IO.IOException]::new('A later path check failed.')};Microsoft.PowerShell.Management\Get-Item @args};& '"+(Join-Path $shipped $case[0])+"' "+$case[1]+" -ProfileId base-profile -RollbackManifestPath '"+$nvidiaRecords[$true]+"' -OutputPath '"+$onceOut+"'")
+            -not (Test-Path -LiteralPath $onceOut)
+        })
+        Assert ($once.Count -eq 2 -and -not @($once|Where-Object {-not $_}).Count) 'A release install never writes an NVIDIA report to an output path a later path check rejected, even when the error handler would accept it on a second look'
         function Get-LateState {param([string]$Path)
             @(Get-ChildItem -LiteralPath $Path -Force|Sort-Object Name|ForEach-Object {
                 $digest=try {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash} catch {'unreadable'}
