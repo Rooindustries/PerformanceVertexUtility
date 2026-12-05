@@ -521,17 +521,93 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($cleared.Count -eq 2*$shells.Count -and -not @($cleared|Where-Object {$_ -isnot [string] -and ($_.status -ne 'failed' -or "$($_.errors.message)" -notlike '*was cleared*')}).Count -and -not @($cleared|Where-Object {$_ -is [string] -and $_ -ne 'dismissed'}).Count) 'A confirmed Apply resumes a cleared list from its interrupted save and keeps it cleared'
         Remove-Item -LiteralPath $interrupted -Recurse -Force
         $missing=Join-Path $caseRoot 'missing\saved.json'
+        $malformedRecord=Join-Path $caseRoot 'nvidia-malformed-rollback.json'
+        [IO.File]::WriteAllText($malformedRecord,'{"actionId":')
         foreach($case in @(
             @('Invoke-BulkUninstall.ps1','-Action','Status','-JournalPath',$missing),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$missing,'-AppId','fixture'),
             @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$missing),
-            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$missing))){
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$missing),
+            @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId','base-profile','-RollbackManifestPath',$malformedRecord),
+            @('Restore-NvidiaNipProfile.ps1','-RollbackManifestPath',$malformedRecord))){
             $reports=@(foreach($shell in $shells){
                 $null=& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped $case[0]) @($case[1..($case.Count-1)]) -OutputPath $out 2>&1}
                 if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)|ConvertFrom-Json;Remove-Item -LiteralPath $out -Force}
             })
             Assert ($reports.Count -eq $shells.Count -and -not @($reports|Where-Object {$_.status -ne 'failed' -or "$($_.errors|ConvertTo-Json -Depth 8)".Contains($refusal)}).Count) ('A release install still writes the requested failure report when '+$case[0]+' cannot read its saved file')
         }
+        $recordText=[IO.File]::ReadAllText($nvidiaRecords[$true])
+        $exportText=[IO.File]::ReadAllText($nvidiaExport)
+        $kept=@(foreach($target in $nvidiaRecords[$true],$nvidiaExport){
+            $null=Invoke-Shipped $shipped @('Invoke-NvidiaNipExecutor.ps1','-Operation','Restore','-ProfileId','missing-profile','-RollbackManifestPath',$nvidiaRecords[$true],'-OutputPath',$target)
+            [IO.File]::ReadAllText($nvidiaRecords[$true]) -ceq $recordText -and [IO.File]::ReadAllText($nvidiaExport) -ceq $exportText
+        })
+        Assert ($kept.Count -eq 2 -and -not @($kept|Where-Object {-not $_}).Count) 'A release install never writes the NVIDIA failure report over the rollback record or the export it names'
+        function Get-LateState {param([string]$Path)
+            @(Get-ChildItem -LiteralPath $Path -Force|Sort-Object Name|ForEach-Object {
+                $digest=try {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash} catch {'unreadable'}
+                $_.Name+'|'+$digest+'|'+$_.CreationTimeUtc.Ticks+'|'+$_.LastWriteTimeUtc.Ticks
+            }) -join "`n"
+        }
+        $late=Join-Path $caseRoot 'late'
+        [IO.Directory]::CreateDirectory($late)|Out-Null
+        $lateRunner=Join-Path $late 'run.ps1'
+        [IO.File]::WriteAllText($lateRunner,("param([string]`$Spec)`n`$ErrorActionPreference='Stop'`n`$global:LateSpec=[IO.File]::ReadAllText(`$Spec)|ConvertFrom-Json`nfunction global:Get-LateState {"+${function:Get-LateState}+"}`n"+@'
+function global:ConvertFrom-Json {
+    [CmdletBinding()]param([Parameter(ValueFromPipeline=$true)]$InputObject)
+    process {
+        $InputObject|Microsoft.PowerShell.Utility\ConvertFrom-Json
+        if($null -eq $global:LateBefore -and ([string]$InputObject).Contains($global:LateSpec.marker)){
+            [IO.File]::WriteAllText($global:LateSpec.final,$global:LateSpec.fixture)
+            $global:LateBefore=Get-LateState $global:LateSpec.directory
+            [IO.File]::WriteAllText($global:LateSpec.before,$global:LateBefore)
+        }
+    }
+}
+$named=@{}
+foreach($property in $global:LateSpec.arguments.PSObject.Properties){$named[$property.Name]=$property.Value}
+$global:LateBefore=$null
+try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Exception.Message}
+'late:held='+($null -ne $global:LateBefore -and (Get-LateState $global:LateSpec.directory) -ceq $global:LateBefore -and -not [IO.File]::Exists($global:LateSpec.final+'.lock'))
+'@))
+        $lateTarget=Join-Path $late 'target\late.txt'
+        [IO.Directory]::CreateDirectory((Split-Path $lateTarget -Parent))|Out-Null
+        [IO.File]::WriteAllText($lateTarget,'inert')
+        $lateOfficial=Join-Path $late 'official.json'
+        [IO.File]::WriteAllText($lateOfficial,(@{schemaVersion=1;status='preview';commands=@(@{appId='fixture';displayName='Fixture';executable='';blocked=$false;protected=$false;reviewRequired=$false});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $lateCleanup=Join-Path $late 'cleanup.json'
+        [IO.File]::WriteAllText($lateCleanup,(@{schemaVersion=1;appId='fixture';items=@(@{itemId='late';type='file';target=$lateTarget});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
+        $lateShas=@($lateOfficial,$lateCleanup|ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()})
+        $lateJournal=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;fixtureRoot='';entries=@()};entries=@()}
+        $lateRecord=@{schemaVersion=1;manifestId='cleanup-rollback-late';appId='fixture';officialPreviewSha256=$lateShas[0];cleanupManifestSha256=$lateShas[1];fixtureRoot='';status='success';executionStarted=$true;fileBackups=@()}
+        $lateCases=@(
+            @{name='removal Apply';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Apply';InputPath=$ordinaryPlan;ReviewSha256=$ordinarySha;ConfirmApply=$true}},
+            @{name='removal Dismiss';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Dismiss';ConfirmApply=$true}},
+            @{name='removal Reconcile';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Reconcile';ConfirmApply=$true}},
+            @{name='cleanup Apply';file='rollback.json';saved=$lateRecord;marker='cleanup-rollback-late';arguments=@{OfficialPreviewPath=$lateOfficial;CleanupManifestPath=$lateCleanup;ApprovedAppId='fixture';OfficialPreviewSha256=$lateShas[0];CleanupManifestSha256=$lateShas[1];ExecutorMode='Real';ExactTargetAllowlist=@($lateTarget);BackupRoot=(Join-Path $late 'backup');ConfirmApply=$true;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;UserApproved=$true;AllowRealSystemExecution=$true}}
+        )
+        $lateIndex=0
+        foreach($case in $lateCases){
+            $held=@(foreach($shell in $shells){
+                $lateIndex++
+                $directory=Join-Path $late ([string]$lateIndex)
+                [IO.Directory]::CreateDirectory($directory)|Out-Null
+                $final=Join-Path $directory $case.file
+                $report=Join-Path $directory 'report.json'
+                [IO.File]::WriteAllText($final,($case.saved|ConvertTo-Json -Depth 8 -Compress))
+                $fixture=$case.saved.Clone()
+                if($case.file -eq 'journal.json'){$fixture.plan=$fixture.plan.Clone();$fixture.plan.fixtureRoot=$folder}else{$fixture.fixtureRoot=$folder}
+                $arguments=$case.arguments.Clone();$arguments.OutputPath=$report
+                if($case.file -eq 'journal.json'){$arguments.JournalPath=$final}else{$arguments.RollbackManifestPath=$final}
+                $spec=Join-Path $late ([string]$lateIndex+'.json')
+                $before=Join-Path $late ([string]$lateIndex+'.before')
+                [IO.File]::WriteAllText($spec,(@{script=(Join-Path $shipped $(if($case.file -eq 'journal.json'){'Invoke-BulkUninstall.ps1'}else{'Invoke-UninstallCleanupApplyPackage.ps1'}));arguments=$arguments;final=$final;fixture=($fixture|ConvertTo-Json -Depth 8 -Compress);directory=$directory;marker=$case.marker;before=$before}|ConvertTo-Json -Depth 8))
+                $lines=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $lateRunner -Spec $spec 2>&1|ForEach-Object {[string]$_}})
+                (Test-Path -LiteralPath $before) -and ($lines -contains ('late:'+$refusal)) -and ($lines -contains 'late:held=True') -and (Get-LateState $directory) -ceq [IO.File]::ReadAllText($before) -and -not (Test-Path -LiteralPath $report)
+            })
+            Assert ($held.Count -eq $shells.Count -and -not @($held|Where-Object {-not $_}).Count) ('A release install refuses '+$case.name+' when a fixture save lands after its first read and before its locked read, releases its own lock and leaves the folder byte-identical (names, bytes, file times) with no report')
+        }
+        $null=Get-FileEvents
         $appRequest=Join-Path $caseRoot 'app-request.json'
         [IO.File]::WriteAllText($appRequest,(@{schemaVersion=1;appIds=@('fixture');includeAllAppxUsers=$false}|ConvertTo-Json -Compress))
         $ordinaryJournal=Join-Path $caseRoot 'ordinary-journal.json'
