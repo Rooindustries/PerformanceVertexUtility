@@ -14,6 +14,7 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Act
 $scratch=$null
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
+    Assert-RooIndustriesFixtureBuild @($FixtureDataRoot,$FixtureMarkerKey,$FixtureUninstallKey,$AllowFixtureExecution)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}

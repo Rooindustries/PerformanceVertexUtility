@@ -78,7 +78,82 @@ function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
     return $marked.Count -gt 0 -and -not (Test-RooIndustriesCleanupReparsePath $full -Recurse:$Recurse)
 }
 
+function Get-RooIndustriesAssemblyMetadata([string]$Path) {
+    $bytes=[IO.File]::ReadAllBytes($Path)
+    $broken='The app helper''s build could not be read. Install the app again.'
+    function Read-Number([long]$At,[int]$Size){if($At -lt 0 -or $At+$Size -gt $bytes.Length){throw $broken};if($Size -eq 2){[long][BitConverter]::ToUInt16($bytes,$At)}else{[long][BitConverter]::ToUInt32($bytes,$At)}}
+    $pe=Read-Number 0x3C 4
+    if((Read-Number $pe 4) -ne 0x4550){throw $broken}
+    $optional=$pe+24
+    $sectionTable=$optional+(Read-Number ($pe+20) 2)
+    $sections=@(for($index=0;$index -lt (Read-Number ($pe+6) 2);$index++){$sectionTable+40*$index})
+    function Get-Offset([long]$Rva){
+        foreach($section in $sections){
+            $start=Read-Number ($section+12) 4
+            if($Rva -ge $start -and $Rva -lt $start+[Math]::Max((Read-Number ($section+8) 4),(Read-Number ($section+16) 4))){return $Rva-$start+(Read-Number ($section+20) 4)}
+        }
+        throw $broken
+    }
+    $directories=$optional+$(if((Read-Number $optional 2) -eq 0x20B){112}else{96})
+    $meta=Get-Offset (Read-Number ((Get-Offset (Read-Number ($directories+112) 4))+8) 4)
+    if((Read-Number $meta 4) -ne 0x424A5342){throw $broken}
+    $at=$meta+16+(Read-Number ($meta+12) 4)
+    $count=Read-Number ($at+2) 2;$at+=4
+    $streams=@{}
+    for($index=0;$index -lt $count;$index++){
+        $end=[Array]::IndexOf($bytes,[byte]0,[int]($at+8))
+        $streams[[Text.Encoding]::ASCII.GetString($bytes,$at+8,$end-$at-8)]=$meta+(Read-Number $at 4)
+        $at=$at+8+(($end-$at-8+4) -band -4)
+    }
+    if(-not $streams.ContainsKey('#~')){throw $broken}
+    $tables=$streams['#~'];$heaps=[int]$bytes[$tables+6];$present=(Read-Number ($tables+8) 4)+((Read-Number ($tables+12) 4) -shl 32)
+    $rows=New-Object 'long[]' 64;$at=$tables+24
+    for($index=0;$index -lt 64;$index++){if(($present -shr $index) -band 1){$rows[$index]=Read-Number $at 4;$at+=4}}
+    $string=2+2*($heaps -band 1);$guid=2+($heaps -band 2);$blob=2+($heaps -band 4)/2
+    function Get-IndexSize([int[]]$Of,[int]$Tag){if(@($Of|Where-Object {$rows[$_] -ge (1 -shl (16-$Tag))}).Count){4}else{2}}
+    $scope=Get-IndexSize 0,0x1A,0x23,1 2;$typeOrRef=Get-IndexSize 2,1,0x1B 2
+    $parent=Get-IndexSize 6,4,1,2,8,9,0x0A,0,0x0E,0x17,0x14,0x11,0x1A,0x1B,0x20,0x23,0x26,0x27,0x28,0x2A,0x2C,0x2B 5
+    $sizes=@((2+$string+3*$guid),($scope+2*$string),(4+2*$string+$typeOrRef+(Get-IndexSize 4 0)+(Get-IndexSize 6 0)),(Get-IndexSize 4 0),(2+$string+$blob),
+        (Get-IndexSize 6 0),(8+$string+$blob+(Get-IndexSize 8 0)),(Get-IndexSize 8 0),(4+$string),((Get-IndexSize 2 0)+$typeOrRef),
+        ((Get-IndexSize 2,1,0x1A,6,0x1B 3)+$string+$blob),(2+(Get-IndexSize 4,8,0x17 2)+$blob),($parent+(Get-IndexSize 6,0x0A 3)+$blob))
+    $starts=@($at);for($index=0;$index -lt 12;$index++){$starts+=$starts[$index]+$rows[$index]*$sizes[$index]}
+    function Read-Text([long]$At){$end=[Array]::IndexOf($bytes,[byte]0,[int]$At);[Text.Encoding]::UTF8.GetString($bytes,$At,$end-$At)}
+    function Read-Length([ref]$At){
+        $first=[int]$bytes[$At.Value]
+        if($first -lt 0x80){$At.Value+=1;return $first}
+        if($first -lt 0xC0){$At.Value+=2;return (($first -band 0x3F) -shl 8)+[int]$bytes[$At.Value-1]}
+        $At.Value+=4;return (($first -band 0x1F) -shl 24)+([int]$bytes[$At.Value-3] -shl 16)+([int]$bytes[$At.Value-2] -shl 8)+[int]$bytes[$At.Value-1]
+    }
+    function Read-SerString([ref]$At){if($bytes[$At.Value] -eq 0xFF){$At.Value+=1;return $null};$length=Read-Length $At;$At.Value+=$length;[Text.Encoding]::UTF8.GetString($bytes,$At.Value-$length,$length)}
+    $metadata=@{}
+    for($row=0;$row -lt $rows[0x0C];$row++){
+        $at=$starts[12]+$row*$sizes[12]
+        if(((Read-Number $at $parent) -band 31) -ne 14){continue}
+        $type=Read-Number ($at+$parent) ($sizes[12]-$parent-$blob)
+        if(($type -band 7) -ne 3){continue}
+        $member=Read-Number ($starts[10]+(($type -shr 3)-1)*$sizes[10]) ($sizes[10]-$string-$blob)
+        if(($member -band 7) -ne 1){continue}
+        $reference=$starts[1]+(($member -shr 3)-1)*$sizes[1]+$scope
+        if((Read-Text ($streams['#Strings']+(Read-Number $reference $string))) -cne 'AssemblyMetadataAttribute' -or
+            (Read-Text ($streams['#Strings']+(Read-Number ($reference+$string) $string))) -cne 'System.Reflection'){continue}
+        $value=$streams['#Blob']+(Read-Number ($at+$sizes[12]-$blob) $blob)
+        $null=Read-Length ([ref]$value)
+        if((Read-Number $value 2) -ne 1){throw $broken}
+        $value+=2
+        $key=Read-SerString ([ref]$value)
+        $metadata[$key]=Read-SerString ([ref]$value)
+    }
+    return $metadata
+}
+
+function Assert-RooIndustriesFixtureBuild([object[]]$Inputs) {
+    if(-not @($Inputs|Where-Object {$_}).Count){return}
+    $core=Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer\Optimizer.Core.dll'
+    if([IO.File]::Exists($core) -and (Get-RooIndustriesAssemblyMetadata $core)['RooIndustriesFixtures'] -ceq 'refused'){throw 'This build of the app does not accept test fixtures.'}
+}
+
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {
+    Assert-RooIndustriesFixtureBuild $Fields
     if(-not @($Fields|Where-Object {$_}).Count){return}
     if(Test-RooIndustriesFixturePath $Path){return}
     throw 'A saved file that names test fixture storage must stay in a test fixture folder.'

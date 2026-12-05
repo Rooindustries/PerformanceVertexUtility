@@ -10,6 +10,13 @@
   <PropertyGroup Condition="'$(RooIndustriesTestHooks)' == 'true'">
     <DefineConstants>$(DefineConstants);ROO_INDUSTRIES_TEST_HOOKS</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RooIndustriesRelease)' == 'true' and '$(RooIndustriesTestHooks)' != 'true' and '$(GovernorTestHooks)' != 'true'">
+    <RooIndustriesRefusesFixtures>true</RooIndustriesRefusesFixtures>
+    <DefineConstants>$(DefineConstants);ROO_INDUSTRIES_REFUSES_FIXTURES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RooIndustriesRefusesFixtures)' == 'true'">
+    <AssemblyMetadata Include="RooIndustriesFixtures" Value="refused" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OptimizerCore" />
     <InternalsVisibleTo Include="Tweaks" />

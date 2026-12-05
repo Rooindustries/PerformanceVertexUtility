@@ -88,6 +88,9 @@ function Set-EarlierBuildFingerprints([string]$ReviewHash){
     }
     Write-RooIndustriesOperationJson ([ordered]@{schemaVersion=1;reviewHash=$map.reviewHash;registrations=$saved}) $path
 }
+function Get-TreeState([string]$Path){
+    return @(Get-ChildItem -LiteralPath $Path -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$_.LastWriteTimeUtc.Ticks+'|'+$(if($_.PSIsContainer){''}else{$_.Length})}) -join "`n"
+}
 function Get-HostHooks([string]$Directory){
     $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
         $bytes=[IO.File]::ReadAllBytes((Join-Path $Directory $name))
@@ -113,7 +116,8 @@ if($Scenario -eq 'RequestFiles'){
     }
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
-        $releaseHost=Join-Path $caseRoot 'release-host'
+        $install=Join-Path $caseRoot 'install'
+        $releaseHost=Join-Path $install 'backend\bin\optimizer'
         $build=Join-Path $caseRoot 'build'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
@@ -171,7 +175,78 @@ if($Scenario -eq 'RequestFiles'){
         try {$onValue=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
         $hooks=@(Get-HostHooks $releaseHost)
+        Assert ((Get-RooIndustriesAssemblyMetadata (Join-Path $releaseHost 'Optimizer.Core.dll'))['RooIndustriesFixtures'] -ceq 'refused') 'A release build of the helper carries the fixture refusal mark in its own metadata'
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
+        $refusal='This build of the app does not accept test fixtures.'
+        $fixtureStore=Join-Path $caseRoot 'tweak-store.json'
+        $create=Invoke-HostRaw $dll 'tweak-fixture-create' '-' (@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;fixturePath=$fixtureStore}|ConvertTo-Json -Compress)
+        Assert ($create.message -ceq $refusal -and -not (Test-Path -LiteralPath $fixtureStore)) 'A release helper refuses a request fixture path and creates nothing there'
+        $routesRepo=Join-Path $caseRoot 'routes-repo'
+        [IO.Directory]::CreateDirectory((Join-Path $routesRepo 'backend\catalogs'))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $bareRepo 'backend\profiles') -Destination (Join-Path $routesRepo 'backend') -Recurse
+        $routeRoot=Join-Path $caseRoot 'routes'
+        $routes=[ordered]@{'file-acl'='permissions';'file-ownership'='permissions';'download-blocker'='blocked';hosts='adobe-block';timer='half-millisecond';'timer-startup'='enabled';'power-plan'='selection'}
+        $settings=@(foreach($kind in $routes.Keys){
+            $control=@{address=@{kind=$kind;target=('fixture:'+(Join-Path $routeRoot $kind));property=$routes[$kind]};value=$true;patch=$false}
+            @{id=('route-'+$kind);name=$kind;category='System';description=$kind;minimumBuild=10240;maximumBuild=$null;editions=@('*');refresh='none'
+                sources=@(@{product='Fixture';reference='fixture';evidence='fixture'});options=@(@{id='on';name='On';changes=@();controls=@($control)})}
+        })
+        $routeCatalog=@{schemaVersion=1;version='fixture-routes';settings=$settings;presets=@()}|ConvertTo-Json -Depth 12
+        [IO.File]::WriteAllText((Join-Path $routesRepo 'backend\catalogs\windows-tweaks.json'),$routeCatalog)
+        $status=Invoke-HostRaw $dll 'tweak-status' '-' (@{schemaVersion=1;repoRoot=$routesRepo}|ConvertTo-Json -Compress)
+        $statusData=($status.text|ConvertFrom-Json).data
+        foreach($kind in $routes.Keys){
+            $setting=@($statusData.settings|Where-Object {$_.id -ceq ('route-'+$kind)})
+            Assert ($setting.Count -eq 1 -and $setting[0].error -ceq $refusal) ('A release helper refuses a fixture target on the '+$kind+' route')
+        }
+        $timerRoot=Join-Path $routeRoot 'timer-sign-in'
+        $autostart=Invoke-HostRaw $dll '--timer-autostart' $timerRoot ''
+        Assert ($autostart.message -ceq $refusal) 'A release helper refuses a timer folder outside its own state folder'
+        Assert (-not (Test-Path -LiteralPath $routeRoot)) 'Refused fixture targets leave nothing behind'
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles') -Destination (Join-Path $install 'backend') -Recurse
+        $shipped=Join-Path $install 'backend\scripts'
+        [IO.Directory]::CreateDirectory($shipped)|Out-Null
+        $listed=@(Get-Content -LiteralPath (Join-Path $repoRoot 'tools\release\shipped-scripts.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_ -and -not $_.StartsWith('#')})
+        foreach($name in $listed){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $shipped}
+        [IO.Directory]::CreateDirectory((Join-Path $releaseHost 'en-US'))|Out-Null
+        foreach($planted in 'en-US\Optimizer.Core.resources.dll','en-US\Optimizer.Core.dll.mui','Optimizer.Core.resources.dll'){
+            Copy-Item -LiteralPath (Join-Path $releaseHost 'Optimizer.Host.dll') -Destination (Join-Path $releaseHost $planted)
+        }
+        $key='Software\RooIndustriesHostFixture-'+[Guid]::NewGuid().ToString('N')
+        $folder=Join-Path $caseRoot 'fixture-folder'
+        $journal=Join-Path $caseRoot 'fixture-journal.json'
+        $request=Join-Path $caseRoot 'fixture-request.json'
+        [IO.File]::WriteAllText($request,(@{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder}|ConvertTo-Json -Compress))
+        $scriptCases=@(
+            @('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution'),
+            @('Get-CleanupAuthority.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-AllowFixtureExecution'),
+            @('New-BulkUninstallPlan.ps1','-AppId','fixture','-FixtureRoot',$folder),
+            @('New-BulkUninstallPlan.ps1','-AppId','fixture','-FixtureUninstallKey',$key),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$journal,'-FixtureClaimRoot',$folder),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$journal,'-AllowFixtureExecution'),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$request),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-AllowFixtureExecution'),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureDataRoot',$folder),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureMarkerKey',$key),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureUninstallKey',$key),
+            @('New-CleanupDeletionManifest.ps1','-AppId','fixture','-FixtureDataRoot',$folder),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','-FixtureRoot',$folder),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','-AllowFixtureClaims'),
+            @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply'),
+            @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$journal,'-FixtureMarkerKey',$key),
+            @('Invoke-StutterOptimization.ps1','-ShaderCacheRoot',$folder,'-AllowDisposableFixtureApply'),
+            @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','shader-cache-cleanup','-ShaderCacheRoot',$folder,'-AllowDisposableFixtureApply'),
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply')
+        )
+        $treeBefore=Get-TreeState $caseRoot
+        foreach($case in $scriptCases){
+            $ErrorActionPreference='Continue'
+            $output=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $shipped $case[0]) @($case[1..($case.Count-1)]) 2>&1|ForEach-Object {[string]$_})
+            $ErrorActionPreference='Stop'
+            Assert (($output -join '').Contains($refusal)) ('A release install refuses '+$case[0]+' '+($case|Where-Object {$_ -like '-*'})+' with the named message')
+        }
+        Assert ((Get-TreeState $caseRoot) -ceq $treeBefore) 'Refused fixture inputs to the shipped scripts change no file'
+        Assert (-not (Test-Path -LiteralPath ('HKCU:\'+$key)) -and -not (Test-Path -LiteralPath ('HKLM:\'+$key))) 'Refused fixture inputs to the shipped scripts create no registry key'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
@@ -208,6 +283,7 @@ try {
     ([IO.DirectoryInfo]::new($root)).SetAccessControl($rootSecurity)
     Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $root 'build') $hostDirectory @('-p:GovernorTestHooks=true')
     $hooks=@(Get-HostHooks $hostDirectory)
+    Assert (-not (Get-RooIndustriesAssemblyMetadata (Join-Path $hostDirectory 'Optimizer.Core.dll')).ContainsKey('RooIndustriesFixtures')) 'A test build of the helper carries no fixture refusal mark'
     Assert ($hooks.Count -eq 4) 'The test helper reads this run''s data folder, registry key and fixture marker and passes the fixture switch'
     $secured=@((@{schemaVersion=1;repoRoot=$repoRoot;operationsRoot=$operations;confirm=$true}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') 'operations-secure' '-') -join "`n"
     if(($secured|ConvertFrom-Json).status -ne 'completed'){throw ('The fixture recovery folder could not be protected: '+$secured)}

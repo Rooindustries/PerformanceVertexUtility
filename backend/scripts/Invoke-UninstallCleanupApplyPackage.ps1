@@ -153,6 +153,7 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    Assert-RooIndustriesFixtureBuild @($FixtureRoot, $AllowFixtureClaims)
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data

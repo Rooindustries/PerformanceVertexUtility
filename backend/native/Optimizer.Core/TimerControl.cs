@@ -71,7 +71,7 @@ public static class TimerControl
     internal static Roots RootsOf(string control)
     {
         control = Path.GetFullPath(control).TrimEnd(Path.DirectorySeparatorChar);
-        return IsSystemControl(control) ? new(control, StateFolder) : new(control, control);
+        return IsSystemControl(control) ? new(control, StateFolder) : new(RuntimeEnvironment.Fixture(control), control);
     }
     private static bool Split(Roots roots) => !string.Equals(Path.GetFullPath(roots.State), Path.GetFullPath(roots.Control), StringComparison.OrdinalIgnoreCase);
     private static string StatePath(Roots roots) => Path.Combine(roots.State, "session.json");

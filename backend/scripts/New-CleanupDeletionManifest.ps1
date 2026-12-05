@@ -62,6 +62,7 @@ function New-BackupRequirement {
 }
 
 try {
+    Assert-RooIndustriesFixtureBuild @($FixtureDataRoot, $AllowFixtureExecution)
     if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath

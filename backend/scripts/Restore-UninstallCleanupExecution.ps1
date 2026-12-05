@@ -54,6 +54,7 @@ $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
 try {
+    Assert-RooIndustriesFixtureBuild @($AllowDisposableFixtureApply, $FixtureMarkerKey)
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }
