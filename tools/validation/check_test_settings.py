@@ -17,7 +17,7 @@ BAN_FILES = re.compile(r'\.(?:cs|csproj|props|targets|editorconfig|globalconfig)
 DOT_SOURCE = re.compile(r'''^\s*\.\s+(.+)$''', re.M)
 HELPER = re.compile(r'''['"]([^'"]+\.ps1)['"]''', re.I)
 REVIEWED = {
-    'backend/scripts/GovernorScenarios/Claims.ps1': ('its data folder is a new roo-industries-claims-* fixture beside the real one', '8e24560c79dedc73'),
+    'backend/scripts/GovernorScenarios/Claims.ps1': ('its data folder is a new roo-industries-claims-* fixture beside the real one', 'b6fbcb068ce5d210'),
     'tools/validation/Update/Check-UpgradeRehearsalRecovery.ps1': ('its settings files live under the run output folder', '98033052e48d7926'),
     'tools/validation/Release/Invoke-IntegrationVerification.ps1': ('drives a shipped installer, which no test data folder can redirect', 'f2c8bb54080531ee'),
     'tools/validation/Update/Invoke-ShippedScenario.ps1': ('drives a shipped installer, which no test data folder can redirect', '6bc300bce0694517'),
