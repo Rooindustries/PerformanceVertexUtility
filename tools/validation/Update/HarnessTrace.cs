@@ -113,15 +113,13 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
             var created = Marshal.ReadInt64(data, sequenced ? 12 : 4);
             var parent = Marshal.ReadInt32(data, sequenced ? 20 : 12);
             string parentCreated = null;
-            lock (gate)
-            {
-                long known;
-                if (sequenced)
+            if (sequenced)
+                lock (gate)
                 {
+                    long known;
                     births[Marshal.ReadInt64(data, 4)] = created;
                     if (births.TryGetValue(Marshal.ReadInt64(data, 24), out known)) parentCreated = known.ToString(CultureInfo.InvariantCulture);
                 }
-            }
             var start = new StartRecord {
                 EventNonce = Guid.NewGuid().ToString("N"), TraceNonce = traceNonce,
                 ProcessId = Marshal.ReadInt32(data, 0), ParentProcessId = parent,
