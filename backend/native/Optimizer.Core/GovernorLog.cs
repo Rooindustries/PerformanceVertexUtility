@@ -116,6 +116,11 @@ public sealed record GovernorDamagedRulesSkipped(int Rules, GovernorFailure[] Fa
     internal override bool Valid => new GovernorDamagedRules(Rules, Failures).Valid;
 }
 
+public sealed record GovernorSessionStopped(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
 public static class GovernorLog
 {
     public const long Limit = 256 * 1024;
@@ -142,6 +147,7 @@ public static class GovernorLog
         [typeof(GovernorCheckFailed)] = "A governor check failed and will be retried",
         [typeof(GovernorOwnershipUnread)] = "Could not read the saved rules",
         [typeof(GovernorDamagedRulesSkipped)] = "Skipped damaged saved rules while checking which process settings the governor manages",
+        [typeof(GovernorSessionStopped)] = "A game session worker stopped without saving its reason in the session folder",
     };
 
     public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception
@@ -194,16 +200,20 @@ public static class GovernorLog
         try
         {
             if (!Directory.Exists(policyRoot)) return;
-            var path = Path.Combine(policyRoot, "logs", "governor.log");
+            var folder = Path.Combine(policyRoot, "logs");
+            var path = Path.Combine(folder, "governor.log");
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            Directory.CreateDirectory(folder);
+            using var pinned = NativeFiles.PinDirectory(folder);
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return;
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
                 {
-                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+                    using var log = Open(path);
+                    if (log is null) return;
                     if (log.Length > Limit && Rotated(path)) continue;
                     var lead = "";
                     if (log.Length > 0)
@@ -225,6 +235,18 @@ public static class GovernorLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static FileStream? Open(string path)
+    {
+        var handle = NativeFiles.OpenAppend(path);
+        try
+        {
+            if (NativeFiles.Info(handle).Links == 1 && PolicyRootSecurity.AdministratorOnlyEntry(handle, path, false)) return new FileStream(handle, FileAccess.ReadWrite);
+        }
+        catch { handle.Dispose(); throw; }
+        handle.Dispose();
+        return null;
     }
 
     private static bool Rotated(string path)

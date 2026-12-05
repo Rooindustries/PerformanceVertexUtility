@@ -49,33 +49,16 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root)){return}
-    $path=Join-Path $root 'logs\governor.log'
-    $clock=[Diagnostics.Stopwatch]::StartNew()
-    while($true){
-        try {
-            [IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null
-            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
-            try {
-                if($stream.Length -gt 262144){
-                    try {
-                        if(-not ('RooIndustriesGovernorLogFile' -as [type])){Add-Type -TypeDefinition 'public static class RooIndustriesGovernorLogFile { [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileEx(string from, string to, int flags); }'}
-                        if([RooIndustriesGovernorLogFile]::MoveFileEx($path,$path+'.1',1)){continue}
-                    } catch {}
-                }
-                $lead=''
-                if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
-                $stream.Position=$stream.Length
-                $bytes=[Text.UTF8Encoding]::new($false).GetBytes($lead+[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
-                $stream.Write($bytes,0,$bytes.Length)
-            } finally {$stream.Dispose()}
-            return
-        } catch {
-            $failure=$_.Exception
-            while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){$failure=$failure.InnerException}
-            if($failure.HResult -notin @(0x80070020,0x80070021) -or $clock.ElapsedMilliseconds -ge 2000){return}
-            Start-Sleep -Milliseconds 20
+    try {
+        $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        $hostDirectory=Join-Path $repo 'backend\bin\optimizer'
+        $command=Join-Path $hostDirectory 'Optimizer.Host.exe';$hostArgs=@()
+        if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))){
+            $command=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
+            $hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
         }
-    }
+        (@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)}|ConvertTo-Json -Compress)|& $command @hostArgs 'governor-log' '-'|Out-Null
+    } catch {Write-Verbose $_.Exception.Message}
 }
 
 function Read-RooIndustriesGovernorJson {

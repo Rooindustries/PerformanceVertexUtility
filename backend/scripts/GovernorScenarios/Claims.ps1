@@ -125,9 +125,9 @@ function Wait-ClaimsChild($Child,[int]$Seconds=240){
 
 function Invoke-ClaimsChild([string]$Body,[hashtable]$Values=@{}){return Wait-ClaimsChild (Start-ClaimsChild $Body $Values)}
 
-function Invoke-ClaimsFeature([string]$Script,[hashtable]$Arguments){
-    $body='$splat=@{};foreach($property in (ConvertFrom-Json $argumentsJson).PSObject.Properties){$splat[$property.Name]=if($property.Value -is [bool]){[switch]$property.Value}else{$property.Value}};$output=@(& (Join-Path $scriptsRoot $scriptName) @splat) -join "`n";[IO.File]::WriteAllText($resultPath,$output)'
-    $result=Invoke-ClaimsChild $body @{scriptName=$Script;argumentsJson=($Arguments|ConvertTo-Json -Compress)}
+function Invoke-ClaimsFeature([string]$Script,[hashtable]$Arguments,[string]$Scripts=$scriptsRoot){
+    $body='$scriptsRoot=$fixtureScripts;$splat=@{};foreach($property in (ConvertFrom-Json $argumentsJson).PSObject.Properties){$splat[$property.Name]=if($property.Value -is [bool]){[switch]$property.Value}else{$property.Value}};$output=@(& (Join-Path $scriptsRoot $scriptName) @splat) -join "`n";[IO.File]::WriteAllText($resultPath,$output)'
+    $result=Invoke-ClaimsChild $body @{scriptName=$Script;argumentsJson=($Arguments|ConvertTo-Json -Compress);fixtureScripts=$Scripts}
     $script:current.measurements['feature: '+$Script]=$result
     return $result
 }
@@ -880,8 +880,10 @@ function Test-ScenarioClaimsHostStateLockedBriefly {
 function Test-ScenarioClaimsHostStateFailsClosed {
     $setup=Start-ClaimsHostState
     $script:cleanups.Add({Set-ClaimsReadDenied (Join-Path $script:claimsRules 'host.json') $false})
+    $fixtureScripts=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $ready=Join-Path $script:scenarioRoot 'ready';$go=Join-Path $script:scenarioRoot 'go';$first=Join-Path $script:scenarioRoot 'first';$released=Join-Path $script:scenarioRoot 'released'
     $body=@'
+$scriptsRoot=$fixtureScripts
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
 [IO.File]::WriteAllText($readyPath,'ready')
 Wait-Signal $goPath 120
@@ -894,7 +896,7 @@ $clock.Restart()
 $two=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$processId) -ExecutablePath $probePath -CreationTimeFileTimeUtc $created)
 [IO.File]::WriteAllText($resultPath,(@{first=$one;firstMs=$oneMs;second=$two;secondMs=$clock.ElapsedMilliseconds}|ConvertTo-Json -Compress))
 '@
-    $child=Start-ClaimsChild $body @{processId=$setup.probe.Id;probePath=$setup.path;created=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();readyPath=$ready;goPath=$go;firstPath=$first;releasedPath=$released}
+    $child=Start-ClaimsChild $body @{processId=$setup.probe.Id;probePath=$setup.path;created=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();readyPath=$ready;goPath=$go;firstPath=$first;releasedPath=$released;fixtureScripts=$fixtureScripts}
     $null=Wait-Until {(Test-Path -LiteralPath $ready) -or $child.process.HasExited} 120 50
     Set-ClaimsReadDenied $setup.hostState $true
     try {
@@ -1159,7 +1161,7 @@ function Test-ScenarioClaimsDamagedRuleFile {
     Save-ClaimsRule (New-Rule (Copy-Probe 'ClaimsDamagedOther.exe' 'other') @{cpuPriority='High'}) $script:claimsRules $repo|Out-Null
     $damaged=Join-Path $script:claimsRules ('rules\'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($damaged,'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
-    $background=Invoke-ClaimsFeature 'Apply-ProcessProfile.ps1' @{ProfilePath=(New-ClaimsProfile $name 'background');StateRoot=(Join-Path $repo 'backend\state');ConfirmApply=$true}
+    $background=Invoke-ClaimsFeature 'Apply-ProcessProfile.ps1' @{ProfilePath=(New-ClaimsProfile $name 'background');StateRoot=(Join-Path $repo 'backend\state');ConfirmApply=$true} (New-ClaimsScriptFixture $repo $false)
     Note 'backgroundWhileDamaged' @{status=$background.status;managed=(($background|ConvertTo-Json -Depth 12) -like '*Managed by the governor*')}
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and ($background|ConvertTo-Json -Depth 12) -notlike '*Managed by the governor*') 'Background priorities still change an app no readable rule owns while one rule file is damaged'
     $applied=Invoke-ClaimsChildCpuSets $probe (Get-ClaimsCpuSetId $probe)

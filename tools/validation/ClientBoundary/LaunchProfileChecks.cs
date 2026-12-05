@@ -1043,23 +1043,23 @@ static class LaunchProfileChecks
                     return net.ExitCode;
                 }
 
-                var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
-                var openSession = Path.Combine(openParent, "session");
+                var openParent = Path.Combine(root, "open-" + Guid.NewGuid().ToString("N")[..8]);
+                var openSession = Path.Combine(openParent, "operations", "session");
                 var account = "fixture" + Guid.NewGuid().ToString("N")[..12];
                 var accountMade = false;
                 try
                 {
-                    Directory.CreateDirectory(openParent);
+                    var holder = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                    Directory.CreateDirectory(openSession);
                     accountMade = NetUser(account, "Aa1!" + Guid.NewGuid().ToString("N")[..10], "/add") == 0;
                     Check(accountMade, "A disposable standard Windows account is created");
                     var standard = new System.Security.Principal.NTAccount(account).Translate(typeof(System.Security.Principal.SecurityIdentifier));
                     var openRights = new DirectoryInfo(openParent).GetAccessControl();
                     openRights.AddAccessRule(new FileSystemAccessRule(standard, FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
                     new DirectoryInfo(openParent).SetAccessControl(openRights);
-                    Check(PolicyRootSecurity.WriterOf(openParent) is not null, "That account can change the folder the next session is asked to use");
-                    var holder = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                    Check(PolicyRootSecurity.WriterOf(openSession) is not null, "That account can change the folder the next session is asked to use");
                     await RunWorker(holder, openSession, holder.Hash, "A worker refused its session folder but kept its sign-in task.");
-                    Check(!Directory.Exists(openSession) && Directory.GetFileSystemEntries(openParent).Length == 0 &&
+                    Check(Directory.GetFileSystemEntries(openSession).Length == 0 &&
                         GovernorLogText().Contains(TaskName(openSession) + ") stopped without saving its reason in the session folder: UnauthorizedAccessException 0x80070005.", StringComparison.Ordinal),
                         "A worker whose session folder a standard user can change writes nothing into it and logs why in the governor's log");
                 }
