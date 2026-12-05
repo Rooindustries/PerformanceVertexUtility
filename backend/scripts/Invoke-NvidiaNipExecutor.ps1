@@ -90,7 +90,7 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     }
 }
 
-Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockNvpiShimPath, $HardwareInventoryPath)
+Assert-RooIndustriesFixtureBuild @(($ExecutorMode -eq 'Mock'), $MockNvpiShimPath, $HardwareInventoryPath, $CatalogPath)
 try {
     $requestedOutputPath = $OutputPath
     $OutputPath = ''

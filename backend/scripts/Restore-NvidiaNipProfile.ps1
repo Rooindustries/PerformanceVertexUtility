@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
 
-Assert-RooIndustriesFixtureBuild @($HardwareInventoryPath)
+Assert-RooIndustriesFixtureBuild @($CatalogPath, $HardwareInventoryPath)
 try {
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId

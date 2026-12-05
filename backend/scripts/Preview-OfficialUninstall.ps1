@@ -110,6 +110,7 @@ function Get-OfficialCommandPreview {
     }
 }
 
+Assert-RooIndustriesFixtureBuild @($InventoryPath, $PolicyPath)
 try {
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath

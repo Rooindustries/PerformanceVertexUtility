@@ -146,6 +146,7 @@ function New-GovernorRestorePreview {
     }
 }
 
+Assert-RooIndustriesFixtureBuild @($StateRoot)
 try {
     $session = $null
     $resolvedSessionPath = $null

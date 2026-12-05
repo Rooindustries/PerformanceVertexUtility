@@ -157,6 +157,7 @@ function New-GameTuneRestorePreview {
     }
 }
 
+Assert-RooIndustriesFixtureBuild @($StateRoot)
 try {
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null

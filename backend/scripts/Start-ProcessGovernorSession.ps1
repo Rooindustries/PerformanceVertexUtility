@@ -242,6 +242,7 @@ function Invoke-GovernorActiveRestore {
     return $true
 }
 
+Assert-RooIndustriesFixtureBuild @($ProfilePath, $ForegroundProcessId, $StateRoot)
 try {
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'

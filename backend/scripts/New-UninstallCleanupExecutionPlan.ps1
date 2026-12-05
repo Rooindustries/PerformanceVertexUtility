@@ -98,6 +98,7 @@ function Test-ControlledUninstallRunnerImplemented {
     return (@($requiredRunnerScripts | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0)
 }
 
+Assert-RooIndustriesFixtureBuild @($InventoryPath, $ScanPath, $PolicyPath)
 try {
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
