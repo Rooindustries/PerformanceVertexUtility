@@ -43,10 +43,10 @@ public static class FakeHost {
         Console.In.ReadToEnd();
         if (mode == "json") { Console.WriteLine("not json"); return 0; }
         if (mode == "crash") { Console.Write("{\"schemaVersion\":1,\"status\":"); return unchecked((int)0xE0434352); }
-        var completed = "{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"trusted\":";
+        var completed = "{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"paused\":false,\"hasRules\":true,\"trusted\":";
         if (mode == "fields") { Console.WriteLine(completed + "\"yes\"}}"); return 0; }
         if (mode == "after") { Console.WriteLine(completed + "true}}"); return 1; }
-        var rest = ",\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"trusted\":true}}";
+        var rest = ",\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"paused\":false,\"hasRules\":true,\"trusted\":true}}";
         if (mode == "version-text") { Console.WriteLine("{\"schemaVersion\":\"1\"" + rest); return 0; }
         if (mode == "version-flag") { Console.WriteLine("{\"schemaVersion\":true" + rest); return 0; }
         if (mode == "version-twice") { Console.WriteLine("{\"schemaVersion\":\"1\",\"schemaVersion\":1" + rest); return 0; }
@@ -57,6 +57,8 @@ public static class FakeHost {
         if (mode == "space-nbsp") { Console.WriteLine("\u00a0" + completed + "true}}\u00a0"); return 0; }
         if (mode == "space-vtab") { Console.WriteLine("\v" + completed + "true}}\v"); return 0; }
         if (mode == "plain") { Console.WriteLine(completed + "true}}"); return 0; }
+        if (mode == "paused") { Console.WriteLine(completed.Replace("\"paused\":false", "\"paused\":true") + "true}}"); return 0; }
+        if (mode == "facts") { Console.WriteLine("{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"note\":\"fake reply\",\"trusted\":true}}"); return 0; }
         if (mode == "crlf") { Console.WriteLine((completed + "true}}").Replace(",", ",\r\n")); return 0; }
         if (mode == "crlf-bom") {
             var output = Console.OpenStandardOutput();
@@ -142,9 +144,15 @@ function Get-HostProcess {
     $all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'")
     return @($all|Where-Object {$_.ExecutablePath -ieq $hostExe})
 }
+function Get-OwnWatchdog {
+    $found=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+    if($found -and @($found.Actions|Where-Object {$_.Arguments -like ('*'+$id+'*') -or $_.Arguments -like ('*-Id '+$PID+' -*')}).Count -gt 0){return $found}
+    return $null
+}
+function Remove-OwnWatchdog {if(Get-OwnWatchdog){Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false}}
 function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Prefix='',[switch]$Unread){
     Register-ScheduledTask -TaskName $task @definition -Force|Out-Null
-    Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-OwnWatchdog
     $run=Invoke-Setup $Name $Script 'Suspend' $Prefix
     $untouched=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
@@ -156,7 +164,7 @@ function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Pref
 function Get-SevenVerdict([string]$Name,[string]$Prefix){
     $counted=Join-Path $app ($Name+'.converted')
     $command=$Prefix+$counter+"`n"+'$appRootPath=$env:ROO_INDUSTRIES_SETUP_APP;$VerdictHost=''''' + "`n" + '. $env:ROO_INDUSTRIES_SETUP_VERDICT_CODE' + "`n"
-    $command+='$verdict=Get-GovernorRootVerdict $env:ROO_INDUSTRIES_SETUP_POLICY $env:ROO_INDUSTRIES_SETUP_SID;if($null -eq $verdict){''refused''}else{[string]$verdict}'
+    $command+='$verdict=Get-GovernorRootVerdict $env:ROO_INDUSTRIES_SETUP_POLICY $env:ROO_INDUSTRIES_SETUP_SID;if($null -eq $verdict){''refused''}else{[string]$verdict.trusted}'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $environment=@{ROO_INDUSTRIES_SETUP_COUNTED=$counted;ROO_INDUSTRIES_SETUP_APP=$app;ROO_INDUSTRIES_SETUP_VERDICT_CODE=$verdictCode;ROO_INDUSTRIES_SETUP_POLICY=$policy;ROO_INDUSTRIES_SETUP_SID=$sid}
     $answer=Invoke-RooIndustriesWithEnvironment $environment {
@@ -371,7 +379,7 @@ finally {$env:ROO_INDUSTRIES_SETUP_FILE=$savedSetupFile}
 $parsed=$LASTEXITCODE -eq 0 -and @($parseErrors).Count -eq 0 -and $sevenErrors.Count -eq 0
 Check $parsed ('Setup parses with no errors in this PowerShell and in PowerShell 7: '+((@($parseErrors|ForEach-Object {$_.Message})+$sevenErrors) -join ', '))
 $hash=(Get-FileHash -LiteralPath $fullSetup -Algorithm SHA256).Hash
-Check ($hash -eq '7DC0429E4A30EDEAEA97859755E98ECFED8A7184378A3EC7BCEB73B76109B7C1') ('Setup''s exact bytes match their pinned SHA-256: '+$hash)
+Check ($hash -eq '6CE3B0D9282A6E91563FF99717C55E68157F38E4687305C504FFCADF87DCB466') ('Setup''s exact bytes match their pinned SHA-256: '+$hash)
 try {
     $hostDirectory=Join-Path $app 'backend\bin\optimizer'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $hostDirectory|Out-Null
@@ -493,6 +501,7 @@ try {
         crash='crashes partway through its answer'
         hang='never answers'
         fields='answers without a yes or no'
+        facts='trusts the folder without saying whether its rules are paused or present'
         after='answers and then fails'
         'version-text'='answers with its version as text'
         'version-flag'='answers with its version as a yes or no'
@@ -548,6 +557,34 @@ try {
             }
         }
     }
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'paused')
+    foreach($run in $runs){
+        Disable-ScheduledTask -TaskName $task|Out-Null
+        $suspended=Invoke-Setup ('facts-'+$run.name+'-suspend') $run.script 'Suspend' $run.prefix
+        $resumed=Invoke-Setup ('facts-'+$run.name+'-resume') $run.script 'Resume' $run.prefix
+        $kept=[string](Get-ScheduledTask -TaskName $task).State -eq 'Disabled'
+        $message='In '+$run.label+', setup takes whether the rules are paused from the helper''s answer, not from the folder: '
+        Check ($suspended.exit -eq 0 -and $resumed.exit -eq 0 -and $kept -and $resumed.log -match 'Left governor task') ($message+$resumed.log)
+        Enable-ScheduledTask -TaskName $task|Out-Null
+    }
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'plain')
+    Invoke-Setup 'unsure-remove-suspend' $alone 'Suspend'|Out-Null
+    $held=$null -ne (Get-OwnWatchdog)
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'json')
+    $removed=Invoke-Setup 'unsure-remove' $fullSetup 'Remove'
+    $kept=$null -ne (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and $null -ne (Get-OwnWatchdog)
+    $message='When the app cannot say whether a rules folder is protected, removal changes no scheduled task, setup recovery included: '
+    Check ($held -and $removed.exit -notin 0,-1 -and $removed.log -match 'could not say whether' -and $kept) ($message+$removed.log)
+    [IO.File]::WriteAllText((Join-Path $hostDirectory 'fake-mode.txt'),'plain')
+    $resumed=Invoke-Setup 'unsure-remove-resume' $alone 'Resume'
+    $enabled=[string](Get-ScheduledTask -TaskName $task).State -ne 'Disabled'
+    $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
+    Check ($resumed.exit -eq 0 -and $enabled -and -not $recovery) ('After that refused removal, setup turns the governor back on: '+$resumed.log)
+    $taken=Join-Path $app 'setup-verdict-7'
+    [IO.Directory]::CreateDirectory($taken)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $taken 'keep.txt'),'')
+    Test-Refused 'taken-workspace' $alone 'When its verdict folder already exists, setup stops without the helper''s answer' 'function Get-Random {7}; '
+    Check (Test-Path -LiteralPath (Join-Path $taken 'keep.txt')) 'Setup leaves a verdict folder it did not create in place'
     Remove-Item -LiteralPath $policy -Recurse -Force
     Rename-Item -LiteralPath $away -NewName (Split-Path $policy -Leaf)
     foreach($mode in 'plain','crlf','cr-alone'){
@@ -593,7 +630,7 @@ try {
     Check ($resumed.exit -eq 0 -and $enabled -and -not $recovery) ($message+$resumed.log)
 } finally {
     Get-HostProcess|Invoke-CimMethod -MethodName Terminate|Out-Null
-    Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-OwnWatchdog
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     $key=(Get-RooIndustriesMachineHive).OpenSubKey($appMarkers,$true)
     if($key){foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($marker+$suffix,$false)};$key.Dispose()}

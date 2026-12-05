@@ -18,6 +18,7 @@ $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
 $script:VerdictMissing=$false
+$script:RootFacts=$null
 $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
 $env:SystemRoot=Split-Path $nativeSystem -Parent
@@ -392,8 +393,10 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
     if(-not (Test-Path -LiteralPath $hostPath -PathType Leaf)){return $null}
     $request=@{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Root;userSid=$Sid}|ConvertTo-Json -Compress
     $work=Join-Path $appRootPath ('setup-verdict-'+(Get-Random))
+    $made=$false
     try {
         New-Item -ItemType Directory -Path $work -ErrorAction Stop|Out-Null
+        $made=$true
         $in=Join-Path $work 'request.json'
         $out=Join-Path $work 'answer.json'
         Set-Content -LiteralPath $in -Value $request -Encoding UTF8
@@ -410,17 +413,19 @@ function Get-GovernorRootVerdict([string]$Root,[string]$Sid){
         if($process.ExitCode -ne 0){return $null}
         $answer=Read-Utf8File $out
     } catch {return $null}
-    finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
+    finally {if($made){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}}
     $data=Get-HostAnswerData (ConvertFrom-HelperJson $answer)
     if($null -eq $data -or $data.trusted -isnot [bool]){return $null}
-    return $data.trusted
+    if($data.trusted -and ($data.paused -isnot [bool] -or $data.hasRules -isnot [bool])){return $null}
+    return $data
 }
 
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     $verdict=Get-GovernorRootVerdict $Root $Sid
     if($null -eq $verdict){$script:VerdictMissing=$true;return $false}
-    return $verdict
+    if($verdict.trusted){$script:RootFacts=$verdict}
+    return $verdict.trusted
 }
 
 function Get-GovernorTasks {
@@ -431,15 +436,17 @@ function Get-GovernorTasks {
             $localPath=if($sid){Get-UserLocalFolder $sid}else{''}
             $local=if($localPath){$localPath.TrimEnd('\')+'\'}else{$null}
             $root=if($parts.Count -eq 3){Resolve-PathText $parts[2]}else{''}
+            $script:RootFacts=$null
             $problem=Get-GovernorProblem $task $parts $root $local
-            $enabled=-not $task.disabled
+            $paused=$false;$hasRules=$false
             if($problem){Write-Log ('Ignoring a task that is not a governor registered by an administrator: '+$task.taskName+' ('+$problem+')')}
+            elseif($script:RootFacts){$paused=$script:RootFacts.paused;$hasRules=$script:RootFacts.hasRules}
             else {
-                $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
+                try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
-                $enabled=$enabled -or (-not $paused -and $hasRules)
             }
-            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
+            $enabled=-not $task.disabled -or (-not $paused -and $hasRules)
+            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;paused=$paused;trusted=(-not $problem)}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
     }
     if($script:VerdictMissing){
@@ -724,8 +731,7 @@ function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
-    $settingsPath=Join-Path $Record.policyRoot 'governor.json'
-    $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
+    $paused=[bool]$Record.paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
@@ -772,6 +778,7 @@ switch($Action){
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})
                 if($match.Count -ne 1){Write-Log ('Ignoring a setup record that does not match a trusted governor task: '+$item.taskName);continue}
                 $item|Add-Member -NotePropertyName description -NotePropertyValue $match[0].description -Force
+                $item|Add-Member -NotePropertyName paused -NotePropertyValue $match[0].paused -Force
                 $records.Add($item)
             }
         }
@@ -823,12 +830,13 @@ switch($Action){
         Remove-Watchdog
     }
     'Remove' {
+        $tasks=@(Get-GovernorTasks|Where-Object {$_.trusted})
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
             try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log (Format-HelperText $message)}}
             catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
-        foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
+        foreach($task in $tasks){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
             if($task.trusted -and $task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
                 try {
