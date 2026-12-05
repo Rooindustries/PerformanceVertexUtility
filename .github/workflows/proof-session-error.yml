@@ -1,0 +1,69 @@
+name: proof-session-error
+on:
+  workflow_dispatch:
+  push:
+    branches: [servi/proof-session-error-2]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [clean, main-open, main-unsaved, fault-outside, fault-refused]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Session recovery click tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-GameSessionClient.ps1 -Mode session-recovery > artifacts\validation\suite.log 2>&1"
+          $code = $LASTEXITCODE
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Select-Object -Last 40 | ForEach-Object { "TAIL $_" }
+          $log | Where-Object { $_ -match 'session folder|own folder|save its reason|sign-in task|account|Exception' } | ForEach-Object { "RESULT $_" }
+          "RESULT suite exit $code"
+          $red = @{
+            'clean' = $null
+            'main-open' = 'A worker whose session folder a standard user can change writes nothing into it'
+            'main-unsaved' = 'A worker that couldn''t save its reason kept its sign-in task'
+            'fault-outside' = 'A worker whose session folder a standard user can change writes nothing into it'
+            'fault-refused' = 'A worker whose session folder a standard user can change writes nothing into it'
+          }['${{ matrix.arm }}']
+          if (-not $red) {
+            $passes = @('PASS A worker whose session folder', 'PASS A worker that fails in its own folder', 'PASS A worker that can''t save its reason') | Where-Object { $p = $_; $log | Where-Object { $_.StartsWith($p) } }
+            "RESULT new checks passed: $($passes.Count) of 3"
+            if ($code -or $passes.Count -ne 3) { exit 1 }
+            exit 0
+          }
+          $hit = @($log | Where-Object { $_.Contains($red) -and -not $_.StartsWith('PASS ') })
+          "RESULT expected red at: $red, found: $($hit.Count)"
+          if ($code -and $hit.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
