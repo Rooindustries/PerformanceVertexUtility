@@ -89,7 +89,12 @@ function Set-EarlierBuildFingerprints([string]$ReviewHash){
     Write-RooIndustriesOperationJson ([ordered]@{schemaVersion=1;reviewHash=$map.reviewHash;registrations=$saved}) $path
 }
 function Get-TreeState([string]$Path){
-    return @(Get-ChildItem -LiteralPath $Path -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+$(if(-not $_.PSIsContainer){'|'+$_.LastWriteTimeUtc.Ticks+'|'+$_.Length})}) -join "`n"
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        return @(Get-ChildItem -LiteralPath $Path -Recurse -Force|Sort-Object FullName|ForEach-Object {
+            $_.FullName+$(if(-not $_.PSIsContainer){try {'|'+[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_.FullName)))} catch {'|unreadable'}})
+        }) -join "`n"
+    } finally {$sha.Dispose()}
 }
 function Get-HostHooks([string]$Directory){
     $text=foreach($name in 'Optimizer.Core.dll','Optimizer.Host.dll'){
@@ -114,15 +119,19 @@ if($Scenario -eq 'RequestFiles'){
         try {$parsed=$text|ConvertFrom-Json}catch{}
         return [pscustomobject]@{exit=$code;status=$parsed.status;message=$parsed.error.message;text=$text;stderr=$diagnostics}
     }
+    $shells=@('powershell.exe')+@(Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1 -ExpandProperty Source)
+    Write-Output ('Script cases run under '+($shells -join ' and '))
     function Invoke-Shipped([string]$Folder,[object[]]$Case){
         $ErrorActionPreference='Continue'
-        return @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join ''
+        foreach($shell in $shells){(@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
     }
+    function Test-Refused([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($refusal)}).Count}
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
         $install=Join-Path $caseRoot 'install'
         $releaseHost=Join-Path $install 'backend\bin\optimizer'
-        $build=Join-Path $caseRoot 'build'
+        $buildRoot=$caseRoot+'-build'
+        $build=Join-Path $buildRoot 'release'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
@@ -182,7 +191,7 @@ if($Scenario -eq 'RequestFiles'){
         Assert ((Get-RooIndustriesAssemblyMetadata (Join-Path $releaseHost 'Optimizer.Core.dll'))['RooIndustriesFixtures'] -ceq 'refused') 'A release build of the helper carries the fixture refusal mark in its own metadata'
         $devInstall=Join-Path $caseRoot 'dev'
         $devHost=Join-Path $devInstall 'backend\bin\optimizer'
-        Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $caseRoot 'dev-build') $devHost
+        Publish-RooIndustriesValidationHost $DotNetPath $repoRoot (Join-Path $buildRoot 'dev') $devHost
         $devCore=Join-Path $devHost 'Optimizer.Core.dll'
         Assert ((Get-RooIndustriesAssemblyMetadata $devCore)['RooIndustriesFixtures'] -ceq 'allowed') 'A development build of the helper carries the fixtures allowed mark'
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
@@ -211,6 +220,10 @@ if($Scenario -eq 'RequestFiles'){
         $timerRoot=Join-Path $routeRoot 'timer-sign-in'
         $autostart=Invoke-HostRaw $dll '--timer-autostart' $timerRoot ''
         Assert ($autostart.message -ceq $refusal) 'A release helper refuses a timer folder outside its own state folder'
+        $launchFile=Join-Path $caseRoot 'timer-launch.json'
+        [IO.File]::WriteAllText($launchFile,'not a launch file')
+        $worker=Invoke-HostRaw $dll '--timer-worker' $launchFile ''
+        Assert ($worker.message -ceq $refusal) 'A release helper refuses a timer launch file outside its own folders before opening it'
         Assert (-not (Test-Path -LiteralPath $routeRoot)) 'Refused fixture targets leave nothing behind'
         . (Join-Path $repoRoot 'tools\scripts\Release.Checks.ps1')
         $clean=$null
@@ -235,60 +248,133 @@ if($Scenario -eq 'RequestFiles'){
         $folder=Join-Path $caseRoot 'fixture-folder'
         $journal=Join-Path $caseRoot 'fixture-journal.json'
         $request=Join-Path $caseRoot 'fixture-request.json'
+        $shim=Join-Path $caseRoot 'fixture-shim.ps1'
+        $out=Join-Path $caseRoot 'refused-output.json'
         [IO.File]::WriteAllText($request,(@{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder}|ConvertTo-Json -Compress))
+        $savedRequest=Join-Path $caseRoot 'saved-request.json'
+        [IO.File]::WriteAllText($savedRequest,(@{schemaVersion=1;appIds=@('fixture');allowFixtureExecution=$true}|ConvertTo-Json -Compress))
+        $savedManifest=Join-Path $caseRoot 'saved-manifest.json'
+        [IO.File]::WriteAllText($savedManifest,(@{fixtureRoot=$folder;backupRoot=$folder;fileBackups=@(@{itemId='fixture';source=(Join-Path $folder 'a.txt');backupPath=(Join-Path $folder 'b.txt');type='file'})}|ConvertTo-Json -Depth 5 -Compress))
+        $savedJournal=Join-Path $caseRoot 'saved-journal.json'
+        [IO.File]::WriteAllText($savedJournal,(@{kind='bulk-uninstall-journal';plan=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$folder;entries=@()};entries=@()}|ConvertTo-Json -Depth 6 -Compress))
         $scriptCases=@(
             @('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution'),
             @('Get-CleanupAuthority.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-AllowFixtureExecution'),
+            @('Get-CleanupAuthority.ps1','-QueueJournalPath',$savedJournal,'-AppId','fixture'),
             @('New-BulkUninstallPlan.ps1','-AppId','fixture','-FixtureRoot',$folder),
             @('New-BulkUninstallPlan.ps1','-AppId','fixture','-FixtureUninstallKey',$key),
             @('Invoke-BulkUninstall.ps1','-JournalPath',$journal,'-FixtureClaimRoot',$folder),
             @('Invoke-BulkUninstall.ps1','-JournalPath',$journal,'-AllowFixtureExecution'),
+            @('Invoke-BulkUninstall.ps1','-JournalPath',$savedJournal),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$request),
+            @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-RequestPath',$savedRequest),
             @('Invoke-OptimizerRequest.ps1','-Feature','BulkUninstall','-Action','Preview','-AllowFixtureExecution'),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureDataRoot',$folder),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureMarkerKey',$key),
             @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-FixtureUninstallKey',$key),
+            @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$savedJournal,'-AppId','fixture'),
             @('New-CleanupDeletionManifest.ps1','-AppId','fixture','-FixtureDataRoot',$folder),
             @('Invoke-UninstallCleanupApplyPackage.ps1','-FixtureRoot',$folder),
             @('Invoke-UninstallCleanupApplyPackage.ps1','-AllowFixtureClaims'),
+            @('Invoke-UninstallCleanupApplyPackage.ps1','-DataRoot',$folder),
             @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply'),
             @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$journal,'-FixtureMarkerKey',$key),
+            @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$savedManifest),
             @('Invoke-StutterOptimization.ps1','-ShaderCacheRoot',$folder,'-AllowDisposableFixtureApply'),
+            @('Invoke-StutterOptimization.ps1','-ShaderCacheRoot',$folder),
+            @('Invoke-StutterOptimization.ps1','-BackupRoot',$folder),
+            @('Invoke-StutterOptimization.ps1','-OptimizationId','service-pause-preview','-ServiceShimPath',$shim),
             @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','shader-cache-cleanup','-ShaderCacheRoot',$folder,'-AllowDisposableFixtureApply'),
-            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply')
+            @('Invoke-StutterOptimizationRealExecutor.ps1','-OptimizationId','service-pause-preview','-ServiceShimPath',$shim),
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$journal,'-AllowDisposableFixtureApply'),
+            @('Restore-StutterOptimization.ps1','-RollbackManifestPath',$savedManifest),
+            @('Preview-StutterOptimization.ps1','-MemorySnapshotPath',$shim),
+            @('Preview-StutterOptimization.ps1','-TimerSnapshotPath',$shim),
+            @('Preview-StutterOptimization.ps1','-PowerPlanSnapshotPath',$shim),
+            @('Preview-StutterOptimization.ps1','-ServiceInventoryPath',$shim),
+            @('Build-StandbyMemoryHelper.ps1','-HelperOutputPath',(Join-Path $caseRoot 'helper.exe')),
+            @('Invoke-NvidiaNipExecutor.ps1','-ExecutorMode','Mock','-MockNvpiShimPath',$shim),
+            @('Invoke-NvidiaNipExecutor.ps1','-HardwareInventoryPath',$shim),
+            @('Invoke-NvidiaNipExecutor.ps1','-NvpiExecutablePath',$shim),
+            @('Invoke-NvidiaNipExecutor.ps1','-NipSourcePath',$shim),
+            @('Preview-NvidiaNipProfile.ps1','-HardwareInventoryPath',$shim),
+            @('Preview-NvidiaNipProfile.ps1','-NvpiExecutablePath',$shim),
+            @('Preview-NvidiaNipProfile.ps1','-NipSourcePath',$shim),
+            @('Restore-NvidiaNipProfile.ps1','-HardwareInventoryPath',$shim),
+            @('Restore-NvidiaNipProfile.ps1','-NvpiExecutablePath',$shim),
+            @('Restore-NvidiaNipProfile.ps1','-AllowFutureNvpiExecution'),
+            @('Invoke-NvidiaNipCapabilityProbe.ps1','-NvpiExecutablePath',$shim),
+            @('Invoke-NvidiaNipCapabilityProbe.ps1','-PreserveProbeArtifacts'),
+            @('Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1','-NvpiExecutablePath',$shim,'-ExportPath',(Join-Path $caseRoot 'probe.nip')),
+            @('Invoke-UninstallCleanupRunners.ps1','-ExecutorMode','Mock','-MockUninstallerShimPath',$shim),
+            @('Invoke-UninstallCleanupRunners.ps1','-MockDeletionShimPath',$shim),
+            @('Invoke-UninstallCleanupRunners.ps1','-CancellationSignalPath',$shim),
+            @('Invoke-UninstallCleanupRunners.ps1','-BackupsAndExportsCompleted'),
+            @('Get-AppClassification.ps1','-ProtectedAppsPath',$shim),
+            @('Preview-LeftoverScan.ps1','-AppId','fixture','-RulesPath',$shim),
+            @('Preview-LeftoverScan.ps1','-AppId','fixture','-ProtectedAppsPath',$shim),
+            @('Preview-OfficialUninstall.ps1','-AppId','fixture','-ProtectedAppsPath',$shim),
+            @('Measure-RooIndustriesBackendFootprint.ps1','-ReadyPath',(Join-Path $caseRoot 'ready.txt')),
+            @('Measure-RooIndustriesBackendFootprint.ps1','-BudgetProfilePath',$shim),
+            @('Invoke-CleanupExclusions.ps1','-DotNetPath',$shim),
+            @('Invoke-ProtectedGameSession.ps1','-Action','Status','-DotNetPath',$shim)
         )
         foreach($case in $scriptCases){
+            if((Get-Command (Join-Path $shipped $case[0])).Parameters.ContainsKey('OutputPath')){$case=@($case)+@('-OutputPath',$out)}
             $treeBefore=Get-TreeState $caseRoot
             $output=Invoke-Shipped $shipped $case
-            Assert ($output.Contains($refusal) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$case[0]+' '+($case|Where-Object {$_ -like '-*'})+' with the named message and changes no file')
+            Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+' with the named message before it writes any file')
         }
+        $pauseState=Join-Path $caseRoot 'game-tune-state'
+        [IO.Directory]::CreateDirectory($pauseState)|Out-Null
+        [IO.File]::WriteAllText((Join-Path $pauseState 'test-pause-ms.txt'),'60000')
+        [IO.File]::WriteAllText((Join-Path $install 'backend\test-hooks.enabled'),'')
+        $pause=@(& powershell.exe -NoProfile -NonInteractive -Command ("`$ErrorActionPreference='Stop';. '"+(Join-Path $shipped 'GameTuneSession.Common.ps1')+"';function Start-Sleep {'slept'};Wait-RooIndustriesGameTuneTestPause '"+$pauseState+"';'checked'") 2>&1|ForEach-Object {[string]$_}) -join ''
+        Assert ($pause.Contains('checked') -and -not $pause.Contains('slept')) 'A release install ignores the Game Tune test pause marker and state file'
         $inventory=@('Get-InstalledAppInventory.ps1','-FixtureUninstallKey',$key,'-AllowFixtureExecution')
         $variantHost=Join-Path $caseRoot 'variant\backend\bin\optimizer'
         [IO.Directory]::CreateDirectory($variantHost)|Out-Null
         Copy-Item -LiteralPath $shipped -Destination (Join-Path $caseRoot 'variant\backend') -Recurse
         $variantCore=Join-Path $variantHost 'Optimizer.Core.dll'
-        $helpers=[ordered]@{'a missing helper'=$null;'a helper whose build cannot be read'=[byte[]]([IO.File]::ReadAllBytes($devCore)[0..1023]);'a helper without the mark, as every earlier build'=[IO.File]::ReadAllBytes((Join-Path $releaseHost 'Optimizer.Host.dll'))}
+        $devBytes=[IO.File]::ReadAllBytes($devCore)
+        $malformed=[byte[]]$devBytes.Clone()
+        $malformed[[Text.Encoding]::ASCII.GetString($devBytes).IndexOf('BSJB')]=0
+        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $held=@{}
+        $helpers=[ordered]@{
+            'a missing helper'={}
+            'a helper whose build cannot be read'={[IO.File]::WriteAllBytes($variantCore,[byte[]]$devBytes[0..1023])}
+            'a malformed helper that still holds the allowed text'={[IO.File]::WriteAllBytes($variantCore,$malformed)}
+            'a helper without the mark, as every earlier build'={Copy-Item -LiteralPath (Join-Path $releaseHost 'Optimizer.Host.dll') -Destination $variantCore}
+            'a link to a development helper'={New-Item -ItemType SymbolicLink -Path $variantCore -Value $devCore|Out-Null}
+            'a helper folder linked to a development helper'={[IO.Directory]::Delete($variantHost);New-Item -ItemType Junction -Path $variantHost -Value $devHost|Out-Null}
+            'a development helper it may not read'={[IO.File]::WriteAllBytes($variantCore,$devBytes);$null=& icacls.exe $variantCore /deny ('*'+$sid+':(R)')}
+            'a development helper another program holds open'={[IO.File]::WriteAllBytes($variantCore,$devBytes);$held.stream=[IO.File]::Open($variantCore,'Open','Read','None')}
+        }
         foreach($name in $helpers.Keys){
-            if(Test-Path -LiteralPath $variantCore){Remove-Item -LiteralPath $variantCore -Force}
-            if($null -ne $helpers[$name]){[IO.File]::WriteAllBytes($variantCore,$helpers[$name])}
+            & $helpers[$name]
             $treeBefore=Get-TreeState $caseRoot
             $output=Invoke-Shipped (Join-Path $caseRoot 'variant\backend\scripts') $inventory
-            Assert ($output.Contains($refusal) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('An install with '+$name+' refuses a fixture input and changes no file')
+            $unchanged=(Get-TreeState $caseRoot) -ceq $treeBefore
+            if($held.stream){$held.stream.Dispose();$held.stream=$null}
+            if((Get-Item -LiteralPath $variantHost -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($variantHost);[IO.Directory]::CreateDirectory($variantHost)|Out-Null}
+            if(Test-Path -LiteralPath $variantCore){$null=& icacls.exe $variantCore /remove:d ('*'+$sid);Remove-Item -LiteralPath $variantCore -Force}
+            Assert ((Test-Refused $output) -and $unchanged) ('An install with '+$name+' refuses a fixture input and changes no file')
         }
         Copy-Item -LiteralPath $shipped -Destination (Join-Path $devInstall 'backend') -Recurse
         $output=Invoke-Shipped (Join-Path $devInstall 'backend\scripts') @('Get-CleanupAuthority.ps1','-QueueJournalPath',$journal,'-AppId','fixture','-AllowFixtureExecution')
-        Assert (-not $output.Contains($refusal) -and $output.Contains('"appId"')) 'A development install still accepts a fixture input'
+        Assert (@($output|Where-Object {-not $_.Contains($refusal) -and $_.Contains('"appId"')}).Count -eq $shells.Count) 'A development install still accepts a fixture input'
         $savedBackend=$env:ROO_INDUSTRIES_BACKEND_ROOT
         $env:ROO_INDUSTRIES_BACKEND_ROOT=$devInstall
         $treeBefore=Get-TreeState $caseRoot
         try {$output=Invoke-Shipped $shipped $inventory} finally {[Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_BACKEND_ROOT',$savedBackend,'Process')}
-        Assert ($output.Contains($refusal) -and (Get-TreeState $caseRoot) -ceq $treeBefore) 'A release install refuses a fixture input while an environment override points at a development helper'
+        Assert ((Test-Refused $output) -and (Get-TreeState $caseRoot) -ceq $treeBefore) 'A release install refuses a fixture input while an environment override points at a development helper'
         Assert (-not (Test-Path -LiteralPath ('HKCU:\'+$key)) -and -not (Test-Path -LiteralPath ('HKLM:\'+$key))) 'Refused fixture inputs to the shipped scripts create no registry key'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
-        if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
+        foreach($leftover in $caseRoot,$buildRoot){if($leftover -and (Test-Path -LiteralPath $leftover)){Remove-Item -LiteralPath $leftover -Recurse -Force}}
     }
-    Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
+    Assert (-not(Test-Path -LiteralPath $caseRoot) -and -not(Test-Path -LiteralPath $buildRoot)) 'The request file scenario removes its folder'
     return
 }
 function Core([string]$CoreAction,[object]$Fields){
