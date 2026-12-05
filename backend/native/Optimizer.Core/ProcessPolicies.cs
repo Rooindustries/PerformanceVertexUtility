@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -72,17 +73,42 @@ public static class GovernorLog
         try
         {
             if (!Directory.Exists(policyRoot)) return;
-            var path = Path.Combine(policyRoot, "logs", "governor.log");
+            var folder = Path.Combine(policyRoot, "logs");
+            var path = Path.Combine(folder, "governor.log");
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new FileInfo(path);
-            if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
-            File.AppendAllText(path, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine);
+            Directory.CreateDirectory(folder);
+            using var pinned = NativeFiles.PinDirectory(folder);
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return;
+            var log = Open(path);
+            if (log?.Length > Limit)
+            {
+                log.Dispose();
+                File.Move(path, path + ".1", true);
+                log = Open(path);
+            }
+            if (log is null) return;
+            using (log)
+            {
+                log.Seek(0, SeekOrigin.End);
+                log.Write(Encoding.UTF8.GetBytes(DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine));
+            }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static FileStream? Open(string path)
+    {
+        var handle = NativeFiles.OpenAppend(path);
+        try
+        {
+            if (NativeFiles.Info(handle).Links == 1 && PolicyRootSecurity.AdministratorOnlyEntry(handle, path, false)) return new FileStream(handle, FileAccess.Write);
+        }
+        catch { handle.Dispose(); throw; }
+        handle.Dispose();
+        return null;
     }
 }
 

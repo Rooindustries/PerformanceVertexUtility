@@ -245,6 +245,10 @@ try
         case "policy-summary":
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).Summary();
             break;
+        case "governor-log":
+            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), Require(request.Message, "message"));
+            data = new { };
+            break;
         case "policy-secure":
             RequireConfirmation(request);
             var securedRoot = Require(request.PolicyRoot, "policy root");
@@ -503,6 +507,7 @@ sealed record HostRequest
     public string? OperationsRoot { get; init; }
     public SavedProcessRule? Rule { get; init; }
     public string? RuleId { get; init; }
+    public string? Message { get; init; }
     public double? DurationSeconds { get; init; }
     public bool? Paused { get; init; }
     public string? UserSid { get; init; }

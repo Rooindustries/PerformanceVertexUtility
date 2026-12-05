@@ -11,16 +11,16 @@ $script:RooIndustriesProcessOperationPreview=$null
 function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root)){return}
-    for($attempt=0;$attempt -lt 5;$attempt++){
-        try {
-            $directory=Join-Path $root 'logs'
-            [IO.Directory]::CreateDirectory($directory)|Out-Null
-            $path=Join-Path $directory 'governor.log'
-            if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Move-Item -LiteralPath $path -Destination ($path+'.1') -Force}
-            [IO.File]::AppendAllText($path,[DateTime]::UtcNow.ToString('o')+' '+$Message+[Environment]::NewLine)
-            return
-        } catch {Start-Sleep -Milliseconds 20}
-    }
+    try {
+        $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        $hostDirectory=Join-Path $repo 'backend\bin\optimizer'
+        $command=Join-Path $hostDirectory 'Optimizer.Host.exe';$hostArgs=@()
+        if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))){
+            $command=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
+            $hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
+        }
+        (@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=$Message}|ConvertTo-Json -Compress)|& $command @hostArgs 'governor-log' '-'|Out-Null
+    } catch {Write-Verbose $_.Exception.Message}
 }
 
 function Read-RooIndustriesGovernorJson {

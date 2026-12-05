@@ -309,6 +309,7 @@ function Test-ScenarioGuardUnreadableHostState {
     $held=Hold-File $setup.hostState 0
     $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
     $body=@'
+$scriptsRoot=$fixtureScripts
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
 $clock=[Diagnostics.Stopwatch]::StartNew()
 $matched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$ownerId) -ExecutablePath $ownerPath -CreationTimeFileTimeUtc $ownerCreated)
@@ -316,7 +317,7 @@ $matchedMs=$clock.ElapsedMilliseconds
 $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -ExecutablePath $freePath -CreationTimeFileTimeUtc $freeCreated)
 [IO.File]::WriteAllText($resultPath,(@{matched=$matched;matchedMs=$matchedMs;unmatched=$unmatched}|ConvertTo-Json -Compress))
 '@
-    $calls=Invoke-ClaimsChild $body @{ownerId=$setup.probe.Id;ownerPath=$setup.path;ownerCreated=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();freeId=$free.Id;freePath=$freePath;freeCreated=[string]$free.StartTime.ToUniversalTime().ToFileTimeUtc()}
+    $calls=Invoke-ClaimsChild $body @{ownerId=$setup.probe.Id;ownerPath=$setup.path;ownerCreated=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();freeId=$free.Id;freePath=$freePath;freeCreated=[string]$free.StartTime.ToUniversalTime().ToFileTimeUtc();fixtureScripts=(New-ClaimsScriptFixture $repo $false)}
     Note 'ownershipWhileLocked' $calls
     Assert (@($calls.matched).Count -eq 8 -and $calls.matchedMs -ge 700 -and $calls.matchedMs -lt 2000) 'With host.json locked, an app an enabled rule matches is read as fully managed after a retry of under two seconds'
     Assert (@($calls.unmatched).Count -eq 0) 'With host.json locked, an app no rule matches is not read as managed'
