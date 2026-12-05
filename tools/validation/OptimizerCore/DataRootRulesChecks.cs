@@ -28,6 +28,9 @@ static partial class DataFolderChecks
         scenarios.Add(("inflight-script", InflightScript));
         scenarios.Add(("marker-repair", MarkerRepair));
         scenarios.Add(("marker-identity", MarkerIdentity));
+        scenarios.Add(("mark-swap", MarkSwap));
+        scenarios.Add(("hold-migrated", HoldMigrated));
+        scenarios.Add(("identity-move-fails", IdentityMoveFails));
         scenarios.Add(("start-missing", check => MarkedStartOrder(check, "missing")));
         scenarios.Add(("start-moved-in", check => MarkedStartOrder(check, "moved-in")));
         scenarios.Add(("legacy-planted", LegacyPlanted));

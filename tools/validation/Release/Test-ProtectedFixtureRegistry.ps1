@@ -49,7 +49,7 @@ static class Program
             using var marker=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,RegistryKeyPermissionCheck.ReadWriteSubTree,RegistryRights.FullControl)!;
             marker.SetValue("unrelated-sibling",new byte[]{0,255,1},RegistryValueKind.Binary);
             var root=Path.Combine(frame,"owned-root");var scope=new FixtureScope(root,Path.Combine(frame,"evidence"));
-            scope.Secure(()=>{Directory.CreateDirectory(root);typeof(PolicyRootSecurity).GetMethod("Mark",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.Invoke(null,[PolicyRootSecurity.MarkerName(root),sid]);});
+            scope.Secure(()=>{Directory.CreateDirectory(root);var name=PolicyRootSecurity.MarkerName(root);marker.SetValue(name+PolicyRootSecurity.ProtectedAtSuffix,DateTime.UtcNow.ToFileTimeUtc(),RegistryValueKind.QWord);marker.SetValue(name,sid.Value,RegistryValueKind.String);});
             var original=marker.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);var originalAccess=Access(marker.GetAccessControl());var blocked=marker.GetAccessControl();blocked.AddAccessRule(new RegistryAccessRule(sid,RegistryRights.SetValue,AccessControlType.Deny));
             File.WriteAllText(Path.Combine(frame,"original-acl.json"),JsonSerializer.Serialize(new{sddl=original,rules=originalAccess}));
             var expected=Snapshot(marker);File.WriteAllText(Path.Combine(frame,"private-before.json"),expected);

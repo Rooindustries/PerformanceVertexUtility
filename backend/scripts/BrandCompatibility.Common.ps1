@@ -139,10 +139,9 @@ public static string Identity(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
 }
 
 function Open-RooIndustriesProtectedFolder([string]$Directory,$Key) {
-    $recorded=$Key.GetValue((Get-RooIndustriesDataRootMarkerName $Directory)+'|identity')
-    if($recorded -isnot [string]){return $null}
     $handle=Open-RooIndustriesFolderHandle $Directory
-    try {$trusted=-not $handle.IsInvalid -and [RooIndustries.FolderHold]::Identity($handle) -ceq $recorded -and -not (Get-RooIndustriesFolderProblem $Directory)}
+    $recorded=$Key.GetValue((Get-RooIndustriesDataRootMarkerName $Directory)+'|identity')
+    try {$trusted=-not $handle.IsInvalid -and $recorded -is [string] -and [RooIndustries.FolderHold]::Identity($handle) -ceq $recorded -and -not (Get-RooIndustriesFolderProblem $Directory)}
     catch {$trusted=$false}
     if($trusted){return $handle}
     $handle.Dispose()
@@ -158,8 +157,8 @@ function Open-RooIndustriesMarkedHold([string]$Path,[string]$FixtureMarkerKey=''
     for($directory=[IO.Path]::GetDirectoryName($full);$directory;$directory=[IO.Path]::GetDirectoryName($directory)){
         $name=Get-RooIndustriesDataRootMarkerName $directory
         if($null -eq $key.GetValue($name)){continue}
-        $at=$key.GetValue($name+'|protected-at')
         $handle=Open-RooIndustriesProtectedFolder $directory $key
+        $at=$key.GetValue($name+'|protected-at')
         if($handle){$hold.handles.Add($handle)}
         if($null -eq $at -or -not $handle){$verified=$false;continue}
         if($null -eq $latest -or [int64]$at -gt $latest){$latest=[int64]$at}

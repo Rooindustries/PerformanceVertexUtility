@@ -260,7 +260,7 @@ try
             if (request.UserSid is null) ProcessPolicyAdoption.Adopt(securedRoot);
             break;
         case "governor-root-verdict":
-            data = new { trusted = PolicyRootSecurity.TrustedRoot(Require(request.PolicyRoot, "policy root"), Require(request.UserSid, "Windows user")) };
+            data = PolicyRootSecurity.TrustedRoot(Require(request.PolicyRoot, "policy root"), Require(request.UserSid, "Windows user"));
             break;
         case "policy-adopt":
             RequireConfirmation(request);

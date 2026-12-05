@@ -180,6 +180,9 @@ static partial class DataFolderChecks
         var damaged = root + "-damaged";
         var unplugged = Path.Combine(root + "-unplugged", "process-rules");
         var system = root + "-system";
+        var hive = Path.Combine(H.Local, H.Name("identity-hive"));
+        Directory.CreateDirectory(hive);
+        using var isolated = new DataRootPrivateHive(Path.Combine(hive, "machine.hive"));
         try
         {
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
@@ -255,8 +258,9 @@ static partial class DataFolderChecks
         }
         finally
         {
-            H.Forget(root, other, upgraded, gone, damaged, unplugged, system);
             H.Delete(root, away, other, upgraded, gone, damaged, damaged + "-old", system); H.Sweep(id);
+            isolated.Dispose();
+            H.Delete(hive);
         }
     }
 

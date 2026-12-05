@@ -35,6 +35,7 @@ sealed class DataRootPrivateHive : IDisposable
     }
     public void Dispose()
     {
+        if (_key == IntPtr.Zero) return;
         var code = RegOverridePredefKey(_predefined, IntPtr.Zero);
         RegCloseKey(_key); _key = IntPtr.Zero;
         if (code != 0) throw new Win32Exception(code);
@@ -116,6 +117,132 @@ static partial class DataFolderChecks
             if (change == "moved-in") check(H.Aside(root) is [var kept] && File.Exists(Path.Combine(kept, "moved-in.json")), "The folder that was moved in is kept aside for review");
         }
         finally { H.Delete(parent); }
+    }
+
+    private static string? RecordedIdentity(string root)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+        return key?.GetValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.IdentitySuffix) as string;
+    }
+
+    private static bool Signalled(RooIndustriesJobChild child, string signal)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!File.Exists(signal + ".held") && !child.HasExited && clock.Elapsed < TimeSpan.FromSeconds(60)) Thread.Sleep(20);
+        return File.Exists(signal + ".held") && !child.HasExited;
+    }
+
+    private static void MarkSwap(Action<bool, string> check)
+    {
+        var parent = Path.Combine(H.Local, H.Name("mark-swap"));
+        var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
+        var other = Path.Combine(parent, "other");
+        var hive = Path.Combine(parent, "machine.hive");
+        var signal = Path.Combine(parent, "marking");
+        Directory.CreateDirectory(parent);
+        try
+        {
+            string? checkedIdentity;
+            using (var isolated = new DataRootPrivateHive(hive))
+            {
+                PolicyRootSecurity.Secure(root, DataFolder.Kind);
+                PolicyRootSecurity.Secure(other, DataFolder.Kind);
+                checkedIdentity = RecordedIdentity(root);
+            }
+            using var child = H.Job(["--marked-root-start", parent, hive], new() { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "marking", ["ROO_INDUSTRIES_TEST_HOLD_SIGNAL"] = signal });
+            try
+            {
+                var paused = Signalled(child, signal);
+                var moved = false;
+                if (paused)
+                {
+                    try { Directory.Move(root, Path.Combine(parent, "aside")); moved = true; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Console.WriteLine("MEASURE markRename " + error.Message); }
+                    if (moved) Directory.Move(other, root);
+                }
+                File.WriteAllText(signal + ".release", "");
+                check(paused && !moved, "The checked data folder stays in place until its identity is recorded" + (paused ? "" : ": " + child.Output + child.Error));
+                var finished = child.WaitForExit(60000);
+                if (finished) child.Finish(30000, "The paused start");
+                string? recorded;
+                using (var isolated = new DataRootPrivateHive(hive)) recorded = RecordedIdentity(root);
+                check(finished && child.ExitCode == 0 && checkedIdentity is not null && recorded == checkedIdentity, "The app records the identity of the folder it checked, never one moved in after the check");
+            }
+            finally { child.Kill(); }
+        }
+        finally { H.Delete(parent); }
+        check(!Directory.Exists(parent), "The swap fixture and its private registry hive are removed");
+    }
+
+    private static void HoldMigrated(Action<bool, string> check)
+    {
+        var parent = Path.Combine(H.Local, H.Name("hold-migrated"));
+        var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
+        var journal = Path.Combine(root, "journal.json");
+        var signal = Path.Combine(parent, "hold");
+        var key = @"Software\RooIndustriesMarkerFixture-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(parent);
+        using var owned = OwnedRegistryKey.Create(Registry.LocalMachine, key);
+        var saved = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", key);
+        try
+        {
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            var earlier = PolicyRootSecurity.ProtectedAt(root)!.Value;
+            Thread.Sleep(100);
+            File.WriteAllText(journal, "{}");
+            using var child = H.Job(["--child-written-after", journal], new() { ["ROO_INDUSTRIES_TEST_REGISTRY_ROOT"] = key, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "hold", ["ROO_INDUSTRIES_TEST_HOLD_SIGNAL"] = signal });
+            try
+            {
+                var paused = Signalled(child, signal);
+                if (paused)
+                {
+                    Directory.Move(root, Path.Combine(parent, "earlier"));
+                    PolicyRootSecurity.Secure(root, DataFolder.Kind);
+                    File.WriteAllText(journal, "{}");
+                    File.SetCreationTimeUtc(journal, earlier.AddMilliseconds(50));
+                }
+                File.WriteAllText(signal + ".release", "");
+                var finished = child.WaitForExit(60000);
+                if (finished) child.Finish(30000, "The paused hold");
+                check(paused && finished && PolicyRootSecurity.ProtectedAt(root) > File.GetCreationTimeUtc(journal), "A folder protected again while a check waits is in place before that check reads it" + (paused ? "" : ": " + child.Output + child.Error));
+                check(finished && child.Output.Trim() == "BEFORE", "The check pairs the new folder with its own protection time, so a file carried in from before still needs confirmation: " + child.Output + child.Error);
+            }
+            finally { child.Kill(); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", saved);
+            H.Delete(parent);
+        }
+        check(!Directory.Exists(parent), "The hold fixture is removed");
+    }
+
+    private static void IdentityMoveFails(Action<bool, string> check)
+    {
+        var parent = Path.Combine(H.Local, H.Name("identity-move"));
+        var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
+        var rules = Path.Combine(root, "process-rules");
+        var hive = Path.Combine(parent, "machine.hive");
+        Directory.CreateDirectory(parent);
+        try
+        {
+            using var isolated = new DataRootPrivateHive(hive);
+            Legacy(root, ("A.txt", "A"));
+            PolicyRootSecurity.Secure(rules, ProtectedFolder.Rules);
+            var original = RecordedIdentity(rules);
+            Exception? failed = null;
+            using (new FileStream(Path.Combine(root, "open.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failed = error; }
+            }
+            check(failed is IOException, "The data folder can't be moved into its protected copy while a file in it is open: " + failed?.Message);
+            check(original is not null && RecordedIdentity(rules) == original && PolicyRootSecurity.IdentityMatches(rules), "After that failed move the rules folder inside it still matches its recorded identity");
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            check(PolicyRootSecurity.IdentityMatches(rules) && RecordedIdentity(rules) != original, "Once the protected copy is in place, the rules folder's recorded identity follows it");
+        }
+        finally { H.Delete(parent); }
+        check(!Directory.Exists(parent), "The failed move fixture and its private registry hive are removed");
     }
 
     private static void MarkedRootRecovery(Action<bool, string> check, string damage)

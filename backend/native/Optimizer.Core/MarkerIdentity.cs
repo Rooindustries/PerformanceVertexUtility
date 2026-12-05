@@ -18,6 +18,8 @@ public sealed class MarkedHold : IDisposable
     }
 }
 
+public sealed record RootVerdict(bool Trusted, bool Paused, bool HasRules);
+
 public static partial class PolicyRootSecurity
 {
     public const string IdentitySuffix = "|identity";
@@ -34,9 +36,26 @@ public static partial class PolicyRootSecurity
         return IdentityText(handle);
     }
 
-    private static void Mark(string marker, SecurityIdentifier user, string root, bool created)
+    private static PolicyRootLease? Checked(string root, ProtectedFolder kind)
     {
-        var identity = IdentityOf(root);
+        PolicyRootLease lease;
+        try { lease = PolicyRootLease.Acquire(root, kind, deep: true); }
+        catch (UnauthorizedAccessException) { return null; }
+        if (RecordedIdentity(root) is not { } recorded || recorded == lease.Identity) return lease;
+        lease.Dispose();
+        return null;
+    }
+
+    private static void Mark(string marker, SecurityIdentifier user, string root, ProtectedFolder kind, bool created)
+    {
+        using var lease = PolicyRootLease.Acquire(root, kind, deep: false);
+        Mark(marker, user, lease, created);
+    }
+
+    private static void Mark(string marker, SecurityIdentifier user, PolicyRootLease lease, bool created)
+    {
+        Pause("marking");
+        var identity = lease.Identity;
         using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
         var recorded = key.GetValue(marker + IdentitySuffix) as string;
         if (created || recorded is not null && recorded != identity) key.DeleteValue(marker + ProtectedAtSuffix, false);
@@ -64,35 +83,60 @@ public static partial class PolicyRootSecurity
         try
         {
             if (!EntryExists(marker) && Directory.Exists(Path.GetDirectoryName(marker))) Forget(key, marker);
-            else if (key.GetValue(marker + IdentitySuffix) is null && Directory.Exists(marker) && Problem(marker, DataFolder.Kind, deep: false) is null)
-                key.SetValue(marker + IdentitySuffix, IdentityOf(marker), RegistryValueKind.String);
+            else if (key.GetValue(marker + IdentitySuffix) is null && Directory.Exists(marker))
+            {
+                using var lease = PolicyRootLease.Acquire(marker, DataFolder.Kind, deep: false);
+                key.SetValue(marker + IdentitySuffix, lease.Identity, RegistryValueKind.String);
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    public static bool TrustedRoot(string root, string userSid)
+    public static RootVerdict TrustedRoot(string root, string userSid)
     {
         root = Normalize(root);
         var marker = MarkerName(root);
         using (var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true))
         {
-            if (key?.GetValue(marker) is not string owner || owner != userSid) return false;
+            if (key?.GetValue(marker) is not string owner || owner != userSid) return new(false, false, false);
             SettleMarker(key, marker);
         }
-        using var lease = Verify(root, marker);
-        return lease is not null;
+        if (Verify(root) is not { } held) return new(false, false, false);
+        using (held.Lease)
+        {
+            var store = new ProcessPolicyStore(root);
+            bool paused;
+            try { paused = store.Paused(); }
+            catch (Exception) { paused = true; }
+            return new(true, paused, Directory.Exists(store.RulesDirectory) && Directory.EnumerateFiles(store.RulesDirectory, "*.json").Any());
+        }
     }
 
-    private static void CarryIdentity(SafeFileHandle source, string target, string relative)
+    private static void NoteIdentity(SafeFileHandle source, string relative, Dictionary<string, string> carried)
     {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+            if (key is null) return;
+            var identity = IdentityText(source);
+            var suffix = Path.DirectorySeparatorChar + relative.ToUpperInvariant() + IdentitySuffix;
+            if (key.GetValueNames().Any(name => name.EndsWith(suffix, StringComparison.Ordinal) && key.GetValue(name) as string == identity)) carried[relative] = identity;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void CarryIdentities(string root, Dictionary<string, string>? carried)
+    {
+        if (carried is null || carried.Count == 0) return;
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true);
             if (key is null) return;
-            var identity = IdentityText(source);
-            var suffix = Path.DirectorySeparatorChar + relative.ToUpperInvariant() + IdentitySuffix;
-            foreach (var name in key.GetValueNames().Where(name => name.EndsWith(suffix, StringComparison.Ordinal) && key.GetValue(name) as string == identity))
-                key.SetValue(name, IdentityOf(target), RegistryValueKind.String);
+            foreach (var (relative, original) in carried)
+            {
+                var name = MarkerName(Path.Combine(root, relative)) + IdentitySuffix;
+                if (key.GetValue(name) as string == original) key.SetValue(name, IdentityOf(Path.Combine(root, relative)), RegistryValueKind.String);
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
@@ -117,9 +161,10 @@ public static partial class PolicyRootSecurity
                 var marker = MarkerName(directory);
                 if (!Marked(marker)) continue;
                 hold.Marked = true;
-                if (ProtectedAt(directory) is not { } at || Verify(directory, marker) is not { } lease) { hold.Verified = false; continue; }
-                hold.Leases.Add(lease);
-                if (hold.ProtectedAt is null || at > hold.ProtectedAt) hold.ProtectedAt = at;
+                Pause("hold");
+                if (Verify(directory) is not { } held) { hold.Verified = false; continue; }
+                hold.Leases.Add(held.Lease);
+                if (hold.ProtectedAt is null || held.At > hold.ProtectedAt) hold.ProtectedAt = held.At;
             }
         }
         catch { hold.Dispose(); throw; }
@@ -136,13 +181,12 @@ public static partial class PolicyRootSecurity
 #endif
     }
 
-    private static PolicyRootLease? Verify(string root, string marker)
+    private static (PolicyRootLease Lease, DateTime At)? Verify(string root)
     {
-        if (RecordedIdentity(root) is not { } recorded) return null;
         PolicyRootLease lease;
         try { lease = PolicyRootLease.Acquire(root, DataFolder.Kind, deep: false); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
-        if (lease.Identity == recorded) return lease;
+        if (RecordedIdentity(root) == lease.Identity && ProtectedAt(root) is { } at) return (lease, at);
         lease.Dispose();
         return null;
     }

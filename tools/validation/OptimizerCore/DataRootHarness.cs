@@ -233,6 +233,7 @@ static class DataRootChild
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
                     Console.WriteLine("SECURED migrated=" + migrated);
                     return;
+                case "--child-written-after": Console.WriteLine(PolicyRootSecurity.WrittenAfterProtection(args[1]) ? "AFTER" : "BEFORE"); return;
                 case "--child-secure-operations": Console.WriteLine("SECURED migrated=" + OperationsFolder.Secure(args[1])); return;
                 case "--child-resolve": Console.WriteLine("ROOT " + BrandCompatibility.DataRoot(args[1])); return;
                 case "--child-data-root":
