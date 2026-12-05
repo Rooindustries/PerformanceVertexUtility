@@ -19,6 +19,7 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
             $command=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
             $hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
         }
+        $OutputEncoding=[Text.UTF8Encoding]::new($false)
         (@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=$Message}|ConvertTo-Json -Compress)|& $command @hostArgs 'governor-log' '-'|Out-Null
     } catch {Write-Verbose $_.Exception.Message}
 }

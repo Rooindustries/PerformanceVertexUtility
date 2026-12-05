@@ -89,7 +89,7 @@ public sealed class ProtectedSessions
     private static bool Starting(string root)
     {
         if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
-        return ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
+        return ScheduledTasks.CanRun(StartTaskName(root)) is not false || ScheduledTasks.CanRun(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     private static readonly string[] StartupFields = ["cpuPriority", "ioPriority", "memoryPriority"];

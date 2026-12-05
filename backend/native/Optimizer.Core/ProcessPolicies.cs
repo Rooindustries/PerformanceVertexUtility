@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
 
@@ -78,14 +79,16 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
+            using var parent = NativeFiles.PinDirectory(policyRoot);
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(parent, policyRoot, true)) return;
             Directory.CreateDirectory(folder);
             using var pinned = NativeFiles.PinDirectory(folder);
             if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return;
             var log = Open(path);
             if (log?.Length > Limit)
             {
-                log.Dispose();
-                File.Move(path, path + ".1", true);
+                try { if (!Rotate(log.SafeFileHandle, path + ".1")) return; }
+                finally { log.Dispose(); }
                 log = Open(path);
             }
             if (log is null) return;
@@ -97,6 +100,16 @@ public static class GovernorLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static bool Rotate(SafeFileHandle live, string archive)
+    {
+        if (NativeFiles.Probe(archive) != NativeFiles.Presence.Missing)
+        {
+            using var old = NativeFiles.OpenFile(archive, forDelete: true);
+            if (NativeFiles.Info(old).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(old, archive, false) || !NativeFiles.DeleteHandle(old)) return false;
+        }
+        return OperationFiles.Rename(live, archive, OperationFiles.RenameInfo, 0);
     }
 
     private static FileStream? Open(string path)
