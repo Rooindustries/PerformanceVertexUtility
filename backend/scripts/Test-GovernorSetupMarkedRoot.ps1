@@ -354,7 +354,7 @@ $computed=@($calls|Where-Object {$_ -like 'computed *'})
 $message='Setup launches only its own tools, by their own paths: '+($computed -join ', ')
 Check (($computed -join '|') -ceq ($tools -join '|')) $message
 $pinFile=Join-Path $repoRoot 'tools/validation/Governor/setup-token-pin.txt'
-$pin=& (Join-Path $repoRoot 'tools/validation/Governor/Get-SetupTokenPin.ps1') -Setup $fullSetup
+$pin=& (Join-Path $repoRoot 'tools/validation/Governor/Get-SetupTokenPin.ps1')
 $pinned=[IO.File]::ReadAllText($pinFile).Replace("`r`n","`n")
 $changed=@(Compare-Object ($pinned -split "`n") ($pin -split "`n") -CaseSensitive|ForEach-Object {$_.SideIndicator+' '+$_.InputObject})
 Check ($pin -ceq $pinned) ('Setup''s whole parsed script matches its pinned token listing: '+($changed -join ', '))

@@ -1,7 +1,7 @@
-param([string]$Setup=(Join-Path $PSScriptRoot '../../../backend/scripts/Invoke-GovernorSetup.ps1'),[switch]$Save)
+param([switch]$Save)
 $ErrorActionPreference='Stop'
 $tokens=$null
-[void][Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($Setup),[ref]$tokens,[ref]$null)
+[void][Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../backend/scripts/Invoke-GovernorSetup.ps1')),[ref]$tokens,[ref]$null)
 $lines=[Collections.Generic.List[string]]::new()
 $line=@()
 foreach($token in $tokens){
