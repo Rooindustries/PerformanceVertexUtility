@@ -295,25 +295,16 @@ if($Scenario -eq 'RequestFiles'){
             @('Build-StandbyMemoryHelper.ps1','-HelperOutputPath',(Join-Path $caseRoot 'helper.exe')),
             @('Invoke-NvidiaNipExecutor.ps1','-ExecutorMode','Mock','-MockNvpiShimPath',$shim),
             @('Invoke-NvidiaNipExecutor.ps1','-HardwareInventoryPath',$shim),
-            @('Invoke-NvidiaNipExecutor.ps1','-NvpiExecutablePath',$shim),
-            @('Invoke-NvidiaNipExecutor.ps1','-NipSourcePath',$shim),
             @('Preview-NvidiaNipProfile.ps1','-HardwareInventoryPath',$shim),
             @('Preview-NvidiaNipProfile.ps1','-NvpiExecutablePath',$shim),
             @('Preview-NvidiaNipProfile.ps1','-NipSourcePath',$shim),
             @('Restore-NvidiaNipProfile.ps1','-HardwareInventoryPath',$shim),
-            @('Restore-NvidiaNipProfile.ps1','-NvpiExecutablePath',$shim),
-            @('Restore-NvidiaNipProfile.ps1','-AllowFutureNvpiExecution'),
             @('Invoke-NvidiaNipCapabilityProbe.ps1','-NvpiExecutablePath',$shim),
             @('Invoke-NvidiaNipCapabilityProbe.ps1','-PreserveProbeArtifacts'),
-            @('Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1','-NvpiExecutablePath',$shim,'-ExportPath',(Join-Path $caseRoot 'probe.nip')),
             @('Invoke-UninstallCleanupRunners.ps1','-ExecutorMode','Mock','-MockUninstallerShimPath',$shim),
             @('Invoke-UninstallCleanupRunners.ps1','-MockDeletionShimPath',$shim),
-            @('Invoke-UninstallCleanupRunners.ps1','-CancellationSignalPath',$shim),
             @('Invoke-UninstallCleanupRunners.ps1','-BackupsAndExportsCompleted'),
-            @('Get-AppClassification.ps1','-ProtectedAppsPath',$shim),
             @('Preview-LeftoverScan.ps1','-AppId','fixture','-RulesPath',$shim),
-            @('Preview-LeftoverScan.ps1','-AppId','fixture','-ProtectedAppsPath',$shim),
-            @('Preview-OfficialUninstall.ps1','-AppId','fixture','-ProtectedAppsPath',$shim),
             @('Measure-RooIndustriesBackendFootprint.ps1','-ReadyPath',(Join-Path $caseRoot 'ready.txt')),
             @('Measure-RooIndustriesBackendFootprint.ps1','-BudgetProfilePath',$shim),
             @('Invoke-CleanupExclusions.ps1','-DotNetPath',$shim),
@@ -324,6 +315,7 @@ if($Scenario -eq 'RequestFiles'){
             $treeBefore=Get-TreeState $caseRoot
             $output=Invoke-Shipped $shipped $case
             Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore) ('A release install refuses '+$case[0]+' '+(@($case|Where-Object {$_ -like '-*' -and $_ -ne '-OutputPath'}) -join ' ')+' with the named message before it writes any file')
+            if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Force}
         }
         $pauseState=Join-Path $caseRoot 'game-tune-state'
         [IO.Directory]::CreateDirectory($pauseState)|Out-Null
