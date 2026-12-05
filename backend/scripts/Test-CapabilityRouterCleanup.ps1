@@ -501,6 +501,7 @@ exit 0
         $routeArgs = @('-CapabilityId', $capabilityId, '-Action', 'preview', '-UtilitiesRoot', $utilitiesRoot)
         $script:RouterPath = $repoRouterPath
         if ($capabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan') { $routeArgs += @('-FixtureRoot', $script:FixtureData); $script:RouterPath = $testRouterPath }
+        if ($capabilityId -eq 'cleanup-uninstall.cleanup-rollback') { $script:RouterPath = $testRouterPath }
         $result = Invoke-Router $routeArgs
         $script:RouterPath = $repoRouterPath
         $label = "$capabilityId preview"
@@ -636,7 +637,9 @@ exit 0
     }
     Add-Check ((Get-Content -LiteralPath $outsideSentinel -Raw).Trim() -eq 'outside payload') 'Outside sentinel is intact after cleanup fixture apply' 'Outside sentinel changed after cleanup fixture apply'
 
+    $script:RouterPath = $testRouterPath
     $rollbackApplyResult = Invoke-Router @('-CapabilityId', 'cleanup-uninstall.cleanup-rollback', '-Action', 'apply', '-ConfirmApply', '-UtilitiesRoot', $utilitiesRoot)
+    $script:RouterPath = $repoRouterPath
     Add-Check ($rollbackApplyResult.exitCode -eq 0) 'Cleanup rollback fixture apply exits 0' "Cleanup rollback fixture apply exit code expected 0, got $($rollbackApplyResult.exitCode)"
     Test-CompleteEnvelope $rollbackApplyResult.json 'Cleanup rollback fixture apply'
     if ($null -ne $rollbackApplyResult.json) {

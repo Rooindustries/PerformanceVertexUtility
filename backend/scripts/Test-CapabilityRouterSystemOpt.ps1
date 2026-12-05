@@ -250,7 +250,8 @@ function Test-PowerCapabilityFailureEvidence {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
+$repoRouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
+$script:RouterPath = $repoRouterPath
 $fragmentPath = Join-Path $repoRoot 'backend\capabilities\system-optimizations.json'
 $manifestPath = Join-Path $repoRoot 'backend\capabilities\routing\system-optimizations.routes.json'
 $adminFeatureStep = 'Requires an administrators-group token: launch via an elevated helper before DISM feature queries can run'
@@ -469,6 +470,8 @@ $cleanupPaths.Add($serviceTempRoot) | Out-Null
 
 try {
     New-RooIndustriesFixtureFolder $shaderTempRoot
+    $dotnet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $script:RouterPath = Join-Path (New-RooIndustriesTestBackend $repoRoot (Join-Path $shaderTempRoot 'app') $dotnet) 'Invoke-RooIndustriesCapability.ps1'
     $shaderCacheRoot = Join-Path $shaderTempRoot 'shader-cache-root'
     $shaderCacheDir = Join-Path $shaderCacheRoot 'NVIDIA\DXCache'
     New-Item -ItemType Directory -Path $shaderCacheDir -Force | Out-Null
@@ -521,6 +524,7 @@ exit 0
     $serviceShim = $serviceShim.Replace('__LOG_PATH__', $serviceLogPath.Replace("'", "''"))
     Set-Content -LiteralPath $serviceShimPath -Value $serviceShim -Encoding UTF8
 
+    $script:RouterPath = $repoRouterPath
     $serviceApply = Invoke-Router @('-CapabilityId', 'system-optimizations.service-trim', '-Action', 'apply', '-ConfirmApply', '-FixtureRoot', $serviceShimPath)
     Add-Check ($serviceApply.exitCode -eq 0) 'Service trim confirmed apply exits 0' "Service trim confirmed apply exit code expected 0, got $($serviceApply.exitCode)"
     Test-CompleteEnvelope $serviceApply.json 'Service trim confirmed apply'
@@ -543,6 +547,7 @@ exit 0
 } catch {
     Add-Failure "System optimization fixture validation failed: $($_.Exception.Message)"
 } finally {
+    $script:RouterPath = $repoRouterPath
     foreach ($path in @($cleanupPaths.ToArray())) {
         if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path)) {
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue

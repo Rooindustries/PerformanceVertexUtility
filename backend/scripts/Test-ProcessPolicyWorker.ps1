@@ -4,6 +4,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -140,6 +141,11 @@ function Invoke-Limited([string]$Script){
     } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
 }
 
+$markerKey='Software\RooIndustriesWorkerFixture-'+[Guid]::NewGuid().ToString('N')
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
+New-RooIndustriesOwnedMachineKey $markerKey|Out-Null
+Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey)
+$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
 try {
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Policy host publish failed.'}
@@ -654,8 +660,8 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
         $probe.Dispose()
     }
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    Restore-RooIndustriesEnvironment $savedEnvironment
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}

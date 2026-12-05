@@ -175,6 +175,7 @@ function Remove-ScenarioTree([string]$Path){
 
 function Enter-Scenario([string]$Name){
     $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$governorKey
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
@@ -213,7 +214,7 @@ function Exit-Scenario {
         finally {if($owned){$owned.Dispose()}}
     }
     Start-Sleep -Milliseconds 500
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    $markers=Get-Item -LiteralPath ('HKLM:\'+$governorKey) -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}

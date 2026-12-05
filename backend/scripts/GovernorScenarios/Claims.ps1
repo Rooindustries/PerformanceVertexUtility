@@ -51,7 +51,7 @@ function Read-ClaimsOutput($Lines){return (@($Lines) -join "`n")|ConvertFrom-Jso
 
 function Remove-ClaimsProfile([string]$Folder){
     if(-not $script:claimsProfile -or -not (Test-SamePath $Folder $script:claimsProfile) -or -not (Split-Path $Folder -Leaf).StartsWith('roo-industries-claims-',[StringComparison]::OrdinalIgnoreCase)){throw 'Claims cleanup refused an unrecognized fixture root.'}
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    $markers=Get-Item -LiteralPath ('HKLM:\'+$governorKey) -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $Folder);$attempt++){
@@ -1217,7 +1217,7 @@ function Test-ScenarioCleanupMarkerIsolation {
     $outside=Join-Path $work ('outside-'+[Guid]::NewGuid().ToString('N'))
     $sameLeaf=Join-Path $outside (Split-Path $script:scenarioRoot -Leaf)
     [IO.Directory]::CreateDirectory($sameLeaf)|Out-Null
-    $key='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $key='HKLM:\'+$governorKey
     $name=(Join-Path $sameLeaf 'other-rules').ToUpperInvariant()
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try {

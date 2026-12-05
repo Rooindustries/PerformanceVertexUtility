@@ -41,6 +41,10 @@ foreach($sid in @('S-1-5-32-544','S-1-5-18')){$workAcl.AddAccessRule([Security.A
 $workAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
 (Get-Item -LiteralPath $work).SetAccessControl($workAcl)
 [IO.File]::WriteAllText((Join-Path $work 'fixture.marker'),$work)
+$governorKey='Software\RooIndustriesGovernorFixture-'+[Guid]::NewGuid().ToString('N')
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
+New-RooIndustriesOwnedMachineKey $governorKey|Out-Null
+Start-RooIndustriesFixtureGuard -MachineKeys @($governorKey)
 if(-not $HostDirectory){
     $HostDirectory=Join-Path $work 'host'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $HostDirectory | Out-Null
@@ -82,6 +86,8 @@ try {
     foreach($task in @(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {@($_.Actions|Where-Object {([string]$_.Execute).StartsWith($work,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0})){Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false -ErrorAction SilentlyContinue}
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     if(Test-Path -LiteralPath $work){Remove-ScenarioTree $work}
+    Restore-RooIndustriesEnvironment $savedEnvironment
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($governorKey,$false)
 }
 Write-Output ('SUMMARY '+($selected.Count-$failed)+' of '+$selected.Count+' scenarios passed')
 if($failed -gt 0){exit 1}
