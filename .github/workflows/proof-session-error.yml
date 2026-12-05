@@ -1,6 +1,8 @@
 name: proof-session-error
 on:
   workflow_dispatch:
+  push:
+    branches: [servi/proof-session-error-1]
 permissions:
   contents: read
 jobs:
