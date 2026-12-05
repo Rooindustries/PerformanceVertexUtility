@@ -16,7 +16,7 @@ static class DataRootHarness
     {
         if (Path.Exists(link)) throw new IOException("The junction path already exists: " + link);
         Directory.CreateDirectory(link);
-        var made = Native.Junction(link, Path.GetFullPath(target));
+        var made = DataRootChild.Native.Junction(link, Path.GetFullPath(target));
         if (made != "CONVERTED") { Directory.Delete(link); throw new InvalidOperationException("The junction could not be made at " + link + ": " + made); }
     }
 
@@ -313,7 +313,7 @@ static class DataRootChild
         }
     }
 
-    private static class Native
+    internal static class Native
     {
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, int inputSize, byte[]? output, int outputSize, out int returned, IntPtr overlapped);
