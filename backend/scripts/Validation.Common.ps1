@@ -251,20 +251,33 @@ function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[Da
     } finally {$key.Dispose()}
 }
 
+function Invoke-RooIndustriesWithEnvironment([hashtable]$Environment,[scriptblock]$Launch) {
+    $saved=@{}
+    foreach($name in $Environment.Keys){
+        $saved[$name]=[Environment]::GetEnvironmentVariable($name)
+        if($Environment[$name]){Set-Item -LiteralPath ('env:'+$name) -Value $Environment[$name]}else{Remove-Item -LiteralPath ('env:'+$name) -ErrorAction SilentlyContinue}
+    }
+    try {& $Launch} finally {
+        foreach($name in $saved.Keys){
+            if($null -eq $saved[$name]){Remove-Item -LiteralPath ('env:'+$name) -ErrorAction SilentlyContinue}else{Set-Item -LiteralPath ('env:'+$name) -Value $saved[$name]}
+        }
+    }
+}
+
 function Invoke-RooIndustriesStandard([string]$Script,[hashtable]$Values) {
     $result=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-standard-'+[Guid]::NewGuid().ToString('N')+'.txt')
-    $Values=$Values+@{RESULT=$result}
+    $environment=@{ROO_INDUSTRIES_STANDARD_RESULT=$result}
+    foreach($name in $Values.Keys){$environment['ROO_INDUSTRIES_STANDARD_'+$name]=$Values[$name]}
     $body='$ErrorActionPreference=''Stop'';try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
     $body+=';[IO.File]::WriteAllText($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$outcome);[IO.File]::Move($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$env:ROO_INDUSTRIES_STANDARD_RESULT)'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
     $system=[Environment]::SystemDirectory
     $inner=(Join-Path $system 'conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded
-    foreach($name in $Values.Keys){Set-Item -LiteralPath ('env:ROO_INDUSTRIES_STANDARD_'+$name) -Value $Values[$name]}
-    try {
+    Invoke-RooIndustriesWithEnvironment $environment {
         Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while(-not [IO.File]::Exists($result) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
-    } finally {foreach($name in $Values.Keys){Remove-Item -LiteralPath ('env:ROO_INDUSTRIES_STANDARD_'+$name)}}
+    }
     if(-not [IO.File]::Exists($result)){throw 'The standard-token helper did not report.'}
     $text=[IO.File]::ReadAllText($result)
     [IO.File]::Delete($result)

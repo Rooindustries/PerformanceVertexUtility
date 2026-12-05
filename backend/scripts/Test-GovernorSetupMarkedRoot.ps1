@@ -118,15 +118,19 @@ function ConvertFrom-Json {
 function Invoke-Setup([string]$Name,[string]$Script,[string]$Action,[string]$Prefix='',[string]$VerdictHost=''){
     $log=Join-Path $app ($Name+'.log')
     $counted=Join-Path $app ($Name+'.converted')
-    $env:ROO_INDUSTRIES_SETUP_COUNTED=$counted;$env:ROO_INDUSTRIES_SETUP_SCRIPT=$Script;$env:ROO_INDUSTRIES_SETUP_ACTION=$Action
-    $env:ROO_INDUSTRIES_SETUP_APP=$app;$env:ROO_INDUSTRIES_SETUP_STATE=$state;$env:ROO_INDUSTRIES_SETUP_LOG=$log;$env:ROO_INDUSTRIES_SETUP_VERDICT_HOST=$VerdictHost
     $command=$Prefix+$counter+"`n"
     $command+='try { $setup=@{Action=$env:ROO_INDUSTRIES_SETUP_ACTION;AppRoot=$env:ROO_INDUSTRIES_SETUP_APP;StatePath=$env:ROO_INDUSTRIES_SETUP_STATE;LogPath=$env:ROO_INDUSTRIES_SETUP_LOG}'
     $command+='; if($env:ROO_INDUSTRIES_SETUP_VERDICT_HOST){$setup[''VerdictHost'']=$env:ROO_INDUSTRIES_SETUP_VERDICT_HOST}'
     $command+='; & $env:ROO_INDUSTRIES_SETUP_SCRIPT @setup; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $process=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
-    if(-not $process.WaitForExit(300000)){
+    $environment=@{ROO_INDUSTRIES_SETUP_COUNTED=$counted;ROO_INDUSTRIES_SETUP_SCRIPT=$Script;ROO_INDUSTRIES_SETUP_ACTION=$Action;ROO_INDUSTRIES_SETUP_APP=$app}
+    $environment+=@{ROO_INDUSTRIES_SETUP_STATE=$state;ROO_INDUSTRIES_SETUP_LOG=$log;ROO_INDUSTRIES_SETUP_VERDICT_HOST=$VerdictHost}
+    $process=Invoke-RooIndustriesWithEnvironment $environment {
+        $started=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
+        [void]$started.WaitForExit(300000)
+        $started
+    }
+    if(-not $process.HasExited){
         $stopped=Stop-RooIndustriesProcess $process
         return [pscustomobject]@{exit=-1;log=('setup did not finish within 5 minutes '+$stopped)}
     }
@@ -151,11 +155,13 @@ function Test-Refused([string]$Name,[string]$Script,[string]$Label,[string]$Pref
 }
 function Get-SevenVerdict([string]$Name,[string]$Prefix){
     $counted=Join-Path $app ($Name+'.converted')
-    $env:ROO_INDUSTRIES_SETUP_COUNTED=$counted;$env:ROO_INDUSTRIES_SETUP_APP=$app;$env:ROO_INDUSTRIES_SETUP_VERDICT_CODE=$verdictCode;$env:ROO_INDUSTRIES_SETUP_POLICY=$policy;$env:ROO_INDUSTRIES_SETUP_SID=$sid
     $command=$Prefix+$counter+"`n"+'$appRootPath=$env:ROO_INDUSTRIES_SETUP_APP;$VerdictHost=''''' + "`n" + '. $env:ROO_INDUSTRIES_SETUP_VERDICT_CODE' + "`n"
     $command+='$verdict=Get-GovernorRootVerdict $env:ROO_INDUSTRIES_SETUP_POLICY $env:ROO_INDUSTRIES_SETUP_SID;if($null -eq $verdict){''refused''}else{[string]$verdict}'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    try {$answer=@(& pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1) -join ' '} catch {$answer=$_.Exception.Message}
+    $environment=@{ROO_INDUSTRIES_SETUP_COUNTED=$counted;ROO_INDUSTRIES_SETUP_APP=$app;ROO_INDUSTRIES_SETUP_VERDICT_CODE=$verdictCode;ROO_INDUSTRIES_SETUP_POLICY=$policy;ROO_INDUSTRIES_SETUP_SID=$sid}
+    $answer=Invoke-RooIndustriesWithEnvironment $environment {
+        try {@(& pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1) -join ' '} catch {$_.Exception.Message}
+    }
     $converted=if(Test-Path -LiteralPath $counted){Get-Content -LiteralPath $counted -Raw}else{''}
     return [pscustomobject]@{answer=$answer;converted=$converted}
 }
@@ -358,8 +364,10 @@ $message='Setup launches only its own tools, by their own paths: '+($computed -j
 Check (($computed -join '|') -ceq ($tools -join '|')) $message
 $parseErrors=$null
 [void][Management.Automation.Language.Parser]::ParseFile($fullSetup,[ref]$null,[ref]$parseErrors)
+$savedSetupFile=$env:ROO_INDUSTRIES_SETUP_FILE
 $env:ROO_INDUSTRIES_SETUP_FILE=$fullSetup
-$sevenErrors=@(& pwsh -NoProfile -NonInteractive -Command '$e=$null;[void][Management.Automation.Language.Parser]::ParseFile($env:ROO_INDUSTRIES_SETUP_FILE,[ref]$null,[ref]$e);$e|ForEach-Object {$_.Message}')
+try {$sevenErrors=@(& pwsh -NoProfile -NonInteractive -Command '$e=$null;[void][Management.Automation.Language.Parser]::ParseFile($env:ROO_INDUSTRIES_SETUP_FILE,[ref]$null,[ref]$e);$e|ForEach-Object {$_.Message}')}
+finally {$env:ROO_INDUSTRIES_SETUP_FILE=$savedSetupFile}
 $parsed=$LASTEXITCODE -eq 0 -and @($parseErrors).Count -eq 0 -and $sevenErrors.Count -eq 0
 Check $parsed ('Setup parses with no errors in this PowerShell and in PowerShell 7: '+((@($parseErrors|ForEach-Object {$_.Message})+$sevenErrors) -join ', '))
 $hash=(Get-FileHash -LiteralPath $fullSetup -Algorithm SHA256).Hash

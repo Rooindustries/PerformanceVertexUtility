@@ -208,6 +208,7 @@ static partial class DataFolderChecks
             var swapped = H.Standard("rename", other, root);
             check(swapped == "RENAMED" && PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is null && !PolicyRootSecurity.WrittenAfterProtection(journal),
                 "Another protected folder moved into the path isn't trusted either (" + swapped + ")");
+            check(H.StandardLaunches.Count > 1 && H.StandardLaunches.Distinct().Count() == 1, "Every standard-token child runs the same fixed command, with its paths passed separately");
             Exception? taken = null;
             try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { taken = error; }
             check(taken is UnauthorizedAccessException && !DataFolder.Secured(root), "The app doesn't take that folder as its own: " + taken?.Message);
