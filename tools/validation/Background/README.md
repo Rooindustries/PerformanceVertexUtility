@@ -135,6 +135,12 @@ interaction with ffmpeg. When Restore keeps the one control in flight at the cut
 needs attention"), it checks every other probe first, closes that probe and requires the
 next Restore to finish and unlock Apply.
 
+`Test-ReportWriterOrders.ps1 -Out <dir>` runs on Linux or Windows. It runs the real report
+writer from `OperationState.Common.ps1` while another program writes, swaps or deletes the
+report path at every point between the start check and the write, in every order. A file
+that isn't a report must never be replaced, and the path must end with the other
+program's bytes or this operation's report. Pass `-Source` to check another source copy.
+
 `Test-InterruptedApplyJournal.ps1 -Out <dir>` runs on Linux or Windows without touching
 real processes. It runs the real `Apply-ProcessProfile.ps1` with a fixed preview and
 in-memory process reads and writes, ends the script between two control writes the way

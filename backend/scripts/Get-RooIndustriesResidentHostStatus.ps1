@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     if ($ProcessId -le 0) { $ProcessId = $PID }
     $live = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     $status = if ($live) { 'active' } else { 'notFound' }

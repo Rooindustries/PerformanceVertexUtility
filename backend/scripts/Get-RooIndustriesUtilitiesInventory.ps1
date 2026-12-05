@@ -5,6 +5,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 
 function Get-RooIndustriesUtcStamp {
     return (Get-Date).ToUniversalTime().ToString('o')
@@ -234,14 +235,4 @@ $result = [pscustomobject]@{
     tools = $tools
 }
 
-$json = $result | ConvertTo-Json -Depth 10
-if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-    $resolvedOutputPath = [System.IO.Path]::GetFullPath($OutputPath)
-    $parent = Split-Path $resolvedOutputPath -Parent
-    if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
-        New-Item -ItemType Directory -Path $parent -Force | Out-Null
-    }
-    Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8
-}
-
-$json
+Write-RooIndustriesReport $result $OutputPath 10

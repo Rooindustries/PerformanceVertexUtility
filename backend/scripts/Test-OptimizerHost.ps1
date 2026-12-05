@@ -701,6 +701,10 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
         [IO.Directory]::CreateDirectory($ownDir)|Out-Null
         $ownBytes=[Text.Encoding]::UTF8.GetBytes('{"own":1}')
         $separate='must use separate paths'
+        $notReport="isn't a report"
+        function Test-NotReportRefusal([object[]]$Outputs){return $Outputs.Count -eq $shells.Count -and -not @($Outputs|Where-Object {-not ([string]$_).Contains($notReport)}).Count}
+        function Test-Report([string]$Path){return (Test-Path -LiteralPath $Path) -and [IO.File]::ReadAllText($Path).StartsWith($script:RooIndustriesReportMarker)}
+        function Invoke-InShell([string]$Shell,[string]$Folder,[object[]]$Case){$ErrorActionPreference='Continue';(@(& $Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Folder $Case[0]) @($Case[1..($Case.Count-1)]) 2>&1|ForEach-Object {[string]$_}) -join '') -replace '\x1b\[[0-9;]*m',''}
         foreach($row in @(
             @('Apply-ProcessProfile.ps1','journal.json','-RecoveryJournal','{own}','-RecoveryGeneration',('0'*32),'-ConfirmApply'),
             @('Build-StandbyMemoryHelper.ps1','source.cs','-SourcePath','{own}'),
@@ -737,15 +741,104 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
             [IO.File]::WriteAllBytes($own,$ownBytes)
             $outputs=Invoke-Shipped $devScripts (@($row[0])+@($row[2..($row.Count-1)]|ForEach-Object {$_.Replace('{own}',$own).Replace('{dir}',$ownDir)})+@('-OutputPath',(Join-Path $ownDir ('elsewhere\..\'+$row[1].ToUpperInvariant()))))
             $kept=[Convert]::ToBase64String([IO.File]::ReadAllBytes($own)) -ceq [Convert]::ToBase64String($ownBytes)
-            Assert ($kept -and $outputs.Count -eq $shells.Count -and -not @($outputs|Where-Object {-not $_.Contains($separate)}).Count) ('A report sent to the '+$row[1]+' that '+$row[0]+' '+$row[2]+' '+$(if($row[3] -eq '{dir}'){'leads to'}else{'names'})+' leaves it byte-identical and reports the failure on standard output')
+            Assert ($kept -and (Test-NotReportRefusal $outputs)) ('A report sent to the '+$row[1]+' that '+$row[0]+' '+$row[2]+' '+$(if($row[3] -eq '{dir}'){'leads to'}else{'names'})+' leaves it byte-identical and reports the failure on standard output')
             Remove-Item -LiteralPath $own -Force
         }
         $queue=Join-Path $ownDir 'queue.json'
         [IO.File]::WriteAllBytes($queue,$ownBytes)
         $pairOut=Join-Path $ownDir 'leftovers-report.json'
         $outputs=Invoke-Shipped $devScripts @('Invoke-RemovalLeftovers.ps1','-QueueJournalPath',$queue,'-ReviewPath',(Join-Path $ownDir 'elsewhere\..\QUEUE.JSON'),'-AppId','fixture','-OutputPath',$pairOut)
-        Assert (-not (Test-Path -LiteralPath $pairOut) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($queue)) -ceq [Convert]::ToBase64String($ownBytes) -and -not @($outputs|Where-Object {-not $_.Contains($separate)}).Count) 'Invoke-RemovalLeftovers writes no report when its journal and review are one file, the same check it runs before it starts'
+        Assert ((Test-Report $pairOut) -and [IO.File]::ReadAllText($pairOut).Contains($separate) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($queue)) -ceq [Convert]::ToBase64String($ownBytes) -and -not @($outputs|Where-Object {-not $_.Contains($separate)}).Count) 'Invoke-RemovalLeftovers keeps its journal when the journal and review are one file and writes that failure to its own report path'
         Remove-Item -LiteralPath $ownDir -Recurse -Force
+        $tree=Join-Path $caseRoot 'tree'
+        [IO.Directory]::CreateDirectory((Join-Path $tree 'backend\catalogs'))|Out-Null
+        Copy-Item -LiteralPath $shipped -Destination (Join-Path $tree 'backend') -Recurse
+        Copy-Item -LiteralPath (Join-Path $install 'backend\catalogs\nvidia-profile-inspector-nip-catalog.json') -Destination (Join-Path $tree 'backend\catalogs')
+        $treeScripts=Join-Path $tree 'backend\scripts'
+        $rule=@(foreach($shell in $shells){
+            $ruleDir=Join-Path $caseRoot ('rule-'+[IO.Path]::GetFileNameWithoutExtension($shell))
+            $ruleOut=Join-Path $ruleDir 'reports\status.json'
+            $status={(Invoke-InShell $shell $treeScripts @('Get-GameTuneSessionStatus.ps1','-OutputPath',$ruleOut))}
+            $null=& $status
+            $created=(Test-Report $ruleOut) -and ([IO.File]::ReadAllText($ruleOut)|ConvertFrom-Json).status -eq 'notFound'
+            [IO.File]::WriteAllText($ruleOut,$script:RooIndustriesReportMarker+',"stale":true}')
+            $null=& $status
+            $replaced=(Test-Report $ruleOut) -and -not [IO.File]::ReadAllText($ruleOut).Contains('stale') -and ([IO.File]::ReadAllText($ruleOut)|ConvertFrom-Json).status -eq 'notFound'
+            $reportText=[IO.File]::ReadAllText($ruleOut)
+            $kept=foreach($bytes in $ownBytes,[Text.Encoding]::UTF8.GetBytes('{"line":1}'+"`n"+$reportText)){
+                [IO.File]::WriteAllBytes($ruleOut,$bytes)
+                $output=& $status
+                $output.Contains($notReport) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($ruleOut)) -ceq [Convert]::ToBase64String($bytes)
+            }
+            Remove-Item -LiteralPath $ruleDir -Recurse -Force
+            [pscustomobject]@{created=$created;replaced=$replaced;refused=$kept[0];embedded=$kept[1]}
+        })
+        Assert ($rule.Count -eq $shells.Count -and -not @($rule|Where-Object {-not $_.created}).Count) 'A report goes to a report path that does not exist yet'
+        Assert ($rule.Count -eq $shells.Count -and -not @($rule|Where-Object {-not $_.replaced}).Count) 'A report replaces an earlier report at its path'
+        Assert ($rule.Count -eq $shells.Count -and -not @($rule|Where-Object {-not $_.refused}).Count) 'A report never replaces a file that is not a report, which stays byte-identical, and the failure goes to standard output'
+        Assert ($rule.Count -eq $shells.Count -and -not @($rule|Where-Object {-not $_.embedded}).Count) 'A file that holds a report''s text after its first line is not a report and stays byte-identical'
+        foreach($kind in @(@('game-tune-sessions','performance.gameTune.startSession','Get-GameTuneSessionStatus.ps1','Stop-GameTuneSession.ps1','Game Tune'),@('process-governor-sessions','performance.governor.startSession','Get-ProcessGovernorSessionStatus.ps1','Stop-ProcessGovernorSession.ps1','Process Governor'))){
+            $sessionDir=Join-Path $tree ('backend\state\'+$kind[0]+'\s-1')
+            foreach($case in 'status','stop','backup','relative'){
+                [IO.Directory]::CreateDirectory($sessionDir)|Out-Null
+                $session=Join-Path $sessionDir 'session.json'
+                $backup=Join-Path $sessionDir 'backup.json'
+                $events=Join-Path $sessionDir 'events.jsonl'
+                [IO.File]::WriteAllText($backup,(@{actionId=$kind[1];dryRun=$false;sessionId='s-1';profileId='p';snapshots=@()}|ConvertTo-Json))
+                [IO.File]::WriteAllText($session,(@{sessionId='s-1';profileId='p';sessionStatus='restorable';status='restorable';restorable=$true;completedAtUtc=$null;restoredItems=@();skippedItems=@();activeRestraints=@();backupManifestPath=$backup;sessionPath=$session;startedAtUtc='2026-01-01T00:00:00Z'}|ConvertTo-Json))
+                [IO.File]::WriteAllText($events,'{"message":"saved event"}'+"`n")
+                $saved=@(foreach($file in $session,$backup,$events){[IO.File]::ReadAllText($file)})
+                $outputs=@(switch($case){
+                    'status'{Invoke-Shipped $treeScripts @($kind[2],'-OutputPath',$events)}
+                    'stop'{Invoke-Shipped $treeScripts @($kind[3],'-BackupPath',$backup,'-ConfirmApply','-OutputPath',$events)}
+                    'backup'{Invoke-Shipped $treeScripts @($kind[3],'-BackupPath',$backup,'-ConfirmApply','-OutputPath',$session)}
+                    'relative'{Invoke-ShippedCommand ("Set-Location -LiteralPath '"+(Split-Path $sessionDir)+"';& '"+(Join-Path $treeScripts $kind[3])+"' -BackupPath '"+$backup+"' -ConfirmApply -OutputPath 's-1\session.json'")}
+                })
+                $kept=-not @(foreach($i in 0..2){if([IO.File]::ReadAllText(@($session,$backup,$events)[$i]) -cne $saved[$i]){$i}}).Count
+                $name=switch($case){
+                    'status'{'The '+$kind[4]+' status never writes its report over the session event log it reads'}
+                    'stop'{'A confirmed '+$kind[4]+' Stop refuses a report path on its session event log before it changes the session or the log'}
+                    'backup'{'A confirmed '+$kind[4]+' Stop that finds its session through the backup refuses a report path on that session before it updates it'}
+                    'relative'{'A confirmed '+$kind[4]+' Stop resolves a relative report path from the current folder, as it writes it, and refuses it on the session file before any change'}
+                }
+                Assert ($kept -and (Test-NotReportRefusal $outputs)) $name
+                Remove-Item -LiteralPath $sessionDir -Recurse -Force
+            }
+        }
+        $work=Join-Path $caseRoot 'report-work'
+        $backups=Join-Path $work 'backups'
+        [IO.Directory]::CreateDirectory($backups)|Out-Null
+        $backupFile=Join-Path $backups 'b1.bin'
+        [IO.File]::WriteAllText($backupFile,'original bytes')
+        $cleanupTarget=Join-Path $work 'gone\app.cfg'
+        $record=Join-Path $work 'rollback.json'
+        [IO.File]::WriteAllText($record,(@{realSystemRollback=$true;backupRoot=$backups;exactTargetAllowlist=@($cleanupTarget);fileBackups=@(@{source=$cleanupTarget;backupPath=$backupFile;type='file';copied=$true})}|ConvertTo-Json -Depth 5))
+        $recordText=[IO.File]::ReadAllText($record)
+        $outputs=Invoke-Shipped $treeScripts @('Restore-UninstallCleanupExecution.ps1','-RollbackManifestPath',$record,'-OutputPath',$backupFile)
+        Assert ([IO.File]::ReadAllText($backupFile) -ceq 'original bytes' -and [IO.File]::ReadAllText($record) -ceq $recordText -and (Test-NotReportRefusal $outputs)) 'A cleanup restore preview never writes its report over a backup its rollback record names'
+        $outputs=Invoke-ShippedCommand ("Set-Location -LiteralPath '"+$work+"';& '"+(Join-Path $treeScripts 'Restore-UninstallCleanupExecution.ps1')+"' -RollbackManifestPath '"+$record+"' -OutputPath 'rollback.json'")
+        Assert ([IO.File]::ReadAllText($record) -ceq $recordText -and (Test-NotReportRefusal $outputs)) 'A cleanup restore preview resolves a relative report path from the current folder and never writes it over the rollback record it was given by full path'
+        $export=Join-Path $work 'export.nip'
+        [IO.File]::WriteAllText($export,'inert')
+        $outputs=Invoke-ShippedCommand ("Set-Location -LiteralPath '"+$work+"';& '"+(Join-Path $treeScripts 'Preview-NvidiaNipProfile.ps1')+"' -ProfileId missing-profile -ExportPath '"+$export+"' -OutputPath 'export.nip'")
+        Assert ([IO.File]::ReadAllText($export) -ceq 'inert' -and (Test-NotReportRefusal $outputs)) 'An NVIDIA preview resolves a relative report path from the current folder and never writes it over the export it was given by full path'
+        $catalog=Join-Path $tree 'backend\catalogs\nvidia-profile-inspector-nip-catalog.json'
+        $catalogText=[IO.File]::ReadAllText($catalog)
+        $outputs=Invoke-Shipped $treeScripts @('Preview-NvidiaNipProfile.ps1','-ProfileId','missing-profile','-OutputPath',$catalog)
+        Assert ([IO.File]::ReadAllText($catalog) -ceq $catalogText -and (Test-NotReportRefusal $outputs)) 'An NVIDIA preview never writes its report over the default catalog it reads'
+        $official=Join-Path $work 'official.json'
+        [IO.File]::WriteAllText($official,'{"commands":[]}')
+        $cleanupManifest=Join-Path $work 'manifest.json'
+        [IO.File]::WriteAllText($cleanupManifest,'{"appId":"fixture","items":[]}')
+        $applyBackups=Join-Path $work 'apply-backups'
+        $unusedDefault=Join-Path $applyBackups 'rollback-manifest.json'
+        $written=@(foreach($shell in $shells){
+            if(Test-Path -LiteralPath $unusedDefault){Remove-Item -LiteralPath $unusedDefault -Force}
+            $null=Invoke-InShell $shell $treeScripts @('Invoke-UninstallCleanupApplyPackage.ps1','-OfficialPreviewPath',$official,'-CleanupManifestPath',$cleanupManifest,'-BackupRoot',$applyBackups,'-RollbackManifestPath',(Join-Path $work 'record.json'),'-OutputPath',$unusedDefault)
+            (Test-Report $unusedDefault) -and ([IO.File]::ReadAllText($unusedDefault)|ConvertFrom-Json).status -eq 'preview'
+        })
+        Assert ($written.Count -eq $shells.Count -and -not @($written|Where-Object {-not $_}).Count) 'A cleanup Apply preview given its own rollback record path writes its report to the unused default record path in the backup folder'
+        Remove-Item -LiteralPath $work,$tree -Recurse -Force
         $savedBackend=$env:ROO_INDUSTRIES_BACKEND_ROOT
         $env:ROO_INDUSTRIES_BACKEND_ROOT=$devInstall
         $treeBefore=Get-TreeState $caseRoot

@@ -14,6 +14,7 @@ $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'
 $outputSafe=$false
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'InventoryPath','FixtureRoot','FixtureUninstallKey','AllowFixtureExecution'
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
     $outputSafe=$true
     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}
@@ -79,6 +80,5 @@ try {
             'Leftover deletion requires a fresh scan and separate review.')}
     if ($uninstallKey) {$result.data|Add-Member -NotePropertyName fixtureUninstallKey -NotePropertyValue $uninstallKey}
 } catch {$result.errors=@([pscustomobject]@{code='BULK_PLAN_REJECTED';message=$_.Exception.Message})}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
-$result|ConvertTo-Json -Depth 32
+if($OutputPath -and $outputSafe){Write-RooIndustriesReport $result $OutputPath}else{$result|ConvertTo-Json -Depth 32}
 if($result.status -eq 'failed'){exit 1}

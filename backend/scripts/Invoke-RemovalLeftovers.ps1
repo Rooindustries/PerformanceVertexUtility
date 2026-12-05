@@ -12,11 +12,10 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
-$outputSafe=$false
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureDataRoot','FixtureMarkerKey','FixtureUninstallKey','AllowFixtureExecution'
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
-    $outputSafe=$true
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
@@ -93,6 +92,5 @@ try {
     }
 } catch {if(Test-RooIndustriesFixtureRefusal $_){throw};$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
 finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
-$result|ConvertTo-Json -Depth 32
+if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){Write-RooIndustriesReport $result $OutputPath}else{$result|ConvertTo-Json -Depth 32}
 if($result.status -eq 'failed'){exit 1}

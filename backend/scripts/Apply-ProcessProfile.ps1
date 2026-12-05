@@ -125,7 +125,7 @@ function New-BackupMetadata {
 $journalLock = $null
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'ProfilePath','StateRoot'
 try {
-    $RooIndustriesOperationFiles = { $ProfilePath, $RecoveryJournal, $journalBackupPath, $resolvedProfilePath, $backupPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
@@ -143,7 +143,6 @@ try {
     }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
 
     $previewArgs = @{ ProfilePath = $resolvedProfilePath; Preset = $Preset }

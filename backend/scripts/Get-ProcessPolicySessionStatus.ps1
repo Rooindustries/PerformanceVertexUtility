@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {

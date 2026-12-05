@@ -100,7 +100,7 @@ function Test-ControlledUninstallRunnerImplemented {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'InventoryPath','ScanPath','PolicyPath','OfficialPreviewPath','CleanupManifestPath'
 try {
-    $RooIndustriesOperationFiles = { $OfficialPreviewPath, $CleanupManifestPath, $InventoryPath, $ScanPath, $PolicyPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
     $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath

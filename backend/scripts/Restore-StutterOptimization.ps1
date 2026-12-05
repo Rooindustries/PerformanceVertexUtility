@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply'
 try {
-    $RooIndustriesOperationFiles = { $RollbackManifestPath, $manifestPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath

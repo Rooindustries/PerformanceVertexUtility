@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $rows = @(Read-RooIndustriesProcessPolicyAuditRows $StateRoot)
     $sinceUtc = $null
     if (-not [string]::IsNullOrWhiteSpace($Since)) {

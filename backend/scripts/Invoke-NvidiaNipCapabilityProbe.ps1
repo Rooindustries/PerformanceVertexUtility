@@ -38,7 +38,7 @@ function Get-NvidiaFileVersionEvidence {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','NvpiExecutablePath','PreserveProbeArtifacts','ExportPath','TimeoutSeconds'
 try {
-    $RooIndustriesOperationFiles = { $CatalogPath, $NvpiExecutablePath, $ExportPath, $resolvedNvpi, $resolvedExportPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' 'Base Profile'))
@@ -58,7 +58,6 @@ try {
         $resolvedExportPath = Resolve-RooIndustriesPath $ExportPath $ExportPath
         $probeRoot = Split-Path $resolvedExportPath -Parent
     }
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
 
     $exportPathInsideTemp = Test-NvidiaProbePathInsideTemp $resolvedExportPath
     $exportExtensionSafe = ([System.IO.Path]::GetExtension($resolvedExportPath) -ieq '.nip')

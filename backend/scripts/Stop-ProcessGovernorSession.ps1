@@ -148,7 +148,7 @@ function New-GovernorRestorePreview {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'StateRoot'
 try {
-    $RooIndustriesOperationFiles = { $SessionPath, $BackupPath, $resolvedSessionPath, $resolvedBackupPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
@@ -171,7 +171,6 @@ try {
         throw 'No process governor backup path was provided or found for the selected session.'
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.governor.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {

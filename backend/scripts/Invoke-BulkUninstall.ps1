@@ -31,6 +31,7 @@ $attemptsBefore=$null
 $outputSafe=$false
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowFixtureExecution','FixtureClaimRoot','TimeoutSeconds'
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
     $outputSafe=$true
@@ -156,6 +157,5 @@ try {
 } catch {if(Test-RooIndustriesFixtureRefusal $_){throw};$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
 finally {if($null -ne $lease){$lease.Dispose()}}
 if($null -ne $attemptsBefore -and $null -ne $journal){$result.changed=(($journal.entries|Measure-Object -Property attemptCount -Sum).Sum -gt $attemptsBefore)}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
-$result|ConvertTo-Json -Depth 32
+if($OutputPath -and $outputSafe){Write-RooIndustriesReport $result $OutputPath}else{$result|ConvertTo-Json -Depth 32}
 if($result.status -eq 'failed'){exit 1}

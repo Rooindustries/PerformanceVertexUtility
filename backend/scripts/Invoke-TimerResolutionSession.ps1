@@ -35,6 +35,7 @@ function Get-TimerResolutionSnapshot {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     if ($DurationMilliseconds -lt 1) { $DurationMilliseconds = 1 }
     if ($PeriodMilliseconds -lt 1) { $PeriodMilliseconds = 1 }
     Add-Type -TypeDefinition $typeDefinition -ErrorAction Stop

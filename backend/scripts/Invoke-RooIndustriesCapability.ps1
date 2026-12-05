@@ -16,6 +16,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 
 . (Join-Path $PSScriptRoot 'CapabilityRouter.Common.ps1')
 
@@ -551,16 +552,7 @@ function Write-RooIndustriesRouterOutput {
     )
 
     $Envelope.completedAtUtc = Get-RooIndustriesUtcStamp
-    $json = $Envelope | ConvertTo-Json -Depth 64
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        $resolvedOutputPath = [System.IO.Path]::GetFullPath($OutputPath)
-        $parent = Split-Path -Parent $resolvedOutputPath
-        if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
-            throw "OutputPath parent does not exist: $parent"
-        }
-        Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8
-    }
-    $json
+    Write-RooIndustriesReport $Envelope $OutputPath 64
 }
 
 $startedAtUtc = Get-RooIndustriesUtcStamp
@@ -570,6 +562,7 @@ $exitCode = 0
 $envelope = $null
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $capabilities = @(Read-RooIndustriesCapabilityFragments $repoRoot)
     $capability = Get-RooIndustriesCapabilityById $capabilities $CapabilityId
 

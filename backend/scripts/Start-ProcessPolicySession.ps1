@@ -22,6 +22,7 @@ function Write-PolicySessionState {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\persistent-policy.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath

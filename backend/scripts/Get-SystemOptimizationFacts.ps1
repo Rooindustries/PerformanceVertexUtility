@@ -4,6 +4,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 
 function Get-RooIndustriesUtcStamp {
     return (Get-Date).ToUniversalTime().ToString('o')
@@ -19,19 +20,6 @@ function New-RooIndustriesLog {
         level = $Level
         message = $Message
     }
-}
-
-function Write-RooIndustriesJsonOutput {
-    param(
-        [object]$Value,
-        [string]$Path
-    )
-    $json = $Value | ConvertTo-Json -Depth 10
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        $json
-        return
-    }
-    Set-Content -LiteralPath $Path -Value $json -Encoding UTF8
 }
 
 function Get-RegistryValueFact {
@@ -155,6 +143,7 @@ $correlationId = [guid]::NewGuid().ToString()
 $startedAtUtc = Get-RooIndustriesUtcStamp
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $registryTargets = @(
         [pscustomobject]@{ path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; name = 'AppCaptureEnabled' },
         [pscustomobject]@{ path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; name = 'AudioCaptureEnabled' },
@@ -261,7 +250,7 @@ try {
         logs = @((New-RooIndustriesLog 'System optimization facts collected without system changes.'))
     }
 
-    Write-RooIndustriesJsonOutput -Value $result -Path $OutputPath
+    Write-RooIndustriesReport $result $OutputPath 10
 } catch {
     $errorResult = [pscustomobject]@{
         actionId = 'systemOptimizations.facts'
@@ -291,6 +280,6 @@ try {
         })
         logs = @((New-RooIndustriesLog 'System optimization facts collection failed.' 'error'))
     }
-    Write-RooIndustriesJsonOutput -Value $errorResult -Path $OutputPath
+    Write-RooIndustriesReport $errorResult $OutputPath 10
     exit 1
 }

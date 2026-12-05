@@ -337,6 +337,7 @@ function New-ProcessPreviewEntry {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath

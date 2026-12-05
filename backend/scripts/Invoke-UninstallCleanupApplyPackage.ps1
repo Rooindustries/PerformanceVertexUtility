@@ -154,7 +154,7 @@ $reviewRequired = $true
 $hasOfficialCommand = $false
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'FixtureRoot','AllowFixtureClaims','DataRoot'
 try {
-    $RooIndustriesOperationFiles = { $OfficialPreviewPath, $CleanupManifestPath, $RollbackManifestPath, $(if ($BackupRoot) { Join-Path $BackupRoot 'rollback-manifest.json' }), $resolvedRollbackManifestPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data

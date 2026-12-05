@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
     if ($MaxDurationSeconds -gt 300) { $MaxDurationSeconds = 300 }
     if ($PollIntervalMilliseconds -lt 500) { $PollIntervalMilliseconds = 500 }

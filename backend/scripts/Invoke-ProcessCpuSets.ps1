@@ -18,6 +18,7 @@ $result=[pscustomobject]@{
 $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
 $outputSafe=$false
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
@@ -119,6 +120,5 @@ try {
     if ($null -ne $lease) { $lease.Dispose() }
 }
 $result.restoreAvailable=($null -ne $journal -and $journal.status -in @('applied','apply-intent','restore-intent','needs-reconciliation'))
-if ($OutputPath -and $outputSafe) { Write-RooIndustriesOperationJson $result $OutputPath }
-$result | ConvertTo-Json -Depth 32
+if ($OutputPath -and $outputSafe) { Write-RooIndustriesReport $result $OutputPath } else { $result | ConvertTo-Json -Depth 32 }
 if ($result.status -eq 'failed') { exit 1 }

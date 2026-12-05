@@ -1,16 +1,66 @@
 # Durable operation files shared by the CPU Set and uninstall queue executors.
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Assert-RooIndustriesDistinctOperationPaths {
-    param([string[]]$Paths,[string]$Output)
-    $report=$PSBoundParameters.ContainsKey('Output')
+    param([string[]]$Paths)
     $seen=@{}
     foreach($path in $Paths){
         if([string]::IsNullOrWhiteSpace($path)){continue}
         $full=[IO.Path]::GetFullPath($path)
-        if($seen.ContainsKey($full) -and -not $report){throw 'Reviewed inputs, output files and journals must use separate paths.'}
+        if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
         $seen[$full]=$true
     }
-    if($Output -and $seen.ContainsKey([IO.Path]::GetFullPath($Output))){throw 'Reviewed inputs, output files and journals must use separate paths.'}
+}
+
+$script:RooIndustriesReportMarker = '{"rooIndustriesReport":"5b0e7c2a-91d4-4f36-8a1e-c3f2d6b49e70"'
+
+function Open-RooIndustriesReportPath([string]$Path, [switch]$ForWrite) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    $marker = [Text.Encoding]::UTF8.GetBytes($script:RooIndustriesReportMarker)
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
+        if ($ForWrite) {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
+            try { return [IO.FileStream]::new($full, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+            catch [IO.IOException] { if (-not [IO.File]::Exists($full)) { throw } }
+        }
+        $access = if ($ForWrite) { [IO.FileAccess]::ReadWrite } else { [IO.FileAccess]::Read }
+        $share = if ($ForWrite) { [IO.FileShare]::None } else { [IO.FileShare]::ReadWrite }
+        try { $stream = [IO.FileStream]::new($full, [IO.FileMode]::Open, $access, $share) }
+        catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { if ($ForWrite) { continue } else { return $null } }
+        $head = New-Object byte[] $marker.Length
+        $count = 0
+        while ($count -lt $head.Length) { $read = $stream.Read($head, $count, $head.Length - $count); if ($read -le 0) { break }; $count += $read }
+        if ($count -eq $head.Length -and [Text.Encoding]::UTF8.GetString($head) -ceq $script:RooIndustriesReportMarker) {
+            if ($ForWrite) { return $stream }
+            $stream.Dispose(); return $null
+        }
+        $stream.Dispose()
+        throw ("The report path already holds a file that isn't a report, so nothing was written to it: " + $full)
+    }
+    throw ('The report path kept changing, so nothing was written to it: ' + $full)
+}
+
+function Assert-RooIndustriesReportPath([string]$Path) { $null = Open-RooIndustriesReportPath $Path }
+
+function Write-RooIndustriesReport([object]$Value, [string]$OutputPath, [int]$Depth = 32) {
+    $json = $Value | ConvertTo-Json -Depth $Depth
+    if ([string]::IsNullOrWhiteSpace($OutputPath)) { return $json }
+    try {
+        if (-not $json.StartsWith('{')) { throw 'A report must be a JSON object.' }
+        $body = $json.Substring(1)
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($script:RooIndustriesReportMarker + $(if ($body.TrimStart().StartsWith('}')) { '' } else { ',' }) + $body)
+        $stream = Open-RooIndustriesReportPath $OutputPath -ForWrite
+    } catch {
+        [pscustomobject]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = 'REPORT_NOT_WRITTEN'; message = $_.Exception.Message }); report = $Value } | ConvertTo-Json -Depth ($Depth + 1)
+        exit 1
+    }
+    try {
+        $stream.Position = 0
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.SetLength($bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    return $json
 }
 
 function Write-RooIndustriesOperationJson {

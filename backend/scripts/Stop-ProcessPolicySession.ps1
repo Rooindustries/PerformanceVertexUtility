@@ -115,6 +115,7 @@ function New-PolicyRestorePreview {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $session = $null
     $resolvedSessionPath = $null
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {

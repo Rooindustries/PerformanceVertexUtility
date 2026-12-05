@@ -73,8 +73,8 @@ function Write-NvidiaRollbackManifest {
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'MockNvpiShimPath','HardwareInventoryPath','CatalogPath','TimeoutSeconds' -Data @(($ExecutorMode -eq 'Mock'))
 $pathsRejected = $false
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
-    $RooIndustriesOperationFiles = { $CatalogPath, $HardwareInventoryPath, $MockNvpiShimPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
     $rollbackManifestBound = $false

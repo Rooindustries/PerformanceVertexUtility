@@ -182,14 +182,7 @@ function Write-RooIndustriesUninstallJsonOutput {
         [object]$Value,
         [string]$OutputPath
     )
-    $json = $Value | ConvertTo-Json -Depth 32
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        try { Assert-RooIndustriesDistinctOperationPaths @(if ($script:RooIndustriesOperationFiles) { & $script:RooIndustriesOperationFiles }) $OutputPath } catch { return $json }
-        $resolved = Resolve-RooIndustriesUninstallPath $OutputPath (Join-Path (Get-Location) $OutputPath)
-        Ensure-RooIndustriesUninstallDirectory (Split-Path $resolved -Parent)
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
-    }
-    return $json
+    return Write-RooIndustriesReport $Value $OutputPath 32
 }
 
 function Get-RooIndustriesUninstallArray {

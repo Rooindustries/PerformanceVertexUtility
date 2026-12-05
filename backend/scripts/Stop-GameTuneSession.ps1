@@ -159,7 +159,7 @@ function New-GameTuneRestorePreview {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'StateRoot'
 try {
-    $RooIndustriesOperationFiles = { $SessionPath, $BackupPath, $resolvedSessionPath, $resolvedBackupPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null
@@ -185,7 +185,6 @@ try {
     }
 
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.gameTune.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {

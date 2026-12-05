@@ -33,6 +33,7 @@ function Get-ArtifactKind {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     if ($MinimumAgeMinutes -lt 0) { $MinimumAgeMinutes = 0 }
     $root = if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) { [System.IO.Path]::GetTempPath() } else { Resolve-RooIndustriesPath $ArtifactRoot $ArtifactRoot }
     $root = [System.IO.Path]::GetFullPath($root)

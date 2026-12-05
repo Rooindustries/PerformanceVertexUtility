@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $preview = (& (Join-Path $PSScriptRoot 'Preview-NvidiaNipProfile.ps1') `
         -ProfileId $ProfileId `
         -CatalogPath $CatalogPath `

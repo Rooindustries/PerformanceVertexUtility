@@ -6,6 +6,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
@@ -639,6 +640,7 @@ $archiveItem = Get-Item -LiteralPath $resolvedArchivePath
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead($resolvedArchivePath)
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $allEntries = @($zip.Entries | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Name) } | Sort-Object FullName)
     $executableScriptExtensions = @('.exe', '.msi', '.msu', '.bat', '.cmd', '.ps1', '.psm1', '.psd1', '.vbs', '.js', '.reg')
     $catalogExtensions = @('.exe', '.msi', '.msu', '.bat', '.cmd', '.ps1', '.psm1', '.psd1', '.vbs', '.js', '.reg', '.inf', '.ini', '.cfg', '.config', '.xml', '.nip', '.cab', '.dll', '.sys', '.cat')
@@ -711,17 +713,7 @@ try {
         catalogEntries = $catalogEntries
     }
 
-    $json = $result | ConvertTo-Json -Depth 10
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        $resolvedOutputPath = [System.IO.Path]::GetFullPath($OutputPath)
-        $parent = Split-Path $resolvedOutputPath -Parent
-        if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
-            New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        }
-        Set-Content -LiteralPath $resolvedOutputPath -Value $json -Encoding UTF8
-    }
-
-    $json
+    Write-RooIndustriesReport $result $OutputPath 10
 } finally {
     $zip.Dispose()
 }

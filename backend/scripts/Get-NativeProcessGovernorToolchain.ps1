@@ -130,6 +130,7 @@ function Get-DotnetCandidateSortKey {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $framework64Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $frameworkCsc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
     $cscPath = if (Test-Path -LiteralPath $framework64Csc) { $framework64Csc } elseif (Test-Path -LiteralPath $frameworkCsc) { $frameworkCsc } else { $null }

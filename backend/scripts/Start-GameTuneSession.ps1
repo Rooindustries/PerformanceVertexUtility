@@ -61,13 +61,12 @@ function New-RefusedEnvelope {
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'ProfilePath','StateRoot'
 try {
-    $RooIndustriesOperationFiles = { $ProfilePath, $ReviewPath, $resolvedProfilePath, $sessionStatePath, $backupPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
 
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
     $profileId = [string](Get-RooIndustriesPropertyValue $profile 'profileId' 'game-session')
     $sessionId = New-RooIndustriesGameTuneSessionId $profileId

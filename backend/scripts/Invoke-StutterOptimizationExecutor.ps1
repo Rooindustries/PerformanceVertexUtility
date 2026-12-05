@@ -73,6 +73,7 @@ function Add-StutterMockStep {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $mockMode = ($ExecutorMode -eq 'Mock')
     $fixtureMode = ($ExecutorMode -eq 'Fixture')
     $realMode = ($ExecutorMode -eq 'Real')

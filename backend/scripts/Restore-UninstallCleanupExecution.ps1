@@ -55,7 +55,7 @@ $restoreStarted = $false
 $lock = $null
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'AllowDisposableFixtureApply','FixtureMarkerKey'
 try {
-    $RooIndustriesOperationFiles = { $RollbackManifestPath, $manifestPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }

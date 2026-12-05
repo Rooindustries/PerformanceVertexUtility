@@ -260,6 +260,7 @@ function ConvertTo-ProcessControlBaselineMeasurement {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 60) { $SampleDurationSeconds = 60 }
     if ($PollIntervalMilliseconds -lt 100) { $PollIntervalMilliseconds = 100 }

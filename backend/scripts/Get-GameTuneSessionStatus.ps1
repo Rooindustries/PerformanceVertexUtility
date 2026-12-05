@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'SessionId','SessionPath','StateRoot'
 try {
-    $RooIndustriesOperationFiles = { $SessionPath; $resolvedSessionPath; $sessionFiles }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
+    Assert-RooIndustriesReportPath $OutputPath
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
@@ -53,7 +53,6 @@ try {
     if ($RecoverInterrupted -and [string]::IsNullOrWhiteSpace($SessionId) -and [string]::IsNullOrWhiteSpace($SessionPath)) {
         $sessionFiles = @(Get-ChildItem -LiteralPath $resolvedStateRoot -Filter 'session.json' -Recurse -File | ForEach-Object { $_.FullName })
     }
-    Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     foreach ($path in $sessionFiles) {
         try {
             $data = Read-RooIndustriesJsonFile $path

@@ -13,8 +13,8 @@ $ErrorActionPreference = 'Stop'
 Assert-RooIndustriesFixtureBuild $PSBoundParameters 'CatalogPath','HardwareInventoryPath'
 $pathsRejected = $false
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $pathsRejected = $true; Assert-RooIndustriesNvidiaSeparateFiles @($ExportPath) @($RollbackManifestPath, $OutputPath); $pathsRejected = $false
-    $RooIndustriesOperationFiles = { $CatalogPath, $HardwareInventoryPath, $manifestPath }; Assert-RooIndustriesDistinctOperationPaths (& $RooIndustriesOperationFiles) $OutputPath
     $manifest = $null
     $manifestBound = $false
     if (-not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {

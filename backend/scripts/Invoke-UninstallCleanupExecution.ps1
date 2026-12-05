@@ -131,6 +131,7 @@ function Remove-RooIndustriesFixtureTarget {
 }
 
 try {
+    Assert-RooIndustriesReportPath $OutputPath
     $realSystemExecutorImplemented = Test-ControlledUninstallRunnerImplemented
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Resolve-RooIndustriesExecutionInput $OfficialPreviewPath 'Official preview'
