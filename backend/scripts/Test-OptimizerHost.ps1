@@ -528,7 +528,7 @@ if($Scenario -eq 'RequestFiles'){
             foreach($run in @(
                 @{name='A release install applies the Lower preset the way the app asks and restores it';state='lower-state';step='Read-Lowered';expect='finished'},
                 @{name='The update rehearsal restores the preset it applied when writing its receipt fails';state='receipt-state';step='Read-Lowered;throw ''receipt write failed''';expect='receipt write failed'})){
-                $text=(@(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ($roundTrip+";try{`$null=Invoke-ShippedPresetRoundTrip '"+$shipped+"' '"+(Join-Path $caseRoot $run.state)+"' lower {"+$run.step+"};'finished'}catch{'stopped: '+`$_.Exception.Message}") 2>&1|ForEach-Object {[string]$_}) -join "`n")
+                $text=& {$ErrorActionPreference='Continue';(@(& $shells[0] -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ($roundTrip+";try{`$null=Invoke-ShippedPresetRoundTrip '"+$shipped+"' '"+(Join-Path $caseRoot $run.state)+"' lower {"+$run.step+"};'finished'}catch{'stopped: '+`$_.Exception.Message}") 2>&1|ForEach-Object {[string]$_}) -join "`n")}
                 $after=@($background|ForEach-Object {$_.Refresh();[string]$_.PriorityClass})
                 Assert ($text.Contains('lowered=BelowNormal,BelowNormal') -and $text.Contains($run.expect) -and -not $text.Contains('Restore left') -and ($after -join ',') -ceq 'AboveNormal,AboveNormal') $run.name
                 foreach($process in $background){$process.PriorityClass='AboveNormal'}
