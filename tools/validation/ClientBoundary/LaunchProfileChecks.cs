@@ -1023,6 +1023,68 @@ static class LaunchProfileChecks
                 Check(!File.Exists(Path.Combine(failed.SessionRoot, "session.json")) && File.ReadAllText(Path.Combine(failed.SessionRoot, "worker-error.json")).Contains("already stopped", StringComparison.Ordinal) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "Its sign-in task then changes nothing, even though its launcher is still open");
 
+                string GovernorLogText() { var log = Path.Combine(root, "process-rules", "logs", "governor.log"); return File.Exists(log) ? File.ReadAllText(log) : ""; }
+                async Task RunWorker(GameSessionReview holder, string sessionRoot, string reviewHash, string stuck)
+                {
+                    OperationFiles.Write(Path.Combine(holder.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot, previewPath = holder.PreviewPath, reviewHash, confirm = true });
+                    var xml = Path.Combine(root, "task-" + Guid.NewGuid().ToString("N") + ".xml");
+                    XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, holder.SessionRoot, StringComparison.Ordinal)).Save(xml);
+                    Check(Schtasks("/Create", "/TN", TaskName(sessionRoot), "/XML", xml).Exit == 0, "The start's sign-in task is registered");
+                    Schtasks("/Run", "/TN", TaskName(sessionRoot));
+                    await Until(() => Task.FromResult(!TaskExists(sessionRoot)), stuck);
+                }
+
+                int NetUser(params string[] arguments)
+                {
+                    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "net.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, ArgumentList = { "user" } };
+                    foreach (var argument in arguments) start.ArgumentList.Add(argument);
+                    using var net = RooIndustriesJobChild.Start(start);
+                    net.Finish(60000, "net user");
+                    return net.ExitCode;
+                }
+
+                var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
+                var openSession = Path.Combine(openParent, "session");
+                var account = "roo" + Guid.NewGuid().ToString("N")[..12];
+                var accountMade = false;
+                try
+                {
+                    Directory.CreateDirectory(openParent);
+                    accountMade = NetUser(account, "Aa1!" + Guid.NewGuid().ToString("N")[..10], "/add") == 0;
+                    Check(accountMade, "A disposable standard Windows account is created");
+                    var standard = new System.Security.Principal.NTAccount(account).Translate(typeof(System.Security.Principal.SecurityIdentifier));
+                    var openRights = new DirectoryInfo(openParent).GetAccessControl();
+                    openRights.AddAccessRule(new FileSystemAccessRule(standard, FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                    new DirectoryInfo(openParent).SetAccessControl(openRights);
+                    Check(PolicyRootSecurity.WriterOf(openParent) is not null, "That account can change the folder the next session is asked to use");
+                    var holder = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                    await RunWorker(holder, openSession, holder.Hash, "A worker refused its session folder but kept its sign-in task.");
+                    Check(!Directory.Exists(openSession) && Directory.GetFileSystemEntries(openParent).Length == 0 &&
+                        GovernorLogText().Contains(TaskName(openSession) + ") stopped without saving its reason in the session folder: UnauthorizedAccessException 0x80070005.", StringComparison.Ordinal),
+                        "A worker whose session folder a standard user can change writes nothing into it and logs why in the governor's log");
+                }
+                finally
+                {
+                    if (accountMade) NetUser(account, "/delete");
+                    if (TaskExists(openSession)) Schtasks("/Delete", "/TN", TaskName(openSession), "/F");
+                    if (Directory.Exists(openParent)) Directory.Delete(openParent, true);
+                }
+
+                var gaveUp = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                var gaveUpError = Path.Combine(gaveUp.SessionRoot, "worker-error.json");
+                await RunWorker(gaveUp, gaveUp.SessionRoot, "0", "A worker that failed in its own folder kept its sign-in task.");
+                Check(File.Exists(gaveUpError) && File.ReadAllText(gaveUpError).Contains("Reviewed operation bytes changed", StringComparison.Ordinal) &&
+                    GameSessionDisplay.Restored(await App().ReadGameSessionAsync(gaveUp.SessionRoot)) && !GovernorLogText().Contains(TaskName(gaveUp.SessionRoot), StringComparison.Ordinal),
+                    "A worker that fails in its own folder saves its reason there, and the start counts as given up");
+
+                var unsaved = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                Directory.CreateDirectory(Path.Combine(unsaved.SessionRoot, "worker-error.json"));
+                await RunWorker(unsaved, unsaved.SessionRoot, "0", "A worker that couldn't save its reason kept its sign-in task, so the start stays preparing.");
+                var unsavedEntry = (await Sessions()).Single(entry => entry.SessionRoot == unsaved.SessionRoot);
+                Check(!File.Exists(Path.Combine(unsaved.SessionRoot, "worker-error.json")) && GameSessionDisplay.Restored(unsavedEntry.Worker) && unsavedEntry.ToString().EndsWith(" · didn't start", StringComparison.Ordinal) &&
+                    GovernorLogText().Contains(TaskName(unsaved.SessionRoot) + ") stopped without saving its reason in the session folder: InvalidDataException", StringComparison.Ordinal),
+                    "A worker that can't save its reason still ends the start as didn't start and logs why in the governor's log");
+
                 var raceReview = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
                 using var gateHeld = new ManualResetEventSlim();
                 using var gateRelease = new ManualResetEventSlim();
@@ -1133,6 +1195,8 @@ static class LaunchProfileChecks
                 using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations), false);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix, false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "process-rules")), false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "process-rules")) + PolicyRootSecurity.ProtectedAtSuffix, false);
             });
             if (cleanupFault || harnessFault is not null) Console.WriteLine("Cleanup receipt: " + JsonSerializer.Serialize(new { root, tasks, processes }));
             foreach (var error in errors) Console.WriteLine("Cleanup: " + error.Message);
