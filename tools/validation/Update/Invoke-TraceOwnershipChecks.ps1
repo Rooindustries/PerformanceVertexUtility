@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $nonce=Initialize-HarnessInvocation 'trace-ownership' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'trace-ownership'
-$main=$script:Harness;$rows=[Collections.Generic.List[object]]::new();$status='fail';$foreign=$null
+$main=$script:Harness;$rows=[Collections.Generic.List[object]]::new();$status='fail';$foreign=$null;$leak=$null
 function Wait-Trace([scriptblock]$Action,[string]$Name){$until=[DateTime]::UtcNow.AddSeconds(20);do{$value=& $Action;if($value){return $value};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until);throw ('Trace fixture timed out: '+$Name)}
 function Trigger($Root,[string]$Gate){
  $ready=Wait-Trace {try{[Threading.EventWaitHandle]::OpenExisting($Gate)}catch [Threading.WaitHandleCannotBeOpenedException]{$null}} 'root ready event'
@@ -96,9 +96,29 @@ public static class RooTraceParent {
  $match=Get-HarnessBirthMatch $synthetic 123 $birth
  if($match.unique -or $match.matches.Count -ne 2){throw 'Ambiguous synthetic birth events were accepted'}
  $rows.Add(@{check='CR9 two same-PID start events in birth window refuse';status='pass';observed=@{standIn=$true;pid=123;events=2;refused=$true}})
+ $leakRoot='C:\RooBuild\roo-industries-trace-leak-'+[Guid]::NewGuid().ToString('N')
+ $leakFolder=New-HarnessDirectory $leakRoot 'leak-trace-fixture'
+ $leakId=$leakRoot.Substring($leakRoot.Length-32);$leakNonce=[Guid]::NewGuid().ToString('N');$leakManifest='0'*64
+ $ledger=@{protocol='roo-harness-ledger/v1';machine=$env:COMPUTERNAME;frameId=$leakId;manifestSha256=$leakManifest;entries=@();invocations=@(@{nonce=$leakNonce;scenario='leak-trace-fixture';startedAtUtc=[DateTime]::UtcNow.ToString('o');status='running';cleanupErrors=@()})}
+ $stream=[IO.FileStream]::new((Get-HarnessLongPath (Join-Path $leakRoot 'ledger.json')),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+ try{$bytes=[Text.UTF8Encoding]::new($false).GetBytes(($ledger|ConvertTo-Json -Depth 20));$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+ $ownerScript=Join-Path $directory 'trace-owner.ps1'
+ [IO.File]::WriteAllText((Get-HarnessLongPath $ownerScript),"param(`$Common,`$Root,`$Id,`$Manifest,`$Nonce)`n`$ErrorActionPreference='Stop'`n. `$Common`nOpen-HarnessRun `$Root `$Id `$Manifest `$Nonce`nStart-ProcessTrace|Out-Null`n")
+ Register-HarnessFile $ownerScript 'trace-fixture'|Out-Null
+ $owner=Start-OwnedProcess -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$ownerScript+'" "'+(Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')+'" "'+$leakRoot+'" '+$leakId+' '+$leakManifest+' '+$leakNonce) -Purpose trace-fixture
+ if(-not$owner.process.WaitForExit(60000) -or $owner.process.ExitCode -ne 0){throw 'Trace owner fixture did not start its trace and exit'}
+ Open-HarnessRun $leakRoot $leakId $leakManifest $leakNonce;$leak=$script:Harness
+ $session='RooIndustriesHarnessTrace-'+(Invoke-HarnessLedger {param($l) (@($l.invocations|Where-Object nonce -CEQ $leakNonce)[0]).trace.nonce} -NoWrite)
+ $left=[bool](logman query -ets|Select-String -SimpleMatch $session)
+ Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;$script:Harness=$main;$leak=$null
+ $after=[bool](logman query -ets|Select-String -SimpleMatch $session)
+ if(-not$left -or $after){throw ('Invocation cleanup did not stop the trace session its exited owner left running: left='+$left+' after='+$after)}
+ $rows.Add(@{check='iv invocation cleanup stops the trace session of an owner that exited without stopping it';status='pass';observed=@{session=$session;leftByOwner=$left;afterCleanup=$after;owner=$owner.Identity}})
+ Remove-HarnessEntry $leakFolder
  $status='pass'
 }finally{
  if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
+ if($leak){$script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
  $status=Complete-HarnessInvocation $status -Cleanup
  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
 }

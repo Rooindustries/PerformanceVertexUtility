@@ -29,6 +29,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     const int PropertiesSize = 120 + 2048, LogfileSize = 448;
     readonly object gate = new object();
     readonly Queue<StartRecord> pending = new Queue<StartRecord>();
+    readonly Dictionary<long, long> births = new Dictionary<long, long>();
     readonly Dictionary<string, string> devices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     readonly string traceNonce, name;
     readonly RecordCallback callback;
@@ -97,8 +98,10 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
             var version = Marshal.ReadByte(record, 42);
             var length = Marshal.ReadInt16(record, 86) & 0xffff;
             var data = Marshal.ReadIntPtr(record, 96);
-            var offset = version == 0 ? 20 : 24;
-            if (length < offset) throw new InvalidDataException("A process-start event is shorter than its fixed fields.");
+            var sequenced = version >= 2;
+            var offset = sequenced ? 48 : version == 0 ? 20 : 24;
+            if (length < offset + (sequenced ? 2 : 0)) throw new InvalidDataException("A process-start event is shorter than its fixed fields.");
+            if (sequenced) offset += 8 + 4 * Marshal.ReadByte(data, 49);
             var image = new StringBuilder();
             for (var at = offset; at + 1 < length; at += 2)
             {
@@ -107,14 +110,25 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
                 image.Append(character);
             }
             var path = DosPath(image.ToString());
-            var parent = Marshal.ReadInt32(data, 12);
+            var created = Marshal.ReadInt64(data, sequenced ? 12 : 4);
+            var parent = Marshal.ReadInt32(data, sequenced ? 20 : 12);
+            string parentCreated = null;
+            lock (gate)
+            {
+                long known;
+                if (sequenced)
+                {
+                    births[Marshal.ReadInt64(data, 4)] = created;
+                    if (births.TryGetValue(Marshal.ReadInt64(data, 24), out known)) parentCreated = known.ToString(CultureInfo.InvariantCulture);
+                }
+            }
             var start = new StartRecord {
                 EventNonce = Guid.NewGuid().ToString("N"), TraceNonce = traceNonce,
                 ProcessId = Marshal.ReadInt32(data, 0), ParentProcessId = parent,
                 ProcessName = path.Length > 0 ? Path.GetFileName(path) : null, ImagePath = path.Length > 0 ? path : null,
                 TimeCreatedFileTimeUtc = Marshal.ReadInt64(record, 16).ToString(CultureInfo.InvariantCulture),
-                CreationTimeFileTimeUtc = Marshal.ReadInt64(data, 4).ToString(CultureInfo.InvariantCulture),
-                ParentCreationTimeFileTimeUtc = Created(parent),
+                CreationTimeFileTimeUtc = created.ToString(CultureInfo.InvariantCulture),
+                ParentCreationTimeFileTimeUtc = parentCreated ?? Created(parent),
                 ReceivedAtUtc = DateTime.UtcNow.ToString("o")
             };
             lock (gate) pending.Enqueue(start);
@@ -148,17 +162,33 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         if (stopping) return;
         stopping = true;
         var properties = Properties();
-        try { ControlTraceW(session, null, properties, 1); }
+        int status;
+        try { status = ControlTraceW(session, null, properties, 1); }
         finally { Marshal.FreeHGlobal(properties); }
-        if (pump != null) pump.Join();
+        if (status == 0 && pump != null) pump.Join();
+        Check(status);
+    }
+    public static void StopSession(string traceNonce)
+    {
+        var properties = Properties();
+        try
+        {
+            var status = ControlTraceW(0, "RooIndustriesHarnessTrace-" + traceNonce, properties, 1);
+            if (status != 4201) Check(status);
+        }
+        finally { Marshal.FreeHGlobal(properties); }
     }
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
-        Stop();
-        if (consumer != -1) CloseTrace(consumer);
-        Marshal.FreeHGlobal(loggerName);
-        Marshal.FreeHGlobal(logfile);
+        try { Stop(); }
+        finally
+        {
+            if (consumer != -1) CloseTrace(consumer);
+            if (pump != null) pump.Join();
+            Marshal.FreeHGlobal(loggerName);
+            Marshal.FreeHGlobal(logfile);
+        }
     }
 }

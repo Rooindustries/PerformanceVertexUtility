@@ -611,6 +611,8 @@ function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
   if($traceIds.Count){Invoke-HarnessLedger {param($ledger) foreach($id in $traceIds){(@($ledger.entries|Where-Object id -CEQ $id)[0]).state='removed'}}|Out-Null}
  }
  if($script:Harness.Trace){try{$script:Harness.Trace.Receiver.Dispose()}catch{$errors.Add($_.Exception.Message)}; $global:RooIndustriesHarnessTraces.Remove($script:Harness.FrameId+':'+$script:Harness.Nonce);$script:Harness.Trace=$null}
+ $traceNonce=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).trace.nonce} -NoWrite
+ if($traceNonce){try{if(-not('RooIndustriesHarnessProcessTrace' -as [type])){Add-Type -Path (Get-HarnessToolPath (Join-Path $PSScriptRoot 'HarnessTrace.cs')) -ReferencedAssemblies System.dll,System.Management.dll};[RooIndustriesHarnessProcessTrace]::StopSession($traceNonce)}catch{$errors.Add('Process-start trace session was not stopped: '+$_.Exception.Message)}}
  $failed=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.state -eq 'error'})
  $previous=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite
  if($errors.Count -or $failed.Count -or $previous -eq 'fail'){$Status='fail'}

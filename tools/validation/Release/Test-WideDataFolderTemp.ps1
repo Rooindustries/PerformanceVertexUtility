@@ -8,8 +8,7 @@ $wideName='jp '+[char]0x65E5+[char]0x672C
 if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
 $shared=Join-Path $env:ProgramData 'RooIndustriesOptimizationSuite\temp'
 $sharedRoot=Split-Path $shared
-$sharedRootMade=-not (Test-Path -LiteralPath $sharedRoot)
-if(Test-Path -LiteralPath $shared){throw 'The shared helper temp folder already exists; the check does not reuse it.'}
+if(Test-Path -LiteralPath $sharedRoot){throw 'The shared helper folder already exists; the check does not reuse it.'}
 $id=[Guid]::NewGuid().ToString('N')
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$id)
 $registryRoot='Software\RooIndustriesWideTempFixture-'+$id
@@ -49,6 +48,7 @@ object Launch()
     }
     catch (Exception error) { return new { refused = error.Message }; }
 }
+if (args[2] == "launch") { File.WriteAllText(args[1], JsonSerializer.Serialize(new { first = Launch() })); return; }
 var root = DataFolder.Ensure();
 if (args[2] == "temp") Directory.CreateDirectory(Path.Combine(root, "temp"));
 var first = Launch();
@@ -73,15 +73,65 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
         Remove-Item -LiteralPath $shared -Recurse -Force
     }
+    [IO.File]::WriteAllText((Join-Path $work 'child.ps1'),'param($Out) [IO.File]::WriteAllText($Out,$env:TEMP)')
+    [IO.File]::WriteAllText((Join-Path $work 'launch.ps1'),@'
+param($Source,$Child,$Out)
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+try{
+    $start=Get-RooIndustriesPowerShellStart $Child @($Out)
+    foreach($name in $start.environment.Keys){[Environment]::SetEnvironmentVariable($name,$start.environment[$name])}
+    $null=& $start.filePath @($start.arguments)
+    @{exit=$LASTEXITCODE;temp=$(if(Test-Path -LiteralPath $Out){[IO.File]::ReadAllText($Out)})}|ConvertTo-Json -Compress
+}catch{@{refused=$_.Exception.Message}|ConvertTo-Json -Compress}
+'@)
+    $parentTemp=Join-Path $fixture 'parent-temp'
+    $linkTarget=Join-Path $fixture 'link-target'
+    New-Item -ItemType Directory -Path $parentTemp,$linkTarget|Out-Null
+    $refusal='Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.'
+    function New-Level([string]$Path,[string]$Sddl){$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
+    function Invoke-Launchers{
+        $out=Join-Path $fixture ('child-'+[Guid]::NewGuid().ToString('N')+'.txt')
+        $savedTemp=$env:TEMP,$env:TMP
+        $env:TEMP=$parentTemp;$env:TMP=$parentTemp
+        try{$ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $work 'launch.ps1') $Source (Join-Path $work 'child.ps1') $out 2>&1|Out-String}
+        finally{$env:TEMP,$env:TMP=$savedTemp}
+        $cs=Invoke-Helper @{root=(Join-Path $fixture 'launch\RooIndustriesOptimizationSuite');temp='launch'}
+        try{$ps=$ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$ps}}
+        return @{ps=$ps;cs=$cs.first;text=(@{ps=$ps;cs=$cs}|ConvertTo-Json -Compress -Depth 4)}
+    }
+    $adminOnly='O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $run=Invoke-Launchers
+    $made=Get-Acl -LiteralPath $shared
+    Check ($run.ps.exit -eq 0 -and $run.ps.temp -eq $shared -and $made.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and $made.AreAccessRulesProtected) 'An elevated helper the PowerShell launcher starts gets the shared temp folder, not the TEMP its parent had' $run.text
+    Remove-Item -LiteralPath $shared -Recurse -Force
+    New-Level $shared ($adminOnly+'(A;OICI;0x1301bf;;;BU)')
+    $run=Invoke-Launchers
+    Check ($run.ps.refused -ceq $refusal -and $run.cs.refused -ceq $refusal -and (Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') 'Both launchers refuse a shared temp folder standard users can change, and leave it as it was' $run.text
+    Remove-Item -LiteralPath $shared -Recurse -Force
+    [IO.File]::WriteAllText($shared,$id)
+    $run=Invoke-Launchers
+    Check ($run.ps.refused -ceq $refusal -and $run.cs.refused -ceq $refusal -and [IO.File]::ReadAllText($shared) -ceq $id) 'Both launchers refuse a regular file where the shared temp folder goes, and leave it as it was' $run.text
+    Remove-Item -LiteralPath $shared -Force
+    Remove-Item -LiteralPath $sharedRoot -Force
+    $null=cmd /c mklink /J $sharedRoot $linkTarget
+    $run=Invoke-Launchers
+    $inside=@(Get-ChildItem -LiteralPath $linkTarget -Force)
+    Check ((Get-Item -LiteralPath $sharedRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -and $run.ps.refused -ceq $refusal -and $run.cs.refused -ceq $refusal -and -not $inside.Count) 'Both launchers refuse a linked RooIndustriesOptimizationSuite folder and create nothing where it points' ($run.text+' inside='+($inside.Name -join ','))
+    [IO.Directory]::Delete($sharedRoot)
+    New-Level $sharedRoot $adminOnly
+    New-Level $shared ($adminOnly+'(A;OICI;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)')
+    $null=icacls $shared /setowner 'NT SERVICE\TrustedInstaller'
+    $run=Invoke-Launchers
+    Check ((Get-Acl -LiteralPath $shared).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $shared -and $run.cs.exit -eq 0 -and $run.cs.temp -eq $shared) 'Both launchers accept a shared temp folder owned by TrustedInstaller and open only to administrators, SYSTEM and TrustedInstaller' $run.text
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
 }finally{
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)
     if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
     if(Test-Path -LiteralPath $shared){Remove-Item -LiteralPath $shared -Recurse -Force}
-    if($sharedRootMade -and (Test-Path -LiteralPath $sharedRoot) -and -not @(Get-ChildItem -LiteralPath $sharedRoot -Force).Count){Remove-Item -LiteralPath $sharedRoot -Force}
-    $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $shared){'shared temp'}))|Where-Object {$_}
-    Check (-not $left.Count) 'The check removed its data folder, registry key and shared temp folder' ($left -join ', ')
+    if(Test-Path -LiteralPath $sharedRoot){if((Get-Item -LiteralPath $sharedRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($sharedRoot)}elseif(-not @(Get-ChildItem -LiteralPath $sharedRoot -Force).Count){Remove-Item -LiteralPath $sharedRoot -Force}}
+    $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $sharedRoot){'shared folder'}))|Where-Object {$_}
+    Check (-not $left.Count) 'The check removed its data folder, registry key and shared folder' ($left -join ', ')
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
