@@ -61,7 +61,7 @@ public sealed class BugRedactor
         if (!OperatingSystem.IsWindows()) return [];
         try
         {
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var machine = RegistryKey.FromHandle(new Microsoft.Win32.SafeHandles.SafeRegistryHandle(new IntPtr((int)RegistryHive.LocalMachine), false), RegistryView.Registry64);
             using var list = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
             return RegisteredProfiles(list);
         }

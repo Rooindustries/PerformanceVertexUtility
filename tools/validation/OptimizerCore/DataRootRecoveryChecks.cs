@@ -230,20 +230,29 @@ static partial class DataFolderChecks
             using var isolated = new DataRootPrivateHive(hive);
             Legacy(root, ("A.txt", "A"));
             PolicyRootSecurity.Secure(rules, ProtectedFolder.Rules);
+            Collected();
             var original = RecordedIdentity(rules);
             Exception? failed = null;
             using (new FileStream(Path.Combine(root, "open.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
             {
                 try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failed = error; }
             }
+            Collected();
             check(failed is IOException or UnauthorizedAccessException, "The data folder can't be moved into its protected copy while a file in it is open: " + failed?.Message);
             var kept = RecordedIdentity(rules);
             check(original is not null && kept == original && PolicyRootSecurity.IdentityMatches(rules), "After that failed move the rules folder inside it still matches its recorded identity: recorded " + original + ", now " + kept + ", folder matches " + PolicyRootSecurity.IdentityMatches(rules));
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            Collected();
             check(PolicyRootSecurity.IdentityMatches(rules) && RecordedIdentity(rules) != original, "Once the protected copy is in place, the rules folder's recorded identity follows it: was " + original + ", now " + RecordedIdentity(rules));
         }
         finally { H.Delete(parent); }
         check(!Directory.Exists(parent), "The failed move fixture and its private registry hive are removed");
+    }
+
+    private static void Collected()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     private static void MarkedRootRecovery(Action<bool, string> check, string damage)

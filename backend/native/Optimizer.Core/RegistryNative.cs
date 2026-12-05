@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
@@ -43,6 +44,8 @@ public static partial class RegistryNative
     private const uint Change = Read | SetValue | CreateSubKey | Delete;
     internal static Func<SafeRegistryHandle>? MachineRoot;
     private const uint OpenLink = 8;
+
+    public static RegistryKey Root(RegistryHive hive, RegistryView view) => RegistryKey.FromHandle(new SafeRegistryHandle(new IntPtr((int)hive), false), view);
 
     public static SafeRegistryHandle? OpenRead(RegistryAddress address)
     {

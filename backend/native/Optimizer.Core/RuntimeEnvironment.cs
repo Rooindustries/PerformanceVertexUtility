@@ -147,7 +147,7 @@ public static class RuntimeEnvironment
 
     internal static string UserFolder(string sid, string profile, bool roaming)
     {
-        using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
+        using var users = RegistryNative.Root(RegistryHive.Users, RegistryView.Registry64);
         using var hive = users.OpenSubKey(sid) ?? throw new InvalidOperationException("The app could not read that Windows user's folder settings.");
         using var key = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
         var name = roaming ? "AppData" : "Local AppData";
@@ -238,7 +238,7 @@ public static class RuntimeEnvironment
         };
         try
         {
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
             using var key = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
             foreach (var name in MachineNames)
                 if (key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string { Length: > 0 } value) child[name] = value;
@@ -345,7 +345,7 @@ public static class RuntimeEnvironment
     {
         try
         {
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
             using var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
             if (key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string { Length: > 0 } raw) return null;
             var path = raw.Replace("%SystemDrive%", systemDrive, StringComparison.OrdinalIgnoreCase);

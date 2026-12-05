@@ -12,7 +12,7 @@ public static class TweakProducts
         if (requirement == "local-session") { if (GetSystemMetrics(0x1000) != 0) throw new InvalidDataException("This setting requires a local Windows session."); return; }
         if (requirement == "office16")
         {
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
             using var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe");
             if (key?.GetValue("Path") is not string path || !path.Contains("Office16", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("This source setting requires the Office16 Word installation path.");
             return;
@@ -20,7 +20,7 @@ public static class TweakProducts
         int? major = null;
         if (requirement.StartsWith("edge-profile:", StringComparison.Ordinal))
         {
-            using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+            using var user = RegistryNative.Root(RegistryHive.CurrentUser, RegistryView.Registry64);
             using var key = user.OpenSubKey(@"SOFTWARE\Microsoft\Edge\BLBeacon"); major = Major(key?.GetValue("version") as string);
         }
         else if (requirement == "legacy-edge" || requirement.StartsWith("edge:", StringComparison.Ordinal))

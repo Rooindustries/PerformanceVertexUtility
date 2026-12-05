@@ -46,7 +46,7 @@ public sealed class LaunchPriorities
     public bool HasValues => _values.Count != 0;
     public LaunchPrioritySnapshot Read()
     {
-        using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var hive = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var image = hive.OpenSubKey(Root + "\\" + _image);
         if (image?.GetValue("Debugger") is not null || (image?.GetValue("UseFilter") is { } filter && !Equals(filter, 0)))
             throw new InvalidOperationException("Existing IFEO debugger or filtered settings require separate review.");
@@ -74,7 +74,7 @@ public sealed class LaunchPriorities
     {
         VerifyOriginal(original);
         if (!HasValues) return;
-        using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var hive = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var key = hive.CreateSubKey(Root + "\\" + _image + "\\PerfOptions", true);
         foreach (var pair in _values)
         {
@@ -95,7 +95,7 @@ public sealed class LaunchPriorities
         if (!HasValues) return;
         var current = Read();
         if (!original.Values.Keys.Order().SequenceEqual(_values.Keys.Order())) throw new InvalidDataException("Incomplete launch recovery snapshot.");
-        using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var hive = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
         var conflicts = new List<string>();
         using (var options = hive.OpenSubKey(Root + "\\" + _image + "\\PerfOptions", true))
         {

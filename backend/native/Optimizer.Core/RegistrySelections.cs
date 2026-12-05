@@ -64,7 +64,7 @@ public static class RegistrySelections
     public static string[] Children(RegistryAddress address)
     {
         TweakRead.ValidateAddress(address);
-        using var root = RegistryKey.OpenBaseKey(address.Hive switch { "CurrentUser" => RegistryHive.CurrentUser, "LocalMachine" => RegistryHive.LocalMachine, "Users" => RegistryHive.Users, _ => throw new InvalidDataException("Unknown registry hive.") },
+        using var root = RegistryNative.Root(address.Hive switch { "CurrentUser" => RegistryHive.CurrentUser, "LocalMachine" => RegistryHive.LocalMachine, "Users" => RegistryHive.Users, _ => throw new InvalidDataException("Unknown registry hive.") },
             address.View == "Registry64" ? RegistryView.Registry64 : RegistryView.Registry32);
         using var key = root.OpenSubKey(address.KeyPath, false);
         return key?.GetSubKeyNames() ?? [];
