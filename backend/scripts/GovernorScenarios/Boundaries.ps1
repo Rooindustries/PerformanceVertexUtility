@@ -457,4 +457,21 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     Note 'rotation' ([ordered]@{seeded=$seeded;rotatedLength=$(if(Test-Path -LiteralPath $rotated){(Get-Item -LiteralPath $rotated).Length});liveLength=(Get-Item -LiteralPath $log).Length})
     Assert ((Test-Path -LiteralPath $rotated) -and (Get-Item -LiteralPath $rotated).Length -ge $seeded -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log over 256 KB is moved aside and a fresh one started, so the log stays capped'
     Assert (([IO.File]::ReadAllText($log)) -like '*Skipped a game session*') 'The fresh log holds the new entry'
+    $openRules=Join-Path $script:scenarioRoot 'open-log\process-rules'
+    $openLogs=Join-Path $openRules 'logs'
+    $outside=Join-Path $script:scenarioRoot 'outside.log'
+    [IO.Directory]::CreateDirectory($openLogs)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $openRules 'host.json'),'not json')
+    $rights=(Get-Item -LiteralPath $openLogs).GetAccessControl()
+    $rights.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
+    (Get-Item -LiteralPath $openLogs).SetAccessControl($rights)
+    foreach($kind in 'HardLink','SymbolicLink'){
+        [IO.File]::WriteAllText($outside,"outside`n")
+        New-Item -ItemType $kind -Path (Join-Path $openLogs 'governor.log') -Target $outside|Out-Null
+        try {Core 'policy-run' @{durationSeconds=1} $openRules|Out-Null} catch {Note ('openLogRun'+$kind) $_.Exception.Message}
+        $entries=@(Get-ChildItem -LiteralPath $openLogs -Force|ForEach-Object {$_.Name})
+        Note ('openLog'+$kind) ([ordered]@{outside=[IO.File]::ReadAllText($outside);entries=$entries})
+        Assert ([IO.File]::ReadAllText($outside) -eq "outside`n" -and ($entries -join ',') -eq 'governor.log') ('Nothing is written through a governor.log planted as a '+$kind+' in a log folder a standard user can change')
+        [IO.File]::Delete((Join-Path $openLogs 'governor.log'))
+    }
 }

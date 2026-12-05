@@ -245,6 +245,10 @@ try
         case "policy-summary":
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).Summary();
             break;
+        case "governor-log":
+            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), GovernorLog.Parse(Require(request.Message, "message")) ?? throw new InvalidDataException("The governor log line is not a governor record."));
+            data = new { };
+            break;
 #if GOVERNOR_TEST_HOOKS
         case "governor-log-read":
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
@@ -519,6 +523,7 @@ sealed record HostRequest
     public string? OperationsRoot { get; init; }
     public SavedProcessRule? Rule { get; init; }
     public string? RuleId { get; init; }
+    public string? Message { get; init; }
     public double? DurationSeconds { get; init; }
     public bool? Paused { get; init; }
     public string? UserSid { get; init; }

@@ -309,6 +309,7 @@ function Test-ScenarioGuardUnreadableHostState {
     $held=Hold-File $setup.hostState 0
     $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
     $body=@'
+$scriptsRoot=$fixtureScripts
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
 $clock=[Diagnostics.Stopwatch]::StartNew()
 $matched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$ownerId) -ExecutablePath $ownerPath -CreationTimeFileTimeUtc $ownerCreated)
@@ -316,7 +317,7 @@ $matchedMs=$clock.ElapsedMilliseconds
 $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -ExecutablePath $freePath -CreationTimeFileTimeUtc $freeCreated)
 [IO.File]::WriteAllText($resultPath,(@{matched=$matched;matchedMs=$matchedMs;unmatched=$unmatched}|ConvertTo-Json -Compress))
 '@
-    $calls=Invoke-ClaimsChild $body @{ownerId=$setup.probe.Id;ownerPath=$setup.path;ownerCreated=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();freeId=$free.Id;freePath=$freePath;freeCreated=[string]$free.StartTime.ToUniversalTime().ToFileTimeUtc()}
+    $calls=Invoke-ClaimsChild $body @{ownerId=$setup.probe.Id;ownerPath=$setup.path;ownerCreated=[string]$setup.probe.StartTime.ToUniversalTime().ToFileTimeUtc();freeId=$free.Id;freePath=$freePath;freeCreated=[string]$free.StartTime.ToUniversalTime().ToFileTimeUtc();fixtureScripts=(New-ClaimsScriptFixture $repo $false)}
     Note 'ownershipWhileLocked' $calls
     Assert (@($calls.matched).Count -eq 8 -and $calls.matchedMs -ge 700 -and $calls.matchedMs -lt 2000) 'With host.json locked, an app an enabled rule matches is read as fully managed after a retry of under two seconds'
     Assert (@($calls.unmatched).Count -eq 0) 'With host.json locked, an app no rule matches is not read as managed'
@@ -462,18 +463,9 @@ function Test-ScenarioClaimsLogTwoWriters {
     $seeded=$seeded*2400
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
-if($first -ceq 'PowerShell'){
-    Set-PSBreakpoint -Variable stream -Mode Write -Action {
-        if(-not (Test-Path -LiteralPath $heldPath)){
-            [IO.File]::WriteAllText($heldPath,'')
-            $wait=[Diagnostics.Stopwatch]::StartNew()
-            while(-not (Test-Path -LiteralPath $busyPath) -and $wait.Elapsed.TotalSeconds -lt 60){Start-Sleep -Milliseconds 5}
-        }
-    }|Out-Null
-}
 [IO.File]::WriteAllText($readyPath,'')
 $clock=[Diagnostics.Stopwatch]::StartNew()
-while((Test-Path -LiteralPath $pausePath) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 5}
+while($first -ceq 'App' -and (Test-Path -LiteralPath $pausePath) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 5}
 Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=2;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
 $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketException]::new(10061)|ForEach-Object {ConvertTo-RooIndustriesGovernorFailure $_})
 [IO.File]::WriteAllText($resultPath,(@{exceptions=$script:RooIndustriesGovernorLogExceptions;reasons=$script:RooIndustriesGovernorLogReasons;mapped=$mapped}|ConvertTo-Json -Compress -Depth 4))
@@ -482,13 +474,12 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         [IO.File]::WriteAllText($log,$seeded)
         [IO.File]::WriteAllText($log+'.1','2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")
         if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
-        if($first -ceq 'App'){[IO.File]::WriteAllText($pause,'1000')}
+        [IO.File]::WriteAllText($pause,'1000')
         $ready=Join-Path $script:scenarioRoot ('ready-'+[Guid]::NewGuid().ToString('N'))
-        $held=Join-Path $script:scenarioRoot ('held-'+[Guid]::NewGuid().ToString('N'))
-        $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause;heldPath=$held;busyPath=$busy;first=$first}
+        $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause;first=$first}
         try {
             $clock=[Diagnostics.Stopwatch]::StartNew()
-            while(-not (Test-Path -LiteralPath $(if($first -ceq 'App'){$ready}else{$held}))){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The PowerShell writer did not start.'};Start-Sleep -Milliseconds 10}
+            while($(if($first -ceq 'App'){-not (Test-Path -LiteralPath $ready)}else{Test-Path -LiteralPath $pause})){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The PowerShell writer did not start.'};Start-Sleep -Milliseconds 10}
             Core 'governor-log-write' @{} $script:claimsRules|Out-Null
         } finally {[IO.File]::Delete($pause)}
         $result=Wait-ClaimsChild $child

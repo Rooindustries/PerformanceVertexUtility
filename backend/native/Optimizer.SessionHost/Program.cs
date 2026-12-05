@@ -58,20 +58,20 @@ try
 catch (Exception error)
 {
     if (!recorded) Console.Error.WriteLine(error.Message);
-    var startRoot = root ?? (args is [_, var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
+    var request = args is [_, var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetFullPath(requestPath) : null;
+    var startRoot = root ?? Path.GetDirectoryName(request);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
-    if (!recorded && startRoot is not null) LogUnrecorded(startRoot, error);
+    if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, startRoot, error);
     Environment.ExitCode = 1;
 }
 
-static void LogUnrecorded(string root, Exception error)
+static void LogUnrecorded(string request, string root, Exception error)
 {
     try
     {
-        var store = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
+        var store = new ProcessPolicyStore(ProcessPolicyStore.RootFor(request));
         if (!Directory.Exists(store.Root)) store.Secure();
-        using var lease = PolicyRootLease.Acquire(store.Root);
-        GovernorLog.Write(store.Root, "A game session worker (" + ProtectedSessions.StartTaskName(root) + ") stopped without saving its reason in the session folder: " + error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ".");
+        GovernorLog.Write(store.Root, new GovernorSessionStopped(GovernorFailure.Of(error)));
     }
     catch { }
 }

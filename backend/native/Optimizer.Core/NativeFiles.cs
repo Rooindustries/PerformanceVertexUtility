@@ -29,9 +29,9 @@ internal static class NativeFiles
         return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
     }
 
-    private static SafeFileHandle Open(string path, uint access, uint share, uint flags)
+    private static SafeFileHandle Open(string path, uint access, uint share, uint flags, uint disposition = OpenExisting)
     {
-        var handle = CreateFile(Extended(path), access, share, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
+        var handle = CreateFile(Extended(path), access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = Marshal.GetLastWin32Error();
         handle.Dispose();
@@ -73,6 +73,12 @@ internal static class NativeFiles
 
     public static SafeFileHandle OpenFile(string path, bool forDelete = false)
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, OpenReparsePoint | NoRecallAnonymous);
+
+    public static SafeFileHandle PinDirectory(string path)
+        => Open(path, ReadAttributes | ReadControl | Synchronize, 0x3, BackupSemantics | OpenReparsePoint);
+
+    public static SafeFileHandle OpenAppend(string path)
+        => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Synchronize, 0x5, OpenReparsePoint, 4);
 
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
