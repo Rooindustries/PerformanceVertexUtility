@@ -18,7 +18,9 @@ New-Item -ItemType Directory -Path $engine -Force | Out-Null
 Copy-Item -Path (Join-Path $Source 'backend/scripts/*.ps1') -Destination $engine
 @'
 param([string[]]$AppId, [switch]$Quiet, [switch]$IncludeAllAppxUsers, [string]$InventoryPath, [string]$FixtureRoot, [switch]$AllowFixtureExecution, [string]$OutputPath)
-$global:OrderState.acted += , (@($AppId) -join ',')
+$dispatched = [ordered]@{ schemaVersion = 1; appIds = @($AppId); quiet = [bool]$Quiet; includeAllAppxUsers = [bool]$IncludeAllAppxUsers }
+foreach ($name in 'InventoryPath', 'FixtureRoot', 'AllowFixtureExecution', 'OutputPath') { if ($PSBoundParameters.ContainsKey($name)) { $dispatched[$name.Substring(0, 1).ToLowerInvariant() + $name.Substring(1)] = $PSBoundParameters[$name] } }
+$global:OrderState.acted += , ([pscustomobject]$dispatched | ConvertTo-Json -Depth 32)
 '{"status":"preview"}'
 '@ | Set-Content -LiteralPath (Join-Path $engine 'New-BulkUninstallPlan.ps1')
 @'
@@ -28,7 +30,7 @@ function Assert-RooIndustriesSavedFixtures([string]$Kind, [string]$Path, $Saved)
     $text = $global:OrderState.text
     Invoke-OrderStep
     & $global:OrderDecide $Kind $Path $Saved
-    $global:OrderState.accepted += , $text
+    if ($Kind) { $global:OrderState.accepted += , $text }
     Invoke-OrderStep
 }
 '@ | Add-Content -LiteralPath (Join-Path $engine 'BrandCompatibility.Common.ps1')
@@ -60,14 +62,18 @@ $scratch = Join-Path $root 'versions'
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 $versions = [ordered]@{}
 foreach ($version in @(
-    @{ name = 'old'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('old') } },
-    @{ name = 'new'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('new') } },
-    @{ name = 'fixture'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('fixture'); inventoryPath = 'fixture-inventory.json' } })) {
+    @{ name = 'old'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('app'); quiet = $false; includeAllAppxUsers = $false } },
+    @{ name = 'new'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('app'); quiet = $true; includeAllAppxUsers = $false } },
+    @{ name = 'fixture'; value = [pscustomobject]@{ schemaVersion = 1; appIds = @('app'); quiet = $false; includeAllAppxUsers = $false; inventoryPath = 'fixture-inventory.json' } })) {
     $path = Join-Path $scratch ($version.name + '.json')
     Write-RooIndustriesOperationJson $version.value $path
     $versions[$version.name] = [pscustomobject]@{ value = $version.value; text = [IO.File]::ReadAllText($path).TrimStart([char]0xfeff) }
 }
 function Get-VersionName([string]$Text) { @($versions.Keys | Where-Object { $versions[$_].text -ceq $Text })[0] }
+function Get-TextDigest([string]$Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($Text))) } finally { $sha.Dispose() }
+}
 
 $global:OrderState = @{ armed = $false; busy = $false }
 $global:OrderState.events = @{
@@ -123,9 +129,10 @@ try {
             $held = if ($refused) {
                 $run.acted.Count -eq 0 -and $run.accepted.Count -eq 0
             } else {
-                $run.acted.Count -eq 1 -and $null -ne $decided -and $decided -ne 'fixture' -and $run.acted[0] -ceq (@($versions[$decided].value.appIds) -join ',')
+                $run.acted.Count -eq 1 -and $null -ne $decided -and $decided -ne 'fixture' -and (Get-TextDigest $run.acted[0]) -ceq (Get-TextDigest $run.decidedText)
             }
-            Check $held ("A fixture request never takes effect and the request script acts only on the bytes it decided ($label): acted " + $(if ($run.acted.Count) { $run.acted -join ' and ' } else { 'on nothing' }) + ', decided ' + $(if ($decided) { $decided } else { 'nothing' }) + $(if ($refused) { ', refused' } else { '' }))
+            $acted = @(foreach ($text in $run.acted) { $name = Get-VersionName $text; if ($name) { $name } else { 'other bytes' } })
+            Check $held ("A fixture request never takes effect and the request script dispatches exactly the bytes it decided ($label): dispatched " + $(if ($acted.Count) { $acted -join ' and ' } else { 'nothing' }) + ', decided ' + $(if ($decided) { $decided } else { 'nothing' }) + $(if ($refused) { ', refused' } else { '' }))
         }
     }
 } finally {
