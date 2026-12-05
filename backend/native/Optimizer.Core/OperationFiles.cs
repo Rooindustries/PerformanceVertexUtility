@@ -92,6 +92,11 @@ public static class OperationFiles
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
+        if (File.Exists(path + ".pause"))
+        {
+            File.WriteAllText(path + ".paused", "");
+            for (var until = DateTime.UtcNow.AddSeconds(30); File.Exists(path + ".pause") && DateTime.UtcNow < until;) Thread.Sleep(20);
+        }
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var file = new TemporaryFile(path);
@@ -180,7 +185,7 @@ public static class OperationFiles
     private const uint ReadAndDelete = 0x80010000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
-    private const int RenameInfo = 3;
+    internal const int RenameInfo = 3;
     private const int DispositionInfo = 4;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
@@ -210,7 +215,6 @@ public static class OperationFiles
 
         public void Publish(bool replace)
         {
-            finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
@@ -221,6 +225,7 @@ public static class OperationFiles
             Stream.Dispose();
             held = false;
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
+            finished = true;
             try
             {
                 if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
@@ -251,7 +256,7 @@ public static class OperationFiles
         }
     }
 
-    private static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
+    internal static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
     {
         var name = Encoding.Unicode.GetBytes(target);
         var offset = IntPtr.Size == 8 ? 20 : 12;

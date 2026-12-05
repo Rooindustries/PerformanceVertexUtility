@@ -6,8 +6,7 @@ namespace RooIndustries.Optimizer;
 
 internal static class ScheduledTasks
 {
-    // True when the task exists in Task Scheduler's root folder, false when Task Scheduler says it doesn't, null when it couldn't be read.
-    public static bool? Registered(string name)
+    public static bool? CanRun(string name)
     {
         object? scheduler = null, folder = null, task = null;
         try
@@ -16,12 +15,14 @@ internal static class ScheduledTasks
             Call(scheduler, "Connect");
             folder = Call(scheduler, "GetFolder", @"\")!;
             task = Call(folder, "GetTask", name);
-            return task is not null;
+            return task is not null && (Get(task, "State") is 2 or 4 || Get(task, "LastTaskResult") is 0x41303);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException || error is COMException { HResult: unchecked((int)0x80070002) or unchecked((int)0x80070003) }) { return false; }
         catch (Exception error) when (error is COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeLoadException) { return null; }
         finally { foreach (var item in new[] { task, folder, scheduler }) if (item is not null && Marshal.IsComObject(item)) Marshal.FinalReleaseComObject(item); }
     }
+
+    private static object? Get(object target, string member) => target.GetType().InvokeMember(member, BindingFlags.GetProperty | BindingFlags.Public | BindingFlags.Instance, null, target, null);
 
     private static object? Call(object target, string member, params object[] arguments)
     {

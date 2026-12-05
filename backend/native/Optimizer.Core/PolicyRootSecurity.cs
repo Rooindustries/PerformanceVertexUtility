@@ -1037,6 +1037,7 @@ public static class PolicyRootSecurity
 public sealed class PolicyRootLease : IDisposable
 {
     private readonly SafeFileHandle _handle;
+    private readonly List<SafeFileHandle> _held = [];
     private readonly string _opened;
     private PolicyRootLease(SafeFileHandle handle) { _handle = handle; _opened = FinalPath(handle) ?? throw new IOException("The protected folder path could not be read."); }
 
@@ -1071,7 +1072,19 @@ public sealed class PolicyRootLease : IDisposable
 
     internal static string? FinalPath(SafeFileHandle handle) => NativeFiles.FinalPath(handle);
 
-    public void Dispose() => _handle.Dispose();
+    internal void Hold(string folder)
+    {
+        var handle = NativeFiles.PinDirectory(folder);
+        _held.Add(handle);
+        if (!PolicyRootSecurity.AdministratorOnlyEntry(handle, folder, true))
+            throw new UnauthorizedAccessException("A folder inside the app's protected recovery folder (" + folder + ") is a link or can be changed without administrator rights, so nothing is written into it.");
+    }
+
+    public void Dispose()
+    {
+        foreach (var handle in _held) handle.Dispose();
+        _handle.Dispose();
+    }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
