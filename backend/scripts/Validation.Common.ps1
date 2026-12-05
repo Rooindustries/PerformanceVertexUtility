@@ -237,16 +237,14 @@ function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[Da
     }
     [IO.Directory]::CreateDirectory($Root)|Out-Null
     (Get-Item -LiteralPath $Root -Force).SetAccessControl($acl)
-    $identity=$null
-    if(Get-Command Open-RooIndustriesFolderHandle -ErrorAction SilentlyContinue){
-        $handle=Open-RooIndustriesFolderHandle $Root
-        try {$identity=[RooIndustries.FolderHold]::Identity($handle)} finally {$handle.Dispose()}
-    }
+    $handle=Open-RooIndustriesFolderHandle $Root
+    try {$identity=[RooIndustries.FolderHold]::Identity($handle)} finally {$handle.Dispose()}
     $name=Get-RooIndustriesDataRootMarkerName $Root
+    if(-not $identity){throw ('The fixture could not record '+$name+'|identity for '+$Root)}
     $key=(Get-RooIndustriesMachineHive).CreateSubKey($MarkerKey,$true)
     try {
         $key.SetValue($name+'|protected-at',$ProtectedAtUtc.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
-        if($identity){$key.SetValue($name+'|identity',$identity,[Microsoft.Win32.RegistryValueKind]::String)}
+        $key.SetValue($name+'|identity',$identity,[Microsoft.Win32.RegistryValueKind]::String)
         $key.SetValue($name,$user.Value,[Microsoft.Win32.RegistryValueKind]::String)
     } finally {$key.Dispose()}
 }

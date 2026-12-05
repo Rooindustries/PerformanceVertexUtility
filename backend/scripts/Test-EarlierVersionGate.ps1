@@ -17,12 +17,15 @@ $away=$real+'-away'
 $held=$real+'-held'
 $heldAway=$held+'-away'
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-function Invoke-Host([string]$Action,[hashtable]$Fields){
+function Invoke-Host([string]$Action,[hashtable]$Fields,[string]$Signal=''){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
     foreach($key in $Fields.Keys){$request[$key]=$Fields[$key]}
-    $text=@(($request|ConvertTo-Json -Depth 8 -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') $Action '-') -join "`n"
+    $dll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+    if($Signal){[IO.File]::WriteAllText($Signal+'.release','');$dll=Join-Path $hookDirectory 'Optimizer.Host.dll'}
+    $text=Invoke-RooIndustriesWithEnvironment @{ROO_INDUSTRIES_TEST_HOLD_SIGNAL=$Signal} {@(($request|ConvertTo-Json -Depth 8 -Compress)|& $DotNetPath $dll $Action '-') -join "`n"}
     $result=$text|ConvertFrom-Json
-    return [pscustomobject]@{ok=($result.status -eq 'completed');message=[string]$result.error.message}
+    $held=$Signal -and (Test-Path -LiteralPath ($Signal+'.held'))
+    return [pscustomobject]@{ok=($result.status -eq 'completed');message=[string]$result.error.message;held=$held}
 }
 function Get-Sites([string]$Root){
     return @(
@@ -75,22 +78,22 @@ try {
     foreach($item in $requests){
         $refused=Invoke-Host $item.action $item.fields
         Check ((-not $refused.ok) -and $refused.message -like ('*'+$earlier+'*')) ($item.label+' refuses a journal carried from before protection and says why: '+$refused.message)
-        $accepted=Invoke-Host $item.action ($item.fields+@{acceptEarlierVersion=$true})
-        Check ($accepted.message -notlike ('*'+$earlier+'*')) ($item.label+' goes past the confirmation once the user confirmed it: '+$accepted.message)
+        $accepted=Invoke-Host $item.action ($item.fields+@{acceptEarlierVersion=$true}) (Join-Path $hookDirectory ('signal-accepted-'+$item.label))
+        Check ($accepted.held -and $accepted.message -notlike ('*'+$earlier+'*')) ($item.label+' goes past the confirmation once the user confirmed it: '+$accepted.message)
     }
     Start-Sleep -Milliseconds 300
     $freshPath=Join-Path $operations 'process-2\journal.json'
     [IO.Directory]::CreateDirectory((Split-Path $freshPath))|Out-Null
     [IO.File]::WriteAllText($freshPath,'{}')
-    $fresh=Invoke-Host 'process-restore' @{journalPath=$freshPath;confirm=$true}
-    Check ($fresh.message -notlike ('*'+$earlier+'*')) ('A journal written after protection needs no confirmation: '+$fresh.message)
+    $fresh=Invoke-Host 'process-restore' @{journalPath=$freshPath;confirm=$true} (Join-Path $hookDirectory 'signal-fresh')
+    Check ($fresh.held -and $fresh.message -notlike ('*'+$earlier+'*')) ('A journal written after protection needs no confirmation: '+$fresh.message)
     $protected=Invoke-Host 'operations-secure' @{operationsRoot=$real;confirm=$true}
     Check $protected.ok ('A second data folder is protected: '+$protected.message)
     Start-Sleep -Milliseconds 300
     foreach($file in $siteFiles){$path=Join-Path $real $file;[IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null;[IO.File]::WriteAllText($path,'{}')}
     foreach($site in (Get-Sites $real)){
-        $trusted=Invoke-Host $site.action $site.fields
-        Check ($trusted.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$trusted.message)
+        $trusted=Invoke-Host $site.action $site.fields (Join-Path $hookDirectory ('signal-trusted-'+$site.label))
+        Check ($trusted.held -and $trusted.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$trusted.message)
     }
     $replace='Rename-Item -LiteralPath $env:ROO_INDUSTRIES_STANDARD_PATH -NewName $env:ROO_INDUSTRIES_STANDARD_NAME'
     $replace+='; foreach($file in $env:ROO_INDUSTRIES_STANDARD_FILES -split ''\|''){$path=Join-Path $env:ROO_INDUSTRIES_STANDARD_PATH $file'

@@ -293,34 +293,38 @@ try {
                 Add-Pass ($label + $case[0] + ' root before reading it')
             } else { Add-Failure ($label + $case[0] + ' root before reading it') }
         }
-        $heldRoot = Join-Path $plainRoot 'held'
-        Protect-RooIndustriesFixtureFolder $heldRoot $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
-        $heldManifest = Join-Path $heldRoot 'rollback.json'
-        $heldCases = @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))
-        foreach ($case in $heldCases) {
-            $unsaved = @{ itemId = 'read'; type = 'file'; source = (Join-Path $plainRoot 'target.txt'); copied = $true }
-            $unsaved.backupPath = Join-Path $plainRoot 'never-saved.txt'
-            $saved = [pscustomobject]@{
-                manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @($unsaved)
+        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $admin) { Write-Host 'SKIP Restore from a protected folder needs administrator rights to write its marker value' }
+        else {
+            $heldRoot = Join-Path $plainRoot 'held'
+            Protect-RooIndustriesFixtureFolder $heldRoot $appMarkers ([DateTime]::UtcNow.AddMinutes(-1))
+            $heldManifest = Join-Path $heldRoot 'rollback.json'
+            $heldCases = @(@('an empty', '', $false), @('a blank', ' ', $false), @('a legacy temp', $plainRoot, $true))
+            foreach ($case in $heldCases) {
+                $unsaved = @{ itemId = 'read'; type = 'file'; source = (Join-Path $plainRoot 'target.txt'); copied = $true }
+                $unsaved.backupPath = Join-Path $plainRoot 'never-saved.txt'
+                $saved = [pscustomobject]@{
+                    manifestId = 'plain'; fixtureRoot = $case[1]; realSystemRollback = $false; fileBackups = @($unsaved)
+                }
+                ($saved | ConvertTo-Json) | Set-Content -LiteralPath $heldManifest -Encoding UTF8
+                $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
+                $heldRestore = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $heldManifest -ConfirmApply)
+                $restoreGate = @($heldRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
+                $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp'
+                $earlierReason = 'Fixture restore root must be under the OS temp path.'
+                $earlierRestore = $earlierRestore -and $restoreGate[0].reason -eq $earlierReason
+                $earlierRestore = $earlierRestore -and $restoreGate[0].satisfied -eq $case[2]
+                $earlierRestore = $earlierRestore -and $restoreGate[0].evidence.fixtureRoot -ceq $case[1]
+                $present = @($heldRestore.gates | Where-Object { $_.gateId -eq 'backup-files-present' })
+                $earlierRestore = $earlierRestore -and $present.Count -eq 1 -and $present[0].evidence.missingBackupCount -eq 1
+                $label = 'In a protected folder, without the disposable fixture switch, cleanup restore '
+                if ($heldRestore.status -eq 'blocked' -and $earlierRestore) {
+                    Add-Pass ($label + 'keeps its earlier root gate for ' + $case[0] + ' root')
+                } else { Add-Failure ($label + 'must keep its earlier root gate for ' + $case[0] + ' root') }
             }
-            ($saved | ConvertTo-Json) | Set-Content -LiteralPath $heldManifest -Encoding UTF8
-            $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
-            $heldRestore = ConvertFrom-ScriptJson (& $restoreScript -RollbackManifestPath $heldManifest -ConfirmApply)
-            $restoreGate = @($heldRestore.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' })
-            $earlierRestore = $restoreGate.Count -eq 1 -and $restoreGate[0].name -eq 'Fixture root is inside temp'
-            $earlierReason = 'Fixture restore root must be under the OS temp path.'
-            $earlierRestore = $earlierRestore -and $restoreGate[0].reason -eq $earlierReason
-            $earlierRestore = $earlierRestore -and $restoreGate[0].satisfied -eq $case[2]
-            $earlierRestore = $earlierRestore -and $restoreGate[0].evidence.fixtureRoot -ceq $case[1]
-            $present = @($heldRestore.gates | Where-Object { $_.gateId -eq 'backup-files-present' })
-            $earlierRestore = $earlierRestore -and $present.Count -eq 1 -and $present[0].evidence.missingBackupCount -eq 1
-            $label = 'In a protected folder, without the disposable fixture switch, cleanup restore '
-            if ($heldRestore.status -eq 'blocked' -and $earlierRestore) {
-                Add-Pass ($label + 'keeps its earlier root gate for ' + $case[0] + ' root')
-            } else { Add-Failure ($label + 'must keep its earlier root gate for ' + $case[0] + ' root') }
         }
     } finally {
-        $markers = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers, $true)
+        $markers = if ($admin) { [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers, $true) }
         if ($markers) {
             $name = Get-RooIndustriesDataRootMarkerName (Join-Path $plainRoot 'held')
             foreach ($suffix in '', '|protected-at', '|identity') { $markers.DeleteValue($name + $suffix, $false) }

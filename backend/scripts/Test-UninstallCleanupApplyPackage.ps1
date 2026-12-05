@@ -491,10 +491,13 @@ try {
     $gate = @($unread.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     $message = 'A restore checks its folder before it reads the saved manifest'
     Assert ($unread.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking) $message
+    $case=New-Case 'before-protection'; $a=$case.args
+    $saved=Read-Result (& $applyScript @a)
+    Start-Sleep -Milliseconds 300
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $earlier=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
-    Assert ($earlier.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($earlier.gates | Where-Object { $_.blocking }).Count -eq 1 -and @($earlier.restoredItems).Count -eq 0) 'A backup written before its folder was protected is refused by the protection gate alone'
+    Assert ($saved.status -eq 'success' -and $earlier.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($earlier.gates | Where-Object { $_.blocking }).Count -eq 1 -and @($earlier.restoredItems).Count -eq 0) 'A backup written before its folder was protected is refused by the protection gate alone'
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow.AddDays(-1))
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
