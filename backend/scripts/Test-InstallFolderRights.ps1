@@ -137,3 +137,4 @@ try {
 }
 Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
+exit 0
