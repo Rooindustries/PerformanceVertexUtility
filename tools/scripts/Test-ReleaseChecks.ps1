@@ -3,7 +3,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $PSScriptRoot 'Release.Checks.ps1')
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
 function Refuses([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action } catch { return ([string]$_.Exception.Message -match $Pattern) }
+    try { $null = & $Action } catch { return ([string]$_.Exception.Message -match $Pattern) }
     return $false
 }
 function Copy-Sources([string]$Target) {
