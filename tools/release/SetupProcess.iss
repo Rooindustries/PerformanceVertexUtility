@@ -534,15 +534,16 @@ begin
   Result := ExpandConstant('{commonappdata}\RooIndustriesOptimizationSuite\temp');
   if AnsiPath(Result) then
   begin
-    if not DirExists(Result) and ForceDirectories(ExtractFileDir(Result)) and ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
-    try
-      Attributes.nLength := 12;
-      Attributes.lpSecurityDescriptor := Descriptor;
-      Attributes.bInheritHandle := 0;
-      CreateDirectoryW(Result, Attributes);
-    finally
-      LocalFree(Descriptor);
-    end;
+    if not DirExists(Result) and ForceDirectories(ExtractFileDir(Result)) then
+      if ConvertStringSecurityDescriptor('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 1, Descriptor, 0) then
+      try
+        Attributes.nLength := 12;
+        Attributes.lpSecurityDescriptor := Descriptor;
+        Attributes.bInheritHandle := 0;
+        CreateDirectoryW(Result, Attributes);
+      finally
+        LocalFree(Descriptor);
+      end;
     if TrustedFolder(Result) then
     begin
       Log('Helpers use ' + Result + ' for temporary files, because Windows cannot pass ' + Folder + ' to them.');
