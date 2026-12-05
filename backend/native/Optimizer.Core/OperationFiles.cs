@@ -126,19 +126,25 @@ public static class OperationFiles
         {
             try { using var lease = Lock(full); Delete(full, lease); return; }
             catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && attempt < 40) { Thread.Sleep(25); }
+            catch (UnauthorizedAccessException error) { throw new IOException(full + " could not be deleted, so the record stays: " + error.Message, error); }
         }
     }
 
     public static void Delete(string path, FileStream lease)
     {
         var full = Owned(path, lease);
-        foreach (var left in Temporaries(full).ToArray()) File.Delete(left);
+        string[] copies;
+        try { copies = Temporaries(full).ToArray(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new IOException("The copies of " + full + " could not be listed, so the record stays.", error); }
+        foreach (var left in copies) File.Delete(left);
         File.Delete(full);
     }
 
     private static void ClearLeftovers(string full)
     {
-        foreach (var left in Temporaries(full).ToArray())
+        string[] copies;
+        try { copies = Temporaries(full).ToArray(); } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
+        foreach (var left in copies)
             try { File.Delete(left); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
@@ -258,14 +264,18 @@ public static class OperationFiles
         TestStorage.Data(full);
 #endif
         var directory = Path.GetDirectoryName(full)!;
-        if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));
+        string[] found;
+        try
+        {
+            found = Directory.EnumerateFiles(directory, prefix + "*.tmp").Where(file => Digest.IsMatch(Path.GetFileName(file)))
+                .Concat(Directory.EnumerateFiles(directory, name + ".*.tmp").Where(file => string.Equals(RecordName(file), name, StringComparison.OrdinalIgnoreCase))).ToArray();
+        }
+        catch (DirectoryNotFoundException) { return []; }
 #if GOVERNOR_TEST_HOOKS
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Where(file => Digest.IsMatch(Path.GetFileName(file)))
-            .Concat(Directory.EnumerateFiles(directory, name + ".*.tmp").Where(file => string.Equals(RecordName(file), name, StringComparison.OrdinalIgnoreCase))).Select(TestStorage.Data);
+        return found.Select(TestStorage.Data);
 #else
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Where(file => Digest.IsMatch(Path.GetFileName(file)))
-            .Concat(Directory.EnumerateFiles(directory, name + ".*.tmp").Where(file => string.Equals(RecordName(file), name, StringComparison.OrdinalIgnoreCase)));
+        return found;
 #endif
     }
 

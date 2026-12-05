@@ -33,7 +33,8 @@ function Remove-RooIndustriesOperationRecord {
     param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][IO.FileStream]$Lease)
     $full = [IO.Path]::GetFullPath($Path)
     Assert-RooIndustriesOperationLease $full $Lease
-    foreach ($left in @(Get-RooIndustriesOperationTemporaries $full)) {
+    try { $copies = @(Get-RooIndustriesOperationTemporaries $full) } catch { throw ('The copies of ' + $full + ' could not be listed, so the record stays: ' + $_.Exception.GetBaseException().Message) }
+    foreach ($left in $copies) {
         try { [IO.File]::Delete($left.FullName) } catch { throw ('A copy of ' + $full + ' could not be removed, so the record stays: ' + $_.Exception.GetBaseException().Message) }
     }
     [IO.File]::Delete($full)

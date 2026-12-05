@@ -19,7 +19,7 @@ function Check([bool]$Condition,[string]$Message) {
 }
 function Set-Journal([string]$Path,[byte[]]$Bytes,[int]$Seconds) {
     $folder=[IO.Path]::GetDirectoryName($Path)
-    Get-RooIndustriesOperationTemporaries ([IO.Path]::GetFullPath($Path)) | Remove-Item -Force
+    foreach ($left in @(Get-RooIndustriesOperationTemporaries ([IO.Path]::GetFullPath($Path)))) { [IO.File]::Delete($left.FullName) }
     [IO.File]::WriteAllBytes($Path,$Bytes)
     if ($Seconds -ne 0) { return Move-ToTemporary $Path $Seconds }
 }

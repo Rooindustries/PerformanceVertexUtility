@@ -504,13 +504,12 @@ function ConvertFrom-RooIndustriesOperationBytes([byte[]]$Bytes) {
 }
 
 function Get-RooIndustriesFolderTemporaries([string]$Directory) {
-    $files = Get-ChildItem -LiteralPath (Get-RooIndustriesExtendedPath $Directory) -Filter '*.tmp' -File -Force -ErrorAction SilentlyContinue
+    try { $files = [IO.DirectoryInfo]::new((Get-RooIndustriesExtendedPath $Directory)).GetFiles('*.tmp') } catch [IO.DirectoryNotFoundException] { return @() }
     return @($files | ForEach-Object { $long = Get-RooIndustriesExtendedPath $_.FullName; if ($long -ceq $_.FullName) { $_ } else { [IO.FileInfo]::new($long) } })
 }
 
 function Get-RooIndustriesOperationTemporaries([string]$Full) {
     $directory = [IO.Path]::GetDirectoryName($Full)
-    if (-not [IO.Directory]::Exists($directory)) { return @() }
     $prefix = Get-RooIndustriesTemporaryPrefix $Full
     $name = [IO.Path]::GetFileName($Full)
     $legacy = { $_.Name -cmatch '^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$' -and $_.Name.StartsWith($prefix, [StringComparison]::Ordinal) }
@@ -544,7 +543,8 @@ function Assert-RooIndustriesOperationLease([string]$Full, [IO.FileStream]$Lease
 }
 
 function Clear-RooIndustriesOperationLeftovers([string]$Full) {
-    foreach ($left in @(Get-RooIndustriesOperationTemporaries $Full)) {
+    try { $copies = @(Get-RooIndustriesOperationTemporaries $Full) } catch { return }
+    foreach ($left in $copies) {
         try { [IO.File]::Delete($left.FullName) } catch { }
     }
 }
