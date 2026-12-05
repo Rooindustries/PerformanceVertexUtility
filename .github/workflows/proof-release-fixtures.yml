@@ -1,0 +1,221 @@
+name: proof-release-fixtures
+on:
+  push:
+    branches: [servi/proof-release-fixtures-14]
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: proof (${{ matrix.case }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: head-suites-a
+            tests: Test-OptimizerHost.ps1,Test-OptimizerCore.ps1,Test-BulkUninstall.ps1,Test-CleanupAuthority.ps1,Test-BackendContracts.ps1,Test-InstalledAppIdentity.ps1,Test-UninstallCleanupBackend.ps1,Test-BrandCompatibility.ps1,Test-DataRootMarkerPaths.ps1
+          - case: head-suites-b
+            tests: Test-CapabilityRouterSystemOpt.ps1,Test-UninstallCleanupApplyPackage.ps1,Test-CapabilityRouterCleanup.ps1,Test-LeftoverSharedOwnership.ps1,Test-StutterOptimizationContracts.ps1,Test-StutterOptimizationRealExecutors.ps1,Test-CleanupExclusions.ps1,Test-StutterOptimizationExecutorContracts.ps1,Test-UninstallCleanupRestore.ps1
+          - case: head-suites-c
+            tests: Test-CapabilityRouterDrivers.ps1,Test-CapabilityRouterProcessControls.ps1,Test-CapabilityRouterCore.ps1,Test-CleanupExclusionPolicy.ps1,Test-TweakRoutes.ps1,Test-ClientCleanupBoundary.ps1,Test-EarlierVersionGate.ps1,Test-UninstallClosesApp.ps1,Test-UninstallCleanupRunnerContracts.ps1,Test-OperationStateFiles.ps1,Test-ProcessCpuSets.ps1,Test-StateFileVolumes.ps1
+          - case: head-suites-d
+            tests: Test-NvidiaNipCapabilityProbe.ps1,Test-NvidiaNipExecutionContract.ps1,Test-NvidiaNipExecutor.ps1,Test-GameTuneReviewBinding.ps1,Test-GameTuneSessionRuntime.ps1,Test-GameTuneRecovery.ps1,Test-WriteIntentRecovery.ps1,Test-ProcessProfileBackend.ps1
+          - case: head-suites-e
+            tests: Test-ProcessPolicyWorker.ps1,Test-RooIndustriesResidentBackendRuntime.ps1,Test-GovernorSetupLegacyPause.ps1,Test-ProcessStopCallers.ps1,Test-WindowsTweaksNewerBuildUi.ps1,Test-Tweaks.ps1,Test-ProcessGovernorReliability.ps1,Test-ProcessGovernorRuntime.ps1,Test-NativeGovernorRestoreOwnership.ps1
+          - case: head-governor-1
+            tests: Test-GovernorScenarios.ps1
+            extra: -ScenarioShardCount 2 -ScenarioShardIndex 0
+          - case: head-governor-2
+            tests: Test-GovernorScenarios.ps1
+            extra: -ScenarioShardCount 2 -ScenarioShardIndex 1
+          - case: head-harness
+          - case: head-scenario
+          - case: base-prev
+          - case: head-release-checks
+          - case: base-release-checks
+          - case: fault-request
+          - case: fault-route
+          - case: fault-script
+          - case: fault-version
+          - case: fault-missing-mark
+          - case: fault-env
+          - case: fault-payload
+          - case: fault-link
+          - case: fault-write
+          - case: fault-saved
+          - case: fault-seam
+          - case: fault-pause
+          - case: fault-pause-order
+          - case: fault-timer
+          - case: fault-dotnet
+          - case: fault-explicit-read
+          - case: fault-restore
+          - case: fault-output
+          - case: fault-catch
+          - case: fault-shader
+          - case: fault-hostdir
+          - case: fault-override
+          - case: fault-policy
+          - case: fault-session
+          - case: fault-plan
+          - case: fault-inventory
+          - case: fault-timeout
+          - case: fault-retired
+          - case: fault-presence
+          - case: fault-recovery
+          - case: fault-report
+          - case: fault-request-presence
+          - case: fault-forward
+          - case: fault-dispatch
+          - case: fault-inventory-call
+          - case: fault-saved-kind
+          - case: fault-replay
+          - case: fault-lock
+          - case: fault-resume
+          - case: fault-publish
+          - case: fault-race
+          - case: fault-fallback
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Prepare case
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          function Swap([string]$Path,[string]$Old,[string]$New){$text=[IO.File]::ReadAllText($Path);if(-not $text.Contains($Old)){throw ('Fault anchor missing in '+$Path)};[IO.File]::WriteAllText($Path,$text.Replace($Old,$New))}
+          $case='${{ matrix.case }}'
+          $assert='function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output (''PASS ''+$Message)}'
+          $soft='function Assert([bool]$Condition,[string]$Message){if(-not $Condition){Write-Output (''FAIL ''+$Message)}else{Write-Output (''PASS ''+$Message)}}'
+          $releaseAssert='function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output (''PASS '' + $Message) }'
+          $releaseSoft='function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { Write-Output (''FAIL '' + $Message) } else { Write-Output (''PASS '' + $Message) } }'
+          if($case -eq 'base-release-checks'){
+            git checkout 65e4f53f -- tools/scripts
+            git checkout HEAD -- tools/scripts/Test-ReleaseChecks.ps1
+          }
+          if($case -like '*release-checks' -or $case -eq 'fault-retired'){Swap 'tools\scripts\Test-ReleaseChecks.ps1' $releaseAssert $releaseSoft}
+          if($case -eq 'base-prev'){
+            git checkout a69c4a28 -- backend/native backend/scripts tools/scripts
+            git checkout HEAD -- backend/scripts/Test-OptimizerHost.ps1
+          }
+          if($case -notlike 'head-suites-*' -and $case -notlike 'head-governor-*' -and $case -notlike '*release-checks' -and $case -ne 'fault-retired'){Swap 'backend\scripts\Test-OptimizerHost.ps1' $assert $soft}
+          if($case -eq 'fault-request'){Swap 'backend\native\Optimizer.Host\Program.cs' '    if (request.FixturePath is { } fixturePath) RuntimeEnvironment.Fixture(fixturePath);' ''}
+          if($case -eq 'fault-route'){Swap 'backend\native\Optimizer.Core\HostsControl.cs' 'FileAccessControl.FixturePath(address.Target[8..])' 'FileLease.NormalizePath(address.Target[8..])'}
+          if($case -eq 'fault-script'){Swap 'backend\scripts\Get-CleanupAuthority.ps1' ("Assert-RooIndustriesFixtureBuild `$PSBoundParameters 'AllowFixtureExecution'`n") ''}
+          if($case -eq 'fault-version'){Swap 'backend\scripts\BrandCompatibility.Common.ps1' '(Get-RooIndustriesAssemblyMetadata $core)[''RooIndustriesFixtures''] -ceq ''allowed''' '[Diagnostics.FileVersionInfo]::GetVersionInfo($core).Comments -ceq ''allowed'''}
+          if($case -eq 'fault-missing-mark'){Swap 'backend\scripts\BrandCompatibility.Common.ps1' '[''RooIndustriesFixtures''] -ceq ''allowed''' '[''RooIndustriesFixtures''] -cne ''refused'''}
+          if($case -eq 'fault-env'){Swap 'backend\scripts\BrandCompatibility.Common.ps1' '$backend=Split-Path $PSScriptRoot -Parent' '$backend=if($env:ROO_INDUSTRIES_BACKEND_ROOT){Join-Path $env:ROO_INDUSTRIES_BACKEND_ROOT ''backend''}else{Split-Path $PSScriptRoot -Parent}'}
+          if($case -eq 'fault-payload'){Swap 'tools\scripts\Release.Checks.ps1' 'Where-Object { $_.Extension -in ''.dll'', ''.exe'' -and (Get-RooIndustriesAssemblyMetadata' 'Where-Object { $_.Name -in ''Optimizer.Core.dll'', ''Optimizer.Host.dll'' -and (Get-RooIndustriesAssemblyMetadata'}
+          if($case -eq 'fault-link'){Swap 'backend\scripts\BrandCompatibility.Common.ps1' 'foreach($path in $backend,(Join-Path $backend ''bin''),(Split-Path $core -Parent),$core){if([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint){return $false}}' ''}
+          if($case -eq 'fault-write'){Swap 'backend\scripts\New-CleanupDeletionManifest.ps1' ("Assert-RooIndustriesFixtureBuild `$PSBoundParameters 'FixtureDataRoot','AllowFixtureExecution','InventoryPath','PolicyPath'`ntry {") ("try {`n    Assert-RooIndustriesFixtureBuild `$PSBoundParameters 'FixtureDataRoot','AllowFixtureExecution','InventoryPath','PolicyPath'")}
+          if($case -eq 'fault-saved'){Swap 'backend\scripts\Restore-StutterOptimization.ps1' ' -Kind stutter-rollback).data' ').data'}
+          if($case -eq 'fault-seam'){Swap 'backend\scripts\Invoke-NvidiaNipExecutor.ps1' ("'MockNvpiShimPath','HardwareInventoryPath','CatalogPath','TimeoutSeconds' -Data @((`$ExecutorMode -eq 'Mock'))") ("'HardwareInventoryPath','CatalogPath','TimeoutSeconds'")}
+          if($case -eq 'fault-pause'){Swap 'backend\scripts\GameTuneSession.Common.ps1' 'if ((Test-RooIndustriesFixtureBuild) -and ' 'if ('}
+          if($case -eq 'fault-pause-order'){Swap 'backend\scripts\GameTuneSession.Common.ps1' 'if ((Test-RooIndustriesFixtureBuild) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot ''..\test-hooks.enabled'') -PathType Leaf) -and (Test-Path -LiteralPath $pauseFile -PathType Leaf)) {' 'if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot ''..\test-hooks.enabled'') -PathType Leaf) -and (Test-Path -LiteralPath $pauseFile -PathType Leaf) -and (Test-RooIndustriesFixtureBuild)) {'}
+          if($case -eq 'fault-timer'){Swap 'backend\native\Optimizer.Core\TimerControl.cs' ' RuntimeEnvironment.Fixture(full);' ' { }'}
+          if($case -eq 'fault-dotnet'){Swap 'backend\scripts\Invoke-ProcessPolicyWorker.ps1' ("Assert-RooIndustriesFixtureBuild `$PSBoundParameters 'DotNetPath'`n") ''}
+          if($case -eq 'fault-explicit-read'){Swap 'backend\scripts\Restore-StutterOptimization.ps1' ("Assert-RooIndustriesFixtureBuild `$PSBoundParameters 'AllowDisposableFixtureApply'`n") ("try {`$null=[IO.File]::ReadAllBytes(`$RollbackManifestPath)} catch {}`nAssert-RooIndustriesFixtureBuild `$PSBoundParameters 'AllowDisposableFixtureApply'`n")}
+          if($case -eq 'fault-restore'){Swap 'tools\validation\Update\ShippedPresetRoundTrip.ps1' ' }finally{' ' }catch{throw};if($true){'}
+          if($case -eq 'fault-output'){Swap 'backend\scripts\Invoke-BulkUninstall.ps1' 'if(Test-RooIndustriesFixtureRefusal $_){throw};' ''}
+          if($case -eq 'fault-catch'){Swap 'backend\scripts\Restore-UninstallCleanupExecution.ps1' ("    if(Test-RooIndustriesFixtureRefusal `$_){throw}`n") ''}
+          if($case -eq 'fault-shader'){Swap 'backend\scripts\Preview-StutterOptimization.ps1' '$PSBoundParameters ''ShaderCacheRoot'',' '$PSBoundParameters '}
+          if($case -eq 'fault-hostdir'){Swap 'backend\scripts\Invoke-ProtectedGameSession.ps1' '''DotNetPath'',''HostDirectory''' '''DotNetPath'''}
+          if($case -eq 'fault-override'){Swap 'backend\scripts\Start-GameTuneSession.ps1' '''ProfilePath'',''StateRoot''' '''ProfilePath'''}
+          if($case -eq 'fault-policy'){Swap 'backend\scripts\Get-AppClassification.ps1' '''InventoryPath'',''PolicyPath''' '''InventoryPath'''}
+          if($case -eq 'fault-session'){Swap 'backend\scripts\Get-GameTuneSessionStatus.ps1' '''SessionId'',''SessionPath'',''StateRoot''' '''StateRoot'''}
+          if($case -eq 'fault-plan'){Swap 'backend\scripts\New-UninstallCleanupExecutionPlan.ps1' ',''OfficialPreviewPath'',''CleanupManifestPath''' ''}
+          if($case -eq 'fault-inventory'){Swap 'backend\scripts\New-BulkUninstallPlan.ps1' '''InventoryPath'',''FixtureRoot''' '''FixtureRoot'''}
+          if($case -eq 'fault-timeout'){Swap 'backend\scripts\Invoke-BulkUninstall.ps1' ',''TimeoutSeconds''' ''}
+          if($case -eq 'fault-retired'){Swap 'tools\scripts\Release.Checks.ps1' ", 'Invoke-UninstallCleanupRunners*'" ''}
+          if($case -eq 'fault-presence'){Swap 'backend\scripts\BrandCompatibility.Common.ps1' '$Bound.Keys -contains $_' '$Bound[$_]'}
+          if($case -eq 'fault-recovery'){Swap 'backend\scripts\OperationState.Common.ps1' '    try { Assert-RooIndustriesSavedFixtures $Kind $full $data }' '    try { if (-not $recovered) { Assert-RooIndustriesSavedFixtures $Kind $full $data } }'}
+          if($case -eq 'fault-report'){Swap 'backend\scripts\Invoke-BulkUninstall.ps1' ("    `$outputSafe=`$true`n    `$JournalPath=") '    $JournalPath=';Swap 'backend\scripts\Invoke-BulkUninstall.ps1' '    $sources=@($JournalPath)' ("    `$outputSafe=`$true`n    `$sources=@(`$JournalPath)")}
+          if($case -eq 'fault-request-presence'){Swap 'backend\scripts\OperationState.Common.ps1' "inventoryPath = 'presence'" "inventoryPath = 'value'"}
+          if($case -eq 'fault-saved-kind'){Swap 'backend\scripts\OperationState.Common.ps1' "'plan.fixtureUninstallKey' = 'presence'" "'plan.fixtureUninstallKey' = 'value'"}
+          if($case -eq 'fault-replay'){Swap 'backend\scripts\Invoke-UninstallCleanupApplyPackage.ps1' '$saved = Read-RooIndustriesOperationJson $resolvedRollbackManifestPath -Kind cleanup-rollback -Optional' '$saved = Read-RooIndustriesOperationJson $resolvedRollbackManifestPath -Optional'}
+          if($case -in 'fault-lock','fault-resume'){Swap 'backend\scripts\Invoke-BulkUninstall.ps1' ("        `$null=Read-RooIndustriesOperationJson `$JournalPath -Kind bulk-journal -Optional`n") ''}
+          if($case -eq 'fault-resume'){Swap 'backend\scripts\Invoke-BulkUninstall.ps1' '$journal=(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal -Optional).data' '$journal=if(Test-Path -LiteralPath $JournalPath){(Read-RooIndustriesOperationJson $JournalPath -Kind bulk-journal).data}'}
+          if($case -eq 'fault-publish'){Swap 'backend\scripts\OperationState.Common.ps1' '$stream.Write($Bytes, 0, $Bytes.Length)' '$copy = [IO.File]::ReadAllBytes($Source); $stream.Write($copy, 0, $copy.Length)'}
+          if($case -eq 'fault-race'){Swap 'backend\scripts\OperationState.Common.ps1' ' if ([IO.File]::Exists($Full)) { return $false };' ''}
+          if($case -eq 'fault-fallback'){Swap 'backend\scripts\OperationState.Common.ps1' 'catch { if ($recovered -and [IO.File]::Exists($full)) { return Read-RooIndustriesOperationJson @PSBoundParameters }; throw }' 'catch { throw }'}
+          if($case -eq 'fault-forward'){Swap 'backend\scripts\Invoke-NvidiaNipExecutor.ps1' '$sources = Get-RooIndustriesSuppliedFixtureArguments @{' '$sources = @{'}
+          if($case -eq 'fault-dispatch'){Swap 'backend\scripts\Invoke-OptimizerRequest.ps1' '$args+=Get-RooIndustriesSuppliedFixtureArguments @{InventoryPath=' '$args+=@{InventoryPath='}
+          if($case -eq 'fault-inventory-call'){Swap 'backend\scripts\UninstallCleanup.Common.ps1' '$fixture = Get-RooIndustriesSuppliedFixtureArguments @{' '$fixture = @{'}
+          git diff --stat
+          git diff -- backend/native backend/scripts tools/scripts tools/validation/Update ':!backend/scripts/Test-OptimizerHost.ps1' ':!tools/scripts/Test-ReleaseChecks.ps1' | Select-Object -First 80
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Touched suites
+        if: startsWith(matrix.case, 'head-suites-') || startsWith(matrix.case, 'head-governor-')
+        shell: powershell
+        run: Invoke-Expression ('.\tools\scripts\Test-Baseline.ps1 -TestName (''${{ matrix.tests }}'' -split '','') ${{ matrix.extra }}')
+      - name: Copied script harness in both shells
+        if: matrix.case == 'head-harness'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          .\backend\scripts\Build-OptimizerHost.ps1
+          if($LASTEXITCODE){throw 'The development helper build failed.'}
+          $bad=0
+          foreach($shell in 'powershell.exe','pwsh.exe'){
+            $out=Join-Path $env:RUNNER_TEMP ('iaj-'+[IO.Path]::GetFileNameWithoutExtension($shell))
+            $ErrorActionPreference='Continue'
+            $log=@(& $shell -NoProfile -ExecutionPolicy Bypass -File tools\validation\Background\Test-InterruptedApplyJournal.ps1 -Out $out 2>&1|ForEach-Object {[string]$_})
+            $ErrorActionPreference='Stop'
+            $log|ForEach-Object {Write-Host ($shell+' '+$_)}
+            if(-not ($log -match '^Interrupted apply journal: [1-9][0-9]* passed, 0 failed\.$')){$bad++}
+          }
+          if($bad){exit 1}
+      - name: Reader orders in both shells
+        if: ${{ always() && (matrix.case == 'head-harness' || matrix.case == 'base-prev' || matrix.case == 'fault-recovery' || matrix.case == 'fault-publish' || matrix.case == 'fault-race' || matrix.case == 'fault-fallback') }}
+        shell: powershell
+        run: |
+          $bad=0
+          foreach($shell in 'powershell.exe','pwsh.exe'){
+            $out=Join-Path $env:RUNNER_TEMP ('orders-'+[IO.Path]::GetFileNameWithoutExtension($shell))
+            $ErrorActionPreference='Continue'
+            $log=@(& $shell -NoProfile -ExecutionPolicy Bypass -File tools\validation\Background\Test-OperationReaderOrders.ps1 -Out $out 2>&1|ForEach-Object {[string]$_})
+            $log|Where-Object {$_ -notlike 'PASS *'}|ForEach-Object {Write-Host ($shell+' '+$_)}
+            if(-not ($log -match '^Reader orders: [1-9][0-9]* passed, 0 failed\.$')){$bad++}
+          }
+          if($bad){exit 1}
+      - name: Release checks
+        if: endsWith(matrix.case, 'release-checks') || matrix.case == 'fault-retired'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $log='artifacts\validation\release-checks-${{ matrix.case }}.log'
+          $ErrorActionPreference='Continue'
+          & .\tools\scripts\Test-ReleaseChecks.ps1 *>&1 | ForEach-Object {[string]$_} | Tee-Object -FilePath $log
+          $fails=@(Select-String -LiteralPath $log -Pattern '^FAIL ' | ForEach-Object {$_.Line})
+          Write-Host ('FAIL count: '+$fails.Count)
+          foreach($line in $fails){Write-Host $line}
+          if($fails.Count -or -not (Select-String -LiteralPath $log -Pattern 'The release checks remove their temporary folders' -Quiet)){exit 1}
+          exit 0
+      - name: Release fixture scenario
+        if: ${{ always() && !startsWith(matrix.case, 'head-suites-') && !startsWith(matrix.case, 'head-governor-') && matrix.case != 'head-harness' && !endsWith(matrix.case, 'release-checks') && matrix.case != 'fault-retired' }}
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $log='artifacts\validation\scenario-${{ matrix.case }}.log'
+          $ErrorActionPreference='Continue'
+          & .\backend\scripts\Test-OptimizerHost.ps1 -Scenario RequestFiles *>&1 | ForEach-Object {[string]$_} | Tee-Object -FilePath $log
+          $fails=@(Select-String -LiteralPath $log -Pattern '^FAIL ' | ForEach-Object {$_.Line})
+          Write-Host ('FAIL count: '+$fails.Count)
+          foreach($line in $fails){Write-Host $line}
+          if($fails.Count -or -not (Select-String -LiteralPath $log -Pattern 'The request file scenario removes its folder' -Quiet)){exit 1}
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.case }}
+          path: artifacts/validation/
