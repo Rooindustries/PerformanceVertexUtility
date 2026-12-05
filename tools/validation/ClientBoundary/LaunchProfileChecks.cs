@@ -1045,7 +1045,7 @@ static class LaunchProfileChecks
 
                 var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
                 var openSession = Path.Combine(openParent, "session");
-                var account = "roo" + Guid.NewGuid().ToString("N")[..12];
+                var account = "fixture" + Guid.NewGuid().ToString("N")[..12];
                 var accountMade = false;
                 try
                 {
