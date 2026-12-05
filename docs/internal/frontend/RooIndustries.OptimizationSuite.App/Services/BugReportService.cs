@@ -330,9 +330,11 @@ public sealed class BugReportService
     private static string ReadTail(string path, long maxBytes)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var trimmed = stream.Length > maxBytes;
-        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var length = stream.Length;
+        var trimmed = length > maxBytes;
+        if (trimmed) stream.Position = length - maxBytes;
+        var buffer = new byte[Math.Min(maxBytes, length)];
+        using var reader = new StreamReader(new MemoryStream(buffer, 0, stream.ReadAtLeast(buffer, buffer.Length, false)), Encoding.UTF8);
         var text = reader.ReadToEnd();
         if (!trimmed) return text;
         var newline = text.IndexOf('\n');

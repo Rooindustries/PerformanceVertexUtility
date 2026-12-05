@@ -12,17 +12,18 @@ public sealed class BugRedactor
 {
     private readonly (Regex Pattern, string Replacement)[] _rules;
     private readonly Regex _segment;
-    private readonly string _own;
-    private readonly string? _ownRoot;
+    private readonly (string Path, string[][] Parts, string Placeholder, bool Exact)[] _known;
 
-    public BugRedactor(string? profilePath, string? userName, string? machineName, IEnumerable<string>? profiles = null)
+    public BugRedactor(string? profilePath, string? userName, string? machineName, IEnumerable<string>? profiles = null, string? dataFolder = null)
     {
-        var rules = new List<(Regex, string)>();
+        var rules = new List<(Regex, string)> { (Email, "<email>") };
         var profile = profilePath?.TrimEnd('\\', '/');
-        _own = profile?.Split('\\', '/')[^1] ?? "";
-        _ownRoot = string.IsNullOrEmpty(profile) || profile.Length == _own.Length ? null : NormalizeRoot(profile[..^_own.Length]);
-        var known = (string.IsNullOrWhiteSpace(profile) ? profiles ?? [] : (profiles ?? []).Append(profile)).ToArray();
-        _segment = Segment(known.Concat(known.Select(ShortPath).OfType<string>()));
+        var known = new List<(string Path, string Placeholder, bool Exact)>();
+        if (!string.IsNullOrWhiteSpace(dataFolder)) known.Add((dataFolder.Trim().TrimEnd('\\', '/'), "%LOCALAPPDATA%", true));
+        if (!string.IsNullOrWhiteSpace(profile)) known.Add((profile, "%USERPROFILE%", false));
+        known.AddRange((profiles ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => (path.Trim(), User, false)));
+        _known = known.Select(item => (item.Path, Spellings(item.Path), item.Placeholder, item.Exact)).ToArray();
+        _segment = Segment(_known);
         if (!string.IsNullOrWhiteSpace(profile))
         {
             foreach (var form in new[] { profile, profile.Replace("\\", "\\\\"), profile.Replace('\\', '/') }.Distinct())
@@ -55,7 +56,11 @@ public sealed class BugRedactor
     }
 
     public static BugRedactor Current()
-        => new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.UserName, Environment.MachineName, RegisteredProfiles());
+    {
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = System.IO.Path.GetDirectoryName(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot)!;
+        return new(profile, Environment.UserName, Environment.MachineName, RegisteredProfiles(), local.StartsWith(profile.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) ? null : local);
+    }
 
     public static IReadOnlyList<string> RegisteredProfiles()
     {
@@ -398,11 +403,12 @@ public sealed class BugRedactor
         var escapedRoot = rootIndex > 0 && input[rootIndex - 1] == '\\' && !(device > 1 && input[device - 1] is '?' or '.' && input[device - 2] is '\\' or '?')
             || rootIndex >= 5 && input[rootIndex - 5] == '\\' && (input[rootIndex - 4] == 'u' || input[rootIndex - 4] == 'U')
                 && Uri.IsHexDigit(input[rootIndex - 3]) && Uri.IsHexDigit(input[rootIndex - 2]) && Uri.IsHexDigit(input[rootIndex - 1]);
-        if (!escapedRoot && text.Equals(_own, StringComparison.OrdinalIgnoreCase) && NormalizeRoot(root) == _ownRoot)
-            return (rootIndex, runStart + ends[^1], "%USERPROFILE%");
         var length = text.Length;
         while (length > 0 && text[length - 1] is ' ' or '.' or ',' or ';' or '!' or ')' or ']' or '}' or '\'') length--;
         if (length == 0) length = text.Length;
+        var network = match.Groups["network"].Success;
+        if ((!escapedRoot || network) && Known(root, text, network, out var skip, out var known) is { } whole)
+            return (rootIndex + skip, runStart + ends[known - 1], whole);
         return (runStart, runStart + ends[length - 1], User);
     }
 
@@ -488,10 +494,43 @@ public sealed class BugRedactor
     private static bool Escaped(string text, int index)
         => index + 5 <= text.Length && text[index] is 'u' or 'U' && text.AsSpan(index + 1, 4).ToString().All(Uri.IsHexDigit);
 
+    private string? Known(string root, string leaf, bool network, out int skip, out int count)
+    {
+        skip = count = 0;
+        var parts = NormalizeRoot(root).Split('\\');
+        static bool Same(string[][] known, string[] parts) => known.Zip(parts).All(pair => pair.First.Contains(pair.Second, StringComparer.OrdinalIgnoreCase));
+        foreach (var (_, known, placeholder, _) in _known)
+        {
+            var name = known[^1].FirstOrDefault(name => leaf.StartsWith(name, StringComparison.OrdinalIgnoreCase) && (leaf.Length == name.Length || LeafEnd.IsMatch(leaf[name.Length..])));
+            if (name is null) continue;
+            count = name.Length;
+            if (!network && known.Length == parts.Length + 1 && Same(known[..^1], parts)) return placeholder;
+            var tail = known.Length - (known[0][0].Length == 0 ? 3 : 2);
+            if (!network || tail < 0 || parts.Length < tail || !Same(known[^(tail + 1)..^1], parts[^tail..])) continue;
+            skip = root.Length;
+            for (var left = tail; left > 0;)
+            {
+                while (skip > 0 && root[skip - 1] is '\\' or '/') skip--;
+                var end = skip;
+                while (skip > 0 && root[skip - 1] is not ('\\' or '/')) skip--;
+                if (root[skip..end] != ".") left--;
+            }
+            return User;
+        }
+        return null;
+    }
+
+    private static string[][] Spellings(string path)
+    {
+        var parts = NormalizeRoot(path).Split('\\');
+        var aliases = ShortPath(path) is { } alias ? NormalizeRoot(alias).Split('\\') : parts;
+        return parts.Select((part, index) => aliases.Length == parts.Length ? new[] { part, aliases[index] }.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [part]).ToArray();
+    }
+
     private static string? ShortPath(string path)
     {
-        path = path.Trim();
         if (!OperatingSystem.IsWindows() || path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/')) return null;
+        if (new System.IO.DriveInfo(path[..1]).DriveType != System.IO.DriveType.Fixed) return null;
         var buffer = new char[32768];
         var length = GetShortPathName(path, buffer, (uint)buffer.Length);
         return length is > 0 and < 32768 ? new string(buffer, 0, (int)length) : null;
@@ -500,13 +539,12 @@ public sealed class BugRedactor
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
     private static extern uint GetShortPathName(string longPath, char[] shortPath, uint length);
 
-    private static Regex Segment(IEnumerable<string> profiles)
+    private static Regex Segment(IEnumerable<(string Path, string[][] Parts, string Placeholder, bool Exact)> known)
     {
         var roots = new HashSet<string>(StringComparer.Ordinal);
         var exact = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in profiles)
+        foreach (var (trimmed, spellings, _, exactOnly) in known)
         {
-            var trimmed = path.Trim();
             var parts = trimmed.Split('\\', '/');
             var named = parts.Where(part => part.Length > 0).ToArray();
             string head;
@@ -520,20 +558,22 @@ public sealed class BugRedactor
             }
             else continue;
             if (named.Length < 2 || named.Skip(1).Any(part => part is "." or "..")) continue;
+            var forms = spellings.SkipWhile(part => part[0].Length == 0).ToArray();
+            string Part(int index) => forms.Length == named.Length ? "(?:" + string.Join("|", forms[index].Select(Regex.Escape)) + ")" : Regex.Escape(named[index]);
             var parent = named[1..^1];
-            var pattern = head + string.Concat(parent.Select(part => @"(?>[\\/]+)" + Regex.Escape(part)));
-            if (drive && parent.Length == 1 && ProfileFolders.IsMatch(parent[0])) continue;
-            if (parent.Length == 0)
-                exact.Add("(?<root>" + pattern + SegmentSeparator + ")(?=" + Regex.Escape(named[^1]) + ComponentEnd + ")");
+            var pattern = head + string.Concat(Enumerable.Range(1, parent.Length).Select(index => @"(?>[\\/]+)" + Part(index)));
+            if (drive && parent.Length == 1 && ProfileFolders.IsMatch(parent[0]) && !exactOnly) continue;
+            if (parent.Length == 0 || exactOnly)
+                exact.Add("(?<root>" + pattern + SegmentSeparator + ")(?=" + Part(named.Length - 1) + "(?:" + ComponentEnd + "|" + LeafPunctuation + "))");
             else roots.Add(pattern);
         }
         if (roots.Count == 0 && exact.Count == 0) return ProfileSegment;
         var alternatives = roots.OrderByDescending(root => root.Length).Append(StandardRoots);
-        return new(RootStart + "(?=(?:(?<root>(?:" + string.Join("|", alternatives) + ")" + SegmentSeparator + ")" + string.Concat(exact.Select(item => "|" + item)) + ")" + SegmentRun + ")", Options | RegexOptions.Compiled);
+        return new(RootStart + "(?=(?:" + string.Concat(exact.Select(item => item + "|")) + "(?<root>(?:" + string.Join("|", alternatives) + ")" + SegmentSeparator + "))" + SegmentRun + ")", Options | RegexOptions.Compiled);
     }
 
     private static string NormalizeRoot(string path)
-        => Regex.Replace(Regex.Replace(path.Replace('/', '\\'), @"\\+", "\\"), @"\\\.(?=\\|$)", "").TrimEnd('\\').ToUpperInvariant();
+        => Regex.Replace(Regex.Replace(path.Trim().Replace('/', '\\'), @"\\+", "\\"), @"\\\.(?=\\|$)", "").TrimEnd('\\');
 
     private const string User = "\u0001", PcName = "\u0002", Sid = "\u0003";
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -554,6 +594,9 @@ public sealed class BugRedactor
     private static readonly Regex HttpUrls = new(UrlLiteral("http") + UrlLiteral("s") + "?" + UrlLiteral(":")
         + @"(?:\\*/|(?<!\\)\\+u002f){2}(?:\\+/|" + UrlEscape + @"|[^\s\\""'<>?#])*(?<parameters>[?#](?:\\+/|" + UrlEscape + @"|[^\s\\""'<>])*)?", Options);
     private static readonly Regex UrlNetworkValues = new(@"[?&#;][^?&#;=\s\\""'<>]*=(?<path>(?:\\*/){2}(?:\\+/|[^:&;#\s\\""'<>])*)", Options);
+    private const string LeafPunctuation = @"[ .,;!)\]}']+(?=[\s""']|$)";
+    private static readonly Regex LeafEnd = new(@"\A" + LeafPunctuation, Options);
+    private static readonly Regex Email = new(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+", Options);
     private static readonly Regex Macro = new("(?:%USERPROFILE%)+", Options);
     private static readonly Regex ProfileSegment = new(RootStart + "(?=(?<root>(?:" + StandardRoots + ")" + SegmentSeparator + ")" + SegmentRun + ")", Options);
 
