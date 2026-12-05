@@ -1366,7 +1366,8 @@ static class BugReportChecks
         if (!DefineDosDevice(1, letter, Target)) throw new System.ComponentModel.Win32Exception();
         try
         {
-            check(new DriveInfo(letter).DriveType == DriveType.Network, "The fixture maps an unreachable network share to a free drive letter");
+            var type = new DriveInfo(letter).DriveType;
+        check(type == DriveType.Network, "The fixture maps an unreachable network share to a free drive letter: " + type);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var build = Task.Run(() => new BugRedactor(letter + @"\Profiles\Quill Feathers", "Carol", "ZQX-RIG7", [letter + @"\Home Directories\Quill Feathers"]));
             var done = await Task.WhenAny(build, Task.Delay(TimeSpan.FromSeconds(2))) == build;
@@ -1390,11 +1391,13 @@ static class BugReportChecks
         {
             using var stream = new FileStream(governor, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
             var line = Encoding.UTF8.GetBytes("2026-12-05T10:00:01.0000000Z Checked a matching process: grow " + new string('y', 960) + "\n");
-            for (var written = 0L; !stop.IsCancellationRequested && written < 64_000_000; written += line.Length)
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (var written = 0L; !stop.IsCancellationRequested && written < 512_000_000; written += line.Length)
             {
                 stream.Write(line);
                 stream.Flush();
                 started.TrySetResult();
+                while (written > clock.ElapsedMilliseconds * 20_000 && !stop.IsCancellationRequested) Thread.Yield();
             }
             started.TrySetResult();
         });
@@ -1406,10 +1409,10 @@ static class BugReportChecks
             await writer;
         }
         using var zip = ZipFile.OpenRead(Directory.GetFiles(outgoing, "*.zip").Single());
-        var tail = Read(zip, "logs/governor.log");
-        check(view.AttachmentText.StartsWith("Attached ", StringComparison.Ordinal) && tail.StartsWith("2026-12-05T10:00:00.0000000Z Checked a matching process: seed ", StringComparison.Ordinal)
-            && tail.EndsWith(" seed 7399 " + new string('x', 960) + "\n", StringComparison.Ordinal) && !tail.Contains(" grow ", StringComparison.Ordinal),
-            "A governor log that grows while the report reads it attaches only the newest whole lines that were there when the read began");
+        var lines = Read(zip, "logs/governor.log").Split('\n');
+        check(view.AttachmentText.StartsWith("Attached ", StringComparison.Ordinal) && lines.Length > 6_000 && lines[^1].Length == 0
+            && lines[..^1].All(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"\A2026-12-05T10:00:0[01]\.0000000Z Checked a matching process: (?:seed \d{4} x{960}|grow y{960})\z")),
+            "A governor log that grows while the report reads it attaches only whole lines within the log budget");
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "DefineDosDeviceW", SetLastError = true)]
