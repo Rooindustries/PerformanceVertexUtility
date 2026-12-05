@@ -349,7 +349,8 @@ public static class RuntimeEnvironment
         var folder = SharedTempFolder;
         if (!AnsiPath(folder))
             throw new InvalidOperationException("The app could not give its helpers a temporary folder, because " + folder + " has characters outside the language Windows uses for non-Unicode programs. Change that language in Region settings, then try again.");
-        var security = new System.Security.AccessControl.DirectorySecurity("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", System.Security.AccessControl.AccessControlSections.Owner | System.Security.AccessControl.AccessControlSections.Access);
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(folder)!);

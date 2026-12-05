@@ -112,7 +112,7 @@ function FolderDriveType(Path: String): DWORD; external 'GetDriveTypeW@kernel32.
 function FolderFullPath(Path: String; Size: DWORD; Buffer: String; Part: DWORD): DWORD; external 'GetFullPathNameW@kernel32.dll stdcall';
 function FolderLongPath(Path: String; Buffer: String; Size: DWORD): DWORD; external 'GetLongPathNameW@kernel32.dll stdcall';
 function GetACP: Cardinal; external 'GetACP@kernel32.dll stdcall';
-function WideCharToMultiByte(CodePage, Flags: Cardinal; Text: String; TextLength: Integer; Buffer: Cardinal; BufferSize: Integer; DefaultChar: Cardinal; var UsedDefault: BOOL): Integer; external 'WideCharToMultiByte@kernel32.dll stdcall';
+function WideCharToMultiByte(CodePage, Flags: Cardinal; Text: String; TextLength: Integer; Buffer: Cardinal; BufferSize: Integer; DefaultChar: Cardinal; var UsedDefault: Integer): Integer; external 'WideCharToMultiByte@kernel32.dll stdcall';
 function CreateDirectoryW(Path: String; var Attributes: TSecurityAttributes): BOOL; external 'CreateDirectoryW@kernel32.dll stdcall';
 
 var
@@ -206,10 +206,10 @@ end;
 
 function AnsiPath(const Path: String): Boolean;
 var
-  UsedDefault: BOOL;
+  UsedDefault: Integer;
 begin
-  UsedDefault := False;
-  Result := (GetACP = 65001) or ((WideCharToMultiByte(0, $400, Path, Length(Path), 0, 0, 0, UsedDefault) > 0) and not UsedDefault);
+  UsedDefault := 0;
+  Result := (GetACP = 65001) or ((WideCharToMultiByte(0, $400, Path, Length(Path), 0, 0, 0, UsedDefault) > 0) and (UsedDefault = 0));
 end;
 
 function HelperTemp(const Folder: String): String; forward;
