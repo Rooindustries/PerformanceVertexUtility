@@ -1319,18 +1319,16 @@ static class BugReportChecks
             }
             check(log.Contains("checking the rule <email>: the session is gone", StringComparison.Ordinal) && !all.Contains("example.com", StringComparison.OrdinalIgnoreCase),
                 "An email address in a rule name is scrubbed from the sent governor log");
-            check(log.Contains("saved rules in %LOCALAPPDATA%/RooIndustriesOptimizationSuite/process-rules (Access to the path '%LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\process-rules' is denied, short %LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\host.json)", StringComparison.Ordinal)
-                && !new[] { "People Data", "PEOPLE~1", "LOCALA~1" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
+            check(log.Contains("saved rules in %LOCALAPPDATA%/RooIndustriesOptimizationSuite/process-rules (Access to the path '%LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\process-rules' is denied, short %LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\host.json)", StringComparison.Ordinal),
                 "PVU's own data folder outside the profile is scrubbed in its long, short and forward-slash spellings");
-            check(log.Contains(@"path '<user>\AppData\Local\Temp\w.tmp' is denied, see <user>\AppData\x", StringComparison.Ordinal) && appLog.Contains(@"<user>\AppData\Local\Temp\a.tmp failed, see <user>\AppData\y", StringComparison.Ordinal)
-                && !new[] { "Department Folder", "Home Directories" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
+            check(log.Contains(@"path '<user>\AppData\Local\Temp\w.tmp' is denied, see <user>\AppData\x", StringComparison.Ordinal) && appLog.Contains(@"<user>\AppData\Local\Temp\a.tmp failed, see <user>\AppData\y", StringComparison.Ordinal),
                 "A registered profile with identifying parent folders is scrubbed whole in its long and short spellings");
             check(!new[] { "Carol", "ZQX-RIG7", "1111-2222-3333-1001" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase))
                 && log.Contains(@"%USERPROFILE%\AppData", StringComparison.Ordinal) && log.Contains(@"<pc-name>\<user>", StringComparison.Ordinal) && log.Contains("<sid>", StringComparison.Ordinal)
                 && all.Contains("Older rotated line for %USERPROFILE%", StringComparison.Ordinal),
                 "The governor lines in the sent report name no user, profile path, PC or account");
             check(log.Contains(@"state could not be used: %LOCALAPPDATA%\RooIndustriesOptimizationSuite\process-rules\host.json and <user>\LocalAppData\host.json are in use", StringComparison.Ordinal)
-                && !new[] { "QUILLF~1", "HOMEDI~1", "DEPART~1", "Quill" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
+                && !new[] { "QUILLF~1", "HOMEDI~1", "DEPART~1", "Quill", "Department Folder", "Home Directories", "People Data", "PEOPLE~1", "LOCALA~1" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
                 "A known profile and the data folder are scrubbed whole in a mix of long and short folder names");
             var current = new BugRedactor(moved, "Carol", "ZQX-RIG7");
             check(new[] { moved, movedShort, movedMixed, Path.Combine(ShortPath(department), "Home Directories", "QUILLF~1") }.All(form => current.Redact(form + @"\AppData\x") == @"%USERPROFILE%\AppData\x"),
