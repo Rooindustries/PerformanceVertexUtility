@@ -272,6 +272,7 @@ Check ($planted -contains 'System.Text.Json.JsonDocument') 'The type audit notic
 $commands=@(
     'Add-Content -LiteralPath _ -Value _ -Encoding UTF8'
     'Add-Member -NotePropertyName description -NotePropertyValue _ -Force'
+    'Add-Member -NotePropertyName paused -NotePropertyValue _ -Force'
     'ConvertFrom-Json'
     'ConvertTo-Json'
     'ConvertTo-Json -Compress'
