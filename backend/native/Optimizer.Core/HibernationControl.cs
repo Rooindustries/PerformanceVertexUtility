@@ -24,7 +24,7 @@ static class HibernationControl
         if (!GetPwrCapabilities(caps)) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetPwrCapabilities failed.");
         if (caps[8] != 0 && caps[22] is not (1 or 2)) throw new InvalidDataException("The hibernation file type is unknown.");
         var state = new Dictionary<string, object?> { ["mode"] = caps[8] == 0 ? "Off" : caps[22] == 1 ? "Reduced" : "Full" };
-        using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         foreach (var entry in Values)
         {
             using var key = machine.OpenSubKey(entry.Value.Path) ?? throw new InvalidDataException("A Windows power configuration key is missing.");

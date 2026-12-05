@@ -82,7 +82,7 @@ static class RegistryConflictChecks
 
             using (var outside = user.CreateSubKey(keyPath + "\\Outside")) outside.SetValue("Keep", "outside link target");
             using (var child = user.CreateSubKey(keyPath + "\\Outside\\Child")) child.SetValue("Keep", "nested outside target");
-            var status = CreateKey(user.Handle, keyPath + "\\Link", 0, null, 2, 0xf003f | 0x100, IntPtr.Zero, out var link, out _);
+            var status = CreateKey(TestFixtures.Root(user), keyPath + "\\Link", 0, null, 2, 0xf003f | 0x100, IntPtr.Zero, out var link, out _);
             if (status != 0) throw new Win32Exception(status, "Creating the disposable registry link failed.");
             linkCreated = true;
             using (link)
@@ -110,7 +110,7 @@ static class RegistryConflictChecks
             catch (InvalidDataException error) when (error.Message.Contains("links")) { rejected = true; }
             using (var outside = user.OpenSubKey(keyPath + "\\Outside"))
                 check(rejected && outside!.GetValue("Keep") as string == "outside link target", "A linked descendant blocks whole-tree cleanup while its target remains unchanged");
-            DeleteLink(user.Handle, keyPath + "\\Link");
+            DeleteLink(TestFixtures.Root(user), keyPath + "\\Link");
             linkCreated = false;
             using (var outside = user.OpenSubKey(keyPath + "\\Outside"))
                 check(outside?.GetValue("Keep") as string == "outside link target", "Fixture link removal deletes the link source and preserves its target");
@@ -120,7 +120,7 @@ static class RegistryConflictChecks
             var cleanupErrors = new List<Exception>();
             foreach (var cleanup in new Action[]
             {
-                () => { if (linkCreated) DeleteLink(user.Handle, keyPath + "\\Link"); },
+                () => { if (linkCreated) DeleteLink(TestFixtures.Root(user), keyPath + "\\Link"); },
                 () => user.DeleteSubKeyTree(keyPath, false),
                 () => machine64.DeleteSubKeyTree(keyPath, false),
                 () => machine32.DeleteSubKeyTree(keyPath, false),

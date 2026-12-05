@@ -24,7 +24,7 @@ public sealed class RegistryTweakStore : ITweakStore
         if ((fixtureControls is not null || fixtureDism is not null) && fixtureState is null) throw new InvalidDataException("Test Windows controls require an isolated test recovery store.");
         _controls = fixtureControls ?? new WindowsControlStore();
         _fixtureDism = fixtureDism;
-        using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var version = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion") ?? throw new InvalidOperationException("Windows version is unavailable.");
         if (!int.TryParse(version.GetValue("CurrentBuildNumber") as string, out var build) || version.GetValue("EditionID") is not string edition)
             throw new InvalidDataException("Windows build and edition are required.");
@@ -63,7 +63,7 @@ public sealed class RegistryTweakStore : ITweakStore
     }
     private static int OfficeMajor()
     {
-        using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         string? candidate = null;
         foreach (var path in new[] { @"SOFTWARE\Microsoft\Office\ClickToRun\Configuration", @"SOFTWARE\Microsoft\Office\Common\InstallRoot" })
         {
@@ -76,7 +76,7 @@ public sealed class RegistryTweakStore : ITweakStore
             }
         }
         if (!int.TryParse(candidate, out var major) || major is < 1 or > 99) throw new InvalidDataException("A supported Microsoft Office installation could not be identified.");
-        using var user = RegistryNative.Root(RegistryHive.Users, RegistryView.Registry64);
+        using var user = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
         using var common = user.OpenSubKey(OperationOwner.Current().UserSid + @"\SOFTWARE\Microsoft\Office\" + major + @".0\Common");
         if (common is null) throw new InvalidDataException("Microsoft Office has no settings for the current Windows user.");
         return major;
@@ -252,7 +252,7 @@ public sealed class RegistryTweakStore : ITweakStore
             if (!owned) return null;
             try
             {
-                using var machine = RegistryNative.Root(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
                 using var product = machine.CreateSubKey(@"SOFTWARE\RooIndustriesOptimizationSuite", RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.None);
                 using var marker = product.CreateSubKey("BootMarker", RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.Volatile);
                 if (marker.GetValue("Id") is string existing && Guid.TryParseExact(existing, "N", out _)) return "boot:" + existing;

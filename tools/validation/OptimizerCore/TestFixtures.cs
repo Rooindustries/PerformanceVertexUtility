@@ -16,12 +16,20 @@ static class TestFixtures
         {
             prefix = prefix.Length == 0 ? part : prefix + "\\" + part;
             beforeCreate?.Invoke(prefix);
-            var status = RegCreateKeyEx(hive.Handle, prefix, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out var handle, out var disposition);
+            var status = RegCreateKeyEx(Root(hive), prefix, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out var handle, out var disposition);
             if (status != 0) throw new Win32Exception(status);
             new SafeRegistryHandle(handle, true).Dispose();
             if (disposition == 1) created.Add(prefix);
         }
     }
+
+    public static SafeRegistryHandle Root(RegistryKey hive) => hive.Name switch
+    {
+        "HKEY_LOCAL_MACHINE" => new(new IntPtr((int)RegistryHive.LocalMachine), false),
+        "HKEY_CURRENT_USER" => new(new IntPtr((int)RegistryHive.CurrentUser), false),
+        "HKEY_USERS" => new(new IntPtr((int)RegistryHive.Users), false),
+        _ => hive.Handle,
+    };
 
     public static string InheritingRoot(string label)
     {

@@ -18,12 +18,14 @@ sealed class DataRootPrivateHive : IDisposable
     private static readonly IntPtr Users = new(unchecked((int)0x80000003));
     private readonly IntPtr _predefined;
     private IntPtr _key;
+    private readonly string _probe = "RooIndustriesPrivateHive-" + Guid.NewGuid().ToString("N");
     public DataRootPrivateHive(string path, string? localAppData = null)
     {
         _predefined = localAppData is null ? Machine : Users;
         if (localAppData is null) _ = RooIndustries.Optimizer.RuntimeEnvironment.LocalAppData;
         var code = RegLoadAppKeyW(path, out _key, 0xF003F, 1, 0);
         if (code != 0) throw new Win32Exception(code);
+        using (var hive = RegistryKey.FromHandle(new SafeRegistryHandle(_key, false))) hive.CreateSubKey(_probe).Dispose();
         if (localAppData is not null)
         {
             using var hive = RegistryKey.FromHandle(new SafeRegistryHandle(_key, false));
@@ -32,6 +34,14 @@ sealed class DataRootPrivateHive : IDisposable
         }
         code = RegOverridePredefKey(_predefined, _key);
         if (code != 0) { RegCloseKey(_key); throw new Win32Exception(code); }
+    }
+    public bool Mapped
+    {
+        get
+        {
+            using var key = (_predefined == Machine ? Registry.LocalMachine : Registry.Users).OpenSubKey(_probe);
+            return key is not null;
+        }
     }
     public void Dispose()
     {
@@ -228,31 +238,31 @@ static partial class DataFolderChecks
         try
         {
             using var isolated = new DataRootPrivateHive(hive);
+            void Held(string step)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                check(isolated.Mapped, "The scenario's private registry stays in place " + step + ", even after a garbage collection");
+            }
             Legacy(root, ("A.txt", "A"));
             PolicyRootSecurity.Secure(rules, ProtectedFolder.Rules);
-            Collected();
+            Held("once the rules folder is protected");
             var original = RecordedIdentity(rules);
             Exception? failed = null;
             using (new FileStream(Path.Combine(root, "open.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
             {
                 try { PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failed = error; }
             }
-            Collected();
+            Held("after the move fails");
             check(failed is IOException or UnauthorizedAccessException, "The data folder can't be moved into its protected copy while a file in it is open: " + failed?.Message);
             var kept = RecordedIdentity(rules);
             check(original is not null && kept == original && PolicyRootSecurity.IdentityMatches(rules), "After that failed move the rules folder inside it still matches its recorded identity: recorded " + original + ", now " + kept + ", folder matches " + PolicyRootSecurity.IdentityMatches(rules));
             PolicyRootSecurity.Secure(root, DataFolder.Kind);
-            Collected();
+            Held("after the move succeeds");
             check(PolicyRootSecurity.IdentityMatches(rules) && RecordedIdentity(rules) != original, "Once the protected copy is in place, the rules folder's recorded identity follows it: was " + original + ", now " + RecordedIdentity(rules));
         }
         finally { H.Delete(parent); }
         check(!Directory.Exists(parent), "The failed move fixture and its private registry hive are removed");
-    }
-
-    private static void Collected()
-    {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
     }
 
     private static void MarkedRootRecovery(Action<bool, string> check, string damage)
