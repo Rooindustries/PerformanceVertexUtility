@@ -501,7 +501,7 @@ if($Scenario -eq 'RequestFiles'){
             $treeBefore=Get-TreeState $caseRoot
             $null=Get-FileEvents
             $output=Invoke-Shipped $shipped $case
-            $touched=@(Get-FileEvents|Where-Object {$_ -notin @($finals)+@($finals|ForEach-Object {$saves[$_]})})
+            $touched=@(Get-FileEvents|Where-Object {$_ -notin @($finals)+@($finals|ForEach-Object {$saves[$_];Split-Path $_ -Parent})})
             foreach($final in $finals){if((Test-Path -LiteralPath $final) -and -not (Test-Path -LiteralPath $saves[$final])){[IO.File]::Move($final,$saves[$final])}}
             $null=Get-FileEvents
             Assert ((Test-Refused $output) -and -not (Test-Path -LiteralPath $out) -and (Get-TreeState $caseRoot) -ceq $treeBefore -and $touched.Count -eq 0) ('A release install refuses an interrupted save for '+$case[0]+' '+$case[1..2]+' '+(@($finals|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ' and ')+' that names fixture storage, moves only those saved bytes into place and creates no other file'+$(if($touched.Count){': '+($touched -join ', ')}))

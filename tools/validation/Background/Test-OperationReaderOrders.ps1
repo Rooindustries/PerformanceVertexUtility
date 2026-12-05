@@ -18,24 +18,24 @@ New-Item -ItemType Directory -Path $engine -Force | Out-Null
 Copy-Item -Path (Join-Path $Source 'backend/scripts/*.ps1') -Destination $engine
 @'
 param([string[]]$AppId, [switch]$Quiet, [switch]$IncludeAllAppxUsers, [string]$InventoryPath, [string]$FixtureRoot, [switch]$AllowFixtureExecution, [string]$OutputPath)
-$global:RooOrders.acted += , (@($AppId) -join ',')
+$global:OrderState.acted += , (@($AppId) -join ',')
 '{"status":"preview"}'
 '@ | Set-Content -LiteralPath (Join-Path $engine 'New-BulkUninstallPlan.ps1')
 @'
 
-$global:RooOrdersDecide = ${function:Assert-RooIndustriesSavedFixtures}
+$global:OrderDecide = ${function:Assert-RooIndustriesSavedFixtures}
 function Assert-RooIndustriesSavedFixtures([string]$Kind, [string]$Path, $Saved) {
-    $text = $global:RooOrders.text
+    $text = $global:OrderState.text
     Invoke-OrderStep
-    & $global:RooOrdersDecide $Kind $Path $Saved
-    $global:RooOrders.accepted += , $text
+    & $global:OrderDecide $Kind $Path $Saved
+    $global:OrderState.accepted += , $text
     Invoke-OrderStep
 }
 '@ | Add-Content -LiteralPath (Join-Path $engine 'BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'backend/scripts/OperationState.Common.ps1')
 
 function global:Invoke-OrderStep {
-    $state = $global:RooOrders
+    $state = $global:OrderState
     if (-not $state.armed -or $state.busy) { return }
     $state.step++
     foreach ($name in @($state.due[$state.step])) {
@@ -49,7 +49,7 @@ function global:Start-Sleep { Invoke-OrderStep; Microsoft.PowerShell.Utility\Sta
 function global:ConvertFrom-Json {
     param([Parameter(ValueFromPipeline = $true)][string]$InputObject)
     process {
-        if (-not $global:RooOrders.busy) { $global:RooOrders.text = $InputObject }
+        if (-not $global:OrderState.busy) { $global:OrderState.text = $InputObject }
         Invoke-OrderStep
         $InputObject | Microsoft.PowerShell.Utility\ConvertFrom-Json
     }
@@ -69,10 +69,10 @@ foreach ($version in @(
 }
 function Get-VersionName([string]$Text) { @($versions.Keys | Where-Object { $versions[$_].text -ceq $Text })[0] }
 
-$global:RooOrders = @{ armed = $false; busy = $false }
-$global:RooOrders.events = @{
-    'save-new' = { Write-RooIndustriesOperationJson $versions['new'].value $global:RooOrders.final }
-    'save-fixture' = { Write-RooIndustriesOperationJson $versions['fixture'].value $global:RooOrders.final }
+$global:OrderState = @{ armed = $false; busy = $false }
+$global:OrderState.events = @{
+    'save-new' = { Write-RooIndustriesOperationJson $versions['new'].value $global:OrderState.final }
+    'save-fixture' = { Write-RooIndustriesOperationJson $versions['fixture'].value $global:OrderState.final }
 }
 
 function Invoke-Order([string]$Start, [object[]]$Order, [string]$Directory) {
@@ -81,7 +81,7 @@ function Invoke-Order([string]$Start, [object[]]$Order, [string]$Directory) {
     $target = if ($Start -eq 'live') { $final } else { New-RooIndustriesTemporaryPath $final }
     [IO.File]::WriteAllText($target, $versions['old'].text)
     if ($Start -ne 'live') { [IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow.AddMinutes(-1)) }
-    $state = $global:RooOrders
+    $state = $global:OrderState
     $state.final = $final; $state.step = 0; $state.due = @{}; $state.acted = @(); $state.accepted = @(); $state.text = $null
     foreach ($event in @($Order)) {
         if ($event[0] -eq 0) { & $state.events[$event[1]] } else { $state.due[$event[0]] = @($state.due[$event[0]]) + $event[1] }
@@ -129,7 +129,7 @@ try {
         }
     }
 } finally {
-    $global:RooOrders.armed = $false
+    $global:OrderState.armed = $false
     if ([IO.Directory]::Exists($root)) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 Write-Host ("Reader orders: {0} passed, {1} failed." -f $script:passed, $script:failed)
