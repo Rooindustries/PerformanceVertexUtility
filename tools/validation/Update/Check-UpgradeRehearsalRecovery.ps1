@@ -776,8 +776,9 @@ switch($Case){
    for($p=$Node.Parent;$p;$p=$p.Parent){
     if($p -is [Management.Automation.Language.FunctionDefinitionAst] -or $p -is [Management.Automation.Language.FunctionMemberAst]){$p}
     elseif($p -is [Management.Automation.Language.ScriptBlockExpressionAst]){
-     $up=$p.Parent
-     if(-not(($up -is [Management.Automation.Language.CommandAst] -and (($up.InvocationOperator -eq 'Dot' -and [object]::ReferenceEquals($up.CommandElements[0],$p)) -or $up.GetCommandName() -in 'ForEach-Object','%','foreach','Where-Object','?','where')) -or ($up -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $up.Member.Extent.Text -in 'ForEach','Where'))){$p}
+     $c=$p;$up=$p.Parent
+     while($up -and -not($up -is [Management.Automation.Language.CommandAst] -or $up -is [Management.Automation.Language.InvokeMemberExpressionAst] -or $up -is [Management.Automation.Language.ScriptBlockAst])){$c=$up;$up=$up.Parent}
+     if(-not(($up -is [Management.Automation.Language.CommandAst] -and (($up.InvocationOperator -eq 'Dot' -and [object]::ReferenceEquals($up.CommandElements[0],$c)) -or $up.GetCommandName() -in 'ForEach-Object','%','foreach','Where-Object','?','where')) -or ($up -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $up.Member.Extent.Text -in 'ForEach','Where' -and @($up.Arguments) -contains $c))){$p}
     }
    }
   }
