@@ -46,6 +46,7 @@ var
   Index: Integer;
 begin
   Work := ExpandConstant('{param:work}');
+  SetupInstallFolder := Work;
   if ExpandConstant('{param:close}') <> '' then
   begin
     Note('close=' + IntToStr(Ord(CloseWindowlessCopy(ExpandConstant('{param:close}')))));
@@ -72,6 +73,7 @@ begin
     if FolderRegOverride(HKCU, UserKey) <> 0 then RaiseException('Fixture override failed');
     try
       try
+        SetupInstallFolder := ExtractFileDir(RemoveBackslashUnlessRoot(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}')));
         Block := SetupEnvironment(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}'), '');
         SaveStringToFile(Work + '\folder-block.txt', Block, False);
         Note('folder refused=0');

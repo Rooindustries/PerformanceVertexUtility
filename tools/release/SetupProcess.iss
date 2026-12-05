@@ -109,6 +109,7 @@ function FolderLongPath(Path: String; Buffer: String; Size: DWORD): DWORD; exter
 
 var
   SetupFolderRefusal: String;
+  SetupInstallFolder: String;
 
 procedure RefuseSetupUserFolder;
 begin
@@ -201,6 +202,8 @@ var
   Token: THandle;
   Size: DWORD;
 begin
+  if SetupInstallFolder = '' then
+    RaiseException('Setup checked the AppData folders before it knew its install folder.');
   Token := 0;
   if not OpenProcessToken(GetCurrentProcess, 8, Token) then
     RaiseException('Windows could not read the setup user token.');
@@ -230,7 +233,7 @@ begin
   if ProcessorArchitecture = paX86 then Architecture := 'x86';
   Result :=
     EnvironmentEntry('ALLUSERSPROFILE', ExpandConstant('{commonappdata}')) +
-    EnvironmentEntry('APPDATA', SetupUserFolder(Profile, True, ExtractFileDir(RemoveBackslashUnlessRoot(TempFolder)))) +
+    EnvironmentEntry('APPDATA', SetupUserFolder(Profile, True, SetupInstallFolder)) +
     EnvironmentEntry('CommonProgramFiles', ExpandConstant('{commoncf64}')) +
     EnvironmentEntry('CommonProgramFiles(x86)', ExpandConstant('{commoncf32}')) +
     EnvironmentEntry('CommonProgramW6432', ExpandConstant('{commoncf64}')) +
@@ -247,7 +250,7 @@ begin
     EnvironmentEntry('DriverData', ExpandConstant('{sys}\Drivers\DriverData')) +
     EnvironmentEntry('HOMEDRIVE', Drive) +
     EnvironmentEntry('HOMEPATH', Copy(Profile, Length(Drive) + 1, Length(Profile))) +
-    EnvironmentEntry('LOCALAPPDATA', SetupUserFolder(Profile, False, ExtractFileDir(RemoveBackslashUnlessRoot(TempFolder)))) +
+    EnvironmentEntry('LOCALAPPDATA', SetupUserFolder(Profile, False, SetupInstallFolder)) +
     EnvironmentEntry('NUMBER_OF_PROCESSORS', MachineEnvironment('NUMBER_OF_PROCESSORS', IntToStr(GetActiveProcessorCount($FFFF)))) +
     EnvironmentEntry('OS', MachineEnvironment('OS', 'Windows_NT')) +
     EnvironmentEntry('PATH', ExpandConstant('{sys};{win};{sys}\Wbem;{sys}\WindowsPowerShell\v1.0')) +

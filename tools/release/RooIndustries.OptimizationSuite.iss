@@ -269,6 +269,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  SetupInstallFolder := ExpandConstant('{app}');
   if not ProtectInstallFolder then
   begin
     Result := SetupFolderRefusal + ' No files were changed.';
@@ -352,6 +353,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    SetupInstallFolder := ExpandConstant('{app}');
     Code := 1;
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),

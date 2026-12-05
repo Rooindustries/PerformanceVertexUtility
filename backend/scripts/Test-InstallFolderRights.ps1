@@ -120,7 +120,7 @@ try {
     Uninstall $clean
 
     $dev=Join-Path $parent 'dev'
-    New-Item -ItemType Directory -Path (Join-Path $dev 'backend')|Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $dev 'backend'),(Join-Path $dev 'setup')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts') -Destination (Join-Path $dev 'backend\scripts') -Recurse
     foreach($site in @(@('GameTuneSession.Common.ps1','Resolve-RooIndustriesGameTuneStateRoot'),@('ProcessGovernor.Common.ps1','Resolve-RooIndustriesProcessGovernorStateRoot'),@('ProcessPolicy.Common.ps1','Resolve-RooIndustriesProcessPolicyStateRoot'))){
         $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('try{. '''+(Join-Path $dev ('backend\scripts\'+$site[0]))+''';'+$site[1]+' '''';''USED''}catch{$_.Exception.Message}') 2>&1|Out-String
@@ -129,7 +129,7 @@ try {
     $ErrorActionPreference='Continue'
     $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $dev 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $dev -StatePath (Join-Path $dev 'setup\governor-suspended.json') 2>&1|Out-String
     $ErrorActionPreference='Stop'
-    Check ($LASTEXITCODE -ne 0 -and $text -like '*because its install folder is not protected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
+    Check ($LASTEXITCODE -ne 0 -and ($text -replace '\s') -like '*becauseitsinstallfolderisnotprotected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
 } finally {
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){Uninstall $app.FullName}
     if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}
