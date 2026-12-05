@@ -159,7 +159,7 @@ $script:defender=Get-HarnessDefender
 Check 'Defender real-time and behavior monitoring are on' $script:defender ($script:defender.realTime -and $script:defender.behavior)
 $stateEntry=Save-RehearsalState $paths $roots $exe
 Save 'state-journal.json' @{stateId=$stateEntry.id;ledger=$script:Harness.LedgerPath;paths=$stateEntry.metadata.paths}
-$status='fail';$installAttempted=$false;$pending=$null;$runError=$null
+$status='fail';$installAttempted=$false;$pending=$null;$runError=$null;$old=$null;$oldApp=$null
 try{
  Suspend-RehearsalState $stateEntry
  Initialize-RehearsalRoots $stateEntry $data
@@ -255,7 +255,7 @@ try{
  $pendingPath=Join-Path $updates 'pending-install.json'
  $pending=[IO.File]::ReadAllText((Get-HarnessLongPath $pendingPath))|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
  Check 'real updater pending record matches both versions' $pending ($pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $NewVersion -and $pending.logPath -ieq (Join-Path $updates ('install-'+$NewVersion+'.log')))
- if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'};$script:oldClosed=[DateTime]::UtcNow
+ if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'}
  $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed
  Attach;Follow;Settings;$updated=WaitStatus ('Updated to version '+$NewVersion) 120;Start-Sleep -Seconds 3;Stop-Recording;Shot 'after-new-settings'
  Check 'new version relaunched with the updated banner' @{status=$updated;pid=$script:app.Id;path=$script:app.Path} ($updated -ceq ('Updated to version '+$NewVersion) -and $script:app.Path -ieq $exe)
@@ -309,7 +309,7 @@ try{
   if(-not$final){$final=Confirm-RehearsalPreset $stateEntry.metadata.preset;foreach($reason in $final.errors){$cleanup.Add($reason)}}
   $rows=@($script:preset.rows);for($i=0;$i -lt $final.values.Count;$i++){$rows[$i].final=$final.values[$i]};$script:preset.keyFinal=$final.key
  }
- try{$defender=Compare-HarnessDefender $script:defender $(if($script:oldClosed){$script:oldClosed}else{$script:installPressed});Save 'defender.json' $defender;$script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures}});Save 'checks.json' @($script:checks);foreach($reason in $defender.failures){$cleanup.Add($reason)}}catch{$cleanup.Add('Defender could not be read: '+$_.Exception.Message)}
+ try{$defender=Compare-HarnessDefender $script:defender @{version=$OldVersion;images=@($install,$old);app=$oldApp};Save 'defender.json' $defender;$script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures}});Save 'checks.json' @($script:checks);foreach($reason in $defender.failures){$cleanup.Add($reason)}}catch{$cleanup.Add('Defender could not be read: '+$_.Exception.Message)}
  $installed=$(try{Test-HarnessPath $uninstallKey}catch{$cleanup.Add('The installation could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $installExists=$(try{Test-HarnessPath $install}catch{$cleanup.Add('The installation folder could not be checked: '+$_.Exception.Message);'not read: '+$_.Exception.Message})
  $restored=[bool]($stateEntry.metadata.restored -and $stateEntry.state -ceq 'restored')

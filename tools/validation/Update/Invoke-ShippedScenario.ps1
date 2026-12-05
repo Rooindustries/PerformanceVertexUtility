@@ -432,10 +432,10 @@ function RestoreFreshP5Installation{
  $script:freshP5Installed=$false
 }
 if($HarnessOnly){return}
-$script:defender=$null;$script:upgradeStarted=$null;$script:oldClosed=$null;$script:oldFrom=$null
+$script:defender=$null;$script:defenderOld=$null
 try{
  Receipt
- $defenderStart=[DateTime]::UtcNow;$script:defender=Get-HarnessDefender
+ $script:defender=Get-HarnessDefender
  Check 'Defender real-time and behavior monitoring are on' $script:defender ($script:defender.realTime -and $script:defender.behavior)
  switch($Part){
   'p2'{
@@ -443,12 +443,12 @@ try{
    Save 'as-found-updates.json' @(UpdateFiles)
    Initialize-HarnessCache $updates @($release.payload.version,($release.payload.version.Split('-')[0]+'-alpha'))
    Uninstall
-   Wizard $OldInstaller 'baseline' $OldVersion
+   $baselineFrom=[DateTime]::UtcNow;Wizard $OldInstaller 'baseline' $OldVersion
+   $script:defenderOld=@{version=$OldVersion;from=$baselineFrom;images=@($install)+@($script:setupReceipts.Identity.imagePath)}
    SeedTester
-   $oldApp=$script:owned
+   $oldApp=$script:owned;$script:defenderOld.app=$oldApp
    $published=DownloadPublished
    $script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
-   $script:upgradeStarted=[DateTime]::UtcNow
    try{Wizard $published 'published' $release.payload.version}catch{
     if(-not$CandidateInstaller -or $_.Exception.Message -notlike 'SmartScreen shown;*'){throw}
     Save 'candidate-smartscreen-release-fact.json' @{shown=$true;action='owned launcher canceled; SmartScreen was never clicked';candidate=$published}
@@ -459,7 +459,6 @@ try{
     Wizard $published 'published-without-motw' $release.payload.version
     $script:setupLogs['published']=$script:setupLogs['published-without-motw']
    }
-   $script:oldClosed=$(try{$oldApp.process.ExitTime.ToUniversalTime()}catch{$null})
    Check 'installer closed old app automatically' $oldApp.Identity (-not(Test-OwnedProcess $oldApp))
    $script:governorStarted=$true
    WaitFor {(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 70 'enabled governor resumes'|Out-Null
@@ -482,12 +481,14 @@ try{
     $CandidateInstaller='';$item=$release.liveRelease.installer;$publishedBaseline=DownloadPublished
     if((Get-HarnessFileSha256 $publishedBaseline) -cne (Get-HarnessFileSha256 $OldInstaller)){throw 'Live baseline bytes differ from the supplied verified baseline.'}
    }finally{$CandidateInstaller=$candidateInput;$item=$candidateMetadata}
-   Wizard $publishedBaseline 'published-baseline' $OldVersion;SeedTester
+   $baselineFrom=[DateTime]::UtcNow;Wizard $publishedBaseline 'published-baseline' $OldVersion
+   $script:defenderOld=@{version=$OldVersion;from=$baselineFrom;images=@($install)+@($script:setupReceipts.Identity.imagePath)}
+   SeedTester
    $folder=Join-Path $updates $release.payload.version
    New-HarnessDirectory $folder 'candidate-ota-cache' 'invocation'|Out-Null
    $candidate=Join-Path $folder ([IO.Path]::GetFileName($CandidateInstaller));Copy-HarnessFile $CandidateInstaller $candidate 'candidate-ota-cache' 'invocation'|Out-Null
-   $oldApp=$script:owned;$script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
-   $script:appLogCursor=Get-ShippedLogCursor $logPath;$script:installPressed=[DateTime]::UtcNow;$script:upgradeStarted=$script:installPressed;Start-ProcessTrace -Anchor $oldApp|Out-Null
+   $oldApp=$script:owned;$script:defenderOld.app=$oldApp;$script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
+   $script:appLogCursor=Get-ShippedLogCursor $logPath;$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
    $result=Get-HarnessOutputPath $directory 'handoff.json'
    $env:ROO_HARNESS_NONCE=$nonce
    $arguments='--installer-handoff "'+$exe+'" '+$script:app.Id+' "'+$candidate+'" '+$release.payload.version+' '+$item.size+' '+$item.sha256+' "'+$updates+'" "'+$result+'"'
@@ -505,7 +506,7 @@ try{
    Check 'pending record has exact shipped fields and values' $pending (($fields -join ',') -ceq 'fromVersion,logPath,startedAtUtc,toVersion' -and $pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $release.payload.version -and $pending.logPath -ceq $handoff.pending.LogPath)
    Check 'stand-in uses exact pending schema and installer launch' $handoff ($handoff.pending.FromVersion -eq $OldVersion -and $handoff.pending.ToVersion -eq $release.payload.version -and $handoff.Arguments -ceq ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$handoff.pending.LogPath+'" /ROORELAUNCH=1 /ROOWAITPID='+$oldApp.Identity.pid) -and -not$handoff.UseShellExecute)
    if(-not$script:app.CloseMainWindow()){throw 'Owned app refused a clean window close'}
-   if(-not$script:app.WaitForExit(20000)){throw 'Owned app did not close cleanly'};$script:oldClosed=[DateTime]::UtcNow
+   if(-not$script:app.WaitForExit(20000)){throw 'Owned app did not close cleanly'}
    Check 'stand-in closes the owned app cleanly' $oldApp.Identity $script:app.HasExited
    $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed
    Attach;Settings;$updated=WaitStatus ('Updated to version '+$release.payload.version) 90;Shot 'candidate-ota-updated'
@@ -515,23 +516,26 @@ try{
    Versions;Payload;Preservation;GovernorVerified;Current $true;SavedRuleReadback;AppLog
   }
   'release-reset'{
-   $script:oldFrom=[DateTime]::UtcNow
+   $script:defenderOld=@{version=$OldVersion;from=[DateTime]::UtcNow;images=@($install)}
    Wizard $OldInstaller 'end-state-published' $OldVersion
+   $script:defenderOld.images+=@($script:setupReceipts.Identity.imagePath)
    Check 'published end-state version installed' @{version=Version;expected=$OldVersion} ((Version) -ceq $OldVersion)
   }
   'p3-alpha'{
    if(-not$AlphaInstaller -or -not$AlphaVersion){throw 'p3-alpha requires AlphaInstaller and AlphaVersion.'}
    $script:governorStarted=$true
+   $script:defenderOld=@{version=$release.payload.version;images=@($install)}
    Wizard $AlphaInstaller 'alpha' $AlphaVersion
+   $script:defenderOld.images+=@($script:setupReceipts.Identity.imagePath)
    Preservation
    Check 'alpha installed over newer beta' @{version=Version;log=$script:setupLogs['alpha']} ((Version) -eq $AlphaVersion) 'alpha-setup.log'
   }
   'p3'{
-   $script:governorStarted=$true
+   $script:governorStarted=$true;$script:defenderOld=@{version=$release.payload.version;images=@($install)}
    Check 'startup release cache is empty' @(UpdateFiles) ((ReleaseCacheEmpty))
    Governor 'Resume'|Out-Null
    WaitFor {(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 60 'governor running before OTA'|Out-Null
-   Launch
+   Launch;$script:defenderOld.app=$script:owned
    $launched=[DateTime]::UtcNow
    WaitFor {@(Texts) -contains 'Start here'} 90 'alpha Home'|Out-Null
    $until=[DateTime]::UtcNow.AddSeconds(80);$download=$null
@@ -670,8 +674,7 @@ try{
  Save 'process-starts.json' @(ProcessStarts)
  if($script:defender){
   try{
-   $newFrom=if($Part -in 'p2','p2b'){if($script:oldClosed){$script:oldClosed}else{$script:upgradeStarted}}else{$defenderStart}
-   $defender=Compare-HarnessDefender $script:defender $newFrom $script:oldFrom;Save 'defender.json' $defender
+   $defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender
    $script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures};evidence='defender.json'})
    foreach($reason in $defender.failures){$script:cleanupErrors.Add($reason)}
   }catch{$script:cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}

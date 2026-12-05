@@ -29,6 +29,23 @@ $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
 $refusals=@('Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.')
+$reasons=@(
+ ,@("This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation.")
+ ,@('This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.')
+ ,@('Office was not detected. You can save this choice before installing it.')
+ ,@('This Windows service is not installed.')
+ ,@('This Windows task is not installed.')
+ ,@("Windows links this file to other copies, so its permissions can't be changed safely here.")
+ ,@('The current adapter does not expose this option. You can save a choice for a compatible adapter.')
+ ,@('No devices expose this setting.')
+ ,@('',' is not installed on this PC.')
+ ,@('This is a Windows driver. It cannot be started or stopped while Windows is running: ','')
+ ,@("Windows doesn't let administrators change the ",' of this service: ','')
+ ,@('',' is not available with this Windows version.')
+ ,@('This legacy Edge setting is not available with Chromium Edge installed.')
+ ,@('Microsoft Defender Antivirus is not available with its service stopped. Windows stops it when another antivirus takes over.')
+)
+$reasonPatterns=@($reasons|ForEach-Object {'^'+((@($_)|ForEach-Object {[regex]::Escape($_)}) -join '[^\r\n]+')+'$'})
 $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
 $app=$null;$appPid=$null;$defender=$null;$watch=@()
@@ -46,6 +63,7 @@ function Helpers{
 }
 try{
  foreach($text in $refusals){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this refusal: '+$text)}}
+ foreach($text in @($reasons|ForEach-Object {$_}|Where-Object {$_})){if(-not(Select-String -Path (Join-Path $Source 'backend\native\Optimizer.Core\*.cs'),(Join-Path $Source 'backend\native\Optimizer.Core\*.ps1'),(Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\ViewModels\WindowsTweaksViewModel.cs') -SimpleMatch -CaseSensitive -Pattern $text -Quiet)){throw ('The product no longer states this reason: '+$text)}}
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
  Ensure-HarnessOutputDirectory (Join-Path $Source 'backend\bin')
@@ -100,27 +118,31 @@ try{
  $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
  $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
  $unread=@($notRead|Where-Object {$_ -notin $refused})
+ $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {$text=$_;@($reasonPatterns|Where-Object {$text -cmatch $_}).Count})[0]}})
+ $unexplained=@($unavailable|Where-Object {-not$_.reason})
  $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
  $helpers=@(if($watch.Count -eq 2 -and $appPid){Helpers})
  $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
- $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
+ $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;unavailable=$unavailable.Count;unavailableWithoutReason=$unexplained.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
  foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}
  $evidence.unread=@($unread|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
  $evidence.statedRefusals=@($refused|ForEach-Object {$texts=$_.texts;[ordered]@{id=$_.id;name=$texts[0];message=@($refusals|Where-Object {$texts -ccontains $_})[0]}})
+ $evidence.unavailable=$unavailable
  $evidence.helperOutputFailures=@($broken|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
  $evidence.helpers=$helpers
  if($rows.Count -ne $evidence.expected){$evidence.failures.Add('Read '+$rows.Count+' of '+$evidence.expected+' rows.')}
  if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result and no refusal the product states.')}
+ if($unexplained.Count){$evidence.failures.Add([string]$unexplained.Count+' rows say Not available here without a reason the product states: '+(($unexplained|ForEach-Object {$_.row}) -join '; ')+'.')}
  if($broken.Count){$evidence.failures.Add([string]$broken.Count+' rows show empty, truncated or failed helper output; '+$empty.Count+' of them got empty output.')}
  if($appPid -and $watch.Count -eq 2 -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
  if($unfinished.Count){$evidence.failures.Add([string]$unfinished.Count+' of '+$helpers.Count+' helper processes did not finish: '+(($unfinished|ForEach-Object {'pid '+$_.pid+' exit '+$(if($null -eq $_.exit){'none'}else{$_.exit})}) -join ', ')+'.')}
  foreach($id in $watch){try{Unregister-Event -SourceIdentifier $id;Remove-Event -SourceIdentifier $id -ErrorAction SilentlyContinue}catch{$evidence.failures.Add($_.Exception.Message)}}
  if($defender){
-  try{$evidence.defender=Compare-HarnessDefender $defender $started;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
+  try{$evidence.defender=Compare-HarnessDefender $defender;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
  }
  $status=$(if($evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status
  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' refused='+$refused.Count+' helperOutputFailures='+$broken.Count+' unfinishedHelpers='+$unfinished.Count+'/'+$helpers.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)
+ Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' refused='+$refused.Count+' unavailable='+$unavailable.Count+' unexplained='+$unexplained.Count+' helperOutputFailures='+$broken.Count+' unfinishedHelpers='+$unfinished.Count+'/'+$helpers.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)
 }
 if($status -ne 'pass'){exit 1}

@@ -757,22 +757,57 @@ function Get-HarnessDefender{
  $status=Get-MpComputerStatus
  @{readUtc=[DateTime]::UtcNow.ToString('o');product=[string]$status.AMProductVersion;engine=[string]$status.AMEngineVersion;signatures=[string]$status.AntivirusSignatureVersion;realTime=[bool]$status.RealTimeProtectionEnabled;behavior=[bool]$status.BehaviorMonitorEnabled;tamper=[bool]$status.IsTamperProtected;detections=@(Get-MpThreatDetection|ForEach-Object {[string]$_.DetectionID})}
 }
-function Compare-HarnessDefender($Before,$NewVersionFrom,$OldVersionFrom){
+$script:HarnessReleaseThreats=@{'0.11.2-beta'=@('Behavior:Win32/PShellCobStager.A')}
+function Get-HarnessDetectionRoot($Resources,$Events,$Roots){
+ $process=@(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^process:_pid:(\d+),ProcessStart:(\d+)$')}|Where-Object Success)
+ if($process.Count -ne 1){return $null}
+ $id=[int]$process[0].Groups[1].Value;$born=[long]$process[0].Groups[2].Value
+ $self=@($Roots|Where-Object {$_.identity.pid -eq $id -and [long]$_.identity.creationTimeFileTimeUtc -eq $born})
+ if($self.Count){return $self[0].identity}
+ $birth=Get-HarnessBirthMatch $Events $id $born
+ if(-not$birth.unique){return $null}
+ $cursor=$birth.matches[0]
+ for($hop=0;$hop -lt 64;$hop++){
+  $parent=[int]$cursor.identity.parentProcessId;$time=[long]$cursor.identity.timeCreatedFileTimeUtc
+  $starts=@($Events|Where-Object {$_.identity.processId -eq $parent -and [long]$_.identity.timeCreatedFileTimeUtc -le $time}|Sort-Object {[long]$_.identity.timeCreatedFileTimeUtc} -Descending)
+  foreach($root in @($Roots|Where-Object {$_.identity.pid -eq $parent -and [long]$_.identity.creationTimeFileTimeUtc -le $time})){
+   $rootBorn=[long]$root.identity.creationTimeFileTimeUtc
+   if(-not@($starts|Where-Object {[long]$_.identity.timeCreatedFileTimeUtc -gt $rootBorn+100000000}).Count){return $root.identity}
+  }
+  if(-not$starts.Count){return $null}
+  $cursor=$starts[0]
+ }
+ return $null
+}
+function Compare-HarnessDefender($Before,$Old=$null){
  Start-Sleep -Seconds 15
  $after=Get-HarnessDefender
  $start=[DateTime]::Parse($Before.readUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
+ $events=@();$roots=@();$threats=@();$from=$start;$until=$null
+ if($Old){
+  Receive-ProcessTrace
+  if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
+  if($Old.app){if($Old.app.process.HasExited){$until=$Old.app.process.ExitTime.ToUniversalTime()}}elseif($Old.until){$until=([DateTime]$Old.until).ToUniversalTime()}
+  $threats=@($script:HarnessReleaseThreats[[string]$Old.version])
+  $images=@($Old.images|Where-Object {$_}|ForEach-Object {[string]$_})
+  $entries=@(Get-HarnessEntries|Where-Object nonce -CEQ $script:Harness.Nonce)
+  $events=@($entries|Where-Object kind -EQ 'trace')
+  $roots=@($entries|Where-Object {$_.kind -eq 'process' -and $_.identity.imagePath -and [long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and (-not$until -or [long]$_.identity.creationTimeFileTimeUtc -le $until.ToFileTimeUtc())}|Where-Object {$image=[string]$_.identity.imagePath;@($images|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count})
+ }
  $names=@{};foreach($threat in @(Get-MpThreat)){$names[[string]$threat.ThreatID]=[string]$threat.ThreatName}
  $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
   $at=if($_.InitialDetectionTime){([DateTime]$_.InitialDetectionTime).ToUniversalTime()}else{$null}
-  $phase=if(-not$at -or $at -lt $start){'unattributed'}elseif($OldVersionFrom -and $at -ge $OldVersionFrom){'oldVersion'}elseif($NewVersionFrom -and $at -ge $NewVersionFrom){'newVersion'}else{'oldVersion'}
-  @{phase=$phase;id=[string]$_.DetectionID;threat=$names[[string]$_.ThreatID];threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess}
+  $name=$names[[string]$_.ThreatID]
+  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots}
+  $reason=if(-not$at -or $at -lt $start){'it has no detection time after the first Defender read'}elseif(-not$Old){'this run has no old release'}elseif($at -lt $from -or ($until -and $at -gt $until)){'it is outside the old release''s phase'}elseif($threats -cnotcontains $name){'this threat is not recorded for '+$Old.version}elseif(-not$root){'its process does not descend from a '+$Old.version+' process'}else{''}
+  @{old=-not$reason;reason=$reason;id=[string]$_.DetectionID;threat=$name;threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess;oldRoot=$root}
  })
- $old=@($rows|Where-Object phase -eq 'oldVersion')
+ $old=@($rows|Where-Object old)
  $failures=@(
   foreach($read in @($Before,$after)){if(-not($read.realTime -and $read.behavior)){'Defender real-time or behavior monitoring was off at '+$read.readUtc+'.'}}
-  foreach($row in @($rows|Where-Object phase -ne 'oldVersion')){'Defender '+$row.phase+' detection '+$row.threat+' at '+$row.utc+' on '+$row.process+'.'}
+  foreach($row in @($rows|Where-Object {-not$_.old})){'Defender detection '+$row.threat+' at '+$row.utc+' on '+$row.process+' fails the run: '+$row.reason+'.'}
  )
- @{before=$Before;after=$after;newVersionFrom=$(if($NewVersionFrom){([DateTime]$NewVersionFrom).ToString('o')});oldVersionFrom=$(if($OldVersionFrom){([DateTime]$OldVersionFrom).ToString('o')});detections=$rows;oldVersion=@{count=$old.Count;names=@($old|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
+ @{before=$Before;after=$after;oldRelease=$(if($Old){@{version=[string]$Old.version;from=$from.ToString('o');until=$(if($until){$until.ToString('o')});images=$images;threats=$threats;roots=@($roots|ForEach-Object identity)}});detections=$rows;oldVersion=@{count=$old.Count;names=@($old|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
 }
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){
  $stream=[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
