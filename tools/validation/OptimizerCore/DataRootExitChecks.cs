@@ -227,7 +227,7 @@ static partial class DataFolderChecks
             }
             var described = new DirectoryInfo(system).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
             var common = Path.Combine(ChildEnv.RepoRoot(), "backend", "scripts", "BrandCompatibility.Common.ps1");
-            var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". $env:ROO_COMMON; Get-RooIndustriesFolderProblem $env:ROO_FOLDER\"", env: new() { ["ROO_COMMON"] = common, ["ROO_FOLDER"] = system });
+            var (_, scripted) = H.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \". $env:ROO_INDUSTRIES_COMMON; Get-RooIndustriesFolderProblem $env:ROO_INDUSTRIES_FOLDER\"", env: new() { ["ROO_INDUSTRIES_COMMON"] = common, ["ROO_INDUSTRIES_FOLDER"] = system });
             check(PolicyRootSecurity.Problem(system, DataFolder.Kind, deep: false) == "the folder owner is not Administrators" && scripted.Trim() == "it is not owned by Administrators",
                 "A protected folder owned by SYSTEM isn't trusted, by the app or by its scripts, for its owner alone: " + scripted.Trim() + " " + described);
 

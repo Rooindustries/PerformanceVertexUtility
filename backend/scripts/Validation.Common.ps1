@@ -255,16 +255,16 @@ function Invoke-RooIndustriesStandard([string]$Script,[hashtable]$Values) {
     $result=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-standard-'+[Guid]::NewGuid().ToString('N')+'.txt')
     $Values=$Values+@{RESULT=$result}
     $body='$ErrorActionPreference=''Stop'';try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
-    $body+=';[IO.File]::WriteAllText($env:ROO_STANDARD_RESULT+''.tmp'',$outcome);[IO.File]::Move($env:ROO_STANDARD_RESULT+''.tmp'',$env:ROO_STANDARD_RESULT)'
+    $body+=';[IO.File]::WriteAllText($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$outcome);[IO.File]::Move($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$env:ROO_INDUSTRIES_STANDARD_RESULT)'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
     $system=[Environment]::SystemDirectory
     $inner=(Join-Path $system 'conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded
-    foreach($name in $Values.Keys){Set-Item -LiteralPath ('env:ROO_STANDARD_'+$name) -Value $Values[$name]}
+    foreach($name in $Values.Keys){Set-Item -LiteralPath ('env:ROO_INDUSTRIES_STANDARD_'+$name) -Value $Values[$name]}
     try {
         Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while(-not [IO.File]::Exists($result) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
-    } finally {foreach($name in $Values.Keys){Remove-Item -LiteralPath ('env:ROO_STANDARD_'+$name)}}
+    } finally {foreach($name in $Values.Keys){Remove-Item -LiteralPath ('env:ROO_INDUSTRIES_STANDARD_'+$name)}}
     if(-not [IO.File]::Exists($result)){throw 'The standard-token helper did not report.'}
     $text=[IO.File]::ReadAllText($result)
     [IO.File]::Delete($result)

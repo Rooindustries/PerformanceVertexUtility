@@ -47,7 +47,7 @@ function Invoke-HeldHost($Site,[string]$Signal,[string]$Root){
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while(-not (Test-Path -LiteralPath ($Signal+'.held')) -and -not $process.HasExited -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
         $paused=Test-Path -LiteralPath ($Signal+'.held')
-        $during=Invoke-RooIndustriesStandard 'Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME' @{PATH=$Root;NAME=(Split-Path $Root -Leaf)+'-away'}
+        $during=Invoke-RooIndustriesStandard 'Rename-Item -LiteralPath $env:ROO_INDUSTRIES_STANDARD_PATH -NewName $env:ROO_INDUSTRIES_STANDARD_NAME' @{PATH=$Root;NAME=(Split-Path $Root -Leaf)+'-away'}
     } finally {[IO.File]::WriteAllText($Signal+'.release','')}
     if(-not $process.WaitForExit(90000)){$process.Kill();throw ($Site.label+' did not finish after its pause')}
     $result=$output.Result|ConvertFrom-Json
@@ -92,8 +92,8 @@ try {
         $trusted=Invoke-Host $site.action $site.fields
         Check ($trusted.message -notlike ('*'+$site.refusal+'*')) ($site.label+' trusts the real protected folder: '+$trusted.message)
     }
-    $replace='Rename-Item -LiteralPath $env:ROO_STANDARD_PATH -NewName $env:ROO_STANDARD_NAME'
-    $replace+='; foreach($file in $env:ROO_STANDARD_FILES -split ''\|''){$path=Join-Path $env:ROO_STANDARD_PATH $file'
+    $replace='Rename-Item -LiteralPath $env:ROO_INDUSTRIES_STANDARD_PATH -NewName $env:ROO_INDUSTRIES_STANDARD_NAME'
+    $replace+='; foreach($file in $env:ROO_INDUSTRIES_STANDARD_FILES -split ''\|''){$path=Join-Path $env:ROO_INDUSTRIES_STANDARD_PATH $file'
     $replace+='; [IO.Directory]::CreateDirectory((Split-Path $path))|Out-Null; [IO.File]::WriteAllText($path,''{}'')}'
     $swapped=Invoke-RooIndustriesStandard $replace @{PATH=$real;NAME=(Split-Path $away -Leaf);FILES=$siteFiles -join '|'}
     Check ($swapped -eq 'DONE' -and (Get-Item -LiteralPath $real).GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) ('The data folder is replaced while the app is stopped: '+$swapped)
