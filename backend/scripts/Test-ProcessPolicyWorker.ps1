@@ -360,7 +360,6 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $resumed=Worker 'Resume'
     Assert ($resumed.worker.hostRunning -eq $true -and $resumed.enabled -and -not $resumed.paused -and $null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $third) $wanted)} 10)) 'Start governor enables the task and re-applies the rules'
 
-    # (c, continued) a task put back on and started by Task Scheduler with rules its account cannot read
     $account=[Security.Principal.SecurityIdentifier]::new((Get-RooIndustriesOperationOwner).userSid)
     $restart={param([string]$Path,[string]$Rights,[string]$Label)
         Disable-ScheduledTask -TaskName $taskName|Out-Null
