@@ -219,11 +219,12 @@ function Test-ScenarioClaimsGameBackupFirst {
     $probe=Start-Probe $path
     $repo=New-ClaimsRepo
     $hookScripts=New-ClaimsScriptFixture $repo $true
+    $session=New-ClaimsSessionFixture
     $state=Join-Path $repo 'backend\state'
     $sessions=Join-Path $state 'game-tune-sessions'
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
     [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'60000')
-    $child=Start-ClaimsChild '$scriptsRoot=$hookScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;hookScripts=$hookScripts}
+    $child=Start-ClaimsChild '$scriptsRoot=$hookScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -FixtureDataRoot $sessionData -FixtureMarkerKey $sessionKey -AllowFixtureExecution) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;hookScripts=$hookScripts;sessionData=$session.FixtureDataRoot;sessionKey=$session.FixtureMarkerKey}
     $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
     $ready=Wait-Until {$null -ne (& $recorded)} 90 100
     Note 'secondsToRecordedSession' $ready
@@ -244,6 +245,17 @@ function Test-ScenarioClaimsGameBackupFirst {
     Assert ($stopped.status -eq 'completed' -and $stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo finds the killed session through its backup and ends restored'
 }
 
+function New-ClaimsSessionFixture {
+    $id=[Guid]::NewGuid().ToString('N')
+    $folder=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-claims-session-'+$id)
+    $key='Software\RooIndustriesClaimsFixture-'+$id
+    $owned=@{key=$false}
+    $script:cleanups.Add({if($owned.key){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)};if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}.GetNewClosure())
+    New-RooIndustriesFixtureFolder $folder
+    $owned.key=New-RooIndustriesOwnedMachineKey $key
+    return @{FixtureDataRoot=(Join-Path $folder 'data');FixtureMarkerKey=$key;AllowFixtureExecution=$true}
+}
+
 function New-ClaimsScriptFixture([string]$Repo,[bool]$TestHooks){
     $backend=Join-Path $Repo 'backend'
     Copy-Item -LiteralPath $scriptsRoot -Destination $backend -Recurse
@@ -258,12 +270,13 @@ function Test-ScenarioClaimsProductionPause {
     $probe=Start-Probe (Copy-Probe $name)
     $repo=New-ClaimsRepo
     $fixtureScripts=New-ClaimsScriptFixture $repo $false
+    $session=New-ClaimsSessionFixture
     $state=Join-Path $repo 'backend\state'
     $sessions=Join-Path $state 'game-tune-sessions'
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
     [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'60000')
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    $child=Start-ClaimsChild '$scriptsRoot=$fixtureScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;fixtureScripts=$fixtureScripts}
+    $child=Start-ClaimsChild '$scriptsRoot=$fixtureScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -FixtureDataRoot $sessionData -FixtureMarkerKey $sessionKey -AllowFixtureExecution) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;fixtureScripts=$fixtureScripts;sessionData=$session.FixtureDataRoot;sessionKey=$session.FixtureMarkerKey}
     $finished=$child.process.WaitForExit(15000)
     Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error}))
     $result=Wait-ClaimsChild $child 1
@@ -272,7 +285,7 @@ function Test-ScenarioClaimsProductionPause {
     $backups=@(Get-ChildItem -LiteralPath $sessions -Filter 'backup.json' -Recurse -File)
     $backup=[IO.File]::ReadAllText($backups[0].FullName)|ConvertFrom-Json
     Assert (@($backup.snapshots).Count -eq 1 -and $backup.snapshots[0].processId -eq $probe.Id -and $backup.snapshots[0].originalPriorityClass -eq 'Normal' -and $backup.snapshots[0].proposedPriorityClass -eq 'AboveNormal') 'The production proof retains the real priority backup and its exact probe identity'
-    $stopped=Read-ClaimsOutput (& (Join-Path $fixtureScripts 'Stop-GameTuneSession.ps1') -SessionPath $result.sessionPath -BackupPath $result.backupManifestPath -StateRoot $state -ConfirmApply)
+    $stopped=Read-ClaimsOutput (& (Join-Path $fixtureScripts 'Stop-GameTuneSession.ps1') -SessionPath $result.sessionPath -BackupPath $result.backupManifestPath -StateRoot $state -ConfirmApply @session)
     Assert ($stopped.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo restores the real production probe from its exact session backup'
 }
 
