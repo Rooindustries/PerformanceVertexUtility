@@ -252,7 +252,7 @@ function New-ClaimsSessionFixture {
     $owned=@{key=$false}
     $script:cleanups.Add({if($owned.key){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)};if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}.GetNewClosure())
     New-RooIndustriesFixtureFolder $folder
-    $owned.key=New-RooIndustriesOwnedMachineKey $key
+    $owned.key=New-RooIndustriesOwnedKey $key
     return @{FixtureDataRoot=(Join-Path $folder 'data');FixtureMarkerKey=$key;AllowFixtureExecution=$true}
 }
 

@@ -134,7 +134,7 @@ function Publish-RooIndustriesValidationHost {
     if($code -ne 0){throw ('The optimizer host publish failed: '+$log.Substring([Math]::Max(0,$log.Length-2000)))}
 }
 
-function New-RooIndustriesOwnedMachineKey([string]$Path) {
+function New-RooIndustriesOwnedKey([string]$Path,[Microsoft.Win32.RegistryHive]$Hive='LocalMachine') {
     if(-not ('RooIndustriesOwnedKey' -as [type])){
         Add-Type @'
 using System;
@@ -142,10 +142,10 @@ using System.Runtime.InteropServices;
 public static class RooIndustriesOwnedKey {
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(IntPtr key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
     [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
-    public static bool CreateNew(string path)
+    public static bool CreateNew(int hive, string path)
     {
         IntPtr key; int disposition;
-        int status = RegCreateKeyEx(new IntPtr(unchecked((int)0x80000002)), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
+        int status = RegCreateKeyEx(new IntPtr(hive), path, 0, null, 0, 0x20019 | 0x100, IntPtr.Zero, out key, out disposition);
         if (status != 0) throw new System.ComponentModel.Win32Exception(status);
         RegCloseKey(key);
         return disposition == 1;
@@ -153,7 +153,7 @@ public static class RooIndustriesOwnedKey {
 }
 '@
     }
-    if(-not [RooIndustriesOwnedKey]::CreateNew($Path)){throw ('The fixture registry key already exists; it will not be reused: '+$Path)}
+    if(-not [RooIndustriesOwnedKey]::CreateNew([int]$Hive,$Path)){throw ('The fixture registry key already exists; it will not be reused: '+$Path)}
     return $true
 }
 

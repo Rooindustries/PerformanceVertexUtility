@@ -11,11 +11,12 @@ if($Area -ne 'all'){$arguments+=@('--',('--'+$Area))+$Scenario}
 $markerKey='Software\RooIndustriesCoreFixture-'+[Guid]::NewGuid().ToString('N')
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 $ownedKey=$false
+$ownedUserKey=$false
 try {
     if($hooks){
-        $ownedKey=New-RooIndustriesOwnedMachineKey $markerKey
+        $ownedKey=New-RooIndustriesOwnedKey $markerKey
+        $ownedUserKey=New-RooIndustriesOwnedKey $markerKey CurrentUser
         Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -CurrentUserKeys @($markerKey)
-        [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($markerKey).Dispose()
         $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     }
     if($Evidence){
@@ -25,6 +26,7 @@ try {
     $code=$LASTEXITCODE
 } finally {
     Restore-RooIndustriesEnvironment $savedEnvironment
-    if($ownedKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false);[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($markerKey,$false)}
+    if($ownedKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
+    if($ownedUserKey){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($markerKey,$false)}
 }
 exit $code

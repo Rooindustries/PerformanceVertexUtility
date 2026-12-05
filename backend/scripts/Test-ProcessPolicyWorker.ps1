@@ -143,10 +143,11 @@ function Invoke-Limited([string]$Script){
 
 $markerKey='Software\RooIndustriesWorkerFixture-'+[Guid]::NewGuid().ToString('N')
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
-New-RooIndustriesOwnedMachineKey $markerKey|Out-Null
-Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey)
-$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
+$ownedKey=$false
 try {
+    $ownedKey=New-RooIndustriesOwnedKey $markerKey
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey)
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Policy host publish failed.'}
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o (Join-Path $hostDirectory 'session') | Out-Null
@@ -661,7 +662,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         $probe.Dispose()
     }
     Restore-RooIndustriesEnvironment $savedEnvironment
-    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
+    if($ownedKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}

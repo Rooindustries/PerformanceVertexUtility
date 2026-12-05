@@ -5,7 +5,6 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
-$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 $caseEvidence = New-Object System.Collections.Generic.List[object]
@@ -97,6 +96,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-uninstall-restore-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    $scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
     New-RooIndustriesFixtureFolder $tempRoot
     $folderTarget = Join-Path $tempRoot 'FakeAppCache'
     $folderFile = Join-Path $folderTarget 'cache.txt'
@@ -356,6 +356,7 @@ try {
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $testApp) { Remove-Item -LiteralPath $testApp -Recurse -Force }
 }
 
 $stateAfter = Get-StateEntryCount
@@ -378,7 +379,6 @@ $evidence = [ordered]@{
 $evidence | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $EvidencePath -Encoding UTF8
 Write-Host "Evidence: $EvidencePath"
 
-Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Uninstall cleanup restore validation completed. $($passes.Count) checks passed."

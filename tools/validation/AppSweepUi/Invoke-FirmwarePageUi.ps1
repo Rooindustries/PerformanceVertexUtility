@@ -209,7 +209,7 @@ try {
     $backendRoot = Join-Path $appFolder 'app'
     $null = New-RooIndustriesTestBackend $root $backendRoot $DotNetPath @('-p:RooIndustriesTestHooks=true')
     if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        $ownedKey = New-RooIndustriesOwnedMachineKey $markerKey
+        $ownedKey = New-RooIndustriesOwnedKey $markerKey
     }
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $appFolder 'data'
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey

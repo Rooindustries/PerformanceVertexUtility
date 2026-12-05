@@ -10,7 +10,7 @@ $project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.cspro
 $savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 $ownedKey = $false
 try {
-    $ownedKey = New-RooIndustriesOwnedMachineKey $markerKey
+    $ownedKey = New-RooIndustriesOwnedKey $markerKey
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($fixture, $unmarked)
     New-RooIndustriesFixtureFolder $fixture
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $fixture 'data'

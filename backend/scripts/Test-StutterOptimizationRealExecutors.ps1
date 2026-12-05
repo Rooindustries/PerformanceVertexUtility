@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
-$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -72,6 +71,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-real-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    $scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
     New-RooIndustriesFixtureFolder $tempRoot
 
     $timer = ConvertFrom-ScriptJson (& (Join-Path $scriptsRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId timer-resolution -ConfirmApply -AllowRealSystemExecution -UserApproved -TimerDurationMilliseconds 50 -TimeoutSeconds 10)
@@ -192,6 +192,7 @@ exit 0
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $testApp) { Remove-Item -LiteralPath $testApp -Recurse -Force }
 }
 
 $stateAfter = Get-StateEntryCount
@@ -203,7 +204,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 
 Add-Pass 'Stutter real executor validation did not launch gaming toggles, WinUtil, cleanup, registry, service edit, driver, or forbidden tweak utilities'
 
-Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Stutter real executor validation completed. $($passes.Count) checks passed."

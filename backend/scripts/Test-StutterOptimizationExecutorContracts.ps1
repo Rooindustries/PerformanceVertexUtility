@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $testApp = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-test-app-' + [Guid]::NewGuid().ToString('N'))
-$scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -70,6 +69,7 @@ $stateBefore = Get-StateEntryCount
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-executor-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
+    $scriptsRoot = New-RooIndustriesTestBackend $repoRoot $testApp $(if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' })
     New-RooIndustriesFixtureFolder $tempRoot
     $mockLog = Join-Path $tempRoot 'stutter-mock.log'
     $mockShim = Join-Path $tempRoot 'stutter-mock.ps1'
@@ -184,6 +184,7 @@ try {
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $testApp) { Remove-Item -LiteralPath $testApp -Recurse -Force }
 }
 
 $stateAfter = Get-StateEntryCount
@@ -195,7 +196,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 
 Add-Pass 'Stutter executor validation did not launch gaming toggles, WinUtil, timer, power, service, cleanup, or tweak utilities'
 
-Remove-Item -LiteralPath $testApp -Recurse -Force
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Stutter executor validation completed. $($passes.Count) checks passed."

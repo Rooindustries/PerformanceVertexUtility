@@ -43,8 +43,7 @@ $workAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Secur
 [IO.File]::WriteAllText((Join-Path $work 'fixture.marker'),$work)
 $governorKey='Software\RooIndustriesGovernorFixture-'+[Guid]::NewGuid().ToString('N')
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
-New-RooIndustriesOwnedMachineKey $governorKey|Out-Null
-Start-RooIndustriesFixtureGuard -MachineKeys @($governorKey)
+$ownedKey=$false
 if(-not $HostDirectory){
     $HostDirectory=Join-Path $work 'host'
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $HostDirectory | Out-Null
@@ -60,6 +59,8 @@ foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $scriptsRoot 'GovernorS
 $evidence=[ordered]@{sourceHashes=$sourceHashes;startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;scenarios=[ordered]@{}}
 $failed=0
 try {
+    $ownedKey=New-RooIndustriesOwnedKey $governorKey
+    Start-RooIndustriesFixtureGuard -MachineKeys @($governorKey)
     foreach($name in $selected){
         $script:current=[ordered]@{passed=$true;error=$null;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{};startedAtUtc=[DateTime]::UtcNow.ToString('o')}
         $evidence.scenarios[$name]=$script:current
@@ -87,7 +88,7 @@ try {
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     if(Test-Path -LiteralPath $work){Remove-ScenarioTree $work}
     Restore-RooIndustriesEnvironment $savedEnvironment
-    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($governorKey,$false)
+    if($ownedKey){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($governorKey,$false)}
 }
 Write-Output ('SUMMARY '+($selected.Count-$failed)+' of '+$selected.Count+' scenarios passed')
 if($failed -gt 0){exit 1}
