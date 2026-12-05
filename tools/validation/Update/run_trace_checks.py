@@ -47,7 +47,7 @@ def main():
             (args.out_dir / ('trace-' + str(number) + '.log')).write_text(result.stdout)
             nonce = windows.completion(result.stdout)['nonce']
             observed = windows.read_result(args.host, args.expected_machine, receipt, 'receipt.json', nonce)
-            if observed['status'] != 'pass' or len(observed['checks']) != 5 or any(row['status'] != 'pass' for row in observed['checks']):
+            if observed['status'] != 'pass' or len(observed['checks']) != 6 or any(row['status'] != 'pass' for row in observed['checks']):
                 raise RuntimeError('Trace ownership checks failed: ' + str(number))
             rows.append({'run': number, 'load': loaded, 'nonce': nonce, 'receipt': observed})
             (args.out_dir / ('trace-' + str(number) + '.json')).write_text(json.dumps(observed, indent=2))

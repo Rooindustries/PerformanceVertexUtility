@@ -378,10 +378,12 @@ function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]
  $file=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $Image -and $_.state -eq 'active'})
  if($file.Count -ne 1){throw 'Explorer launch requires one file created by this run.'}
  if(@(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $Image).Count){throw 'A fixture instance already exists; retained.'}
- $broker=Get-HarnessExplorerBroker;$owned=$null
+ $broker=Get-HarnessExplorerBroker;$owned=$null;$pending=$null
  try{
   $started=[DateTime]::UtcNow
-  $broker.dispatch.ShellExecute((Get-HarnessToolPath $Image),(Get-HarnessToolArguments $Arguments),(Get-HarnessToolPath ([IO.Path]::GetDirectoryName($Image))),'open',0)
+  $call=[PowerShell]::Create();$call.Runspace=[runspacefactory]::CreateRunspace();$call.Runspace.ApartmentState='STA';$call.Runspace.Open()
+  $call.AddScript({param($File,$Arguments,$Directory)$shell=New-Object -ComObject Shell.Application;[int]$hwnd=0;$shell.Windows().FindWindowSW(0,$null,8,[ref]$hwnd,1).Document.Application.ShellExecute($File,$Arguments,$Directory,'open',0)}).AddArgument((Get-HarnessToolPath $Image)).AddArgument((Get-HarnessToolArguments $Arguments)).AddArgument((Get-HarnessToolPath ([IO.Path]::GetDirectoryName($Image))))|Out-Null
+  $pending=$call.BeginInvoke()
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   do{
    $matches=@(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $Image)
@@ -389,13 +391,23 @@ function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]
    if($matches.Count -eq 1){break}
    Start-Sleep -Milliseconds 50
   }while([DateTime]::UtcNow -lt $deadline)
-  if($matches.Count -ne 1 -or $matches[0].CreationDate.ToUniversalTime() -lt $started){throw 'New Explorer fixture creation was not observed.'}
+  if($matches.Count -ne 1 -or $matches[0].CreationDate.ToUniversalTime() -lt $started){
+   if($pending.IsCompleted){throw 'New Explorer fixture creation was not observed.'}
+   Add-Type -AssemblyName UIAutomationClient
+   $dialogs=@([RooIndustriesHarnessWindow]::VisibleWindows([int]$broker.explorer.ProcessId)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)}|Where-Object {$_.Current.Name -ieq (Get-HarnessPlainPath $Image)})
+   foreach($dialog in $dialogs){$dialog.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}
+   $returned=$pending.AsyncWaitHandle.WaitOne(10000)
+   throw ('Explorer did not start the fixture and its launch call did not return; error dialogs closed: '+$dialogs.Count+'; call returned after close: '+$returned)
+  }
   $match=$matches[0];$parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$match.ParentProcessId)
   if(-not$parent -or $parent.ProcessId -ne $broker.explorer.ProcessId -or $parent.CreationDate -ne $broker.explorer.CreationDate){throw 'Fixture was not launched by the verified desktop Explorer; retained.'}
   $owned=Register-HarnessStartedProcess (Get-Process -Id $match.ProcessId) $Purpose
   $owned|Add-Member ExplorerLaunchUtc $started;$owned|Add-Member ExplorerParent $parent
   return $owned
- }finally{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+ }finally{
+  [Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null
+  if($pending -and ($pending.IsCompleted -or $pending.AsyncWaitHandle.WaitOne(5000))){$call.Runspace.Dispose();$call.Dispose()}
+ }
 }
 function Test-OwnedDescendant([int]$ProcessId,[switch]$PassThru,$Ancestor=$null){
  $traced=Test-TracedDescendant $ProcessId -PassThru -Ancestor $Ancestor

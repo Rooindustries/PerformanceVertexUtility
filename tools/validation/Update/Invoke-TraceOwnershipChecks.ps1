@@ -6,6 +6,9 @@ Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'trace-ownership'
 $main=$script:Harness;$rows=[Collections.Generic.List[object]]::new();$status='fail';$foreign=$null;$leak=$null
 function Wait-Trace([scriptblock]$Action,[string]$Name){$until=[DateTime]::UtcNow.AddSeconds(20);do{$value=& $Action;if($value){return $value};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until);throw ('Trace fixture timed out: '+$Name)}
+function New-TraceFolder([string]$Path,[string]$Dacl){New-HarnessDirectory $Path 'trace-fixture'|Out-Null;$plain=Get-HarnessPlainPath $Path;$security=[IO.Directory]::GetAccessControl($plain,'Access');$security.SetSecurityDescriptorSddlForm($Dacl,'Access');[IO.Directory]::SetAccessControl($plain,$security)}
+function ExplorerDialogs([string]$Image){Add-Type -AssemblyName UIAutomationClient;@(Get-Process explorer|ForEach-Object {[RooIndustriesHarnessWindow]::VisibleWindows($_.Id)}|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)}|Where-Object {$_.Current.Name -ieq $Image})}
+$userRead='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)';$adminOnly='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 function Trigger($Root,[string]$Gate){
  $ready=Wait-Trace {try{[Threading.EventWaitHandle]::OpenExisting($Gate)}catch [Threading.WaitHandleCannotBeOpenedException]{$null}} 'root ready event'
  $locked=$null
@@ -39,7 +42,8 @@ public static class RooTraceParent {
 }
 '@
  Register-HarnessFile $launcher 'trace-fixture'|Out-Null
- $image=Join-Path $directory 'RooTraceSharedChild.exe';Copy-HarnessFile $launcher $image|Out-Null
+ $open=Join-Path $directory 'open';New-TraceFolder $open $userRead
+ $image=Join-Path $open 'RooTraceSharedChild.exe';Copy-HarnessFile $launcher $image|Out-Null
  $gate='Local\RooTrace-'+$nonce+'-owned'
  $root=Start-OwnedProcess -FilePath $launcher -ArgumentList ('root "'+$image+'" "'+$gate+'"') -Purpose trace-fixture
  Trigger $root $gate;$childId=ChildPid $image;$event=TraceEntry $childId
@@ -60,7 +64,8 @@ public static class RooTraceParent {
  try{$bytes=[Text.UTF8Encoding]::new($false).GetBytes(($ledger|ConvertTo-Json -Depth 20));$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
  Open-HarnessRun $foreignRoot $foreignId $foreignManifest $foreignNonce
  $foreign=$script:Harness;Start-ProcessTrace|Out-Null
- $foreignLauncher=Join-Path $foreignRoot 'RooTraceParent.exe';Copy-HarnessFile $launcher $foreignLauncher|Out-Null
+ $foreignOpen=Join-Path $foreignRoot 'open';New-TraceFolder $foreignOpen $userRead
+ $foreignLauncher=Join-Path $foreignOpen 'RooTraceParent.exe';Copy-HarnessFile $launcher $foreignLauncher|Out-Null
  $gate='Local\RooTrace-'+$nonce+'-foreign'
  $foreignParent=Start-HarnessExplorerProcess $foreignLauncher ('root "'+$image+'" "'+$gate+'"') 'foreign-trace-parent'
  $script:Harness=$main;Trigger $foreignParent $gate;$childId=ChildPid $image;$event=TraceEntry $childId
@@ -115,6 +120,14 @@ public static class RooTraceParent {
  if(-not$left -or $after){throw ('Invocation cleanup did not stop the trace session its exited owner left running: left='+$left+' after='+$after)}
  $rows.Add(@{check='iv invocation cleanup stops the trace session of an owner that exited without stopping it';status='pass';observed=@{session=$session;leftByOwner=$left;afterCleanup=$after;owner=$owner.Identity}})
  Remove-HarnessEntry $leakFolder
+ $closed=Join-Path $directory 'closed';New-TraceFolder $closed $adminOnly
+ $closedImage=Join-Path $closed 'RooTraceParent.exe';Copy-HarnessFile $launcher $closedImage|Out-Null
+ $timer=[Diagnostics.Stopwatch]::StartNew();$opened=$null;$refusal=$null
+ try{$opened=Start-HarnessExplorerProcess $closedImage 'child' 'unreadable-trace-parent'}catch{$refusal=$_.Exception.Message}
+ $seconds=[int]$timer.Elapsed.TotalSeconds;$left=(ExplorerDialogs $closedImage).Count
+ if($opened){Stop-HarnessProcess $opened;throw 'Explorer started an image its user cannot open'}
+ if($refusal -cne 'Explorer did not start the fixture and its launch call did not return; error dialogs closed: 1; call returned after close: True' -or $seconds -gt 60 -or $left){throw ('Explorer launch of an unreadable image did not fail cleanly: '+$refusal+' seconds='+$seconds+' dialogsLeft='+$left)}
+ $rows.Add(@{check='v Explorer launch of an image its user cannot open fails within the deadline and leaves no dialog';status='pass';observed=@{image=$closedImage;refusal=$refusal;seconds=$seconds;dialogsLeft=$left}})
  $status='pass'
 }finally{
  if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
