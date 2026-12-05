@@ -17,23 +17,22 @@ BAN_FILES = re.compile(r'\.(?:cs|csproj|props|targets|editorconfig|globalconfig)
 DOT_SOURCE = re.compile(r'''^\s*\.\s+(.+)$''', re.M)
 HELPER = re.compile(r'''['"]([^'"]+\.ps1)['"]''', re.I)
 REVIEWED = {
-    'backend/scripts/GovernorScenarios/Claims.ps1': ('its data folder is a new roo-industries-claims-* fixture beside the real one', '199fc3ccc7ea96f7'),
-    'tools/validation/Update/Check-UpgradeRehearsalRecovery.ps1': ('its settings files live under the run output folder', '752d254713c7b8e2'),
-    'tools/validation/Release/Invoke-IntegrationVerification.ps1': ('drives a shipped installer, which no test data folder can redirect', 'e89bf910db71a1c1'),
-    'tools/validation/Update/Invoke-ShippedScenario.ps1': ('drives a shipped installer, which no test data folder can redirect', '385e5495900d6068'),
-    'tools/validation/Update/Invoke-UpdateScenario.ps1': ('drives the installed app, which no test data folder can redirect', '54673abecc22ecff'),
-    'tools/validation/Memory/Measure-Memory.ps1': ('measures the installed app, which no test data folder can redirect', 'f7a695ca20d0f98d'),
-    'tools/validation/Background/Measure-MemoryBaseline.ps1': ('measures the installed app, which no test data folder can redirect', '278cb0d41dcdd4fa'),
-    'tools/validation/Background/Invoke-DesktopScenario.ps1': ('drives the installed app, which no test data folder can redirect', 'e534e42a739f6085'),
-    'tools/validation/Background/Test-InterruptedApplyUi.ps1': ('drives a staged release app, which no test data folder can redirect', '41fa251ed4615022'),
-    'tools/validation/GameTune/Invoke-GameTuneReviewUi.ps1': ('drives a caller-supplied release app, which no test data folder can redirect', '0e5f03866feae0b7'),
-    'tools/validation/LoadTimes/Test-DataFolderPermissions.ps1': ('checks the installed app data folder permissions', '02c8b2e8234082cc'),
+    'backend/scripts/GovernorScenarios/Claims.ps1': ('its data folder is a new roo-industries-claims-* fixture beside the real one', '8e24560c79dedc73'),
+    'tools/validation/Update/Check-UpgradeRehearsalRecovery.ps1': ('its settings files live under the run output folder', '98033052e48d7926'),
+    'tools/validation/Release/Invoke-IntegrationVerification.ps1': ('drives a shipped installer, which no test data folder can redirect', 'f2c8bb54080531ee'),
+    'tools/validation/Update/Invoke-ShippedScenario.ps1': ('drives a shipped installer, which no test data folder can redirect', '6bc300bce0694517'),
+    'tools/validation/Update/Invoke-UpdateScenario.ps1': ('drives the installed app, which no test data folder can redirect', '47d29d26e4b0c2e3'),
+    'tools/validation/Memory/Measure-Memory.ps1': ('measures the installed app, which no test data folder can redirect', 'e80ef6759a88a0ad'),
+    'tools/validation/Background/Measure-MemoryBaseline.ps1': ('measures the installed app, which no test data folder can redirect', '4b58a7b346c98730'),
+    'tools/validation/Background/Invoke-DesktopScenario.ps1': ('drives the installed app, which no test data folder can redirect', '82d53871461b35ca'),
+    'tools/validation/Background/Test-InterruptedApplyUi.ps1': ('drives a staged release app, which no test data folder can redirect', '44c55b348f140f87'),
+    'tools/validation/GameTune/Invoke-GameTuneReviewUi.ps1': ('drives a caller-supplied release app, which no test data folder can redirect', '289c419cbfee4c46'),
+    'tools/validation/LoadTimes/Test-DataFolderPermissions.ps1': ('checks the installed app data folder permissions', 'b54e15c3dfc42beb'),
 }
 
 
 def fingerprint(text: str) -> str:
-    lines = sorted(line.strip().lower() for line in text.splitlines() if SETTINGS.search(line))
-    return sha256('\n'.join(lines).encode()).hexdigest()[:16]
+    return sha256('\n'.join(text.splitlines()).encode()).hexdigest()[:16]
 
 
 def helpers(root: Path, path: Path, text: str, seen: set[Path]) -> list[Path]:
@@ -105,7 +104,7 @@ def check(root: Path | str, reviewed: dict[str, tuple[str, str]] | None = None) 
             if relative not in reviewed:
                 failures.append(f'{relative}: a test names the app settings and the real profile data folder (directly or through a helper it dot-sources); give it its own folder with ROO_INDUSTRIES_TEST_DATA_ROOT')
             elif reviewed[relative][1] != fingerprint(text):
-                failures.append(f'{relative}: its settings references changed since it was reviewed as a scenario no test folder can redirect (now {fingerprint(text)}); review the new lines, then update its entry in check_test_settings.py')
+                failures.append(f'{relative}: it changed since it was reviewed as a scenario no test folder can redirect (now {fingerprint(text)}); review the whole file, then update its entry in check_test_settings.py')
     failures.extend(f'{name}: listed as reviewed but no longer names the real settings; remove it from check_test_settings.py' for name in sorted(set(reviewed) - flagged))
     return failures + compiler_ban(root)
 
@@ -137,6 +136,7 @@ def negative_controls() -> dict[str, bool]:
         'a reviewed installed-app scenario': ({script: frozen}, {script: ('installed app', fingerprint(frozen))}, False),
         'a reviewed scenario with a new settings reference': ({script: frozen + "\n$q=Join-Path $env:LOCALAPPDATA 'settings\\custom-windows-settings.json'"}, {script: ('installed app', fingerprint(frozen))}, True),
         'a reviewed scenario with the same settings reference added again': ({script: frozen + '\n' + frozen}, {script: ('installed app', fingerprint(frozen))}, True),
+        'a reviewed scenario with a computed settings file name': ({script: frozen + "\n$w=Join-Path (Get-RooIndustriesLocalDataRoot) ('settings.{0}' -f 'json');[IO.File]::WriteAllText($w,'{}')"}, {script: ('installed app', fingerprint(frozen))}, True),
         'a stale reviewed entry': ({script: "$p=Join-Path $fixture 'settings.json'"}, {script: ('installed app', '')}, True),
     }
     results = {}
