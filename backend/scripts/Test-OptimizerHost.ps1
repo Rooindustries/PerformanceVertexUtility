@@ -253,14 +253,14 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText($request,(@{schemaVersion=1;appIds=@('fixture');fixtureRoot=$folder;outputPath=$out}|ConvertTo-Json -Compress))
         $savedRequest=Join-Path $caseRoot 'saved-request.json'
         [IO.File]::WriteAllText($savedRequest,(@{schemaVersion=1;appIds=@('fixture');allowFixtureExecution=$true;outputPath=$out}|ConvertTo-Json -Compress))
-        $inventoryRequest=Join-Path $caseRoot 'inventory-request.json'
-        [IO.File]::WriteAllText($inventoryRequest,(@{schemaVersion=1;appIds=@('fixture');inventoryPath=$probe;outputPath=$out}|ConvertTo-Json -Compress))
         $reviewedPlan=Join-Path $caseRoot 'reviewed-plan.json'
         [IO.File]::WriteAllText($reviewedPlan,(@{schemaVersion=1;status='preview';data=@{kind='bulk-uninstall-plan';queueId='fixture';owner=(Get-RooIndustriesOperationOwner);fixtureRoot=$folder;entries=@()}}|ConvertTo-Json -Depth 6 -Compress))
         $reviewedSha=(Get-FileHash -LiteralPath $reviewedPlan -Algorithm SHA256).Hash
         $opens=[hashtable]::Synchronized(@{opened=0;ready=$false;stop=$false})
         $probeName='roo-industries-open-probe-'+[Guid]::NewGuid().ToString('N')
         $probe='\\.\pipe\'+$probeName
+        $inventoryRequest=Join-Path $caseRoot 'inventory-request.json'
+        [IO.File]::WriteAllText($inventoryRequest,(@{schemaVersion=1;appIds=@('fixture');inventoryPath=$probe;outputPath=$out}|ConvertTo-Json -Compress))
         $listener=[PowerShell]::Create().AddScript({param($Name,$Opens)
             $pipe=[IO.Pipes.NamedPipeServerStream]::new($Name,[IO.Pipes.PipeDirection]::Out)
             try {$Opens.ready=$true;while($true){$pipe.WaitForConnection();if($Opens.stop){break};$Opens.opened++;$pipe.Disconnect()}} finally {$pipe.Dispose()}
