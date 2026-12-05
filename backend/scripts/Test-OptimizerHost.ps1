@@ -570,13 +570,12 @@ $global:LateBefore=$null
 try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Exception.Message}
 'late:held='+($null -ne $global:LateBefore -and (Get-LateState $global:LateSpec.directory) -ceq $global:LateBefore -and -not [IO.File]::Exists($global:LateSpec.final+'.lock'))
 '@))
-        $lateTarget=Join-Path $late 'target\late.txt'
-        [IO.Directory]::CreateDirectory((Split-Path $lateTarget -Parent))|Out-Null
-        [IO.File]::WriteAllText($lateTarget,'inert')
+        $lateRemover=Join-Path $late 'remover.txt'
+        [IO.File]::WriteAllText($lateRemover,'inert')
         $lateOfficial=Join-Path $late 'official.json'
-        [IO.File]::WriteAllText($lateOfficial,(@{schemaVersion=1;status='preview';commands=@(@{appId='fixture';displayName='Fixture';executable='';blocked=$false;protected=$false;reviewRequired=$false});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
+        [IO.File]::WriteAllText($lateOfficial,(@{schemaVersion=1;status='preview';commands=@(@{appId='fixture';displayName='Fixture';executable=$lateRemover;arguments=@();commandLine=('"'+$lateRemover+'"');executableSha256=('0'*64);blocked=$false;protected=$false;reviewRequired=$false});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
         $lateCleanup=Join-Path $late 'cleanup.json'
-        [IO.File]::WriteAllText($lateCleanup,(@{schemaVersion=1;appId='fixture';items=@(@{itemId='late';type='file';target=$lateTarget});errors=@()}|ConvertTo-Json -Depth 6 -Compress))
+        [IO.File]::WriteAllText($lateCleanup,(@{schemaVersion=1;appId='fixture';items=@();errors=@()}|ConvertTo-Json -Compress))
         $lateShas=@($lateOfficial,$lateCleanup|ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()})
         $lateJournal=@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$ordinarySha;plan=@{queueId='ordinary';owner=$owner;fixtureRoot='';entries=@()};entries=@()}
         $lateRecord=@{schemaVersion=1;manifestId='cleanup-rollback-late';appId='fixture';officialPreviewSha256=$lateShas[0];cleanupManifestSha256=$lateShas[1];fixtureRoot='';status='success';executionStarted=$true;fileBackups=@()}
@@ -584,7 +583,7 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
             @{name='removal Apply';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Apply';InputPath=$ordinaryPlan;ReviewSha256=$ordinarySha;ConfirmApply=$true}},
             @{name='removal Dismiss';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Dismiss';ConfirmApply=$true}},
             @{name='removal Reconcile';file='journal.json';saved=$lateJournal;marker='bulk-uninstall-journal';arguments=@{Action='Reconcile';ConfirmApply=$true}},
-            @{name='cleanup Apply';file='rollback.json';saved=$lateRecord;marker='cleanup-rollback-late';arguments=@{OfficialPreviewPath=$lateOfficial;CleanupManifestPath=$lateCleanup;ApprovedAppId='fixture';OfficialPreviewSha256=$lateShas[0];CleanupManifestSha256=$lateShas[1];ExecutorMode='Real';ExactTargetAllowlist=@($lateTarget);BackupRoot=(Join-Path $late 'backup');ConfirmApply=$true;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;UserApproved=$true;AllowRealSystemExecution=$true}}
+            @{name='cleanup Apply';file='rollback.json';saved=$lateRecord;marker='cleanup-rollback-late';arguments=@{OfficialPreviewPath=$lateOfficial;CleanupManifestPath=$lateCleanup;ApprovedAppId='fixture';OfficialPreviewSha256=$lateShas[0];CleanupManifestSha256=$lateShas[1];ExecutorMode='Real';AllowedOfficialExecutablePath=$lateRemover;BackupRoot=(Join-Path $late 'backup');ConfirmApply=$true;OfficialUninstallCommandApproved=$true;CleanupDeletionManifestApproved=$true;UserApproved=$true;AllowRealSystemExecution=$true}}
         )
         $lateIndex=0
         foreach($case in $lateCases){
@@ -603,9 +602,12 @@ try {$null=& $global:LateSpec.script @named;'late:ran'} catch {'late:'+$_.Except
                 $before=Join-Path $late ([string]$lateIndex+'.before')
                 [IO.File]::WriteAllText($spec,(@{script=(Join-Path $shipped $(if($case.file -eq 'journal.json'){'Invoke-BulkUninstall.ps1'}else{'Invoke-UninstallCleanupApplyPackage.ps1'}));arguments=$arguments;final=$final;fixture=($fixture|ConvertTo-Json -Depth 8 -Compress);directory=$directory;marker=$case.marker;before=$before}|ConvertTo-Json -Depth 8))
                 $lines=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $lateRunner -Spec $spec 2>&1|ForEach-Object {[string]$_}})
-                (Test-Path -LiteralPath $before) -and ($lines -contains ('late:'+$refusal)) -and ($lines -contains 'late:held=True') -and (Get-LateState $directory) -ceq [IO.File]::ReadAllText($before) -and -not (Test-Path -LiteralPath $report)
+                $saved=Test-Path -LiteralPath $before
+                if(-not ($saved -and ($lines -contains ('late:'+$refusal)) -and ($lines -contains 'late:held=True') -and (Get-LateState $directory) -ceq [IO.File]::ReadAllText($before) -and -not (Test-Path -LiteralPath $report))){
+                    [IO.Path]::GetFileNameWithoutExtension($shell)+': save landed '+$saved+'; '+(@($lines|Where-Object {$_ -like 'late:*'}) -join '; ')+$(if(Test-Path -LiteralPath $report){'; report '+(@(([IO.File]::ReadAllText($report)|ConvertFrom-Json).errors|ForEach-Object {$_.message}) -join ' ')})
+                }
             })
-            Assert ($held.Count -eq $shells.Count -and -not @($held|Where-Object {-not $_}).Count) ('A release install refuses '+$case.name+' when a fixture save lands after its first read and before its locked read, releases its own lock and leaves the folder byte-identical (names, bytes, file times) with no report')
+            Assert ($held.Count -eq 0) ('A release install refuses '+$case.name+' when a fixture save lands after its first read and before its locked read, releases its own lock and leaves the folder byte-identical (names, bytes, file times) with no report'+$(if($held.Count){': '+($held -join ' | ')}))
         }
         $null=Get-FileEvents
         $appRequest=Join-Path $caseRoot 'app-request.json'
