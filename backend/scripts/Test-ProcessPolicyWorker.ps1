@@ -14,7 +14,7 @@ $policyParent=Join-Path $root 'rules parent'
 $policyRoot=Join-Path $policyParent 'process-rules'
 $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-limited-'+[Guid]::NewGuid().ToString('N')+'.json')
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
-$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null
+$taskName=$null;$moved=$null;$denied=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null
 $limitedLaunches=New-Object System.Collections.Generic.List[object]
 $cleanupProblems=New-Object System.Collections.Generic.List[string]
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
@@ -360,6 +360,40 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $resumed=Worker 'Resume'
     Assert ($resumed.worker.hostRunning -eq $true -and $resumed.enabled -and -not $resumed.paused -and $null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $third) $wanted)} 10)) 'Start governor enables the task and re-applies the rules'
 
+    # (c, continued) a task put back on and started by Task Scheduler with rules its account cannot read
+    $account=[Security.Principal.SecurityIdentifier]::new((Get-RooIndustriesOperationOwner).userSid)
+    $restart={param([string]$Path,[string]$Rights,[string]$Label)
+        Disable-ScheduledTask -TaskName $taskName|Out-Null
+        if((Core 'policy-stop').stopRequested){Assert ($null -ne (Wait-Until {$null -eq (Get-WorkerIdentity) -and (Same (Read-Controls $first) $original) -and (Same (Read-Controls $third) $original)} 30 200)) ('The governor stops and restores before '+$Label+' is denied')}
+        $item=Get-Item -LiteralPath $Path -Force;$acl=$item.GetAccessControl('Access');$denial=[Security.AccessControl.FileSystemAccessRule]::new($account,$Rights,'Deny')
+        $acl.AddAccessRule($denial);$item.SetAccessControl($acl);$script:denied=@{item=$item;rule=$denial}
+        Enable-ScheduledTask -TaskName $taskName|Out-Null
+        Start-ScheduledTask -TaskName $taskName
+    }
+    $allow={param([string]$Label)
+        $acl=$denied.item.GetAccessControl('Access');[void]$acl.RemoveAccessRule($denied.rule);$denied.item.SetAccessControl($acl);$script:denied=$null
+        if($null -eq (Get-WorkerIdentity)){Start-ScheduledTask -TaskName $taskName}
+        Assert ($null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $third) $wanted)} 30)) ('The governor applies the rules again once '+$Label+' can be read')
+    }
+    $label='a saved rule it cannot read'
+    & $restart $ruleFile 'ReadData' $label
+    $started=Wait-Until {$null -ne (Get-WorkerIdentity)} 30 200
+    Start-Sleep -Seconds 15
+    $status=Core 'policy-status'
+    Note 'unreadableRuleRun' ([ordered]@{running=$status.hostRunning;status=$status.state.status;errors=@($status.state.errors);held=@($status.state.instances|Where-Object {$_.status -notin @('restored','expired')}).Count})
+    Assert ($null -ne $started -and $status.hostRunning -eq $true -and @($status.state.errors|Where-Object {$_ -like ('The saved rule '+$rule.ruleId+'.json could not be read: *')}).Count -gt 0 -and @($status.state.instances|Where-Object {$_.status -notin @('restored','expired')}).Count -eq 0 -and (Same (Read-Controls $first) $original) -and (Same (Read-Controls $third) $original)) ('A governor task put back on and started by Task Scheduler with '+$label+' applies nothing, keeps running and says why')
+    & $allow $label
+    $label='a rules folder it can see but not list'
+    $log=Join-Path $policyRoot 'logs\governor.log'
+    $runs=Join-Path $policyRoot 'governor-runs'
+    $since=[DateTime]::UtcNow
+    & $restart (Split-Path $ruleFile -Parent) 'ListDirectory' $label
+    $failed=Wait-Until {@(Get-ChildItem -LiteralPath $runs -Filter '*.json' -File|Where-Object {$_.LastWriteTimeUtc -ge $since}|ForEach-Object {Get-Content -Raw -LiteralPath $_.FullName|ConvertFrom-Json}|Where-Object {$_.exitCode -eq 1}).Count -gt 0} 30 200
+    $logged=@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue|Where-Object {$_ -like '* The governor run failed: *'})
+    Note 'unlistedRulesRun' ([ordered]@{failedRun=$failed;running=$null -ne (Get-WorkerIdentity);logged=$logged})
+    Assert ($null -ne $failed -and $null -eq (Get-WorkerIdentity) -and @($logged|Where-Object {$_ -like ('*'+(Split-Path $ruleFile -Parent)+'*')}).Count -gt 0 -and (Same (Read-Controls $first) $original) -and (Same (Read-Controls $third) $original)) ('A governor task put back on and started by Task Scheduler with '+$label+' applies nothing, refuses to run and logs why')
+    & $allow $label
+
     # Apply once refuses a field the governor owns
     $previewPath=Join-Path $root 'direct-preview.json'
     Core 'process-preview' @{processId=$first.Id;controls=@{memoryPriority=5};outputPath=$previewPath}|Out-Null
@@ -637,6 +671,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     if($said){Write-Output ('Child output:'+$said)}
     throw
 } finally {
+    if($denied){try {$acl=$denied.item.GetAccessControl('Access');[void]$acl.RemoveAccessRule($denied.rule);$denied.item.SetAccessControl($acl)} catch {$cleanupProblems.Add('the rules deny could not be removed: '+$_.Exception.Message)}}
     try {foreach($problem in @(Close-RooIndustriesLimited $limitedLaunches 150)){$cleanupProblems.Add($problem)}}
     catch {$cleanupProblems.Add('the non-elevated test processes could not be closed: '+$_.Exception.Message)}
     $fixtures=@($watchOutput,$watchReady,$decoy,$limitedOutput|Where-Object {$_})
