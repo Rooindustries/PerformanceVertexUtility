@@ -67,7 +67,7 @@ function Assert-RooIndustriesRefreshZip([string]$Path,[string]$Cpu,[bool]$Report
  try{
   $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
   try{
-   $wanted=@('specs.json','tweak-state.json','logs/app.log');if($Report){$wanted+=@('report.txt')}
+   $wanted=@('specs.json','tweak-state.json','logs/app.log','logs/governor.log');if($Report){$wanted+=@('report.txt')}
    Assert-RooIndustries ($zip.Entries.Count -eq $wanted.Count -and @($zip.Entries.FullName|Sort-Object -Unique).Count -eq $wanted.Count) 'Raw ZIP entry count/uniqueness differs.'
    $texts=@{}
    foreach($name in $wanted){$entry=$zip.GetEntry($name);Assert-RooIndustries ($null -ne $entry) ('Raw ZIP entry missing: '+$name);$reader=[IO.StreamReader]::new($entry.Open(),[Text.UTF8Encoding]::new($false,$true));try{$texts[$name]=$reader.ReadToEnd()}finally{$reader.Dispose()};Assert-RooIndustriesPrivateText $texts[$name]}
@@ -78,6 +78,7 @@ function Assert-RooIndustriesRefreshZip([string]$Path,[string]$Cpu,[bool]$Report
    Assert-RooIndustriesExact $summary @{schemaVersion=1;appliedProfiles=@();pendingRecovery=$null;pendingPhase=$null;lastErrors=@('C:\Users\<user>\AppData\recovery.log','C:\Users\<user>\AppData\prior.log')} 'raw.summary'
    $log=(Get-RooIndustriesRedactedDescription)+"`n"+'%USERPROFILE%\AppData\x.log'+"`n"+'<user> <pc-name> <sid>'+"`n"
    Assert-RooIndustries ($texts['logs/app.log'] -ceq $log) 'Raw ZIP log differs.'
+   Assert-RooIndustries ($texts['logs/governor.log'] -ceq ('governor.log was not found.'+[Environment]::NewLine)) 'Raw ZIP governor log note differs.'
    if($Report){
     $nl=[Environment]::NewLine
     $reportText='Performance Vertex Utility 0.10.0-beta fixture'+$nl+'Discord or email: retain-contact@example.com'+$nl+$nl

@@ -286,14 +286,22 @@ public sealed class BugReportService
         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
         var remaining = budget;
         var logs = Directory.Exists(_logFolder)
-            ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
-            : Array.Empty<FileInfo>();
-        foreach (var log in logs)
+            ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).Select(file => file.FullName).ToArray()
+            : Array.Empty<string>();
+        var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
+        string[] governorLogs = File.Exists(governor + ".1") ? [governor, governor + ".1"] : [governor];
+        foreach (var log in logs.Take(1).Concat(governorLogs).Concat(logs.Skip(1)))
         {
             if (remaining <= 0) break;
-            var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(ReadTail(log.FullName, remaining)));
+            string text;
+            try { text = ReadTail(log, remaining); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                text = Path.GetFileName(log) + (error is FileNotFoundException or DirectoryNotFoundException ? " was not found." : " could not be read: " + error.Message) + Environment.NewLine;
+            }
+            var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(text));
             if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
-            var entry = zip.CreateEntry("logs/" + log.Name, CompressionLevel.Optimal);
+            var entry = zip.CreateEntry("logs/" + Path.GetFileName(log), CompressionLevel.Optimal);
             using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
             remaining -= bytes.LongLength;
         }
