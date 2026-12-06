@@ -43,6 +43,16 @@ static class OperationFileChecks
             }
             OperationFiles.Write(path, replacement);
             check(OperationFiles.Read<Snapshot>(path).Generation == 2, "A failed replacement can be retried after the reader closes");
+            var unpublished = Path.Combine(root, "unpublished.json");
+            var staged = OperationFiles.TemporaryPath(unpublished);
+            File.WriteAllBytes(staged, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(replacement, OperationFiles.Json));
+            File.SetLastWriteTimeUtc(staged, DateTime.UtcNow.AddMinutes(-1));
+            var listed = Directory.GetFileSystemEntries(root).Order().ToArray();
+            var typed = OperationFiles.Read<Snapshot>(unpublished);
+            var hashed = OperationFiles.ReadHashed<Snapshot>(unpublished);
+            check(typed.Generation == 2 && hashed.Value.Generation == 2 && Directory.GetFileSystemEntries(root).Order().SequenceEqual(listed),
+                "A read that finds only a complete staged copy returns it and leaves the folder exactly as it was");
+            File.Delete(staged);
             var large = Path.Combine(root, "large.json");
             using (var file = File.Create(large)) file.SetLength(Array.MaxLength + 1L);
             var shared = Failure(() => OperationFiles.ReadAllBytes(large));

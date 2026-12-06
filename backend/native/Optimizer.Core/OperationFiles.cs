@@ -137,22 +137,31 @@ public static class OperationFiles
         TestStorage.Data(full);
 #endif
         if (File.Exists(full)) return false;
-        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        foreach (var staged in Complete(full, age, accept, ReadAndDelete, FileShare.Read))
+            using (staged)
+                if (Rename(staged.SafeFileHandle, full, RenameInfo, 0)) return true;
+        return false;
+    }
+
+    private static IEnumerable<FileStream> Complete(string path, TimeSpan age, Func<byte[], bool> accept, uint access, FileShare share)
+    {
+        foreach (var candidate in Temporaries(path).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
         {
-            using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-            if (file.IsInvalid) continue;
-            using var stream = new FileStream(file, FileAccess.Read, 1);
+            var file = CreateFile(candidate, access, share, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+            if (file.IsInvalid) { file.Dispose(); continue; }
+            var stream = new FileStream(file, FileAccess.Read, 1);
             bool complete;
             try
             {
                 var bytes = new byte[checked((int)stream.Length)];
                 stream.ReadExactly(bytes);
                 complete = accept(bytes);
+                stream.Position = 0;
             }
             catch { complete = false; }
-            if (complete && Rename(file, full, RenameInfo, 0)) return true;
+            if (complete) yield return stream;
+            else stream.Dispose();
         }
-        return false;
     }
 
     public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
@@ -178,6 +187,7 @@ public static class OperationFiles
 
     private const uint WriteAndDelete = 0x40010000;
     private const uint ReadAndDelete = 0x80010000;
+    private const uint ReadOnly = 0x80000000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
     internal const int RenameInfo = 3;
@@ -323,7 +333,7 @@ public static class OperationFiles
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
+            catch (FileNotFoundException) when (accept is not null && Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault() is { } staged) { return staged; }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error).WithReason(GovernorReason.StillFinishing);
