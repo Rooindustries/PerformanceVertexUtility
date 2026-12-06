@@ -38,13 +38,13 @@ static class ReplaceFaultChecks
             var unrelatedBytes = Aged(unrelated, "{\"other\":true}", 30);
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
-            check(lost is null && recovered?.Generation == 6 && !File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
-                "A newer file of another kind under a temporary name is left in place and the complete write beside it is recovered: " + lost?.Message);
+            check(lost is null && recovered?.Generation == 6 && !File.Exists(path) && File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
+                "A newer file of another kind under a temporary name is left in place and the complete write beside it is read where it is: " + lost?.Message);
             var cased = OperationFiles.TemporaryPath(Path.Combine(root, "Journal.json"));
             Aged(cased, JsonSerializer.Serialize(new Snapshot(7, "orphan"), OperationFiles.Json), 30);
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(Path.Combine(root, "journal.json")); } catch (Exception error) { lost = error; }
-            check(lost is null && recovered?.Generation == 7 && !File.Exists(cased),
+            check(lost is null && recovered?.Generation == 7 && File.Exists(cased) && !File.Exists(Path.Combine(root, "journal.json")),
                 "A write left for Journal.json is found by a reader of journal.json, the same file on Windows: " + lost?.Message);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

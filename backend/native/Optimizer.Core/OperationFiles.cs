@@ -331,9 +331,10 @@ public static class OperationFiles
 #endif
         for (var attempt = 0; ; attempt++)
         {
+            FileStream? staged = null;
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (accept is not null && Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault() is { } staged) { return staged; }
+            catch (FileNotFoundException) when (attempt < 41 && accept is not null && ((staged = Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault()) is not null || File.Exists(path))) { if (staged is not null) return staged; }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error).WithReason(GovernorReason.StillFinishing);
