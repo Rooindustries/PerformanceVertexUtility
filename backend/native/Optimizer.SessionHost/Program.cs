@@ -50,7 +50,7 @@ try
     }
     catch (Exception error)
     {
-        try { OperationFiles.Write(Path.Combine(root, args[0] == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }); recorded = true; }
+        try { ProtectedSessions.SaveFailure(Path.Combine(root, args[0] == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }); recorded = true; }
         catch { }
         throw;
     }
@@ -70,7 +70,6 @@ static void LogUnrecorded(string request, string root, Exception error)
     try
     {
         var store = new ProcessPolicyStore(ProcessPolicyStore.RootFor(request));
-        if (!Directory.Exists(store.Root)) store.Secure();
         GovernorLog.Write(store.Root, new GovernorSessionStopped(GovernorFailure.Of(error)));
     }
     catch { }
