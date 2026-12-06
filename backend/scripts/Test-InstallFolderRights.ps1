@@ -309,7 +309,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Secure-For $otherRoot $other 'rules folder'
     $otherTask=Register-Governor $Old $other $otherRoot
     $timer=Register-Timer $Old $other (Join-Path $local 'RooIndustriesOptimizationSuite')
-    $earlier=Join-Path $local 'RooOptimizationSuite'
+    $earlier=Join-Path $local ('RooIndustriesOptimizationSuite' -replace 'Industries','')
     Secure-For $earlier $other 'earlier data folder'
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
