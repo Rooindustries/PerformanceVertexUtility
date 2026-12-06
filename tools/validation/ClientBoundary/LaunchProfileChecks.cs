@@ -1066,16 +1066,32 @@ static class LaunchProfileChecks
                     if (Directory.Exists(openParent)) Directory.Delete(openParent, true);
                 }
 
+                async Task<string?> StartWhileImageOwned(GameSessionReview review)
+                {
+                    using var held = new ManualResetEventSlim();
+                    using var release = new ManualResetEventSlim();
+                    var holder = new Thread(() =>
+                    {
+                        using var image = new Mutex(true, imageName, out var owned);
+                        held.Set(); release.Wait();
+                        if (owned) image.ReleaseMutex();
+                    }) { IsBackground = true };
+                    holder.Start(); held.Wait();
+                    try { await App().StartGameSessionAsync(review); return null; }
+                    catch (Exception error) { return error.Message; }
+                    finally { release.Set(); holder.Join(); }
+                }
+
                 var unsavedLauncher = await OpenLauncher();
                 var unsaved = await App().PreviewGameSessionAsync(unsavedLauncher.Id, gamePath, controls, true);
-                await CloseLauncher(unsavedLauncher);
                 Directory.CreateDirectory(Path.Combine(unsaved.SessionRoot, "worker-error.json"));
-                string? unsavedError = null;
-                try { await App().StartGameSessionAsync(unsaved); } catch (Exception error) { unsavedError = error.Message; }
+                var unsavedError = await StartWhileImageOwned(unsaved);
+                await CloseLauncher(unsavedLauncher);
+                Console.WriteLine(JsonSerializer.Serialize(new { unsavedError }));
                 await Logged(TaskName(unsaved.SessionRoot) + ") stopped without saving its reason in the session folder: InvalidOperationException 0x80131509.", "A worker that couldn't save its reason logged nothing in the governor's log.");
                 var unsavedEntry = (await Sessions()).Single(entry => entry.SessionRoot == unsaved.SessionRoot);
                 var leftover = Directory.GetFileSystemEntries(unsaved.SessionRoot).Select(Path.GetFileName).ToArray();
-                Console.WriteLine(JsonSerializer.Serialize(new { unsavedError, leftover, task = TaskExists(unsaved.SessionRoot) }));
+                Console.WriteLine(JsonSerializer.Serialize(new { leftover, task = TaskExists(unsaved.SessionRoot) }));
                 Check(unsavedError == noReason && !leftover.Contains("worker-request.json") && !leftover.Any(name => name!.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) && !TaskExists(unsaved.SessionRoot) && unsavedEntry.Worker.HostRunning == false && GameSessionDisplay.Restored(unsavedEntry.Worker),
                     "Start of a worker that can't save its reason reports that it stopped, removes its request and sign-in task, leaves no temporary file, and the start counts as given up");
 
