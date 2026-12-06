@@ -95,18 +95,19 @@ public sealed class ProtectedSessions
     }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
-    // A start can still change something only while its sign-in task can run a worker for it and no worker gave up or was cancelled. An ended start
-    // keeps no sign-in task; it is removed under the worker lock, the lock every journal is published under, so no journal can appear while it is decided.
+    // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
+    // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static bool Starting(string root)
     {
         if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json"))) return false;
         var ended = File.Exists(FailurePath(root)) || File.Exists(CancelPath(root));
         if (!ended && Runnable(root, false, false)) return true;
         StatusStep("lookup");
+        PolicyRootLease? folder = null;
         FileStream lease;
-        try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
-        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return !ended; }
-        catch (UnauthorizedAccessException) { return false; }
+        try { folder = OperationsFolder.LeaseContaining(root); lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { folder?.Dispose(); return !ended && (error.HResult & 0xffff) is 32 or 33; }
+        using (folder)
         using (lease)
         {
             StatusStep("locked");
@@ -383,6 +384,7 @@ public sealed class ProtectedSessions
     public bool CancelStart(string root)
     {
         if (File.Exists(StatePath(root))) return false;
+        using var folder = OperationsFolder.LeaseContaining(root);
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
