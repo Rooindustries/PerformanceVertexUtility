@@ -20,7 +20,7 @@ if arm == 'before':
     subprocess.check_call(['git', 'checkout', 'ba712b875876b141096f7c3da23da009abda4ee7', '--', 'backend/native', 'tools/validation/AppSweepUi'])
     swap(policies, '        _state = Load();\n        using (var self', hook + '        _state = Load();\n        using (var self')
 if arm == 'fault-site':
-    swap(policies, reload_log, '')
+    swap(policies, reload_log, '            _ = error;\n')
 if arm == 'fault-path':
     swap(log, 'public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord;', 'public sealed record GovernorReloadFailed(GovernorFailure Failure, string? State = null) : GovernorRecord;')
     swap(policies, reload_log, reload_log.replace('GovernorFailure.Of(error))', 'GovernorFailure.Of(error), _store.StatePath)'))
