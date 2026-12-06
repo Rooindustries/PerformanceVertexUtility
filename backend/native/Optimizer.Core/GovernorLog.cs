@@ -20,6 +20,8 @@ public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities, 
 
 public enum GovernorDoubt { NotComplete, UnknownSetting, NoProcess, NoSessionState, NoSnapshot, NotSnapshot, NotRecord }
 
+public enum GovernorStateProblem { UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus }
+
 public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null)
 {
     public static GovernorFailure Of(Exception error)
@@ -50,9 +52,9 @@ public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due)
 public sealed record GovernorCheck(int ProcessId, string Created, long Check, long FirstCheck, long FirstCheckStarted, long BeforeFirstCheckStarted,
     string[] Applied, Dictionary<string, GovernorRefusal> Refused, long Started, double ProcessorSeconds) : GovernorRecord
 {
-    internal override bool Valid => ProcessId > 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created) && created > 0
+    internal override bool Valid => ProcessId >= 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created)
         && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
-        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
+        && FirstCheckStarted > 0 && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
         && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
 }
 
@@ -66,9 +68,9 @@ public sealed record GovernorRefusedChange(GovernorRecordKind Record, GovernorDo
     internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
 }
 
-public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorSkippedSession(string RuleId, GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => RuleId != Guid.Empty && Failure is { Valid: true };
+    internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Failure is { Valid: true };
 }
 
 public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures) : GovernorRecord
@@ -76,9 +78,9 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
     internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
 }
 
-public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
 {
-    internal override bool Valid => Failure is { Valid: true };
+    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
 }
 
 public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
@@ -190,7 +192,12 @@ public static class GovernorLog
                     log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
                     return;
                 }
-                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
+                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
+                {
+#if GOVERNOR_TEST_HOOKS
+                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "write-busy.signal"), "");
+#endif
+                }
             }
         }
         catch (IOException) { }

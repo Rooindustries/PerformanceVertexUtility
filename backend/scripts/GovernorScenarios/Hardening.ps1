@@ -171,7 +171,7 @@ function Test-ScenarioHostStateUnknownStatus {
     Assert ((Read-Field $b 'cpuPriority') -eq 'Idle') 'The app named by the unknown record is not enforced'
     Assert ($kept.Count -eq 1 -and $kept[0].status -eq 'weird' -and @($after.instances).Count -eq $count) 'The record is left as it was and no record is added'
     $logged=Read-GovernorRecords
-    Assert (@(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used'|Where-Object {$_.failure.exception -eq 'InvalidDataException'}).Count -gt 0) 'The refusal is written to the governor log with its failure type'
+    Assert (@(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used'|Where-Object {$_.reason -ceq 'UnknownStatus' -and $null -eq $_.failure}).Count -gt 0) 'The refusal is written to the governor log with its reason'
     Assert-GovernorLogSafe $logged @($script:policyRoot)
     $refusal=$null
     try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {$refusal=$_.Exception.Message}
@@ -186,6 +186,11 @@ function Test-ScenarioHostStateUnknownStatus {
     $restored=Core 'process-restore' @{journalPath=$journal}
     Assert ($restored.status -eq 'restored' -and (Read-Field $c 'memoryPriority') -eq $memoryBefore) 'Undo of that change still works'
     $repair=(Read-RooIndustriesOperationJson $statePath).data
+    $repair.schemaVersion=2
+    Write-RooIndustriesOperationJson $repair $statePath
+    try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {}
+    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The governor did not start because its saved state could not be used'|Where-Object {$_.reason -ceq 'UnsupportedVersion'}).Count -gt 0) 'A saved state from an unsupported version is logged with that reason'
+    $repair.schemaVersion=1
     foreach($instance in @($repair.instances|Where-Object {$_.status -eq 'weird'})){$instance.status='active'}
     Write-RooIndustriesOperationJson $repair $statePath
     Start-ScheduledTask -TaskName $synced.taskName
@@ -216,6 +221,22 @@ function Test-ScenarioRuleFileDamagedLogged {
     Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -ge 1 -and $_.failures[0].exception -ceq 'JsonException'}).Count -gt 0) 'The governor logs the damaged rule as a JSON failure'
     Assert-GovernorLogSafe $logged @($script:policyRoot,$id)
     Core 'process-restore' @{journalPath=$journal}|Out-Null
+}
+
+function Test-ScenarioRuleFileDamagedThenLocked {
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorLockedValid.exe' 'valid') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $rules=Join-Path $script:policyRoot 'rules'
+    $id=[Guid]::NewGuid().ToString('N').Substring(1)
+    [IO.File]::WriteAllText((Join-Path $rules ('0'+$id+'.json')),'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
+    $held=[IO.File]::Open((Join-Path $rules ('f'+$id+'.json')),[IO.FileMode]::Create,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $refused=$null
+    try {
+        try {Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorLockedNew.exe' 'new') @{cpuPriority='AboveNormal'} 'New rule')|Out-Null} catch {$refused=$_.Exception.Message}
+    } finally {$held.Dispose()}
+    $logged=Read-GovernorRecords
+    Note 'damagedThenLocked' ([ordered]@{refused=$refused;records=@($logged.records|ForEach-Object {$_.line})})
+    Assert ($null -ne $refused) 'Saving a rule stops while a later rule file cannot be read'
+    Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 1 -and $_.failures[0].exception -ceq 'JsonException'}).Count -gt 0) 'The damaged rule found before the unreadable file is still logged'
 }
 
 function Test-ScenarioHeartbeatBootIdMissing {
