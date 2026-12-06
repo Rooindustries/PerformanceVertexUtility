@@ -87,6 +87,14 @@ try {
         Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$line.Trim())
     }
 
+    [IO.File]::WriteAllText((Join-Path $root $RooIndustriesFixtureMarker),'')
+    $scan=Join-Path $root 'leftover-scan.json'
+    $null=& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -InventoryPath (Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json') -AppId 'registry:overwolf' -OutputPath $scan
+    Assert-Schema 'leftoverScanResult' $scan
+    $deletion=Join-Path $root 'cleanup-manifest.json'
+    $null=& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $scan -FixtureDataRoot $root -AllowFixtureExecution -OutputPath $deletion
+    Assert-Schema 'cleanupDeletionManifest' $deletion
+
     $writer=Join-Path $root 'writer.ps1'
     [IO.File]::WriteAllText($writer,@'
 param([string]$Scripts,[string]$Path,[string]$Mode,[string]$Gate)
