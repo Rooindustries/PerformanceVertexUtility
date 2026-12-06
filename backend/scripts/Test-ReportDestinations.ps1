@@ -25,9 +25,11 @@ try {
     $dest=Join-Path $root 'status.json';$moved=Join-Path $root 'status-moved.json'
     foreach($forced in $false,$true){
         [IO.File]::WriteAllText($dest,'earlier status');Remove-Item -LiteralPath $moved -Force -ErrorAction SilentlyContinue
-        $breakpoint=Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action {if(Test-Path -LiteralPath $dest){Move-Item -LiteralPath $dest -Destination $moved};if($forced){throw 'Forced failure after the start refusal.'}}
-        try {$null=& $status -StateRoot $missingState -OutputPath $dest 2>&1}catch{$null=$_}finally{Remove-PSBreakpoint $breakpoint}
-        Assert (-not(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $moved) -and [IO.File]::ReadAllText($moved) -ceq 'earlier status') ('Game Tune status refused at the start writes nothing after its destination is moved away, forced failure: '+$forced)
+        $breakpoint=Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action {if(Test-Path -LiteralPath $dest){Move-Item -LiteralPath $dest -Destination $moved}}
+        if($forced){function global:ConvertTo-Json{throw 'Forced failure after the start refusal.'}}
+        $caught=''
+        try {$null=& $status -StateRoot $missingState -OutputPath $dest 2>&1}catch{$caught=$_.Exception.Message}finally{Remove-PSBreakpoint $breakpoint;Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue}
+        Assert (($caught -like 'Forced failure*') -eq $forced -and -not(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $moved) -and [IO.File]::ReadAllText($moved) -ceq 'earlier status') ('Game Tune status refused at the start writes nothing after its destination is moved away, forced failure: '+$forced)
     }
     $fresh=Join-Path $root 'status-fresh.json'
     $null=& $status -StateRoot $missingState -OutputPath $fresh
@@ -59,7 +61,7 @@ try {
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
-    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail='Resolve-CleanupToolUtilitiesRoot'},@{script=$systemFacts;args=@{};fail='Get-CimInstance'})){
+    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail=@{UtilitiesRoot="bad`0root"}},@{script=$systemFacts;args=@{};fail=@{};shadow='Get-CimInstance'})){
         $name=Split-Path $run.script -Leaf;$facts=$run.args
         $once=Join-Path $root ($name+'.json')
         $text=@(& $run.script @facts -OutputPath $once 2>&1) -join "`n"
@@ -67,9 +69,9 @@ try {
         $first=[IO.File]::ReadAllText($once)
         $again=Read-Result (& $run.script @facts -OutputPath $once 2>&1)
         Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($once) -ceq $first) ($name+' refuses a rerun on the same path')
-        $failed=Join-Path $root ($name+'-failed.json')
-        $breakpoint=Set-PSBreakpoint -Command $run.fail -Action {throw 'Forced failure inside the facts run.'}
-        try {$text=@(& $run.script @facts -OutputPath $failed 2>&1) -join "`n"}finally{Remove-PSBreakpoint $breakpoint}
+        $failed=Join-Path $root ($name+'-failed.json');$fail=$run.fail
+        if($run.shadow){Set-Item ('function:global:'+$run.shadow) {throw 'Forced failure inside the facts run.'}}
+        try {$text=@(& $run.script @fail -OutputPath $failed 2>&1) -join "`n"}finally{if($run.shadow){Remove-Item ('function:'+$run.shadow)}}
         Assert ((Test-Path -LiteralPath $failed) -and ([IO.File]::ReadAllText($failed)|ConvertFrom-Json).status -eq 'failed' -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its failure once when its try fails')
     }
 
@@ -104,7 +106,7 @@ $ErrorActionPreference='Stop'
 Open-RooIndustriesReport $Path
 if($Mode -eq 'race'){[IO.File]::WriteAllText($Gate+'.'+$PID,'');while(-not(Test-Path -LiteralPath $Gate)){Start-Sleep -Milliseconds 20}}
 if($Mode -eq 'intrude'){$null=Set-PSBreakpoint -Command New-RooIndustriesTemporaryFile -Action {[IO.File]::WriteAllText($Path,'intruder')}}
-if($Mode -eq 'fail'){$null=Set-PSBreakpoint -Command New-RooIndustriesTemporaryFile -Action {throw 'Injected publication failure.'}}
+if($Mode -eq 'fail'){function New-RooIndustriesTemporaryFile{throw 'Injected publication failure.'}}
 Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=$PID;rows=@(1..2000)}) $Path
 '@)
     foreach($mode in 'intrude','fail'){
