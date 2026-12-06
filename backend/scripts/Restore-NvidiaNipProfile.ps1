@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath

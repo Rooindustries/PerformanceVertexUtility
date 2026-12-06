@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }

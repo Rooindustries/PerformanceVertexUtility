@@ -18,6 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Invoke-PowerCfg {
     param([string[]]$Arguments)

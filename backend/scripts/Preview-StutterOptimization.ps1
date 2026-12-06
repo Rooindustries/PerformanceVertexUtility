@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function New-StandbyMemoryContract {
     $memory = Get-RooIndustriesStutterMemorySnapshot $MemorySnapshotPath

@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-OfficialCommandPreview {
     param(

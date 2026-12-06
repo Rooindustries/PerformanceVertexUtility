@@ -138,6 +138,7 @@ try {
     $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() } | Select-Object -Unique)
     $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
     if (@($resolvedPaths | Select-Object -Unique).Count -ne $resolvedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+    Open-RooIndustriesReport $requestedOutputPath
     $OutputPath = $requestedOutputPath
     if ($Operation -eq 'Restore') {
         $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }

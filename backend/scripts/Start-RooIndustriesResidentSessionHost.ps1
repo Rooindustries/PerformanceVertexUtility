@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }

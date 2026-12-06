@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     $preview = (& (Join-Path $PSScriptRoot 'Preview-NvidiaNipProfile.ps1') `

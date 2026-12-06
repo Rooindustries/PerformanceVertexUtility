@@ -85,7 +85,12 @@ public static class OperationFiles
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
     }
 
-    public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static void Write<T>(string path, T value, bool replace = true) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), replace);
+
+    public static void RequireNew(string path)
+    {
+        if (Path.Exists(path)) throw new IOException("Something is already saved at the output path, so nothing was changed: " + Path.GetFullPath(path));
+    }
 
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
     {
@@ -194,7 +199,7 @@ public static class OperationFiles
         public readonly FileStream Stream;
         private readonly string name, target;
         private string? identity;
-        private bool held = true, finished, published;
+        private bool held = true, finished, published, replacing;
 
         public TemporaryFile(string path)
         {
@@ -211,6 +216,7 @@ public static class OperationFiles
         public void Publish(bool replace)
         {
             finished = true;
+            replacing = replace;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
@@ -237,7 +243,7 @@ public static class OperationFiles
         {
             try
             {
-                if (published || finished && !File.Exists(target)) return;
+                if (published || finished && replacing && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }

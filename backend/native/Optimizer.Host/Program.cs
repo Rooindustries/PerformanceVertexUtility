@@ -26,6 +26,7 @@ try
     if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(args[2]), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
+    if (request.OutputPath is not null) OperationFiles.RequireNew(request.OutputPath);
 #if GOVERNOR_TEST_HOOKS
     if (TestStorage.DataTree is not null)
     {
@@ -140,7 +141,7 @@ try
                 throw new InvalidOperationException(ProtectedSessions.LauncherClosed);
             }
             data = new ProtectedSessions(Excluded).Preview(sessionLauncher, sessionGame, sessionControls, request.AcceptLauncherScope == true);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data);
+            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data, replace: false);
             break;
         case "protected-session-check":
             data = new ProtectedSessions(Excluded).Check(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"));
@@ -185,7 +186,7 @@ try
             break;
         case "process-preview":
             data = engine.Preview(request.ProcessId ?? throw new InvalidDataException("Process ID is required."), request.Controls ?? [], request.CpuSelection);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProcessControlPreview)data);
+            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProcessControlPreview)data, replace: false);
             break;
         case "process-apply":
             RequireConfirmation(request);

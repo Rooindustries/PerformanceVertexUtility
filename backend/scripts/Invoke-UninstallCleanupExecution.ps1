@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function ConvertFrom-RooIndustriesExecutionJsonOutput {
     param([object[]]$Output)

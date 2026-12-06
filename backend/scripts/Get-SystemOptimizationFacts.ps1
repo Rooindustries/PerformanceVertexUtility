@@ -4,6 +4,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-RooIndustriesUtcStamp {
     return (Get-Date).ToUniversalTime().ToString('o')
@@ -31,7 +33,8 @@ function Write-RooIndustriesJsonOutput {
         $json
         return
     }
-    Set-Content -LiteralPath $Path -Value $json -Encoding UTF8
+    if (-not (Test-Path -LiteralPath (Split-Path $script:RooIndustriesReport.full -Parent) -PathType Container)) { Exit-RooIndustriesReport ('The folder for the report path does not exist: ' + $Path) $Value }
+    $null = Write-RooIndustriesReport $Value $Path 10
 }
 
 function Get-RegistryValueFact {
@@ -261,7 +264,7 @@ try {
         logs = @((New-RooIndustriesLog 'System optimization facts collected without system changes.'))
     }
 
-    Write-RooIndustriesJsonOutput -Value $result -Path $OutputPath
+    $output = $result
 } catch {
     $errorResult = [pscustomobject]@{
         actionId = 'systemOptimizations.facts'
@@ -291,6 +294,7 @@ try {
         })
         logs = @((New-RooIndustriesLog 'System optimization facts collection failed.' 'error'))
     }
-    Write-RooIndustriesJsonOutput -Value $errorResult -Path $OutputPath
-    exit 1
+    $output = $errorResult
 }
+Write-RooIndustriesJsonOutput -Value $output -Path $OutputPath
+if ($output.status -eq 'failed') { exit 1 }

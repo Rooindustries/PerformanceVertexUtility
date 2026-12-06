@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-CscCompilerPath {
     $windows = [Environment]::GetFolderPath('Windows')

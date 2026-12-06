@@ -51,7 +51,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         };
         Validate(preview);
         ValidateStorage(preview, outputPath);
-        OperationFiles.Write(outputPath, preview);
+        OperationFiles.Write(outputPath, preview, replace: false);
         return preview;
     }
 

@@ -11,6 +11,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $result=[pscustomobject]@{
     schemaVersion=1; actionId='performance.cpuSets.'+$Action.ToLowerInvariant(); status='failed'; dryRun=$true
     capturedAtUtc=Get-RooIndustriesUtcStamp; data=$null; journalPath=$null; changed=$false; restoreAvailable=$false; errors=@()
@@ -119,6 +120,5 @@ try {
     if ($null -ne $lease) { $lease.Dispose() }
 }
 $result.restoreAvailable=($null -ne $journal -and $journal.status -in @('applied','apply-intent','restore-intent','needs-reconciliation'))
-if ($OutputPath -and $outputSafe) { Write-RooIndustriesOperationJson $result $OutputPath }
-$result | ConvertTo-Json -Depth 32
+Write-RooIndustriesReport $result $(if ($outputSafe) { $OutputPath })
 if ($result.status -eq 'failed') { exit 1 }

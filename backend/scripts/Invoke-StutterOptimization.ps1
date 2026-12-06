@@ -17,6 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $backupRecords = New-Object System.Collections.Generic.List[object]
 $deletedRecords = New-Object System.Collections.Generic.List[object]
 $rollbackManifestPath = $null

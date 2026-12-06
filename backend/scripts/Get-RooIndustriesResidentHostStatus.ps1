@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     if ($ProcessId -le 0) { $ProcessId = $PID }

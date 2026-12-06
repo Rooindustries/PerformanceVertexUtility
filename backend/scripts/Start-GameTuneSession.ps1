@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Write-SessionState {
     param(

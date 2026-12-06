@@ -28,6 +28,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'UninstallOutcome.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Test-ApplyPackageTargetAllowlist {
     param(
