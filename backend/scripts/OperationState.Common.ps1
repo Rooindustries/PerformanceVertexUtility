@@ -74,6 +74,15 @@ function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$Expecte
     return $false
 }
 
+function Remove-RooIndustriesOperationJson([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    foreach ($staged in @(Get-RooIndustriesOperationTemporaries $full)) {
+        try { $closed = [IO.File]::Open($staged.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); $closed.Dispose() } catch { continue }
+        if (Test-RooIndustriesOperationComplete $staged.FullName) { [IO.File]::Delete($staged.FullName) }
+    }
+    if ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
+}
+
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
     $full = [IO.Path]::GetFullPath($Path)
