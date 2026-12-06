@@ -187,7 +187,7 @@ function Get-RooIndustriesInstallRuleProblem($Acl,[string]$Path,[bool]$Top) {
     foreach($rule in $Acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
         $who=$rule.IdentityReference.Value
         if(@('S-1-5-32-544','S-1-5-18') -contains $who){continue}
-        if($rule.AccessControlType -eq 'Deny' -or (-not $Top -and -not $rule.IsInherited)){return $Path+' gives '+$who+' permissions of its own'}
+        if($rule.AccessControlType -eq 'Deny' -or (-not $rule.IsInherited -and -not ($Top -and @('S-1-3-4','S-1-5-32-545') -contains $who -and [int]$rule.FileSystemRights -eq 0x1200A9 -and [int]$rule.InheritanceFlags -eq 3 -and [int]$rule.PropagationFlags -eq 0))){return $Path+' gives '+$who+' permissions of its own'}
         if(-not (([int]$rule.PropagationFlags -band 2) -and $who -eq 'S-1-3-0') -and ([int64]$rule.FileSystemRights -band 0x500D0156)){return $who+' can change '+$Path}
     }
     return ''
@@ -227,9 +227,9 @@ function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder
         $text=[string](Get-Content -LiteralPath $report.FullName -Raw -ErrorAction Stop)
     } catch {return $Root+' could not be checked ('+$_.Exception.Message+')'}
     finally {Remove-Item -LiteralPath $report.FullName -Force -ErrorAction SilentlyContinue}
-    if($code -eq 0){return ''}
+    if($code -eq 0 -and $text.StartsWith("pass`n")){return ''}
     if($code -eq 1 -and $text){return $text}
-    return $Root+' could not be checked (the helper exited with '+$code+')'
+    return $Root+' could not be checked (the helper exited with '+$code+' without a decision)'
 }
 
 function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {

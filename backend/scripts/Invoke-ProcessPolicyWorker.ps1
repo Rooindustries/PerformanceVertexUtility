@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PolicyRoot,
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
     [string]$HostDirectory='',
+    [string]$AppRoot='',
     [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
@@ -12,7 +13,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 try {
 if($Action -ne 'Status' -and -not $ConfirmApply){throw 'Confirm the governor operation before changing it.'}
-$repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$repoRoot=if($AppRoot){[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')}else{Split-Path (Split-Path $PSScriptRoot -Parent) -Parent}
 $PolicyRoot=[IO.Path]::GetFullPath($PolicyRoot)
 $owner=Get-RooIndustriesOperationOwner
 $hash=[Security.Cryptography.SHA256]::Create()

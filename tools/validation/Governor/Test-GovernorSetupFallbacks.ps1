@@ -45,11 +45,11 @@ Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Pare
 [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd'),"@echo off`r`nping -n 900 127.0.0.1 >nul`r`n")
 . (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1')
 function Set-Worker([string]$Status){
-    $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+'[pscustomobject]@{schemaVersion=1;status='''+$Status+''';data=[pscustomobject]@{registered=$true;enabled=$true;paused=$false;worker=[pscustomobject]@{hostRunning=$true}};errors=@([pscustomobject]@{message=''forced '+$Status+'''})}|ConvertTo-Json -Depth 5'
+    $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[string]`$AppRoot,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+'[pscustomobject]@{schemaVersion=1;status='''+$Status+''';data=[pscustomobject]@{registered=$true;enabled=$true;paused=$false;worker=[pscustomobject]@{hostRunning=$true}};errors=@([pscustomobject]@{message=''forced '+$Status+'''})}|ConvertTo-Json -Depth 5'
     [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
 }
 function Set-SilentWorker {
-    $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"
+    $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[string]`$AppRoot,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"
     [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
 }
 function New-GovernorAction([string]$Root){return New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',(Join-Path $Root 'worker-request.json')) $hostDirectory}
@@ -501,7 +501,7 @@ public static class RooIndustriesSetupResponseHelper {
         $selectedResponses++
         Set-Fixture $false $true $false
         $null=Invoke-Setup ($response.name+'-suspend') 'Suspend' '' $setup.Id
-        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine '"+$policyRoot.Replace("'","''")+"'){throw 'Worker request escaped fixture'}; "+$response.body
+        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[string]`$AppRoot,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine '"+$policyRoot.Replace("'","''")+"'){throw 'Worker request escaped fixture'}; "+$response.body
         [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
         $run=Invoke-Setup ($response.name+'-resume') 'Resume' '' $setup.Id
         $recovery=[bool](Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)

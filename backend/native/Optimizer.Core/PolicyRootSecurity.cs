@@ -1104,11 +1104,15 @@ public static class PolicyRootSecurity
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (InstallOwner(rule.IdentityReference)) continue;
-            if (rule.AccessControlType == AccessControlType.Deny || !top && !rule.IsInherited) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
+            if (rule.AccessControlType == AccessControlType.Deny || !rule.IsInherited && !(top && Prescribed(rule))) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
             if (Writes(rule)) return rule.IdentityReference.Value + " can change " + path;
         }
         return null;
     }
+
+    private static bool Prescribed(FileSystemAccessRule rule)
+        => (rule.IdentityReference == OwnerRights || rule.IdentityReference == BuiltinUsers) && rule.FileSystemRights == (FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize)
+            && rule.InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) && rule.PropagationFlags == PropagationFlags.None;
 
     private static bool InstallOwner(IdentityReference? owner) => owner is SecurityIdentifier sid && (sid == Administrators || sid == LocalSystem);
 
