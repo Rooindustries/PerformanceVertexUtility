@@ -248,7 +248,7 @@ static class LaunchProfileChecks
             var script = Path.Combine(repo, "backend", "scripts", "Invoke-ProtectedGameSession.ps1");
             if (failTaskDiscovery)
             {
-                var command = "function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & " + RooIndustriesPowerShellText.Literal(script) + " -Action RemoveAll -OperationsRoot " + RooIndustriesPowerShellText.Literal(operationsRoot ?? operations) + " -ConfirmApply";
+                var command = "Import-Module ScheduledTasks; function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & " + RooIndustriesPowerShellText.Literal(script) + " -Action RemoveAll -OperationsRoot " + RooIndustriesPowerShellText.Literal(operationsRoot ?? operations) + " -ConfirmApply";
                 start.ArgumentList.Add("-EncodedCommand"); start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
             }
             else
