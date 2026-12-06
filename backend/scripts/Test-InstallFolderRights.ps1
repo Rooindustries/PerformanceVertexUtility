@@ -160,7 +160,7 @@ function Test-Parity {
     $path=& $case 'junction';New-Item -ItemType Junction -Path (Join-Path $path 'link') -Target (Join-Path $path 'sub')|Out-Null;Parity $path 'a link inside the folder' $false
     $path=& $case 'open';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
     try {Parity $path 'a file another program holds open for writing' $false} finally {$stream.Dispose()}
-    $path=& $case 'held';$data=Join-Path $path 'unins000.dat';[IO.File]::WriteAllText($data,'log');$stream=[IO.File]::Open($data,'Open','ReadWrite','Read')
+    $path=& $case 'held';$data=Join-Path $path 'unins000.dat';[IO.File]::WriteAllText($data,'log');$stream=[IO.File]::Open($data,'Open','ReadWrite','None')
     try {
         Parity $path 'a folder whose only file open for writing is the uninstaller log they were given' $true $data
         $other=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
@@ -352,11 +352,10 @@ try {
     Start-Process -FilePath (Join-Path $whole 'unins000.exe') -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$log+'"')
     $deadline=[DateTime]::UtcNow.AddMinutes(5)
     while((Read-Log $log) -notmatch 'Game session cleanup finished|Uninstall ran nothing' -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 50}
-    try {([IO.File]::Open((Join-Path $whole 'unins000.dat'),'Open','ReadWrite','ReadWrite, Delete')).Dispose();$second='a second program opened it for writing'}
-    catch {$second=$_.Exception.InnerException.Message+' ('+('{0:X8}' -f $_.Exception.InnerException.HResult)+')'}
+    $second=foreach($access in 'ReadWrite','Read'){try {([IO.File]::Open((Join-Path $whole 'unins000.dat'),'Open',$access,'ReadWrite, Delete')).Dispose();$access+': opened'} catch {$access+': '+$_.Exception.InnerException.Message+' ('+('{0:X8}' -f $_.Exception.InnerException.HResult)+')'}}
     while((Test-Path -LiteralPath $whole) -and (Read-Log $log) -notlike '*Uninstall ran nothing*' -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
     $text=Read-Log $log
-    Check ($second -like '*(80070020)') 'While the uninstaller runs, no other program can open its log for writing' $second
+    Check ($second[0] -like 'ReadWrite:*(80070020)') 'While the uninstaller runs, no other program can open its log for writing' ($second -join '; ')
     Check ($text -like '*Governor removal finished with exit code 0*' -and -not (Get-ScheduledTask -TaskName $governor.task -ErrorAction SilentlyContinue) -and -not @(Worker-Of $whole).Count) 'Uninstall of a clean install removes the governor and its task' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
     Check ($listed -and -not (Test-Path -LiteralPath $entry) -and -not (Test-Path -LiteralPath $whole)) 'Uninstall of a clean install removes its uninstall entry and the install folder' ([string]$listed+' '+(Snapshot $whole))
     $busy=Join-Path $parent 'busy'
