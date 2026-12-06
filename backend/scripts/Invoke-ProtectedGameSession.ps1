@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
@@ -240,7 +240,7 @@ if($Action -eq 'Start'){
                 if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf)){
                     try{
                         Remove-SessionTask $taskName
-                        foreach($file in $requestPath,$failurePath){if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file -Force -ErrorAction Stop}};if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
+                        foreach($file in $requestPath,$failurePath){Remove-RooIndustriesOperationJson $file};if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
                     }
                     catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
                 }
