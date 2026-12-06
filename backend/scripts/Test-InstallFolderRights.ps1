@@ -301,7 +301,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$protected
     Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
-    if(-not $script:profile){$script:profile=[StandardUserPlant]::LoadProfile($user,$password)}
+    if(-not $script:loadedProfile){$script:loadedProfile=[StandardUserPlant]::LoadProfile($user,$password)}
     $other=$script:other=(Get-LocalUser -Name $user).SID.Value
     $local=Join-Path (Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$other)).ProfileImagePath 'AppData\Local'
     $otherRoot=Join-Path $local ('roo-industries-rules-'+$Mode)
@@ -841,7 +841,7 @@ try {
     Open-Folder $unfinished
     $run=Install $oldSetup $unfinished 'unfinished-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
-    $run=Install (Stage $Source '0.10.4' -ResumeFails) $unfinished 'unfinished-move'
+    $run=Install (Stage $Source '0.10.5' -ResumeFails) $unfinished 'unfinished-move'
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     Uninstall $default
     Check ($run.log -like '*Setup did not finish the move*' -and $moved -ieq $unfinished -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'Uninstalling an install whose move did not finish forgets the folder it moved from' ([string]$run.exit+' '+$moved)
@@ -864,7 +864,7 @@ try {
     foreach($worker in @(Workers ($parent+'\'))){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @($default)+@(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue|ForEach-Object FullName)){try {Uninstall $app} catch {$errors.Add($_)}}
-    if($script:profile){try {$script:profile.Dispose()} catch {$errors.Add($_)}}
+    if($script:loadedProfile){try {$script:loadedProfile.Dispose()} catch {$errors.Add($_)}}
     if($script:other){
         try {Get-CimInstance Win32_UserProfile -Filter ("SID='"+$script:other+"'")|Remove-CimInstance} catch {$errors.Add($_)}
         try {$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true);if($key){try {foreach($name in @($key.GetValueNames()|Where-Object {$key.GetValue($_) -ceq $script:other})){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}} finally {$key.Dispose()}}} catch {$errors.Add($_)}
