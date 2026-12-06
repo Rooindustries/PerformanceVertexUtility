@@ -429,8 +429,8 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
-$workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 $HostRoot=if($HostRoot){[IO.Path]::GetFullPath($HostRoot).TrimEnd('\')}else{$AppRoot}
+$workerScript=Join-Path $HostRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 $runHost=Join-Path $HostRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 
 function Save-Records($Records){
@@ -471,7 +471,7 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
 function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
     $ErrorActionPreference='Continue'
     $global:LASTEXITCODE=0
-    $output=@(& $workerScript -Action $WorkerAction -PolicyRoot $PolicyRoot -HostDirectory (Split-Path $hostExe -Parent) -ConfirmApply 2>&1)
+    $output=@(& $workerScript -Action $WorkerAction -PolicyRoot $PolicyRoot -HostDirectory (Split-Path $hostExe -Parent) -AppRoot $AppRoot -ConfirmApply 2>&1)
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
@@ -606,7 +606,7 @@ function Register-OtherGovernor($Record){
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
-    . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
+    . (Join-Path $HostRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6

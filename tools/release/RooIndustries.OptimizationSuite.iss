@@ -84,7 +84,6 @@ Filename: "{sys}\notepad.exe"; Parameters: """{app}\README-BETA.txt"""; Descript
 Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinstall skipifsilent nowait unchecked runascurrentuser
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\setup"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
@@ -104,6 +103,7 @@ var
   SavedSettingsCopyClosed: Boolean;
   InstallFolderTrusted: Boolean;
   InstallFolderClean: Boolean;
+  PayloadInstalled: Boolean;
   InstallPins: array of THandle;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -187,6 +187,7 @@ var
   Code: DWORD;
   Arguments, Report: String;
   Text: AnsiString;
+  Passed: Boolean;
 begin
   Report := ExpandConstant('{tmp}\install-folder.txt');
   DeleteFile(Report);
@@ -195,14 +196,20 @@ begin
     Arguments := Arguments + ' --protect';
   Code := 1;
   try
-    Result := RunBounded(HostExe, Arguments, ExpandConstant('{tmp}'), GovernorSetupTimeout, Code) and (Code = 0);
+    Passed := RunBounded(HostExe, Arguments, ExpandConstant('{tmp}'), GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('The install folder check could not start: ' + GetExceptionMessage);
-    Result := False;
+    Passed := False;
   end;
-  if not LoadStringFromFile(Report, Text) or (not Result and (Text = '')) then
-    Text := 'setup could not check it';
-  Problem := String(Text);
+  if not LoadStringFromFile(Report, Text) then
+    Text := '';
+  Result := Passed and (Copy(Text, 1, 5) = 'pass' + #10);
+  if Result then
+    Problem := String(Copy(Text, 6, Length(Text)))
+  else if (Text = '') or (Copy(Text, 1, 5) = 'pass' + #10) then
+    Problem := 'setup could not check it'
+  else
+    Problem := String(Text);
 end;
 
 function PinInstallFolder: Boolean;
@@ -249,6 +256,7 @@ begin
   try
     ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
     ExtractTemporaryFiles('{app}\backend\profiles\protected-processes.json');
+    ExtractTemporaryFiles('{app}\backend\scripts\*');
     Result := True;
   except
     Log('Setup could not unpack its helper: ' + GetExceptionMessage);
@@ -257,18 +265,67 @@ begin
   Log('Setup unpacked its helper in ' + IntToStr(GetTickCount - Started) + ' ms.');
 end;
 
+procedure LogOldState(const Path: String);
+var
+  Find: TFindRec;
+begin
+  if not FindFirst(Path + '\*', Find) then
+    exit;
+  try
+    repeat
+      if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        Log('Setup dropped ' + Path + '\' + Find.Name + ' unread, because the install folder was not protected when setup started.')
+      else if (Find.Name <> '.') and (Find.Name <> '..') then
+        LogOldState(Path + '\' + Find.Name);
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+function DropOldState(const Root: String): Boolean;
+var
+  State: String;
+begin
+  State := Root + '\backend\state';
+  Result := not DirExists(State);
+  if Result then
+    exit;
+  LogOldState(State);
+  Result := DelTree(State + '\*', False, True, True);
+  if not Result then
+    Log('Setup could not drop the old records in ' + State + '.');
+end;
+
+procedure DisarmRecovery;
+var
+  Code: Integer;
+  Task: String;
+begin
+  Task := ' /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"';
+  if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query' + Task, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    exit;
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/End' + Task, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete' + Task + ' /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    Log('Setup removed its Governor recovery task, so nothing turns the old Governor back on.')
+  else
+    Log('Setup could not remove its Governor recovery task (exit ' + IntToStr(Code) + '). Delete RooIndustriesOptimizationSuite.GovernorSetupWatchdog in Task Scheduler.');
+end;
+
 function ProtectInstallFolder: Boolean;
 var
   HostExe, Problem: String;
+  Clean: Boolean;
 begin
   Problem := 'setup could not check it';
   HostExe := PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe';
   Result := CheckInstallFolder(HostExe, True, Problem);
-  InstallFolderClean := Result and (Problem = '');
-  if Result and not InstallFolderClean then
+  Clean := Result and (Problem = '');
+  if Result and not Clean then
     Log('Setup protected ' + ExpandConstant('{app}') + ' and runs none of its old files, because ' + Problem + '.');
-  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
+  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem) and (Clean or DropOldState(ExpandConstant('{app}')));
   InstallFolderTrusted := Result;
+  InstallFolderClean := Result and Clean;
   if Result or (SetupFolderRefusal <> '') then exit;
   SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it.';
   Log(SetupFolderRefusal);
@@ -362,12 +419,18 @@ begin
     exit;
   end;
   if not Suspended then
+  begin
+    InstallFolderTrusted := False;
+    InstallFolderClean := False;
     Result := 'Setup could not stop the Governor safely, so no files were changed. Restart Windows and run setup again.';
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and GovernorSuspended then
+  if CurStep = ssPostInstall then
+    PayloadInstalled := InstallFolderTrusted;
+  if (CurStep = ssPostInstall) and GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := True;
     if not RunGovernorSetup('Resume', '') then
@@ -380,14 +443,17 @@ var
   AppPath: String;
   Code: Integer;
 begin
-  if GovernorSuspended and not GovernorResumed and InstallFolderClean then
+  if GovernorSuspended and not GovernorResumed and InstallFolderTrusted and InstallFolderClean then
     RunGovernorSetup('Resume', PayloadRoot)
   else if GovernorSuspended and not GovernorResumed then
-    Log('The Governor stays suspended because ' + ExpandConstant('{app}') + ' was not protected when setup started, so setup does not start its old files again. Install again, then press Start governor in the app.');
+  begin
+    DisarmRecovery;
+    Log('The Governor stays suspended because ' + ExpandConstant('{app}') + ' did not pass the folder check with nothing changed by others, so setup does not start its old files again. Install again, then press Start governor in the app.');
+  end;
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
   UnpinInstallFolder;
-  if SavedSettingsCopyClosed and InstallFolderTrusted and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
+  if SavedSettingsCopyClosed and PayloadInstalled and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
@@ -398,7 +464,7 @@ begin
   if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
-    if FileExists(AppPath) and InstallFolderTrusted then
+    if FileExists(AppPath) and PayloadInstalled then
     begin
       if Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Relaunched the app after update setup.')
@@ -417,6 +483,21 @@ begin
   end;
 end;
 
+procedure RemoveOutsideFolder;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath ''\'' | Where-Object {$_.TaskName -match ''^Roo(Industries)?OptimizationSuite\.''} | ForEach-Object {Stop-ScheduledTask -InputObject $_ -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $_ -Confirm:$false}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log('Removing the scheduled tasks finished with exit code ' + IntToStr(Code));
+  DeleteFile(ExpandConstant('{group}\{#AppName}.lnk'));
+  DeleteFile(ExpandConstant('{group}\Beta tester guide.lnk'));
+  DeleteFile(ExpandConstant('{group}\Uninstall {#AppName}.lnk'));
+  RemoveDir(ExpandConstant('{group}'));
+  DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+  if not RegDeleteKeyIncludingSubkeys(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1') then
+    Log('The uninstall entry could not be removed.');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: DWORD;
@@ -432,8 +513,9 @@ begin
     if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, Problem)) then
     begin
       UnpinInstallFolder;
-      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. Only the installed files are removed.');
-      exit;
+      RemoveOutsideFolder;
+      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. The folder stays as it is; the scheduled tasks, shortcuts and uninstall entry were removed.');
+      Abort;
     end;
     Code := 1;
     try

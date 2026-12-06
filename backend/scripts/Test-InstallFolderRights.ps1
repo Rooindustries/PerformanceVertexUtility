@@ -47,20 +47,20 @@ function New-Marker([string]$Name){
     return $path
 }
 function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
-function Stage([string]$From,[string]$Version,[switch]$Governor){
+function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[string]$HostFrom=$hostDir){
     $stage=Join-Path $work ('stage-'+$Version)
     foreach($file in 'backend\scripts\BrandCompatibility.Common.ps1','backend\scripts\Start-RooIndustriesHelper.cmd','backend\native\ProcessOutput\RooIndustriesProcessStop.cs','assets\brand\roo-industries\favicon.ico'){
         New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $stage $file) -Parent)|Out-Null
         Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $stage $file)
     }
     Copy-Item -LiteralPath (Join-Path $From 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
-    Copy-Item -LiteralPath $hostDir -Destination (Join-Path $stage 'backend\bin\optimizer') -Recurse
+    Copy-Item -LiteralPath $HostFrom -Destination (Join-Path $stage 'backend\bin\optimizer') -Recurse
     New-Item -ItemType Directory -Path (Join-Path $stage 'backend\profiles')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles\protected-processes.json') -Destination (Join-Path $stage 'backend\profiles')
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     Copy-Item -LiteralPath $appMarker -Destination (Join-Path $stage 'app\RooIndustries.OptimizationSuite.App.exe')
-    if($Governor){Copy-Item -LiteralPath (Join-Path $From 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination (Join-Path $stage 'backend\scripts')}
-    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`nif(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
+    if($Governor){Copy-Item -Path (Join-Path $From 'backend\scripts\*') -Destination (Join-Path $stage 'backend\scripts') -Recurse -Force}
+    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
     $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version),(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss'))
@@ -74,13 +74,19 @@ function Install([string]$Setup,[string]$App,[string]$Label){
     if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
     return [pscustomobject]@{exit=$process.ExitCode;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''})}
 }
+function Read-Log([string]$Path){
+    if(-not (Test-Path -LiteralPath $Path)){return ''}
+    try {$stream=[IO.File]::Open($Path,'Open','Read','ReadWrite, Delete');try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}} catch {''}
+}
 function Uninstall([string]$App,[string]$Log=''){
     $uninstaller=Join-Path $App 'unins000.exe'
     if(-not (Test-Path -LiteralPath $uninstaller)){return}
-    Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'+$(if($Log){' /LOG="'+$Log+'"'})) -Wait
+    if(-not $Log){$Log=Join-Path $work ('uninstall-'+[Guid]::NewGuid().ToString('N')+'.log')}
+    Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$Log+'"') -Wait
     $deadline=[DateTime]::UtcNow.AddMinutes(5)
-    while((Test-Path -LiteralPath $uninstaller) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
-    if(Test-Path -LiteralPath $uninstaller){throw ('The uninstaller did not finish for '+$App)}
+    $done={-not (Test-Path -LiteralPath $uninstaller) -or (Read-Log $Log) -like '*Uninstall ran nothing from*'}
+    while(-not (& $done) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
+    if(-not (& $done)){throw ('The uninstaller did not finish for '+$App)}
 }
 function Snapshot([string]$App){@(Get-ChildItem -LiteralPath $App -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$(if($_.PSIsContainer){'folder'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
 function Assert-Admin([string]$App,[string]$Label){
@@ -110,8 +116,10 @@ function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',
 }
 function Parity([string]$Root,[string]$Label,[bool]$Pass){
     $report=Join-Path $work 'parity.txt'
-    & $hostExe --install-folder $Root $report|Out-Null
-    $hostProblem=if($LASTEXITCODE -eq 0){''}else{'refused: '+[IO.File]::ReadAllText($report)}
+    Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
+    & $hostExe --install-folder $Root $report|Out-Null;$code=$LASTEXITCODE
+    $text=if(Test-Path -LiteralPath $report){[IO.File]::ReadAllText($report)}else{''}
+    $hostProblem=if($code -eq 0 -and $text.StartsWith("pass`n")){''}else{'refused: '+$text}
     $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root
     Check ([bool]$hostProblem -eq [bool]$scriptProblem -and [bool]$scriptProblem -ne $Pass) ('Both install folder checks '+$(if($Pass){'pass'}else{'refuse'})+' '+$Label) ('host: '+$hostProblem+'; script: '+$scriptProblem)
 }
@@ -126,6 +134,10 @@ function Test-Parity {
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
     $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
     $path=& $case 'rootdeny';Grant $path (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'a deny entry on the folder itself' $false
+    $path=& $case 'rootread';Grant $path 'S-1-5-11' 'ReadAndExecute' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a third-party read entry on the folder itself' $false
+    $path=& $case 'silent';New-Item -ItemType Directory -Force -Path (Join-Path $path 'backend\bin\optimizer')|Out-Null;Copy-Item -LiteralPath (Join-Path $silentHost 'Optimizer.Host.exe') -Destination (Join-Path $path 'backend\bin\optimizer')
+    $problem=Get-RooIndustriesHostInstallFolderProblem $path $path $false
+    Check ($problem -like '*without a decision*') 'The script check refuses when the helper exits 0 without a pass report' $problem
     $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
     try {Parity $path 'a file administrators cannot open' $false} finally {& icacls.exe $file /reset /Q|Out-Null}
     $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
@@ -155,11 +167,11 @@ function Test-Parity {
     $missing='REFUSED '+(Join-Path $base 'clean')+' could not be checked because '+(Join-Path $base 'clean\backend\bin\optimizer\Optimizer.Host.exe')+' is missing'
     Check ($text -like 'ConstrainedLanguage*' -and ($text -replace '\s') -like ('*'+($missing -replace '\s')+'*') -and $text -notlike '*ALLOWED*') 'In Constrained Language the script check refuses a protected folder without the installed helper' $text
     & $hostExe --install-folder (Join-Path $base 'clean') (Join-Path $work 'parity.txt')|Out-Null
-    Check ($LASTEXITCODE -eq 0) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
+    Check ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText((Join-Path $work 'parity.txt')).StartsWith("pass`n")) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
 }
 $errors=[Collections.Generic.List[object]]::new()
 $script:tasks=@()
-$script:held=$null
+$script:held=@()
 $script:vhd=''
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
@@ -171,6 +183,9 @@ try {
     }
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
     $appMarker=New-Marker 'RooIndustriesAppMarker'
+    $silentHost=Join-Path $work 'silent-host'
+    New-Item -ItemType Directory -Path $silentHost|Out-Null
+    Copy-Item -LiteralPath (New-Marker 'RooIndustriesSilentHost') -Destination (Join-Path $silentHost 'Optimizer.Host.exe')
     if($problem=Get-RooIndustriesInstallFolderProblem $parent -Protect){throw ('The custom drive folder could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
@@ -195,9 +210,12 @@ try {
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $fresh 'payload.txt')) -eq '0.10.0') 'A fresh install to a folder on another drive succeeds' $run.exit
     Write-Output (($run.log -split "`n"|Where-Object {$_ -like '*unpacked its helper*'}) -join ' ')
     Assert-Admin $fresh 'Fresh install'
+    $record=Join-Path $fresh 'backend\state\game-tune-sessions\kept-session.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
     foreach($round in 1,2){
         $run=Install $newSetup $fresh ('fresh-upgrade-'+$round)
         Check ($run.exit -eq 0) ('Upgrade '+$round+' over the fresh install succeeds') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
+        Check ((Test-Path -LiteralPath $record) -and $run.log -notlike '*Setup dropped*') ('Upgrade '+$round+' over a protected install keeps its session records')
     }
     Uninstall $fresh
     }
@@ -221,8 +239,11 @@ try {
     Open-Folder $clean
     $run=Install $oldSetup $clean 'clean-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $record=Join-Path $clean 'backend\state\game-tune-sessions\old-session.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
     $run=Install $newSetup $clean 'clean-upgrade'
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $clean 'payload.txt')) -eq '0.10.0') 'The upgrade of a clean earlier custom install succeeds' $run.exit
+    Check (-not (Test-Path -LiteralPath $record) -and $run.log -like ('*Setup dropped '+$record+' unread*')) 'The upgrade of a folder others could change drops its old session records unread and names them' (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
     Assert-Admin $clean 'Upgraded install'
     Uninstall $clean
     }
@@ -269,18 +290,36 @@ try {
     New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
     $run=Install $newSetup (Join-Path $chain 'app') 'junction-parent'
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$chain+'\app because it is not protected ('+$chain+' is a link*') -and -not (Test-Path -LiteralPath (Join-Path $real 'app\payload.txt'))) 'Setup refuses an install folder reached through a junction and names the folder' $run.exit
+    $silentSetup=Stage $Source '0.10.3' -HostFrom $silentHost
+    $silent=Join-Path $parent 'silent'
+    $run=Install $silentSetup $silent 'silent-host'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$silent+' because it is not protected (setup could not check it)*') -and -not (Test-Path -LiteralPath (Join-Path $silent 'payload.txt'))) 'Setup refuses when its helper exits 0 without a pass report' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
     }
 
     Section 'uninstall' {
     $failing=Join-Path $parent 'failing'
-    $run=Install $newSetup $failing 'failing-install'
+    $run=Install $govSetup $failing 'failing-install'
     if($run.exit -ne 0){throw ('The install for the uninstall case failed: '+$run.exit)}
+    $task=Register-Governor $failing
+    $canary=Join-Path $parent 'canary'
+    New-RooIndustriesProtectedFolder $canary
+    [IO.File]::WriteAllText((Join-Path $canary 'keep.txt'),'canary')
+    $link=Join-Path $failing 'setup'
+    if(Test-Path -LiteralPath $link){Remove-Item -LiteralPath $link -Recurse -Force}
+    New-Item -ItemType Junction -Path $link -Target $canary|Out-Null
     Grant (Join-Path $failing 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
     $outcome=Plant (Join-Path $failing 'backend\planted.txt')
+    $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
+    $entry='HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
+    $had=(Test-Path -LiteralPath $group) -and (Test-Path -LiteralPath $entry)
     $log=Join-Path $work 'failing-uninstall.log'
-    Uninstall $failing $log
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
-    Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*' -and -not (Test-Path -LiteralPath (Join-Path $failing 'setup')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'Uninstall from a folder a standard user changed runs nothing from it and leaves what the user added' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
+    try {
+        Uninstall $failing $log
+        $text=Read-Log $log
+        Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*the scheduled tasks, shortcuts and uninstall entry were removed*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*') 'Uninstall from a folder a standard user changed runs nothing from it and says why' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
+        Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and (Test-Path -LiteralPath (Join-Path $failing 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'
+        Check ($had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and -not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'That uninstall removes the scheduled tasks, shortcuts and uninstall entry' ([string]$had)
+    } finally {if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
     }
 
     Section 'exfat' {
@@ -328,13 +367,14 @@ try {
     $run=Install $govSetup $running 'running-install'
     if($run.exit -ne 0){throw ('The install for the running case failed: '+$run.exit)}
     [void](Register-Governor $running)
-    $script:held=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    $script:held+=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
     Start-Sleep -Seconds 2
     $run=Install $govSetup $running 'running-upgrade'
     Check ($run.exit -eq 0 -and $run.log -like '*Suspended 1 governor tasks*' -and [IO.File]::ReadAllText((Join-Path $running 'payload.txt')) -eq '0.10.1') 'An upgrade while the app is open and the governor is set up ends installed' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*Governor*' -or $_ -like '*close*'}) -join ' '))
     }
 
     Section 'rollback' {
+    $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
     $trusted=Join-Path $parent 'trusted'
     $run=Install $newSetup $trusted 'trusted-install'
     if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
@@ -350,12 +390,31 @@ try {
     $task=Register-Governor $untrusted
     Remove-Item -LiteralPath (Join-Path $untrusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $untrusted 'payload.txt')|Out-Null
     $run=Install $govSetup $untrusted 'untrusted-rollback'
-    Check ($run.exit -ne 0 -and $run.log -like ('*The Governor stays suspended because '+$untrusted+' was not protected when setup started*') -and $run.log -notlike '*Governor Resume*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A failed upgrade of a folder others could change keeps its governor suspended and says why' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
+    Check ($run.exit -ne 0 -and $run.log -like ('*The Governor stays suspended because '+$untrusted+' did not pass the folder check with nothing changed by others*') -and $run.log -notlike '*Governor Resume*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A failed upgrade of a folder others could change removes the recovery task, keeps its governor suspended and says why' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    $refused=Join-Path $parent 'refused'
+    Open-Folder $refused
+    $run=Install $oldSetup $refused 'refused-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $task=Register-Governor $refused
+    [void](Plant (Join-Path $refused 'backend\planted.ps1'))
+    $run=Install $govSetup $refused 'refused-upgrade'
+    Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' '))
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    $failSetup=Stage $Source '0.10.2' -SuspendFails
+    $stopped=Join-Path $parent 'stopped'
+    $run=Install $newSetup $stopped 'stopped-install'
+    if($run.exit -ne 0){throw ('The install for the suspend failure failed: '+$run.exit)}
+    $script:held+=Start-Process -FilePath (Join-Path $stopped 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    Start-Sleep -Seconds 2
+    $before=Ran $appMarker
+    $run=Install $failSetup $stopped 'stopped-upgrade'
+    Check ($run.exit -ne 0 -and $run.log -like '*Closed the app running without a window*' -and $run.log -notlike '*Started the app again*' -and (Ran $appMarker) -ceq $before) 'A setup that fails after protecting the folder does not start the old app again' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*app*' -or $_ -like '*Governor*'}) -join ' '))
     }
 } catch {
     $errors.Add($_)
 } finally {
-    if($script:held){try {if(-not $script:held.HasExited){$script:held.Kill()}} catch {$errors.Add($_)}}
+    foreach($held in $script:held){try {if(-not $held.HasExited){$held.Kill()}} catch {$errors.Add($_)}}
     foreach($task in @($script:tasks)+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'){try {if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}} catch {$errors.Add($_)}}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
