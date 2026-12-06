@@ -368,8 +368,8 @@ try{
      if($Scenario -eq 'copy-failure'){
       $script:window=WaitFor {$A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {($_.Current.Name -like '*Setup*Performance Vertex Utility*' -or $_.Current.Name -like '*Setup*Roo Industries*') -and $_.Current.ClassName -eq 'TWizardForm'}|ForEach-Object {Register-HarnessWindow $_}|Select-Object -First 1} 180 'interactive recovery setup'
       $setup=Get-Process -Id $script:window.Current.ProcessId;$script:setupReceipts.Add((Test-OwnedDescendant $setup.Id -PassThru))
-      Save 'missing-executable.json' @{exists=(Test-HarnessPath $exe -PathType Leaf);destinationIsDirectory=(Test-HarnessPath $exe -PathType Container);installedVersion=Version;setupPid=$script:window.Current.ProcessId;processStarts=@(ProcessStarts)}
-      if(Test-HarnessPath $exe -PathType Leaf){throw 'Copy-failure fixture did not remove the old executable'}
+      Save 'restored-executable.json' @{exists=(Test-HarnessPath $exe -PathType Leaf);destinationIsDirectory=(Test-HarnessPath $exe -PathType Container);installedVersion=Version;setupPid=$script:window.Current.ProcessId;processStarts=@(ProcessStarts)}
+      if(-not (Test-HarnessPath $exe -PathType Leaf)){throw 'The failed copy did not put the old executable back'}
       Shot 'interactive-recovery'
       $until=[DateTime]::UtcNow.AddMinutes(6);$guideCleared=$false
       while(-not$setup.HasExited -and [DateTime]::UtcNow -lt $until){

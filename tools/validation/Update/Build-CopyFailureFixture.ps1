@@ -18,7 +18,7 @@ begin
   begin
     if FileExists(ExpandConstant('{app}\app\{#AppExe}')) then
       RaiseException('Fixture did not reach the missing-executable state');
-    Log('OTA fixture: copied three files after InstallDelete; app executable is missing.');
+    Log('OTA fixture: copied three files after setting the old program aside; app executable is missing.');
     if not CreateDir(ExpandConstant('{app}\app\{#AppExe}')) then
       RaiseException('Fixture could not block the executable destination');
     Log('OTA fixture: a directory at the executable destination forces a real copy failure.');

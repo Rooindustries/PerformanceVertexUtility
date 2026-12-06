@@ -235,35 +235,35 @@
       "reason": "Install folder kept so upgrades and the validation tools find the app."
     },
     {
-      "text": "\"{autoprograms}\\Roo Industries\\Roo Industries Optimization Suite.lnk\"",
+      "text": "'{autoprograms}\\Roo Industries\\Roo Industries Optimization Suite.lnk'",
       "files": [
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
       "reason": "Removes the old Start menu shortcut on upgrade."
     },
     {
-      "text": "\"{autoprograms}\\Roo Industries\\Uninstall Roo Industries Optimization Suite.lnk\"",
+      "text": "'{autoprograms}\\Roo Industries\\Uninstall Roo Industries Optimization Suite.lnk'",
       "files": [
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
       "reason": "Removes the old Start menu shortcut on upgrade."
     },
     {
-      "text": "\"{autoprograms}\\Roo Industries\\Beta tester guide.lnk\"",
+      "text": "'{autoprograms}\\Roo Industries\\Beta tester guide.lnk'",
       "files": [
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
       "reason": "Removes the old Start menu shortcut on upgrade."
     },
     {
-      "text": "\"{autoprograms}\\Roo Industries\"",
+      "text": "'{autoprograms}\\Roo Industries'",
       "files": [
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
       "reason": "Removes the old Start menu folder on upgrade when it is empty."
     },
     {
-      "text": "\"{autodesktop}\\Roo Industries Optimization Suite.lnk\"",
+      "text": "'{autodesktop}\\Roo Industries Optimization Suite.lnk'",
       "files": [
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
