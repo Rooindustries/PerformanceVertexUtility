@@ -30,6 +30,7 @@ $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Pat
 if(-not $iscc){throw 'Inno Setup 6 was not found'}
 $parity=Join-Path $drive ('roo-industries-parity-'+$id)
 $default=Join-Path $env:ProgramFiles 'Roo Industries\Optimization Suite'
+if(Test-Path -LiteralPath $default){throw ('The runner already has an install at '+$default+', so the move cases cannot tell their own install apart.')}
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
