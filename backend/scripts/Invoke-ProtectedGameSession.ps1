@@ -240,7 +240,7 @@ if($Action -eq 'Start'){
                 if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf)){
                     try{
                         Remove-SessionTask $taskName
-                        if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}else{foreach($file in $requestPath,$failurePath){if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file -Force -ErrorAction Stop}}}
+                        foreach($file in $requestPath,$failurePath){if(Test-Path -LiteralPath $file -PathType Leaf){Remove-Item -LiteralPath $file -Force -ErrorAction Stop}};if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
                     }
                     catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
                 }
