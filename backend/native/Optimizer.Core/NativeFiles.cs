@@ -147,6 +147,19 @@ internal static class NativeFiles
         return GetKernelObjectSecurity(handle, 7, buffer, needed, out _) ? buffer : null;
     }
 
+    public static byte[] AutoInherited(byte[] parent, byte[] descriptor, bool directory)
+    {
+        var mapping = new GenericMapping { Read = 0x120089, Write = 0x120116, Execute = 0x1200A0, All = 0x1F01FF };
+        if (!ConvertToAutoInheritPrivateObjectSecurity(parent, descriptor, out var converted, IntPtr.Zero, directory, ref mapping)) throw new IOException(new Win32Exception().Message);
+        try
+        {
+            var result = new byte[GetSecurityDescriptorLength(converted)];
+            Marshal.Copy(converted, result, 0, result.Length);
+            return result;
+        }
+        finally { DestroyPrivateObjectSecurity(ref converted); }
+    }
+
     public static bool HasExtraStreams(SafeFileHandle handle)
     {
         var size = 4096;
@@ -405,6 +418,9 @@ internal static class NativeFiles
     [StructLayout(LayoutKind.Sequential)]
     private struct IoStatus { public IntPtr Status, Information; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GenericMapping { public uint Read, Write, Execute, All; }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -436,6 +452,12 @@ internal static class NativeFiles
     private static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[]? descriptor, uint length, out uint needed);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ConvertToAutoInheritPrivateObjectSecurity(byte[] parent, byte[] current, out IntPtr converted, IntPtr objectType, [MarshalAs(UnmanagedType.U1)] bool directory, ref GenericMapping mapping);
+    [DllImport("advapi32.dll")]
+    private static extern bool DestroyPrivateObjectSecurity(ref IntPtr descriptor);
+    [DllImport("advapi32.dll")]
+    private static extern int GetSecurityDescriptorLength(IntPtr descriptor);
     [DllImport("ntdll.dll")]
     private static extern int RtlGetLastNtStatus();
     [DllImport("ntdll.dll")]

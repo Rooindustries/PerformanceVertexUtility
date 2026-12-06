@@ -1039,22 +1039,27 @@ public static class PolicyRootSecurity
                 if (!Limited(security, OwnerRights)) return path + " does not limit owner rights";
                 if (InstallRuleProblem(security, path, top: true) is { } rootProblem) return rootProblem;
             }
+            var descriptor = NativeFiles.SecurityDescriptor(held[^1]) ?? throw new IOException("The permissions of " + path + " could not be read.");
             foreach (var part in folder[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
             {
                 path = Path.Combine(path, part);
                 var presence = NativeFiles.Probe(path);
                 if (presence == NativeFiles.Presence.Missing) return null;
                 if (presence == NativeFiles.Presence.DeletePending) return path + " is being deleted";
-                if (InstallEntryProblem(path) is { } problem) return problem;
+                if (InstallEntryProblem(path, ref descriptor) is { } problem) return problem;
                 if (!Directory.Exists(path)) return path + " is not a folder";
             }
-            var pending = new Stack<string>([folder]);
+            var pending = new Stack<(string, byte[])>([(folder, descriptor)]);
             while (pending.Count > 0)
-                foreach (var entry in new DirectoryInfo(path = pending.Pop()).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+            {
+                (path, var parent) = pending.Pop();
+                foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
-                    if (InstallEntryProblem(entry.FullName) is { } problem) return problem;
-                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                    var own = parent;
+                    if (InstallEntryProblem(entry.FullName, ref own) is { } problem) return problem;
+                    if (entry is DirectoryInfo) pending.Push((entry.FullName, own));
                 }
+            }
             return null;
         }
         catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { return path + " or a file in it is open for writing by another program"; }
@@ -1081,13 +1086,17 @@ public static class PolicyRootSecurity
         return null;
     }
 
-    private static string? InstallEntryProblem(string path)
+    private static string? InstallEntryProblem(string path, ref byte[] descriptor)
     {
         using var handle = NativeFiles.OpenLocked(path, shareWrite: false);
         var info = NativeFiles.Info(handle);
         if (info.IsLink) return path + " is a link";
         if (!info.IsDirectory && info.Links != 1) return path + " has another hard link";
-        return InstallRuleProblem(DescriptorOf(handle, info.IsDirectory, path), path, top: false);
+        var own = NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + path + " could not be read.");
+        descriptor = new RawSecurityDescriptor(own, 0).ControlFlags.HasFlag(ControlFlags.DiscretionaryAclAutoInherited) ? own : NativeFiles.AutoInherited(descriptor, own, info.IsDirectory);
+        FileSystemSecurity security = info.IsDirectory ? new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(descriptor);
+        return InstallRuleProblem(security, path, top: false);
     }
 
     private static string? InstallRuleProblem(FileSystemSecurity security, string path, bool top)
