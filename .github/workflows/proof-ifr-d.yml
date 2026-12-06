@@ -1,0 +1,123 @@
+name: proof-ifr-d
+on: push
+jobs:
+  head:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/inno-setup
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1,Test-InstallFolderRights.ps1
+      - if: always()
+        shell: powershell
+        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'unpacked its helper|Constrained Language|PASS |FAIL ' | Select-Object -First 200 | ForEach-Object { $_.Line }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-ifr-head
+          path: artifacts/validation/
+  fault:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fault: clm-refuses, section: clm, expect: 'FAIL In Constrained Language the installed governor setup uses the state folder of a protected install'}
+          - {fault: clm-allows, section: clm, expect: 'FAIL In Constrained Language the installed governor setup refuses an install a standard user changed'}
+          - {fault: ps-pass-skipped, section: parity, expect: 'FAIL The script check refuses when the helper exits 0 without a pass report'}
+          - {fault: setup-pass-skipped, section: unsafe, expect: 'FAIL Setup refuses when its helper exits 0 without a pass report'}
+          - {fault: root-allow, section: parity, expect: 'FAIL Both install folder checks refuse a third-party read entry on the folder itself'}
+          - {fault: deny-accepted, section: parity, expect: 'FAIL Both install folder checks refuse a deny entry on the folder itself'}
+          - {fault: recovery-armed, section: rollback, expect: 'FAIL A refused upgrade removes the recovery task and keeps the old governor off after setup exits'}
+          - {fault: uninstall-log-runs, section: uninstall, expect: 'FAIL That uninstall leaves the folder as it is and deletes nothing through a link inside it'}
+          - {fault: records-kept, section: clean, expect: 'FAIL The upgrade of a folder others could change drops its old session records unread and names them'}
+          - {fault: resume-early, section: recheck, expect: 'FAIL A second folder check that refuses after the first passed resumes nothing and starts nothing'}
+          - {fault: suspend-failure-kept, section: rollback, expect: 'FAIL A setup that fails after protecting the folder does not start the old app again'}
+          - {fault: relaunch-default, section: appdata, expect: 'FAIL reparse-parent with the silent update switch never starts the app'}
+          - {fault: worker-from-app, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
+          - {fault: held-widened, section: uninstall, expect: 'FAIL Uninstall refuses while another program holds a file in the folder open for writing'}
+          - {fault: cleanup, section: fresh, expect: 'uninstall fault for'}
+          - {fault: deleted-before-copy, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
+          - {fault: launcher-from-copy, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
+          - {fault: aside-kept, section: running, expect: 'FAIL An upgrade leaves exactly the new files in the program folders and no older ones'}
+          - {fault: family-left-out, section: uninstall, expect: 'FAIL That uninstall removes every task of the app under its current and earlier names and keeps the task of another program'}
+          - {fault: other-root-kept, section: rollback, expect: 'FAIL A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher'}
+    name: fault (${{ matrix.fault }})
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/inno-setup
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        continue-on-error: true
+        run: |
+          if('${{ matrix.section }}' -eq 'appdata'){.\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1 *>&1|Tee-Object fault-out.txt}
+          else {.\backend\scripts\Test-InstallFolderRights.ps1 -Section ${{ matrix.section }} *>&1|Tee-Object fault-out.txt}
+      - shell: powershell
+        run: |
+          $text=(Get-Content fault-out.txt -Raw)+(Get-ChildItem -Recurse -Filter *.log artifacts\validation -ErrorAction SilentlyContinue|Get-Content -Raw|Out-String)
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
+          if(-not $text.Contains('${{ matrix.expect }}')){throw 'The fault was not caught at its check'}
+          Write-Output ('Caught: '+(($text -split "`n"|Where-Object {$_.Contains('${{ matrix.expect }}')})[0]))
+          if('${{ matrix.fault }}' -eq 'cleanup'){
+            $users=@(Get-LocalUser|Where-Object {$_.Name -like 'rooinst*'})
+            $drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+            $folders=@(Get-ChildItem -LiteralPath $drive -Directory|Where-Object {$_.Name -like 'roo-industries-install-*' -or $_.Name -like 'roo-industries-parity-*'})
+            if($users.Count -or $folders.Count){throw ('Cleanup left '+(($users.Name+$folders.FullName) -join ', '))}
+            Write-Output 'Cleanup removed the standard user and every fixture folder after uninstall failed'
+          }
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/inno-setup
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: |
+          git checkout 1d5e90ce -- backend/native backend/scripts tools/release
+          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section tasks,uninstall,clm,rollback *>&1|Tee-Object before-out.txt
+      - shell: powershell
+        run: |
+          $text=Get-Content before-out.txt -Raw
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
+          $missing=@('FAIL Uninstall lists every scheduled task name the app can register, current and earlier', 'FAIL That uninstall removes every task of the app under its current and earlier names and keeps the task of another program', 'FAIL In Constrained Language a refused uninstall removes every task of the app and keeps the task of another program', 'FAIL A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher'|Where-Object {-not $text.Contains($_)})
+          foreach($line in $missing){Write-Output ('NOT RED on 1d5e90ce: '+$line)}
+          if($missing.Count){throw ($missing.Count.ToString()+' new checks did not fail on 1d5e90ce')}
