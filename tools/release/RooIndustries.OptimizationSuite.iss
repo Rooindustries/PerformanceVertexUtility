@@ -607,7 +607,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '" -UninstallData "' + UninstallData + '"', Folder, GovernorSetupTimeout, Code);
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '" -UninstallData "' + UninstallData + '"', ExpandConstant('{tmp}'), GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
