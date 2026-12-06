@@ -53,18 +53,8 @@ RestartApplications=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\app"
-Type: filesandordirs; Name: "{app}\backend\bin\optimizer"
-Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
-Type: filesandordirs; Name: "{app}\backend\scripts"
-Type: filesandordirs; Name: "{app}\backend\catalogs"
-Type: filesandordirs; Name: "{app}\backend\native"
-Type: files; Name: "{autoprograms}\Roo Industries\Roo Industries Optimization Suite.lnk"
-Type: files; Name: "{autoprograms}\Roo Industries\Uninstall Roo Industries Optimization Suite.lnk"
-Type: files; Name: "{autoprograms}\Roo Industries\Beta tester guide.lnk"
-Type: dirifempty; Name: "{autoprograms}\Roo Industries"
-Type: files; Name: "{autodesktop}\Roo Industries Optimization Suite.lnk"
+[Dirs]
+Name: "{app}"; BeforeInstall: SetAsideOldProgram
 
 [Files]
 Source: "{#SourceDir}\backend\scripts\Invoke-GovernorSetup.ps1"; Flags: dontcopy
@@ -105,6 +95,7 @@ var
   InstallFolderClean: Boolean;
   PayloadInstalled: Boolean;
   InstallPins: array of THandle;
+  SetAside: TArrayOfString;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
@@ -426,10 +417,85 @@ begin
   end;
 end;
 
+function AsidePath(const Name: String): String;
+begin
+  Result := RemoveBackslash(ExpandConstant('{app}\previous-version\') + Name);
+end;
+
+procedure SetAsideItem(const Name: String);
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  if not (FileExists(Path) or DirExists(Path)) then
+    exit;
+  if ForceDirectories(ExtractFileDir(AsidePath(Name))) and RenameFile(Path, AsidePath(Name)) then
+  begin
+    SetArrayLength(SetAside, GetArrayLength(SetAside) + 1);
+    SetAside[GetArrayLength(SetAside) - 1] := Name;
+  end
+  else
+    Log('Setup could not set ' + Path + ' aside, so it updates it in place and older files in it stay.');
+end;
+
+procedure SetAsideOldProgram;
+begin
+  if DirExists(AsidePath('')) then
+    DelTree(AsidePath(''), True, True, True);
+  SetAsideItem('app');
+  SetAsideItem('backend\bin\optimizer');
+  SetAsideItem('backend\bin\RooIndustriesProcessGovernor.exe');
+  SetAsideItem('backend\scripts');
+  SetAsideItem('backend\catalogs');
+  SetAsideItem('backend\native');
+end;
+
+procedure PutBackOldProgram;
+var
+  Index: Integer;
+  Path: String;
+  Restored: Boolean;
+begin
+  if GetArrayLength(SetAside) = 0 then
+    exit;
+  Restored := True;
+  for Index := 0 to GetArrayLength(SetAside) - 1 do
+  begin
+    Path := ExpandConstant('{app}\') + SetAside[Index];
+    if DirExists(Path) then
+      DelTree(Path, True, True, True)
+    else
+      DeleteFile(Path);
+    if not RenameFile(AsidePath(SetAside[Index]), Path) then
+    begin
+      Restored := False;
+      Log('Setup could not put back ' + Path + '. The installed copy is in ' + AsidePath(SetAside[Index]) + '; run setup again.');
+    end;
+  end;
+  if Restored then
+    DelTree(AsidePath(''), True, True, True);
+  SetArrayLength(SetAside, 0);
+end;
+
+procedure RemoveOldBrandShortcuts;
+begin
+  DeleteFile(ExpandConstant('{autoprograms}\Roo Industries\Roo Industries Optimization Suite.lnk'));
+  DeleteFile(ExpandConstant('{autoprograms}\Roo Industries\Uninstall Roo Industries Optimization Suite.lnk'));
+  DeleteFile(ExpandConstant('{autoprograms}\Roo Industries\Beta tester guide.lnk'));
+  RemoveDir(ExpandConstant('{autoprograms}\Roo Industries'));
+  DeleteFile(ExpandConstant('{autodesktop}\Roo Industries Optimization Suite.lnk'));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     PayloadInstalled := InstallFolderTrusted;
+    if GetArrayLength(SetAside) > 0 then
+      DelTree(AsidePath(''), True, True, True);
+    SetArrayLength(SetAside, 0);
+    RemoveOldBrandShortcuts;
+  end;
   if (CurStep = ssPostInstall) and GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := True;
@@ -443,6 +509,7 @@ var
   AppPath: String;
   Code: Integer;
 begin
+  PutBackOldProgram;
   if GovernorSuspended and not GovernorResumed and InstallFolderTrusted and InstallFolderClean then
     RunGovernorSetup('Resume', PayloadRoot)
   else if GovernorSuspended and not GovernorResumed then

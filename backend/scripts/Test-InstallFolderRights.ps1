@@ -88,7 +88,7 @@ function Uninstall([string]$App,[string]$Log=''){
     while(-not (& $done) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
     if(-not (& $done)){throw ('The uninstaller did not finish for '+$App)}
 }
-function Snapshot([string]$App){@(Get-ChildItem -LiteralPath $App -Recurse -Force|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$(if($_.PSIsContainer){'folder'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+function Snapshot([string]$App){@(Get-ChildItem -LiteralPath $App -Recurse -Force -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName.Substring($App.Length)+'|'+$(if($_.PSIsContainer){'folder'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
 function Assert-Admin([string]$App,[string]$Label){
     Check (-not (Get-RooIndustriesInstallFolderProblem $App)) ($Label+': only administrators can change the install folder') (Get-RooIndustriesInstallFolderProblem $App)
     foreach($target in @('planted.txt','setup\planted.txt','backend\state\planted.txt')){
@@ -390,10 +390,13 @@ try {
     Start-Sleep -Seconds 2
     Check ($governor.process.Count -eq 1 -and -not $app.HasExited) 'Before the upgrade the governor worker runs from its task and the app is open' ([string]$governor.process.Count)
     $old=[int]@($governor.process)[0].ProcessId
+    foreach($stale in 'backend\scripts\Stale.ps1','backend\bin\optimizer\Stale.dll'){[IO.File]::WriteAllText((Join-Path $running $stale),'stale')}
     $run=Install $govSetup $running 'running-upgrade'
     $now=@(Wait-Worker $running $old)
     Check ($run.exit -eq 0 -and $run.log -like '*Suspended 1 governor tasks*' -and [IO.File]::ReadAllText((Join-Path $running 'payload.txt')) -eq '0.10.1') 'An upgrade while the app is open and the governor is set up ends installed' ([string]$run.exit+' '+(Governor-Lines $run))
     Check (-not (Get-Process -Id $old -ErrorAction SilentlyContinue) -and $now.Count -eq 1) 'After the upgrade the old governor process is gone and the worker runs from the new files' ([string]$now.Count)
+    $changed=@(foreach($folder in 'backend\scripts','backend\bin\optimizer'){if((Snapshot (Join-Path $running $folder)) -cne (Snapshot (Join-Path $work ('stage-0.10.1\'+$folder)))){$folder}})
+    Check ($changed.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $running 'previous-version'))) 'An upgrade leaves exactly the new files in the program folders and no older ones' (($changed -join ', ')+' '+(($run.log -split "`n"|Where-Object {$_ -like '*aside*'}) -join ' '))
     }
 
     Section 'recheck' {
@@ -418,9 +421,11 @@ try {
     $old=[int]@($governor.process)[0].ProcessId
     Remove-Item -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')
     Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
+    $program={(Snapshot (Join-Path $trusted 'backend\scripts'))+(Snapshot (Join-Path $trusted 'backend\bin\optimizer'))}
+    $kept=& $program
     $run=Install $govSetup $trusted 'trusted-rollback'
     $now=@(Wait-Worker $trusted $old)
-    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'))) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
+    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and (& $program) -ceq $kept) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
     Unregister-ScheduledTask -TaskName $governor.task -Confirm:$false
     foreach($worker in $now){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     $untrusted=Join-Path $parent 'untrusted'
