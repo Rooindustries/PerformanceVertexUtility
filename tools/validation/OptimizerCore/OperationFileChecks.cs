@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -68,7 +69,38 @@ static class OperationFileChecks
             }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        FallbackMove(check);
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
+    }
+    private static void FallbackMove(Action<bool, string> check)
+    {
+        var mount = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "roo-industries-fat-" + Guid.NewGuid().ToString("N"))).FullName;
+        var image = mount + ".vhdx";
+        try
+        {
+            Diskpart("create vdisk file=\"" + image + "\" maximum=64 type=expandable", "select vdisk file=\"" + image + "\"", "attach vdisk", "create partition primary", "format fs=fat32 quick", "assign mount=\"" + mount + "\"");
+            var target = Directory.CreateDirectory(Path.Combine(mount, "state.json")).FullName;
+            var failed = Failure(() => OperationFiles.Write(target, new Snapshot(1, "fallback", [])));
+            var left = Directory.GetFiles(mount).Select(Path.GetFileName).ToArray();
+            check(failed is IOException && left.Length == 0, "On a drive without handle renames, a write whose fallback move fails while its target is missing leaves no temporary file: " + failed?.Message + " " + string.Join(", ", left));
+        }
+        finally
+        {
+            if (File.Exists(image)) { Diskpart("select vdisk file=\"" + image + "\"", "detach vdisk"); File.Delete(image); }
+            Directory.Delete(mount);
+        }
+    }
+    private static void Diskpart(params string[] commands)
+    {
+        var script = Path.Combine(Path.GetTempPath(), "roo-industries-diskpart-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllLines(script, commands.Append("exit"));
+        try
+        {
+            using var diskpart = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }) ?? throw new IOException("diskpart did not start.");
+            var output = diskpart.StandardOutput.ReadToEnd(); diskpart.WaitForExit();
+            if (diskpart.ExitCode != 0) throw new IOException("diskpart failed: " + output);
+        }
+        finally { File.Delete(script); }
     }
     private static Exception? Failure(Action action)
     {
