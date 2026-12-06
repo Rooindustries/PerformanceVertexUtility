@@ -363,7 +363,7 @@ function Test-ScenarioUnreadableSession {
     Note 'unrelated' ([ordered]@{error=$error1;log=$logged.text})
     Assert ($null -ne $saved -and $null -eq $error1) 'A broken game session folder does not block an unrelated rule'
     $skipped=@(Get-GovernorRecords $logged 'Skipped a game session that could not be read')
-    Assert ($skipped.Count -gt 0 -and $skipped[0].ruleId -eq [Guid]::ParseExact($unrelated.ruleId,'N').ToString() -and $skipped[0].failure.exception -and $null -ne $skipped[0].failure.hResult) 'The skipped session is logged with the rule ID and the failure type'
+    Assert ($skipped.Count -gt 0 -and $skipped[0].ruleId -eq [Guid]::ParseExact($unrelated.ruleId,'N').ToString() -and $skipped[0].failure.exception -ceq 'JsonException' -and $null -ne $skipped[0].failure.hResult) 'The skipped session is logged with the rule ID and the JSON failure type'
     Assert-GovernorLogSafe $logged @($script:policyParent,(Split-Path (Split-Path $broken -Parent) -Leaf),'Unrelated rule')
     $journal=Join-Path $script:policyParent ('operations\process-'+[Guid]::NewGuid().ToString('N')+'\journal.json')
     [IO.Directory]::CreateDirectory((Split-Path $journal -Parent))|Out-Null
