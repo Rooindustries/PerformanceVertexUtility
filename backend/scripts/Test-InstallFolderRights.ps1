@@ -116,7 +116,7 @@ function Start-Worker([string]$App){
     $optimizer=Join-Path $App 'backend\bin\optimizer'
     $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
     $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
-    $sync=(@(& (Join-Path $Source 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -HostDirectory $optimizer -AppRoot $App -ConfirmApply) -join "`n")|ConvertFrom-Json
+    $sync=(@(& (Join-Path $App 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
     if($sync.data.taskName){$script:tasks+=$sync.data.taskName}
     if($save.status -ne 'completed' -or $sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+$save.error.message+' '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
@@ -382,7 +382,7 @@ try {
 
     Section 'running' {
     $running=Join-Path $parent 'running'
-    $run=Install $newSetup $running 'running-install'
+    $run=Install $govSetup $running 'running-install'
     if($run.exit -ne 0){throw ('The install for the running case failed: '+$run.exit)}
     $governor=Start-Worker $running
     $app=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
@@ -412,10 +412,11 @@ try {
     $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
     $recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
     $trusted=Join-Path $parent 'trusted'
-    $run=Install $newSetup $trusted 'trusted-install'
+    $run=Install $govSetup $trusted 'trusted-install'
     if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
     $governor=Start-Worker $trusted
     $old=[int]@($governor.process)[0].ProcessId
+    Remove-Item -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')
     Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
     $run=Install $govSetup $trusted 'trusted-rollback'
     $now=@(Wait-Worker $trusted $old)
