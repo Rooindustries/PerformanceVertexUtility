@@ -123,9 +123,10 @@ function Test-Parity {
     if($short -ieq $long){throw ('The runner gave '+$long+' no short name: '+$state)}
     New-RooIndustriesProtectedFolder (Join-Path $long 'app');Parity (Join-Path $short 'app') 'a folder named by its short name' $true
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
-    $env:__PSLockdownPolicy='4'
+    $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
+    [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
     try {$text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('$ExecutionContext.SessionState.LanguageMode;try{. '''+$common+''';$p=Get-RooIndustriesInstallFolderProblem '''+(Join-Path $base 'clean')+'''}catch{$p=$_.Exception.Message};if($p){''REFUSED ''+$p}else{''ALLOWED''}') 2>&1|Out-String}
-    finally {Remove-Item Env:\__PSLockdownPolicy}
+    finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
     Check ($text -like 'ConstrainedLanguage*' -and $text -like '*REFUSED *' -and $text -notlike '*ALLOWED*') 'In Constrained Language the script check cannot run, so it refuses even a protected folder' $text
     & $hostExe --install-folder (Join-Path $base 'clean') (Join-Path $work 'parity.txt')|Out-Null
     Check ($LASTEXITCODE -eq 0) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
@@ -158,6 +159,10 @@ try {
     $run=Install $newSetup $fresh 'fresh'
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $fresh 'payload.txt')) -eq '0.10.0') 'A fresh install to a folder on another drive succeeds' $run.exit
     Assert-Admin $fresh 'Fresh install'
+    foreach($round in 1,2){
+        $run=Install $newSetup $fresh ('fresh-upgrade-'+$round)
+        Check ($run.exit -eq 0) ('Upgrade '+$round+' over the fresh install succeeds') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
+    }
     Uninstall $fresh
 
     $planted=Join-Path $parent 'planted'
