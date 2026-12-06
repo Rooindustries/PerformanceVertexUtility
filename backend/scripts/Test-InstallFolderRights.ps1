@@ -250,8 +250,9 @@ function Secure-For([string]$Root,[string]$Sid,[string]$Label){
     $secured=(@((@{schemaVersion=1;repoRoot=$Source;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
     if($secured.status -ne 'completed'){throw ('The '+$Label+' was not secured: '+$secured.error.message)}
 }
+function Rules-Of([string]$App){Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+($App -replace '[:\\]','-'))}
 function Register-OldGovernor([string]$App){
-    $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+(Split-Path $App -Leaf))
+    $root=Rules-Of $App
     New-Item -ItemType Directory -Force -Path (Split-Path $root -Parent)|Out-Null
     Secure-For $root $me 'rules folder'
     [IO.File]::WriteAllText((Join-Path $root 'worker-request.json'),(@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true}|ConvertTo-Json))
@@ -827,7 +828,7 @@ try {
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$default+' because it is not protected ('+$blocker+' is owned by *') -and $run.log -like ('*The Governor stays suspended because '+$refused+' is not protected and the move to '+$default+' did not finish*')) 'A move refused at a protected default with a file a standard user owns names the reason and keeps the old governor suspended' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*stays suspended*'}) -join ' '))
     Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
     Remove-Item -LiteralPath $default -Recurse -Force
-    $lock=[IO.File]::Open((Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\refused\worker-request.json')),'Open','ReadWrite','None')
+    $lock=[IO.File]::Open((Join-Path (Rules-Of $refused) 'worker-request.json'),'Open','ReadWrite','None')
     try {$run=Install $govSetup $refused 'refused-retry'} finally {$lock.Dispose()}
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
@@ -835,12 +836,15 @@ try {
     $run=Install $govSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
-    Uninstall $default
+    $log=Join-Path $work 'refused-uninstall.log'
+    Uninstall $default $log
+    Check (@(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' (Governor-Lines ([pscustomobject]@{log=(Read-Log $log)}))
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $unfinished=Join-Path $parent 'unfinished'
     Open-Folder $unfinished
     $run=Install $oldSetup $unfinished 'unfinished-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    [void](Plant (Join-Path $unfinished 'backend\planted.ps1'))
     $run=Install (Stage $Source '0.10.5' -ResumeFails) $unfinished 'unfinished-move'
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     Uninstall $default
