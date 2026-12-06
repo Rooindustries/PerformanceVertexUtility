@@ -990,13 +990,13 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened, string? held = null)
+    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened, string? exempt = null)
     {
         opened = null;
         root = Normalize(root);
         folder = Normalize(folder);
-        held = held is null ? null : Normalize(held);
-        if (!string.Equals(Path.GetDirectoryName(held), root, StringComparison.OrdinalIgnoreCase)) held = null;
+        exempt = exempt is null ? null : Normalize(exempt);
+        if (!string.Equals(Path.GetDirectoryName(exempt), root, StringComparison.OrdinalIgnoreCase)) exempt = null;
         if (!string.Equals(folder, root, StringComparison.OrdinalIgnoreCase) && !folder.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return folder + " is outside " + root;
         var volume = Path.GetPathRoot(root);
         if (volume is not { Length: 3 } || volume[1] != ':' || !char.IsAsciiLetter(volume[0]) || root.Length <= 3) return root + " is not a folder on a local drive";
@@ -1056,7 +1056,7 @@ public static class PolicyRootSecurity
                 foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
                     var own = parent;
-                    if (InstallEntryProblem(entry.FullName, ref own, string.Equals(entry.FullName, held, StringComparison.OrdinalIgnoreCase)) is { } problem) return problem;
+                    if (InstallEntryProblem(entry.FullName, ref own, string.Equals(entry.FullName, exempt, StringComparison.OrdinalIgnoreCase)) is { } problem) return problem;
                     if (entry is DirectoryInfo) pending.Push((entry.FullName, own));
                 }
             }
