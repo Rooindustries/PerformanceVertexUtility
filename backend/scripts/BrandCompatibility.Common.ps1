@@ -275,17 +275,18 @@ function ConvertTo-RooIndustriesFileTime($Created) {
     -1L
 }
 
+function Import-RooIndustriesProcessStop {
+    if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){return}
+    $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+    if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+    Add-Type -Path $source
+}
+
 function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
     if(@($Targets).Count -eq 0){return}
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $loadError=$null
-    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-        try {
-            $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
-            if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
-            Add-Type -Path $source
-        } catch {$loadError=$_}
-    }
+    try {Import-RooIndustriesProcessStop} catch {$loadError=$_}
     $outcomes=@(foreach($target in @($Targets)){
         $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
         if(-not $loadError){
