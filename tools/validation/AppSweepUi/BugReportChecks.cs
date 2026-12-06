@@ -193,6 +193,7 @@ static class BugReportChecks
             RedactorBoundaries(check, root, logs, specs);
             await RedactorComponentsAsync(check, root, logs);
             await AccountFormsAsync(check, root);
+            await KnownPathTableAsync(check, root);
             await GovernorLogViewAsync(check, root);
 
             var longText = "@everyone " + new string('x', 10_000);
@@ -1016,13 +1017,13 @@ static class BugReportChecks
             ("Relocated profile", moved, @"D:\Profiles\Bob\AppData\x.log and D:\Profiles\Zqxnew\y", @"<user>\AppData\x.log and D:\Profiles\<user>\y", ["Bob", "Zqxnew"]),
             ("Relocated profile", moved, @"D:\Profiles\Alice\AppData\x.log, D:\Profiles\Public\p and D:\ProfilesOld\q", @"%USERPROFILE%\AppData\x.log, D:\Profiles\Public\p and D:\ProfilesOld\q", []),
             ("Relocated profile", moved, @"D:\Profiles\Alice Smith\x and d:/PROFILES/bobby/y", @"D:\Profiles\<user>\x and d:/PROFILES/<user>/y", ["Smith", "bobby"]),
-            ("Relocated profile", moved, @"\\fs01\profiles$\Carol.V6\x and \\?\UNC\fs01\profiles$\Zqxroam.V6\y", @"\\fs01\<user>\x and \\?\UNC\fs01\profiles$\<user>\y", ["Carol", "Zqxroam"]),
-            ("Relocated profile", moved, @"E:\Client\x, \\nas\Fixture\y, E:\Games\z and \\nas\share\w", @"<user>\x, \\nas\<user>\y, E:\Games\z and \\nas\share\w", ["Client", "Fixture"]),
+            ("Relocated profile", moved, @"\\fs01\profiles$\Carol.V6\x and \\?\UNC\fs01\profiles$\Zqxroam.V6\y", @"<user>\x and \\?\UNC\fs01\profiles$\<user>\y", ["Carol", "Zqxroam"]),
+            ("Relocated profile", moved, @"E:\Client\x, \\nas\Fixture\y, E:\Games\z and \\nas\share\w", @"<user>\x, <user>\y, E:\Games\z and \\nas\share\w", ["Client", "Fixture"]),
             ("Relocated profile", moved, @"E:\ClientGames\x and \\nas\FixtureBackup\y", @"E:\ClientGames\x and \\nas\FixtureBackup\y", []),
             ("Relocated profile", direct, @"E:\ClientGames\x and \\nas\FixtureBackup\y", @"E:\ClientGames\x and \\nas\FixtureBackup\y", []),
             ("Relocated profile", direct, @"E:\Client\x", @"%USERPROFILE%\x", []),
             ("Nested profile root", nested, "D:/Work/Users/Bob/AppData/x and d:/work/USERS/Carol/y", "<user>/AppData/x and d:/work/USERS/<user>/y", ["Bob", "Carol"]),
-            ("Nested profile root", nested, @"D:\Work\Users\Bob\x and //fs01/Users/Carol/y and \/\/fs01\/Users\/Zqxnew\/z", @"<user>\x and //fs01/<user>/y and \/\/fs01\/Users\/<user>\/z", ["Bob", "Carol", "Zqxnew"]),
+            ("Nested profile root", nested, @"D:\Work\Users\Bob\x and //fs01/Users/Carol/y and \/\/fs01\/Users\/Zqxnew\/z", @"<user>\x and <user>/y and \/\/fs01\/Users\/<user>\/z", ["Bob", "Carol", "Zqxnew"]),
             ("Nested profile root", nested, "D:/Work/Documents and Settings/Bob/x", "<user>/x", ["Bob"]),
             ("Old log suffix", own, @"%USERPROFILE%.Zqxsmith\AppData\x and %USERPROFILE% Zqxsmith\AppData\y", @"<user>\AppData\x and <user>\AppData\y", ["Zqxsmith"]),
             ("Old log suffix", own, @"%userprofile%Zqxsmith", "<user>", ["Zqxsmith"]),
@@ -1056,7 +1057,7 @@ static class BugReportChecks
             cases.Add(("Relocated profile", direct, input, input, []));
         }
         check(moved.Redact(@"\nas\Fixture\x") == @"\nas\Fixture\x", "An unquoted single-rooted local path is not a UNC profile");
-        cases.Add(("Ambiguous UNC JSON", moved, @"""\\nas\\Fixture\\x""", @"""\\nas\\<user>\\x""", ["Fixture"]));
+        cases.Add(("Ambiguous UNC JSON", moved, @"""\\nas\\Fixture\\x""", @"""<user>\\x""", ["Fixture"]));
         foreach (var input in new[] { @"C:\nas\Fixture\x", "C:/nas/Fixture/x", @"nas\Fixture\x",
             "https://host/nas/Fixture/x", "https://nas/Fixture/x", "https://fs01/profiles$/Bob/x", "https://host/fs01/profiles$/Bob/x",
             "https://host//nas/Fixture/x", @"https:\/\/fs01\/profiles$\/Bob\/x" })
@@ -1092,17 +1093,17 @@ static class BugReportChecks
         cases.Add(("dot-before-registered-root", moved, @"D:\.\Profiles\Bob\AppData\x.log", @"<user>\AppData\x.log", ["Bob"]));
         cases.Add(("dotdot-inside-registered-root", moved, @"D:\Profiles\..\Profiles\Bob\AppData\x.log", @"<user>\AppData\x.log", ["Bob"]));
         cases.Add(("Registered root dot segments", moved, @"D:/Work/../Profiles/Bob/x, D:\Profiles\.\.\Zqxdots\y and \\fs01\.\profiles$\Carol.V6\z",
-            @"<user>/x, D:\Profiles\.\.\<user>\y and \\fs01\.\<user>\z", ["Bob", "Zqxdots", "Carol"]));
+            @"<user>/x, D:\Profiles\.\.\<user>\y and <user>\z", ["Bob", "Zqxdots", "Carol"]));
         cases.Add(("Registered root dot segments", moved, @"\u0044:/./Pro\u0066iles/Bob/x, E:\.\Client\y and D:\Profiles\Zqxfirst\..\Zqxsecond\z",
             @"<user>/x, <user>\y and D:\Profiles\<user>\..\<user>\z", ["Bob", "Client", "Zqxfirst", "Zqxsecond"]));
         cases.Add(("Registered root dot segments", moved, @"D:\.\Profiles\Alice\x and D:\Profiles\..\Games\y, D:\Profiles\x\..\..\Games\z and D:\.\ProfilesOld\w",
             @"%USERPROFILE%\x and D:\Profiles\..\Games\y, D:\Profiles\<user>\..\..\Games\z and D:\.\ProfilesOld\w", []));
-        cases.Add(("registered-native-device", moved, @"\Device\HarddiskVolume3\Profiles\Bob\AppData\x.log", @"\Device\HarddiskVolume3\<user>\AppData\x.log", ["Bob"]));
-        cases.Add(("registered-admin-share", moved, @"\\GAMER-PC\D$\Profiles\Bob\AppData\x.log", @"\\<pc-name>\D$\<user>\AppData\x.log", ["Bob"]));
+        cases.Add(("registered-native-device", moved, @"\Device\HarddiskVolume3\Profiles\Bob\AppData\x.log", @"<user>\AppData\x.log", ["Bob"]));
+        cases.Add(("registered-admin-share", moved, @"\\GAMER-PC\D$\Profiles\Bob\AppData\x.log", @"<user>\AppData\x.log", ["Bob"]));
         cases.Add(("Registered root alias", moved, @"\\.\HarddiskVolume3\Profiles\Bob\x, \\?\GLOBALROOT\Device\HarddiskVolume3\Profiles\Zqxglobal\y and \\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\Profiles\Zqxvolume\z",
-            @"\\.\HarddiskVolume3\<user>\x, \\?\GLOBALROOT\Device\HarddiskVolume3\Profiles\<user>\y and \\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\Profiles\<user>\z", ["Bob", "Zqxglobal", "Zqxvolume"]));
+            @"<user>\x, \\?\GLOBALROOT\Device\HarddiskVolume3\Profiles\<user>\y and \\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\Profiles\<user>\z", ["Bob", "Zqxglobal", "Zqxvolume"]));
         cases.Add(("Registered root alias", moved, @"\\localhost\D$\Profiles\Bob\x, \\?\UNC\127.0.0.1\D$\Profiles\Zqxshare\y, \Device\HarddiskVolume3\Client\z and \Device\Mup\fs01\profiles$\Carol.V6\w",
-            @"\\localhost\D$\<user>\x, \\?\UNC\127.0.0.1\D$\Profiles\<user>\y, \Device\HarddiskVolume3\<user>\z and \Device\Mup\fs01\<user>\w", ["Bob", "Zqxshare", "Client", "Carol"]));
+            @"<user>\x, \\?\UNC\127.0.0.1\D$\Profiles\<user>\y, <user>\z and <user>\w", ["Bob", "Zqxshare", "Client", "Carol"]));
         cases.Add(("Registered root alias", moved, @"\Device\HarddiskVolume3\ProfilesOld\x, \\GAMER-PC\D$\Games\y, \\GAMER-PC\E$\ClientGames\z and https://host/D$/Profiles/PublicPage/w",
             @"\Device\HarddiskVolume3\ProfilesOld\x, \\<pc-name>\D$\Games\y, \\<pc-name>\E$\ClientGames\z and https://host/D$/Profiles/PublicPage/w", []));
         cases.Add(("Registered root alias", moved, @"\\.\UNC\fs01\.\profiles$\Zqxdevice\x, ""\\.\HarddiskVolume3\.\Profiles\Zqxquoted\y"" and \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy2\Profiles\Zqxshadow\z",
@@ -1237,7 +1238,7 @@ static class BugReportChecks
             {
                 using var zip = ZipFile.OpenRead(path);
                 var all = string.Concat(zip.Entries.Select(entry => Read(zip, entry.FullName)));
-                check(!secrets.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)) && all.Contains(@"\\fs01\\<user>\\NTUSER.DAT", StringComparison.Ordinal)
+                check(!secrets.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)) && all.Contains(@"denied: <user>\\NTUSER.DAT", StringComparison.Ordinal)
                     && all.Contains(@"<user>\AppData failed for <sid>", StringComparison.Ordinal),
                     "The bug report screen's " + kind + " zip hides relocated, network, device and old-log account names");
             }
@@ -1251,6 +1252,113 @@ static class BugReportChecks
         check(!Directory.Exists(fixture), "The bug report screen fixture is removed");
     }
 
+    private static async Task KnownPathTableAsync(Action<bool, string> check, string root)
+    {
+        var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"D:\Documents and Settings\Quill Feathers"] = @"D:\DOCUME~1\QUILLF~1",
+            [@"D:\Quill Family"] = @"D:\QUILLF~1",
+            [@"D:\Quill Family\Other Profile"] = @"D:\QUILLF~1\OTHERP~1",
+            [@"D:\Shared Home\Other Profile"] = @"D:\SHARED~1\OTHERP~1",
+            [@"D:\People Data\Quill Feathers\Local & Data"] = @"D:\PEOPLE~1\QUILLF~1\LOCAL&~1",
+        };
+        var savedNames = BugRedactor.ShortNames;
+        var savedService = RooIndustries.OptimizationSuite.App.BugReports;
+        var fixture = Directory.CreateDirectory(Path.Combine(root, "known-paths")).FullName;
+        try
+        {
+            BugRedactor.ShortNames = path => aliases.GetValueOrDefault(path);
+            BugRedactor Ready(BugRedactor redactor) { redactor.AwaitShortNames(); return redactor; }
+            const string Unc = @"\\fs01\Quill Feathers Private\Home Directories\Carol.V6";
+            const string Data = @"D:\People Data\Quill Feathers\Local & Data";
+            var registered = Ready(new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [@"D:\Documents and Settings\Quill Feathers", @"D:\Équipe\Zoë", Unc, @"D:\Shared Home", @"D:\Shared Home\Other Profile"], Data));
+            var own = Ready(new BugRedactor(@"D:\Documents and Settings\Quill Feathers", "Carol", "ZQX-RIG7"));
+            var ownUnc = Ready(new BugRedactor(Unc, "Carol", "ZQX-RIG7"));
+            var nested = Ready(new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [@"D:\Quill Family\Other Profile"], @"D:\Quill Family"));
+            var cases = new (string Issue, BugRedactor Redactor, string Input, string Expected)[]
+            {
+                ("Data folder serialized to JSON", registered, JsonSerializer.Serialize(Data + @"\RooIndustriesOptimizationSuite\host.json"), @"""%LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\host.json"""),
+                ("Data folder in a file URL", registered, "file:///D:/People%20Data/Quill%20Feathers/Local%20%26%20Data/RooIndustriesOptimizationSuite/host.json", "file:///%LOCALAPPDATA%/RooIndustriesOptimizationSuite/host.json"),
+                ("Data folder short and mixed", registered, @"D:\PEOPLE~1\QUILLF~1\LOCAL&~1\x and D:\People Data\QUILLF~1\Local & Data\y", @"%LOCALAPPDATA%\x and %LOCALAPPDATA%\y"),
+                ("Registered profile serialized to JSON", registered, JsonSerializer.Serialize(@"D:\Équipe\Zoë\AppData\x"), @"""<user>\\AppData\\x"""),
+                ("Registered profile under Documents and Settings", registered, @"D:\DOCUME~1\QUILLF~1\AppData\a, D:\Documents and Settings\QUILLF~1\AppData\b, D:\DOCUME~1\Quill Feathers\AppData\c and D:\Documents and Settings\Quill Feathers\AppData\d",
+                    @"<user>\AppData\a, <user>\AppData\b, <user>\AppData\c and <user>\AppData\d"),
+                ("Own profile under Documents and Settings", own, @"D:\DOCUME~1\QUILLF~1\AppData\a, D:\Documents and Settings\QUILLF~1\AppData\b, D:\DOCUME~1\Quill Feathers\AppData\c and D:\Documents and Settings\Quill Feathers\AppData\d",
+                    @"%USERPROFILE%\AppData\a, %USERPROFILE%\AppData\b, %USERPROFILE%\AppData\c and %USERPROFILE%\AppData\d"),
+                ("Registered profile inside the data folder", nested, @"D:\Quill Family\Other Profile\AppData\x, D:\QUILLF~1\OTHERP~1\AppData\y and D:\Quill Family\RooIndustriesOptimizationSuite\z",
+                    @"<user>\AppData\x, <user>\AppData\y and %LOCALAPPDATA%\RooIndustriesOptimizationSuite\z"),
+                ("Registered profile inside a registered profile", registered, @"D:\Shared Home\Other Profile\AppData\x, D:\SHARED~1\OTHERP~1\AppData\y and D:\Shared Home\AppData\z", @"<user>\AppData\x, <user>\AppData\y and <user>\AppData\z"),
+                ("Registered UNC profile", registered, Unc + @"\AppData\x, \\?\UNC\fs01\Quill Feathers Private\Home Directories\Carol.V6\AppData\y and //fs01/Quill Feathers Private/Home Directories/Carol.V6/AppData/z",
+                    @"<user>\AppData\x, <user>\AppData\y and <user>/AppData/z"),
+                ("Registered UNC profile serialized to JSON", registered, JsonSerializer.Serialize(Unc + @"\AppData\x"), @"""<user>\\AppData\\x"""),
+                ("Own UNC profile", ownUnc, Unc + @"\AppData\x and \\?\UNC\fs01\Quill Feathers Private\Home Directories\Carol.V6\AppData\y", @"%USERPROFILE%\AppData\x and %USERPROFILE%\AppData\y"),
+                ("Email", registered, "Quill.Feathers@example.test", "<email>"),
+                ("Email with an apostrophe", registered, "'quill.o'feathers@example.test'", "'<email>'"),
+                ("Email with an exclamation mark", registered, "quill!feathers@example.test", "<email>"),
+                ("Email with a quoted local part", registered, @"""quill feathers""@example.test", "<email>"),
+                ("Email in a URL", registered, "https://example.test/users/quill.feathers%40example.test", "https://example.test/users/<email>"),
+                ("Email in JSON", registered, @"""quill.feathers\u0040example.test""", @"""<email>"""),
+                ("Version", registered, "pvu@1.2.3", "pvu@1.2.3"),
+                ("Prerelease version", registered, "@scope/pvu@1.2.3-beta.rc1 and pvu@2.0.0-rc.1", "@scope/pvu@1.2.3-beta.rc1 and pvu@2.0.0-rc.1"),
+            };
+            foreach (var (issue, redactor, input, expected) in cases)
+            {
+                var actual = redactor.Redact(input);
+                check(actual == expected, "Known path table " + issue + " " + JsonSerializer.Serialize(input) + " => " + JsonSerializer.Serialize(actual));
+            }
+
+            var looked = 0;
+            BugRedactor.ShortNames = path => { Interlocked.Increment(ref looked); Thread.Sleep(1500); return aliases.GetValueOrDefault(path); };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            if (OperatingSystem.IsWindows()) BugRedactor.Current();
+            var slow = new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [@"D:\Documents and Settings\Quill Feathers"], Data);
+            var line = slow.Redact(@"D:\Documents and Settings\Quill Feathers\AppData\x");
+            var elapsed = clock.ElapsedMilliseconds;
+            check(elapsed < 1000 && line == @"<user>\AppData\x",
+                "Startup and the first log write build and use the scrubber without waiting on a slow short-name lookup: elapsedMs=" + elapsed);
+            var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
+            var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).FullName, "governor.log");
+            File.WriteAllText(Path.Combine(logs, "app.log"), @"2026-12-05 10:00:00 [backend] D:\DOCUME~1\QUILLF~1\AppData\a.tmp and D:\PEOPLE~1\QUILLF~1\LOCAL&~1\host.json failed" + Environment.NewLine);
+            File.WriteAllText(governor, "2026-12-05T10:00:00.0000000Z A governor check failed" + Environment.NewLine);
+            var sender = new FakeSender { Result = new(false, 404) };
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, slow);
+            var view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Slow drive", Contact = "kai#1" };
+            await view.LoadAsync();
+            await view.AttachAsync();
+            await view.SendAsync();
+            using (var zip = ZipFile.OpenRead(sender.Calls.Single().ZipPath))
+                check(looked >= 3 && Read(zip, "logs/app.log").Contains(@"<user>\AppData\a.tmp and %LOCALAPPDATA%\host.json failed", StringComparison.Ordinal),
+                    "The sent report waits for the slow short-name lookup and scrubs the short spellings");
+
+            BugRedactor.ShortNames = path => aliases.GetValueOrDefault(path);
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, Ready(new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [], @"D:\Q")));
+            File.Delete(Path.Combine(logs, "app.log"));
+            view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Long records", Contact = "kai#1" };
+            await view.LoadAsync();
+            File.WriteAllText(governor, "2026-12-05T10:00:00.0000000Z Checked a matching process: " + new string('x', 7_200_000) + "\n");
+            await view.AttachAsync();
+            using (var zip = ZipFile.OpenRead(Directory.GetFiles(Path.Combine(fixture, "reports", "outgoing"), "*.zip").Single()))
+                check(Read(zip, "logs/governor.log") == "governor.log has no complete line within the size limit." + Environment.NewLine,
+                    "A governor log whose newest record is longer than the log budget attaches a note instead of part of the record");
+            using (var grown = new StreamWriter(governor, false, new UTF8Encoding(false)))
+                for (var index = 0; grown.BaseStream.Length < 6_990_000; index++) grown.Write("2026-12-05T10:00:00.0000000Z Could not read D:\\Q\\rules\\r" + index.ToString("D6") + ".json\n");
+            check(new FileInfo(governor).Length < 7_000_000, "The fixture governor log fits the log budget before it is scrubbed");
+            await view.AttachAsync();
+            using (var zip = ZipFile.OpenRead(Directory.GetFiles(Path.Combine(fixture, "reports", "outgoing"), "*.zip").Single()))
+            {
+                var lines = Read(zip, "logs/governor.log").Split('\n');
+                check(lines.Length > 1_000 && lines[^1].Length == 0 && lines[..^1].All(entry => System.Text.RegularExpressions.Regex.IsMatch(entry, @"\A2026-12-05T10:00:00\.0000000Z Could not read %LOCALAPPDATA%\\rules\\r\d{6}\.json\z")),
+                    "A governor log that grows past the budget when scrubbed is cut at a whole line");
+            }
+        }
+        finally
+        {
+            BugRedactor.ShortNames = savedNames;
+            RooIndustries.OptimizationSuite.App.BugReports = savedService;
+            Directory.Delete(fixture, true);
+        }
+    }
+
     private static async Task GovernorLogViewAsync(Action<bool, string> check, string root)
     {
         var fixture = Path.Combine(root, "governor-log");
@@ -1262,7 +1370,9 @@ static class BugReportChecks
         var moved = Directory.CreateDirectory(Path.Combine(homes, "Quill Feathers")).FullName;
         var people = Directory.CreateDirectory(Path.Combine(fixture, "People Data")).FullName;
         var person = Directory.CreateDirectory(Path.Combine(people, "Quill Feathers")).FullName;
-        var local = Directory.CreateDirectory(Path.Combine(person, "LocalAppData")).FullName;
+        var local = Directory.CreateDirectory(Path.Combine(person, "Local & Data")).FullName;
+        var settings = Directory.CreateDirectory(Path.Combine(fixture, "Documents and Settings")).FullName;
+        var roaming = Directory.CreateDirectory(Path.Combine(settings, "Quill Feathers")).FullName;
         var savedService = RooIndustries.OptimizationSuite.App.BugReports;
         var sender = new FakeSender { Result = new(false, 404) };
         const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";
@@ -1288,22 +1398,24 @@ static class BugReportChecks
         check(calls.Any(call => call.DeclaringType == typeof(RooIndustries.Optimizer.BrandCompatibility) && call.Name == "get_LocalDataRoot"), "The live scrubber takes PVU's data location from the resolver PVU stores its data under");
         try
         {
-            foreach (var (folder, name) in new[] { (department, "DEPART~1"), (homes, "HOMEDI~1"), (moved, "QUILLF~1"), (people, "PEOPLE~1"), (person, "QUILLF~1"), (local, "LOCALA~1") }) ShortName(folder, name);
+            foreach (var (folder, name) in new[] { (department, "DEPART~1"), (homes, "HOMEDI~1"), (moved, "QUILLF~1"), (people, "PEOPLE~1"), (person, "QUILLF~1"), (local, "LOCALA~1"), (settings, "DOCUME~1"), (roaming, "QUILLF~1") }) ShortName(folder, name);
             var movedShort = ShortPath(moved);
             var localShort = ShortPath(local);
             check(movedShort.EndsWith(@"\DEPART~1\HOMEDI~1\QUILLF~1", StringComparison.Ordinal) && localShort.EndsWith(@"\PEOPLE~1\QUILLF~1\LOCALA~1", StringComparison.Ordinal),
                 "Windows reports the short 8.3 forms of the relocated fixture profile and data folder");
             var movedMixed = Path.Combine(department, "HOMEDI~1", "QUILLF~1");
-            var localMixed = Path.Combine(people, "QUILLF~1", "LocalAppData");
+            var localMixed = Path.Combine(people, "QUILLF~1", "Local & Data");
             const string Stamp = "2026-12-05T10:00:00.0000000Z ";
             File.WriteAllLines(governor, kinds.Select(kind => Stamp + kind.Line)
                 .Append(Stamp + "The session worker failed: Access to the path '" + movedShort + @"\AppData\Local\Temp\w.tmp' is denied, see " + moved + @"\AppData\x")
                 .Append(Stamp + "Skipped a game session that could not be read while checking the rule Quill.Feathers@example.com on pvu@1.2.3: the session is gone")
                 .Append(Stamp + "Could not read the saved rules in " + local.Replace('\\', '/') + "/RooIndustriesOptimizationSuite/process-rules (Access to the path '" + local + @"\RooIndustriesOptimizationSuite\process-rules' is denied, short " + localShort + @"\RooIndustriesOptimizationSuite\host.json)")
+                .Append(Stamp + "Refused a rule change because " + ShortPath(roaming) + @"\AppData\r.json and " + Path.Combine(settings, "QUILLF~1") + @"\AppData\s.json could not be read")
+                .Append(Stamp + "The governor did not start because its saved state could not be used: " + JsonSerializer.Serialize(local + @"\RooIndustriesOptimizationSuite\host.json"))
                 .Append(Stamp + "The governor did not start because its saved state could not be used: " + localMixed + @"\RooIndustriesOptimizationSuite\process-rules\host.json and " + movedMixed + @"\LocalAppData\host.json are in use"));
             File.WriteAllText(governor + ".1", @"2026-12-04T10:00:00.0000000Z Older rotated line for C:\Users\Carol" + Environment.NewLine);
             File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-05 10:00:00 [backend] " + movedShort + @"\AppData\Local\Temp\a.tmp failed, see " + moved + @"\AppData\y" + Environment.NewLine);
-            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved], local));
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved, roaming], local));
             var view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Process rules stopped working", Contact = "kai#1" };
             await view.LoadAsync();
             await view.AttachAsync();
@@ -1328,14 +1440,16 @@ static class BugReportChecks
                 && all.Contains("Older rotated line for %USERPROFILE%", StringComparison.Ordinal),
                 "The governor lines in the sent report name no user, profile path, PC or account");
             check(log.Contains(@"state could not be used: %LOCALAPPDATA%\RooIndustriesOptimizationSuite\process-rules\host.json and <user>\LocalAppData\host.json are in use", StringComparison.Ordinal)
-                && !new[] { "QUILLF~1", "HOMEDI~1", "DEPART~1", "Quill", "Department Folder", "Home Directories", "People Data", "PEOPLE~1", "LOCALA~1" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
+                && log.Contains(@"Refused a rule change because <user>\AppData\r.json and <user>\AppData\s.json could not be read", StringComparison.Ordinal)
+                && log.Contains(@"state could not be used: ""%LOCALAPPDATA%\\RooIndustriesOptimizationSuite\\host.json""", StringComparison.Ordinal)
+                && !new[] { "DOCUME~1", "Documents and Settings", "QUILLF~1", "HOMEDI~1", "DEPART~1", "Quill", "Department Folder", "Home Directories", "People Data", "PEOPLE~1", "LOCALA~1" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
                 "A known profile and the data folder are scrubbed whole in a mix of long and short folder names");
             var current = new BugRedactor(moved, "Carol", "ZQX-RIG7");
             check(new[] { moved, movedShort, movedMixed, Path.Combine(ShortPath(department), "Home Directories", "QUILLF~1") }.All(form => current.Redact(form + @"\AppData\x") == @"%USERPROFILE%\AppData\x"),
                 "The signed-in profile with identifying parent folders is scrubbed whole in long, short and mixed spellings");
             await UnavailableDriveAsync(check);
             await GrowingTailAsync(check, view, governor, outgoing);
-            foreach (var folder in new[] { local, person, people, moved, homes, department }) ShortName(folder, "");
+            foreach (var folder in new[] { local, person, people, moved, homes, department, roaming, settings }) ShortName(folder, "");
             var longOnly = new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved]).Redact(ShortPath(moved) + @"\AppData\z");
             check(ShortPath(moved).EndsWith(@"\Department Folder\Home Directories\Quill Feathers", StringComparison.Ordinal) && longOnly == @"<user>\AppData\z",
                 "A profile with no short name keeps its long form and is still redacted");
@@ -1523,7 +1637,7 @@ static class BugReportChecks
                 "The profile list reader returns expanded account, backup, roaming, Default and Public paths and skips system, mistyped, empty and unreadable entries: " + paths.Count);
             var redactor = new BugRedactor(@"C:\Users\Alice", "Alice", "GAMER-PC", paths);
             var output = redactor.Redact(@"D:\Profiles\Bob\x D:\Profiles\Zqxnew\y D:\Profiles\Default\d E:\Client\z E:\Games\g \\fs01\profiles$\Carol.V6\c C:\Windows\system32\config\SAM %SystemRoot%\system32\config\systemprofile\s D:/Work/Users/Bob/x //fs01/Users/Carol/y");
-            check(output == @"<user>\x D:\Profiles\<user>\y D:\Profiles\Default\d <user>\z E:\Games\g \\fs01\<user>\c C:\Windows\system32\config\SAM %SystemRoot%\system32\config\systemprofile\s <user>/x //fs01/<user>/y",
+            check(output == @"<user>\x D:\Profiles\<user>\y D:\Profiles\Default\d <user>\z E:\Games\g <user>\c C:\Windows\system32\config\SAM %SystemRoot%\system32\config\systemprofile\s <user>/x <user>/y",
                 "Profiles read from a disposable profile list are redacted while system and shared folders stay readable");
             check(BugRedactor.RegisteredProfiles(null).Count == 0 && new BugRedactor(@"C:\Users\Alice", "Alice", "GAMER-PC", BugRedactor.RegisteredProfiles(null)).Redact(@"C:\Users\Bob\x") == @"C:\Users\<user>\x",
                 "A missing profile list falls back to the Users folder rules");

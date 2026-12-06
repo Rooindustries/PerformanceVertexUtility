@@ -180,6 +180,7 @@ public sealed class BugReportService
 
     public BugAttachment CreateAttachment(IReadOnlyList<BugSpec> specs, string tweakSummaryJson, long maxBytes = MaxZipBytes)
     {
+        _redactor.AwaitShortNames();
         var folder = Path.Combine(_reportFolder, "outgoing");
         Directory.CreateDirectory(folder);
         foreach (var old in Directory.EnumerateFiles(folder, "*.zip")) File.Delete(old);
@@ -300,7 +301,7 @@ public sealed class BugReportService
                 text = Path.GetFileName(log) + (error is FileNotFoundException or DirectoryNotFoundException ? " was not found." : " could not be read: " + error.Message) + Environment.NewLine;
             }
             var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(text));
-            if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
+            if (bytes.LongLength > remaining) bytes = WholeLines(bytes, bytes.Length - (int)remaining) ?? Encoding.UTF8.GetBytes(NoWholeLine(log));
             var entry = zip.CreateEntry("logs/" + Path.GetFileName(log), CompressionLevel.Optimal);
             using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
             remaining -= bytes.LongLength;
@@ -331,15 +332,22 @@ public sealed class BugReportService
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var length = stream.Length;
-        var trimmed = length > maxBytes;
-        if (trimmed) stream.Position = length - maxBytes;
-        var buffer = new byte[Math.Min(maxBytes, length)];
-        using var reader = new StreamReader(new MemoryStream(buffer, 0, stream.ReadAtLeast(buffer, buffer.Length, false)), Encoding.UTF8);
-        var text = reader.ReadToEnd();
-        if (!trimmed) return text;
-        var newline = text.IndexOf('\n');
-        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
+        var before = length > maxBytes ? 1 : 0;
+        stream.Position = length - Math.Min(maxBytes, length) - before;
+        var buffer = new byte[Math.Min(maxBytes, length) + before];
+        if (WholeLines(buffer[..stream.ReadAtLeast(buffer, buffer.Length, false)], before) is not { } lines) return NoWholeLine(path);
+        using var reader = new StreamReader(new MemoryStream(lines), Encoding.UTF8);
+        return reader.ReadToEnd();
     }
+
+    private static byte[]? WholeLines(byte[] bytes, int start)
+    {
+        if (start == 0) return bytes;
+        var newline = Array.IndexOf(bytes, (byte)'\n', start - 1);
+        return newline < 0 || newline == bytes.Length - 1 ? null : bytes[(newline + 1)..];
+    }
+
+    private static string NoWholeLine(string path) => Path.GetFileName(path) + " has no complete line within the size limit." + Environment.NewLine;
 
     private static void Add(ZipArchive zip, string name, string text)
     {
