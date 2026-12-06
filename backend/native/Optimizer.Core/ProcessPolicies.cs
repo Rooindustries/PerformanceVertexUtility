@@ -316,17 +316,22 @@ public sealed class ProcessPolicyStore
                 ProtectedSessionPreview? reviewed = null;
                 try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
                 catch (Exception) { }
-                if (reviewed is null || Shared(rule, fields, reviewed).Length == 0)
+                string[] held = reviewed is null ? [] : Shared(rule, fields, reviewed);
+                if (held.Length == 0)
                 {
                     GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
                     continue;
                 }
+                GovernorLog.Write(Root, new GovernorSessionConflict(Guid.ParseExact(rule.RuleId, "N"), held, GovernorFailure.Of(error)));
                 throw new InvalidOperationException("A game session for " + Path.GetFileName(reviewed.GamePath) + " could not be read (" + error.Message + "). Open Games and stop or recover it before saving this rule.", error);
             }
             var shared = Shared(rule, fields, preview);
             if (shared.Length > 0)
+            {
+                GovernorLog.Write(Root, new GovernorSessionConflict(Guid.ParseExact(rule.RuleId, "N"), shared));
                 throw new InvalidOperationException("A game session for " + Path.GetFileName(preview.GamePath) + " already controls " + string.Join(", ", shared) +
                     ". Stop that game session first, or save this rule without those settings.");
+            }
         }
     }
 
@@ -344,7 +349,7 @@ public sealed class ProcessPolicyStore
         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
-    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null)
+    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<GovernorFailure>? failures = null)
     {
         var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
@@ -383,7 +388,11 @@ public sealed class ProcessPolicyStore
                 catch (Exception error)
                 {
                     var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
-                    if (unreadable is not null) unreadable.Add(named);
+                    if (unreadable is not null)
+                    {
+                        unreadable.Add(named);
+                        failures?.Add(GovernorFailure.Of(error));
+                    }
                     else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
                     else damaged.Add(GovernorFailure.Of(error));
                 }
@@ -663,7 +672,20 @@ public sealed partial class ProcessPolicyHost
 #endif
         using var lease = OperationFiles.Lock(Path.Combine(_store.Root, "worker"));
         if (duration is null) SweepHeartbeatTemporaries();
-        _state = Load();
+#if GOVERNOR_TEST_HOOKS
+        var reloadPause = Path.Combine(_store.Root, "state-reload-pause.request");
+        if (File.Exists(reloadPause) && int.TryParse(File.ReadAllText(reloadPause), out var reloadHeld) && reloadHeld > 0)
+        {
+            File.Delete(reloadPause);
+            Thread.Sleep(Math.Min(reloadHeld, 60000));
+        }
+#endif
+        try { _state = Load(); }
+        catch (Exception error)
+        {
+            GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
+            throw;
+        }
         using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
         _state.Status = "running";
         var clock = Stopwatch.StartNew();
@@ -773,10 +795,15 @@ public sealed partial class ProcessPolicyHost
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
         var unreadable = new List<string>();
-        try { rules = _store.ReadRules(null, unreadable, _ruleFiles); }
+        var failures = new List<GovernorFailure>();
+        try { rules = _store.ReadRules(null, unreadable, _ruleFiles, failures); }
         catch (Exception error)
         {
-            if (_rulesFailing < 0) _rulesFailing = Now;
+            if (_rulesFailing < 0)
+            {
+                _rulesFailing = Now;
+                GovernorLog.Write(_store.Root, new GovernorRulesUnusable(GovernorFailure.Of(error), 0, []));
+            }
             _state.Errors.Add("Saved rules could not be read: " + error.Message);
             if (Now - _rulesFailing < RuleReadGrace)
             {
@@ -790,6 +817,8 @@ public sealed partial class ProcessPolicyHost
             Save();
             return _state;
         }
+        if (unreadable.Count > 0 && (_rulesFailing < 0 || unreadable.Count != _unreadableRules))
+            GovernorLog.Write(_store.Root, new GovernorRulesUnusable(null, failures.Count, failures.Distinct().ToArray()));
         _unreadableRules = unreadable.Count;
         if (unreadable.Count == 0) _rulesFailing = -1;
         else
