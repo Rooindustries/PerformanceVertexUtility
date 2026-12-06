@@ -126,9 +126,9 @@ function New-RooIndustriesProtectedSecurity {
     return $security
 }
 
-function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing) {
+function New-RooIndustriesProtectedFolder([string]$Path) {
     $security=New-RooIndustriesProtectedSecurity
-    if($Existing){[IO.DirectoryInfo]::new($Path).SetAccessControl($security)}else{[IO.DirectoryInfo]::new($Path).Create($security)}
+    [IO.DirectoryInfo]::new($Path).Create($security)
     if($problem=Get-RooIndustriesFolderProblem $Path){throw ('The folder '+$Path+' could not be protected ('+$problem+').')}
 }
 
