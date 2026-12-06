@@ -310,7 +310,6 @@ try {
         $ErrorActionPreference='Continue'
         $protected=& $governor;$protectedExit=$LASTEXITCODE
         $written=Test-Path -LiteralPath $state
-        if(Get-ScheduledTask -TaskName 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -Confirm:$false}
         Remove-Item -LiteralPath $state -ErrorAction SilentlyContinue
         Grant (Join-Path $app 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
         $outcome=Plant (Join-Path $app 'backend\planted.txt')
