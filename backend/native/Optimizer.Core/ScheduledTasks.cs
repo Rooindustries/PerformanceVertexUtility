@@ -16,8 +16,10 @@ internal static class ScheduledTasks
             folder = Call(scheduler, "GetFolder", @"\")!;
             task = Call(folder, "GetTask", name);
             if (task is null) return false;
-            if (Get(task, "State") is 2 or 4 || Get(task, "State") is 3 && Get(task, "LastTaskResult") is 0x41303) return true;
-            Call(folder, "DeleteTask", name, 0);
+            var state = Get(task, "State");
+            if (state is 2 or 4 || state is 3 && Get(task, "LastTaskResult") is 0x41303) return true;
+            try { Call(folder, "DeleteTask", name, 0); }
+            catch (Exception error) when (error is COMException or UnauthorizedAccessException) { }
             return false;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException || error is COMException { HResult: unchecked((int)0x80070002) or unchecked((int)0x80070003) }) { return false; }
