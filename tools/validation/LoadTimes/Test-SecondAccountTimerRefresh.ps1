@@ -696,10 +696,10 @@ public static class SecondAccountNative {
     $script:CurrentStage = 'fixed-B-refresh'
     Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
     $fixedBefore = Timer-Evidence 'fixed-before-app'
-    Require ($fixedBefore.scriptSha256 -ceq $old.scriptSha256) 'fixed main-account upgrade still leaves B script old before B app' $fixedBefore.scriptSha256
+    Require ($fixedBefore.scriptSha256 -ceq $fixedBefore.expectedSha256 -and $fixedBefore.scriptSha256 -cne $old.scriptSha256) 'fixed main-account upgrade refreshes B script before B app' ('old=' + $old.scriptSha256 + ' expected=' + $fixedBefore.expectedSha256)
     $refreshLog = @(Launch-App 'fixed-B-app-first')
     $fixedAfter = Timer-Evidence 'fixed-after-first-app'
-    Require (@($refreshLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'B app.log confirms its exact sign-in startup refresh' 'fixed-B-app-first-new-log-lines.json'
+    Require (@($refreshLog | Where-Object { $_ -match '\[timer\] Sign-in start: timer startup is current$' }).Count -ge 1) 'B app.log confirms its sign-in startup was already current' 'fixed-B-app-first-new-log-lines.json'
     Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:ControlRoot 'startup.ps1'))) -ceq
         [Convert]::ToBase64String((Expected-TimerStartup $script:ControlRoot))) 'fixed B startup script equals expected installed bytes' $fixedAfter.scriptSha256
     $secondLog = @(Launch-App 'fixed-B-app-second')
