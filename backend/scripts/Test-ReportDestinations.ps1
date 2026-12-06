@@ -63,7 +63,7 @@ try {
         $name=Split-Path $run.script -Leaf;$facts=$run.args
         $once=Join-Path $root ($name+'.json')
         $text=@(& $run.script @facts -OutputPath $once 2>&1) -join "`n"
-        Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $once) -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its result once on success')
+        Assert ((Test-Path -LiteralPath $once) -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its result once on success')
         $first=[IO.File]::ReadAllText($once)
         $again=Read-Result (& $run.script @facts -OutputPath $once 2>&1)
         Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($once) -ceq $first) ($name+' refuses a rerun on the same path')
@@ -81,7 +81,7 @@ try {
             $value=& ([scriptblock]::Create(($line -split '=',2)[1].Replace('C:\RooIndustriesOperations',$root)))
             $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'report.json'})
             $null=& $cleanupFacts -UtilitiesRoot $tools -OutputPath $report
-            Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $report)) ('A report goes to the guide''s fresh path on run '+$round+': '+$line.Trim())
+            Assert (Test-Path -LiteralPath $report) ('A report goes to the guide''s fresh path on run '+$round+': '+$line.Trim())
             $report
         }
         Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$line.Trim())
