@@ -89,6 +89,9 @@ public static class OperationFiles
 
     public static void RequireNew(string path)
     {
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(path);
+#endif
         if (Path.Exists(path)) throw new IOException("Something is already saved at the output path, so nothing was changed: " + Path.GetFullPath(path));
     }
 
