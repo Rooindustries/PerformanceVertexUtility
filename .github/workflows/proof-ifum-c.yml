@@ -1,0 +1,24 @@
+name: proof-ifum-c
+on: push
+jobs:
+  head:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section exfat,move,clm,running,rollback *>&1|Tee-Object head-out.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-ifum-c
+          path: head-out.txt
