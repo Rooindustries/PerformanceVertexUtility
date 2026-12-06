@@ -70,7 +70,8 @@ Type: files; Name: "{autodesktop}\Roo Industries Optimization Suite.lnk"
 Source: "{#SourceDir}\backend\scripts\Invoke-GovernorSetup.ps1"; Flags: dontcopy
 Source: "{#SourceDir}\backend\scripts\BrandCompatibility.Common.ps1"; Flags: dontcopy
 Source: "{#SourceDir}\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\backend\bin\optimizer\*"; DestDir: "{app}\backend\bin\optimizer"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; Excludes: "\backend\bin\optimizer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\app\{#AppExe}"; WorkingDir: "{app}\app"
@@ -102,8 +103,10 @@ var
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
   InstallFolderTrusted: Boolean;
+  InstallPins: array of THandle;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -178,31 +181,76 @@ begin
   Result := True;
 end;
 
-function ProtectInstallFolder: Boolean;
+function CheckInstallFolder(const HostExe: String; const Protect: Boolean; var Problem: String): Boolean;
 var
   Code: DWORD;
-  Report: String;
-  Problem: AnsiString;
+  Arguments, Report: String;
+  Text: AnsiString;
 begin
   Report := ExpandConstant('{tmp}\install-folder.txt');
+  DeleteFile(Report);
+  Arguments := '--install-folder "' + ExpandConstant('{app}') + '" "' + Report + '"';
+  if Protect then
+    Arguments := Arguments + ' --protect';
   Code := 1;
   try
-    ExtractTemporaryFile('BrandCompatibility.Common.ps1');
-    Result := RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
-      'try{. $env:ROO_INDUSTRIES_SETUP_COMMON;$p=Get-RooIndustriesInstallFolderProblem $env:ROO_INDUSTRIES_SETUP_ROOT -Protect}catch{$p=$_.Exception.Message};' +
-      '[IO.File]::WriteAllText($env:ROO_INDUSTRIES_SETUP_REPORT,$p);exit [int][bool]$p"',
-      ExpandConstant('{tmp}'),
-      EnvironmentEntry('ROO_INDUSTRIES_SETUP_COMMON', ExpandConstant('{tmp}\BrandCompatibility.Common.ps1')) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_ROOT', ExpandConstant('{app}')) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_REPORT', Report),
-      GovernorSetupTimeout, Code) and (Code = 0);
+    Result := RunBounded(HostExe, Arguments, ExpandConstant('{tmp}'), GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('The install folder check could not start: ' + GetExceptionMessage);
     Result := False;
   end;
+  if not LoadStringFromFile(Report, Text) or (Text = '') then
+    Text := 'setup could not check it';
+  Problem := String(Text);
+end;
+
+function PinInstallFolder: Boolean;
+var
+  Path: String;
+  Handle: Integer;
+begin
+  Result := True;
+  Path := ExpandConstant('{app}');
+  while Result and (ExtractFileDir(Path) <> Path) do
+  begin
+    Handle := CreateFile(Path, 1, 3, 0, 3, $02200000, 0);
+    Result := Handle <> -1;
+    if Result then
+    begin
+      SetArrayLength(InstallPins, GetArrayLength(InstallPins) + 1);
+      InstallPins[GetArrayLength(InstallPins) - 1] := Handle;
+    end
+    else
+      Log('Setup could not hold ' + Path + ' open: ' + SysErrorMessage(DLLGetLastError));
+    Path := ExtractFileDir(Path);
+  end;
+end;
+
+procedure UnpinInstallFolder;
+var
+  Index: Integer;
+begin
+  for Index := 0 to GetArrayLength(InstallPins) - 1 do
+    CloseHandle(InstallPins[Index]);
+  SetArrayLength(InstallPins, 0);
+end;
+
+function ProtectInstallFolder: Boolean;
+var
+  HostExe, Problem: String;
+begin
+  Result := False;
+  Problem := 'setup could not check it';
+  try
+    ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
+    HostExe := ExpandConstant('{tmp}\') + '{app}\backend\bin\optimizer\Optimizer.Host.exe';
+    Result := CheckInstallFolder(HostExe, True, Problem) and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
+  except
+    Log('The install folder check could not start: ' + GetExceptionMessage);
+  end;
   InstallFolderTrusted := Result;
   if Result or (SetupFolderRefusal <> '') then exit;
-  if not LoadStringFromFile(Report, Problem) or (Problem = '') then Problem := 'setup could not check it';
-  SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + String(Problem) + '), so programs without administrator rights could have changed it.';
+  SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it.';
   Log(SetupFolderRefusal);
 end;
 
@@ -254,7 +302,7 @@ begin
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
   end;
-  if LoadStringFromFile(LogPath, Output) then Log(String(Output));
+  if Result and LoadStringFromFile(LogPath, Output) then Log(String(Output));
   Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
 end;
 
@@ -314,6 +362,7 @@ begin
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
+  UnpinInstallFolder;
   if SavedSettingsCopyClosed and InstallFolderTrusted and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
@@ -350,10 +399,18 @@ var
   Folder: String;
   LogPath: String;
   Output: AnsiString;
+  Problem: String;
 begin
   if CurUninstallStep = usUninstall then
   begin
     SetupInstallFolder := ExpandConstant('{app}');
+    Problem := 'setup could not check it';
+    if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, Problem)) then
+    begin
+      UnpinInstallFolder;
+      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. Only the installed files are removed.');
+      exit;
+    end;
     Code := 1;
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
@@ -380,6 +437,7 @@ begin
     end;
     if LoadStringFromFile(LogPath, Output) then Log(String(Output));
     DelTree(Folder, True, True, True);
+    UnpinInstallFolder;
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)

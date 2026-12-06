@@ -45,6 +45,7 @@ public static class PolicyRootSecurity
     private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");
+    private static readonly SecurityIdentifier BuiltinUsers = new(WellKnownSidType.BuiltinUsersSid, null);
     private static readonly SecurityIdentifier TrustedInstaller = new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
     private static readonly SecurityIdentifier CreatorOwner = new(WellKnownSidType.CreatorOwnerSid, null);
     private const int GenericAll = 0x10000000, GenericWrite = 0x40000000;
@@ -970,7 +971,7 @@ public static class PolicyRootSecurity
         if (!Elevated()) throw new UnauthorizedAccessException(kind.NotAdministrator);
     }
 
-    private static void CreateSecured(string path, SecurityIdentifier user, ProtectedFolder kind)
+    private static DirectorySecurity Secured(SecurityIdentifier reader)
     {
         var security = new DirectorySecurity();
         security.SetOwner(Administrators);
@@ -979,56 +980,126 @@ public static class PolicyRootSecurity
         security.AddAccessRule(new FileSystemAccessRule(LocalSystem, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new FileSystemAccessRule(Administrators, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new FileSystemAccessRule(OwnerRights, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, inherit, PropagationFlags.None, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, inherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(path).Create(security);
+        security.AddAccessRule(new FileSystemAccessRule(reader, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, inherit, PropagationFlags.None, AccessControlType.Allow));
+        return security;
+    }
+
+    private static void CreateSecured(string path, SecurityIdentifier user, ProtectedFolder kind)
+    {
+        new DirectoryInfo(path).Create(Secured(user));
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder)
+    public static string? InstallFolderProblem(string root, string folder, bool protect = false)
     {
         root = Normalize(root);
         folder = Normalize(folder);
         if (!string.Equals(folder, root, StringComparison.OrdinalIgnoreCase) && !folder.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return folder + " is outside " + root;
-        var top = new DirectoryInfo(root);
-        if (!top.Exists) return root + " is missing";
-        if (top.Attributes.HasFlag(FileAttributes.ReparsePoint)) return root + " is a link";
-        var security = top.GetAccessControl();
-        if (!security.AreAccessRulesProtected) return root + " inherits permissions";
-        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return root + " is not owned by Administrators";
-        if (Writers(security) is { } writer) return writer + " can change " + root;
-        if (!Limited(security, OwnerRights)) return root + " does not limit owner rights";
+        var volume = Path.GetPathRoot(root);
+        if (volume is not { Length: 3 } || volume[1] != ':' || !char.IsAsciiLetter(volume[0]) || root.Length <= 3) return root + " is not a folder on a local drive";
+        var held = new List<SafeFileHandle>();
         var path = root;
-        foreach (var part in folder[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        try
         {
-            path = Path.Combine(path, part);
-            if (NativeFiles.Probe(path) != NativeFiles.Presence.Present) return null;
-            if (InstallEntryProblem(path) is { } problem) return problem;
-            if (!Directory.Exists(path)) return path + " is not a folder";
-        }
-        var pending = new Stack<string>([folder]);
-        while (pending.Count > 0)
-            foreach (var entry in new DirectoryInfo(pending.Pop()).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+            var parts = root[3..].Split(Path.DirectorySeparatorChar);
+            path = volume;
+            for (var index = 0; index <= parts.Length; index++)
             {
-                if (InstallEntryProblem(entry.FullName) is { } problem) return problem;
-                if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                if (index > 0) path = Path.Combine(path, parts[index - 1]);
+                var top = index == parts.Length;
+                var presence = NativeFiles.Probe(path);
+                if (presence == NativeFiles.Presence.DeletePending) return path + " is being deleted";
+                if (presence == NativeFiles.Presence.Missing && !protect) return path + " is missing";
+                if (presence == NativeFiles.Presence.Missing && top) new DirectoryInfo(path).Create(Secured(BuiltinUsers));
+                else if (presence == NativeFiles.Presence.Missing) Directory.CreateDirectory(path);
+                var handle = NativeFiles.OpenLocked(path, shareWrite: true);
+                held.Add(handle);
+                if (index == 0 && !NativeFiles.HoldsPermissions(handle, volume)) return volume + " is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT";
+                var info = NativeFiles.Info(handle);
+                if (info.IsLink) return path + " is a link";
+                if (!info.IsDirectory) return path + " is not a folder";
+                if (index > 0 && !NativeFiles.SameFinalPath(NativeFiles.Normalize(NativeFiles.FinalPath(handle) ?? ""), CanonicalPath(path))) return path + " is reached through a link";
+                var security = DescriptorOf(handle, true, path);
+                if (!top)
+                {
+                    if (AncestorProblem(security, path) is { } problem) return problem;
+                    continue;
+                }
+                if (!InstallOwner(security.GetOwner(typeof(SecurityIdentifier)))) return path + " is owned by " + security.GetOwner(typeof(SecurityIdentifier));
+                if (protect)
+                {
+                    new DirectoryInfo(path).SetAccessControl(Secured(BuiltinUsers));
+                    security = DescriptorOf(handle, true, path);
+                }
+                if (!security.AreAccessRulesProtected) return path + " inherits permissions";
+                if (!Limited(security, OwnerRights)) return path + " does not limit owner rights";
+                if (InstallRuleProblem(security, path, top: true) is { } rootProblem) return rootProblem;
             }
+            foreach (var part in folder[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                path = Path.Combine(path, part);
+                var presence = NativeFiles.Probe(path);
+                if (presence == NativeFiles.Presence.Missing) return null;
+                if (presence == NativeFiles.Presence.DeletePending) return path + " is being deleted";
+                if (InstallEntryProblem(path) is { } problem) return problem;
+                if (!Directory.Exists(path)) return path + " is not a folder";
+            }
+            var pending = new Stack<string>([folder]);
+            while (pending.Count > 0)
+                foreach (var entry in new DirectoryInfo(path = pending.Pop()).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+                {
+                    if (InstallEntryProblem(entry.FullName) is { } problem) return problem;
+                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                }
+            return null;
+        }
+        catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { return path + " or a file in it is open for writing by another program"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return path + " could not be checked (" + error.Message + ")"; }
+        finally { foreach (var handle in held) handle.Dispose(); }
+    }
+
+    private static FileSystemSecurity DescriptorOf(SafeFileHandle handle, bool directory, string path)
+    {
+        FileSystemSecurity security = directory ? new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + path + " could not be read."));
+        return security;
+    }
+
+    private static string? AncestorProblem(FileSystemSecurity security, string path)
+    {
+        var owner = security.GetOwner(typeof(SecurityIdentifier));
+        if (!Trusted(owner)) return path + " is owned by " + owner;
+        const FileSystemRights replace = FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (rule.AccessControlType == AccessControlType.Allow && !Trusted(rule.IdentityReference) && !rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+                && ((rule.FileSystemRights & replace) != 0 || ((int)rule.FileSystemRights & GenericAll) != 0))
+                return rule.IdentityReference.Value + " can rename or replace " + path;
         return null;
     }
 
     private static string? InstallEntryProblem(string path)
     {
-        using var handle = NativeFiles.OpenEntry(path, forDelete: false);
+        using var handle = NativeFiles.OpenLocked(path, shareWrite: false);
         var info = NativeFiles.Info(handle);
         if (info.IsLink) return path + " is a link";
         if (!info.IsDirectory && info.Links != 1) return path + " has another hard link";
-        FileSystemSecurity security = info.IsDirectory ? new DirectorySecurity() : new FileSecurity();
-        security.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + path + " could not be read."));
-        var owner = security.GetOwner(typeof(SecurityIdentifier));
-        if (!Trusted(owner)) return path + " is owned by " + owner;
-        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-            if (rule.AccessControlType == AccessControlType.Allow && !Trusted(rule.IdentityReference) && !rule.IsInherited) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
-        return Writers(security) is { } writer ? writer + " can change " + path : null;
+        return InstallRuleProblem(DescriptorOf(handle, info.IsDirectory, path), path, top: false);
     }
+
+    private static string? InstallRuleProblem(FileSystemSecurity security, string path, bool top)
+    {
+        var owner = security.GetOwner(typeof(SecurityIdentifier));
+        if (!InstallOwner(owner)) return path + " is owned by " + owner;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (InstallOwner(rule.IdentityReference)) continue;
+            if (rule.AccessControlType == AccessControlType.Deny || !top && !rule.IsInherited) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
+            if (Writes(rule)) return rule.IdentityReference.Value + " can change " + path;
+        }
+        return null;
+    }
+
+    private static bool InstallOwner(IdentityReference? owner) => owner is SecurityIdentifier sid && (sid == Administrators || sid == LocalSystem);
 
     public static string? WriterOf(string directory) => Writers(new DirectoryInfo(Normalize(directory)).GetAccessControl());
 
@@ -1059,13 +1130,13 @@ public static class PolicyRootSecurity
     private static string? Writers(FileSystemSecurity security)
     {
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-        {
-            if (rule.AccessControlType != AccessControlType.Allow || Trusted(rule.IdentityReference)) continue;
-            if (rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly) && rule.IdentityReference is SecurityIdentifier creator && creator == CreatorOwner) continue;
-            if ((rule.FileSystemRights & WriteRights) != 0 || ((int)rule.FileSystemRights & (GenericAll | GenericWrite)) != 0) return rule.IdentityReference.Value;
-        }
+            if (rule.AccessControlType == AccessControlType.Allow && !Trusted(rule.IdentityReference) && Writes(rule)) return rule.IdentityReference.Value;
         return null;
     }
+
+    private static bool Writes(FileSystemAccessRule rule)
+        => !(rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly) && rule.IdentityReference is SecurityIdentifier creator && creator == CreatorOwner)
+            && ((rule.FileSystemRights & WriteRights) != 0 || ((int)rule.FileSystemRights & (GenericAll | GenericWrite)) != 0);
 
     private static bool Limited(FileSystemSecurity security, SecurityIdentifier sid)
     {

@@ -77,6 +77,12 @@ internal static class NativeFiles
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
 
+    public static SafeFileHandle OpenLocked(string path, bool shareWrite)
+        => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, shareWrite ? 0x3u : 0x1u, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
+
+    public static bool HoldsPermissions(SafeFileHandle volume, string root)
+        => GetDriveType(root) != 4 && GetVolumeInformationByHandle(volume, null, 0, out _, out _, out var flags, null, 0) && (flags & 0x8) != 0;
+
     // Follows links, and asks only for what naming the file needs, so a share that refuses reading still answers.
     public static SafeFileHandle OpenTarget(string path) => Open(path, ReadAttributes | Synchronize, ShareAll, BackupSemantics);
 
@@ -411,6 +417,9 @@ internal static class NativeFiles
     private static extern uint GetFileType(SafeFileHandle handle);
     [DllImport("kernel32.dll", EntryPoint = "GetDriveTypeW", CharSet = CharSet.Unicode)]
     private static extern uint GetDriveType(string root);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetVolumeInformationByHandle(SafeFileHandle file, StringBuilder? name, uint nameSize, out uint serial, out uint maxComponent, out uint flags, StringBuilder? fileSystem, uint fileSystemSize);
     [DllImport("mpr.dll", EntryPoint = "WNetGetUniversalNameW", CharSet = CharSet.Unicode)]
     private static extern uint WNetGetUniversalName(string path, uint level, IntPtr buffer, ref uint size);
     [DllImport("kernel32.dll", SetLastError = true)]

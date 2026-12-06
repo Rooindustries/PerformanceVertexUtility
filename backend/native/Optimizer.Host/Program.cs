@@ -13,6 +13,13 @@ try
     if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
+    if (args.Length is 3 or 4 && args[0] == "--install-folder" && (args.Length == 3 || args[3] == "--protect"))
+    {
+        var problem = PolicyRootSecurity.InstallFolderProblem(args[1], args[1], args.Length == 4);
+        File.WriteAllText(args[2], problem ?? "");
+        Environment.ExitCode = problem is null ? 0 : 1;
+        return;
+    }
     if (args.Length < 2) throw new ArgumentException("Provide an action and request JSON path.");
     var action = args[0];
     var fromInput = args[1] == "-";
