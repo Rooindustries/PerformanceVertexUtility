@@ -43,7 +43,7 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
         run: |
-          git checkout aac44f4a74bff2fa8eef4ca5e0bea983678aa099 -- backend/native backend/scripts tools/release
+          git checkout 9c422a1c6222c5bdcba74d84ad82bd8430e6843b -- backend/native backend/scripts tools/release
           git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1 proof
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
@@ -53,7 +53,7 @@ jobs:
       - shell: powershell
         env:
           EXPECT: "The silent move deletes the old folder without administrator rights|The updater move deletes the old folder without administrator rights|That uninstall deletes the folder it ran nothing from|A folder swapped for a link while that uninstall deletes|That retry deletes the folder the install moved from|The silent move deletes with a token that has no administrator group, no privileges and medium integrity|The updater move deletes with a token that has no administrator group, no privileges and medium integrity|That uninstall deletes with a token that has no administrator group, no privileges and medium integrity|The silent move deletes a read-only file in the old folder|The updater move deletes a read-only file in the old folder|The updater upgrade deletes the old folder behind a junction to a folder standard users can change only as far as it can without administrator rights|Uninstall from a folder behind a junction to a folder standard users can change deletes nothing behind the junction and says why|The old uninstaller left in the folder the install moved from changes nothing of the moved install"
-        run: .\proof\Assert-Fails.ps1 -Out before-out.txt -Expect $env:EXPECT -Name aac44f4a
+        run: .\proof\Assert-Fails.ps1 -Out before-out.txt -Expect $env:EXPECT -Name 9c422a1c
   before-round:
     runs-on: windows-2025
     timeout-minutes: 80
@@ -71,7 +71,7 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
         run: |
-          git checkout 6ad98ad424d415e6141a17c05eb353680f164fe3 -- backend/native backend/scripts tools/release
+          git checkout 81a06b55c6a166d4d8a3fb2822a517d55152bce4 -- backend/native backend/scripts tools/release
           git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1 proof
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
@@ -81,7 +81,7 @@ jobs:
       - shell: powershell
         env:
           EXPECT: "The silent move deletes with a token that has no administrator group, no privileges and medium integrity|The updater move deletes with a token that has no administrator group, no privileges and medium integrity|That uninstall deletes with a token that has no administrator group, no privileges and medium integrity|The silent move deletes a read-only file in the old folder|The updater move deletes a read-only file in the old folder|The updater upgrade deletes the old folder behind a junction to a folder standard users can change only as far as it can without administrator rights|Uninstall from a folder behind a junction to a folder standard users can change deletes nothing behind the junction and says why|The old uninstaller left in the folder the install moved from changes nothing of the moved install"
-        run: .\proof\Assert-Fails.ps1 -Out before-out.txt -Expect $env:EXPECT -Name 6ad98ad4
+        run: .\proof\Assert-Fails.ps1 -Out before-out.txt -Expect $env:EXPECT -Name 81a06b55
   faults:
     runs-on: windows-2025
     timeout-minutes: 60

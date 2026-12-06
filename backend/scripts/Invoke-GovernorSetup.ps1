@@ -115,6 +115,14 @@ function Get-Sid([string]$Account){
     if($full){try {return [Security.Principal.NTAccount]::new($Account).Translate([Security.Principal.SecurityIdentifier]).Value} catch {return ''}}
     $user=Get-CurrentUser
     if($Account -and $user.sid -and ($Account -ieq $user.name -or $Account -ieq @($user.name -split '\\')[-1])){return $user.sid}
+    $parts=@($Account -split '\\')
+    $name=$parts[-1]
+    if(-not $name){return ''}
+    $filter="Name='"+$name.Replace("'","\'")+"'"
+    if($parts.Count -eq 2){$filter+=" AND Domain='"+$parts[0].Replace("'","\'")+"'"}
+    foreach($found in @(Get-CimInstance Win32_UserAccount -Filter $filter -ErrorAction SilentlyContinue)){
+        if($Account -ieq $found.Name -or $Account -ieq ($found.Domain+'\'+$found.Name)){return [string]$found.SID}
+    }
     return ''
 }
 
@@ -420,7 +428,7 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
     $result=$null
     if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+    return @{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
@@ -438,7 +446,7 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
     }
     if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
-        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
+        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$(if($reason.Length -gt 400){$reason.Substring(0,400)}else{$reason}))
     }
     return $run.result.data
 }
@@ -702,7 +710,6 @@ function Register-OtherGovernor($Record){
     Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
-    . (Join-Path $HostRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
