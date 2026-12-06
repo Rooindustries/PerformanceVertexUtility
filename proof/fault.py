@@ -22,6 +22,8 @@ if arm.startswith('old-'):
     sessions.write_text(text, encoding='utf-8')
     refusal = '        if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");\n'
     swap(sessions, refusal, refusal + '        Step("run");\n')
+    run = '    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)\n'
+    swap(sessions, run, '    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, string? request, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null) => Run(previewPath, reviewHash, root, startWatch, cancellation, duration);\n' + run)
 if arm == 'fault-outside':
     swap(program, '    catch (Exception error)\n    {\n        try { ' + save + ' }\n        catch { }\n        throw;', '    catch\n    {\n        throw;')
     swap(program, '    if (!recorded) Console.Error.WriteLine(error.Message);\n',
@@ -31,8 +33,8 @@ if arm == 'fault-race':
 if arm == 'fault-lease':
     swap(program, 'using var protectedRoot = OperationsFolder.LeaseFolder(root);', 'using var protectedRoot = OperationsFolder.LeaseContaining(root);')
 if arm == 'fault-ended':
-    swap(sessions, '        if (!File.Exists(RequestPath(root))) return false;',
-         '        if (!File.Exists(RequestPath(root)) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;')
+    swap(sessions, '        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json"))) return false;',
+         '        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;')
 if arm == 'fault-alive':
     swap(sessions, '    private static bool Alive(RunningProcess identity) => ProcessSnapshot.Running(identity);\n', '''    private static bool Alive(RunningProcess identity)
     {
@@ -44,7 +46,7 @@ if arm == 'fault-alive':
 if arm == 'fault-unmarked':
     swap(sessions, '            try { if (!File.Exists(EndedPath(root))) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow }); }\n            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }\n', '')
 if arm == 'fault-unrefused':
-    swap(sessions, 'if (File.Exists(FailurePath(root)) || File.Exists(EndedPath(root)) || !File.Exists(RequestPath(root))) throw', 'if (File.Exists(FailurePath(root)) || !File.Exists(RequestPath(root))) throw')
+    swap(sessions, 'if (File.Exists(FailurePath(root)) || File.Exists(EndedPath(root)) || request is not null && !File.Exists(request)) throw', 'if (File.Exists(FailurePath(root)) || request is not null && !File.Exists(request)) throw')
 if arm == 'fault-reused':
     swap(engine, '        if (!ProcessSnapshot.Running(journal.Preview.Identity)) return Expired();\n', '')
 if arm == 'fault-publish':
