@@ -18,6 +18,7 @@ internal sealed class LaunchGpuHandles : IDisposable
     internal const string RecoveryRefused = "Windows didn't give the session a way to undo this for the game, so it was left as is.";
     internal const string OriginalUnreadable = "The game's original value couldn't be read, so this was left as is.";
     private readonly string _root;
+    private readonly PolicyRootLease _folder;
     private readonly ProtectedSessionState _state;
     private readonly RunningProcess _watcher;
     private readonly ConcurrentDictionary<RunningProcess, ProcessTarget> _targets = new();
@@ -34,7 +35,7 @@ internal sealed class LaunchGpuHandles : IDisposable
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(_root);
 #endif
-        Directory.CreateDirectory(_root);
+        _folder = OperationsFolder.LeaseFolder(_root);
     }
 
     internal void Start(ProcessJob job)
@@ -206,7 +207,7 @@ internal sealed class LaunchGpuHandles : IDisposable
     {
         _stop.Cancel(); _capture?.Join();
         foreach (var target in _targets.Values) target.Dispose();
-        _stop.Dispose(); _ready.Dispose();
+        _stop.Dispose(); _ready.Dispose(); _folder.Dispose();
     }
 }
 

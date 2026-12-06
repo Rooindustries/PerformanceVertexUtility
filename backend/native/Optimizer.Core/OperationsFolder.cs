@@ -84,6 +84,27 @@ public static class OperationsFolder
         return lease;
     }
 
+    public static PolicyRootLease LeaseFolder(string folder)
+    {
+        var missing = new Stack<string>();
+        var existing = PolicyRootSecurity.Normalize(folder);
+        for (; !Path.Exists(existing); existing = Path.GetDirectoryName(existing) ?? throw new DirectoryNotFoundException(folder)) missing.Push(existing);
+        var lease = LeaseContaining(existing);
+        try
+        {
+            foreach (var directory in missing)
+            {
+#if GOVERNOR_TEST_HOOKS
+                TestStorage.Data(directory);
+#endif
+                Directory.CreateDirectory(directory);
+                lease.Hold(directory);
+            }
+        }
+        catch { lease.Dispose(); throw; }
+        return lease;
+    }
+
     public static string ContainingRoot(string path) => ContainingRoot(path, []);
 
     private static string ContainingRoot(string path, List<string> below)

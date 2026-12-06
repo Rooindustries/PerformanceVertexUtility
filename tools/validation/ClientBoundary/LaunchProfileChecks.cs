@@ -1036,6 +1036,16 @@ static class LaunchProfileChecks
                     return net.ExitCode;
                 }
 
+                var bare = Path.Combine(root, "bare");
+                var bareRequest = Path.Combine(bare, "operations", "game-session-" + Guid.NewGuid().ToString("N"), "session", "worker-request.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(bareRequest)!);
+                File.WriteAllText(bareRequest, "{\"schemaVersion\":1,\"confirm\":false}");
+                using (var bareWorker = Start(workerExe, "run", bareRequest)) Check(bareWorker.WaitForExit(60000) && bareWorker.ExitCode != 0, "A worker given an unconfirmed request fails");
+                using (var bareMarkers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey))
+                    Check(!Directory.Exists(Path.Combine(bare, "process-rules")) && bareMarkers?.GetValue(PolicyRootSecurity.MarkerName(Path.Combine(bare, "process-rules"))) is null,
+                        "A worker that fails where no governor rules folder exists creates and secures nothing to log its failure in");
+                new ProcessPolicyStore(Path.Combine(root, "process-rules")).Secure();
+
                 var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
                 var openSession = Path.Combine(openParent, "session");
                 var account = "fixture" + Guid.NewGuid().ToString("N")[..12];
@@ -1117,6 +1127,32 @@ static class LaunchProfileChecks
                 Check(crashError == noReason && crashStatus.HostRunning == false && GameSessionDisplay.Restored(crashStatus) && !TaskExists(crashed.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "A worker that ends abruptly before saving anything ends the start as given up, never preparing, and its sign-in task is removed");
 
+                var orphan = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                Directory.CreateDirectory(orphan.SessionRoot);
+                OperationFiles.Write(Path.Combine(orphan.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = orphan.SessionRoot, previewPath = orphan.PreviewPath, reviewHash = orphan.Hash, confirm = true });
+                var orphanTask = Path.Combine(root, "orphan-task.xml");
+                XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, orphan.SessionRoot, StringComparison.Ordinal)).Save(orphanTask);
+                Check(Schtasks("/Create", "/TN", TaskName(orphan.SessionRoot), "/XML", orphanTask).Exit == 0, "A start whose Start already exited leaves its sign-in task for the worker");
+                using var orphanHeld = new ManualResetEventSlim();
+                using var orphanRelease = new ManualResetEventSlim();
+                var orphanHolder = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); orphanHeld.Set(); orphanRelease.Wait(); }) { IsBackground = true };
+                orphanHolder.Start(); orphanHeld.Wait();
+                var orphanAt = DateTime.Now;
+                try
+                {
+                    Schtasks("/Run", "/TN", TaskName(orphan.SessionRoot));
+                    await Until(() => Task.FromResult(File.Exists(Path.Combine(orphan.SessionRoot, "worker.lock"))), "The sign-in task's worker did not reach its start lock.");
+                    var workers = Process.GetProcessesByName("RooIndustries.SessionHost").Where(process => process.StartTime > orphanAt).ToArray();
+                    Check(workers.Length == 1, "The sign-in task's worker is running");
+                    workers[0].Kill(); workers[0].WaitForExit(10000);
+                }
+                finally { orphanRelease.Set(); orphanHolder.Join(); }
+                await Until(() => Task.FromResult(!Schtasks("/Query", "/TN", TaskName(orphan.SessionRoot)).Output.Contains("Running", StringComparison.Ordinal)), "The ended worker's sign-in task still shows as running.");
+                var orphanStatus = await App().ReadGameSessionAsync(orphan.SessionRoot);
+                Console.WriteLine(JsonSerializer.Serialize(new { orphanRunning = orphanStatus.HostRunning, orphanTask = TaskExists(orphan.SessionRoot) }));
+                Check(orphanStatus.HostRunning == false && GameSessionDisplay.Restored(orphanStatus) && !TaskExists(orphan.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
+                    "When Start has already exited and its worker then ends abruptly, the start reads as given up and its sign-in task is removed");
+
                 var raceReview = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
                 using var gateHeld = new ManualResetEventSlim();
                 using var gateRelease = new ManualResetEventSlim();
@@ -1141,6 +1177,35 @@ static class LaunchProfileChecks
                 Console.WriteLine(JsonSerializer.Serialize(new { raceStarted, stopRestored = raceStop is not null && GameSessionDisplay.Restored(raceStop), afterRunning = raceAfter.HostRunning, afterStatus = raceAfter.State?.Status }));
                 Check(raceStop is not null && GameSessionDisplay.Restored(raceStop) && raceAfter.HostRunning == false && GameSessionDisplay.Restored(raceAfter) && NoLaunchPolicy() && Affinity(leftLauncher) == original && !TaskExists(raceReview.SessionRoot),
                     "Stop during a start that is waiting its turn lets it finish starting, then stops it and puts everything back");
+                var plantedLauncher = await OpenLauncher();
+                var planted = await App().PreviewGameSessionAsync(plantedLauncher.Id, gamePath, new(controls) { ["gpuPriority"] = V(3) }, true);
+                var outside = Directory.CreateDirectory(Path.Combine(root, "outside-games")).FullName;
+                var outsideRights = new DirectoryInfo(outside).GetAccessControl();
+                outsideRights.AddAccessRule(new FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(outside).SetAccessControl(outsideRights);
+                var plantedGames = Path.Combine(planted.SessionRoot, "games");
+                Directory.CreateDirectory(planted.SessionRoot);
+                Check(Junction(plantedGames, outside) == 0, "A link to a folder any user can change sits where the session keeps its per-game files");
+                try
+                {
+                    await App().StartGameSessionAsync(planted);
+                    var plantedGame = await Game(plantedLauncher);
+                    string? gpuStatus = null, gpuError = null;
+                    await Until(async () =>
+                    {
+                        var field = (await App().ReadGameSessionAsync(planted.SessionRoot)).State?.Games.SelectMany(game => game.Fields).FirstOrDefault(field => field.Name == "gpuPriority");
+                        gpuStatus = field?.Status; gpuError = field?.Error;
+                        return gpuStatus is not (null or "pending" or "initializing" or "awaitingRecovery");
+                    }, "The session never handled the game's GPU priority.");
+                    var written = Directory.GetFileSystemEntries(outside, "*", SearchOption.AllDirectories);
+                    Console.WriteLine(JsonSerializer.Serialize(new { gpuStatus, gpuError, written }));
+                    Check(written.Length == 0 && gpuStatus != "applied",
+                        "A session whose per-game folder is a link to a folder any user can change refuses it: nothing is written through the link and the game is left as is");
+                    EndGame(plantedGame);
+                    Check(GameSessionDisplay.Restored(await App().StopGameSessionAsync(planted.SessionRoot)) && NoLaunchPolicy(), "That session still stops and puts the launcher back");
+                }
+                finally { if (Directory.Exists(plantedGames)) Directory.Delete(plantedGames); }
+                await CloseLauncher(plantedLauncher);
                 await CloseLauncher(leftLauncher);
             }
         }
@@ -1229,6 +1294,8 @@ static class LaunchProfileChecks
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix, false);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "process-rules")), false);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "process-rules")) + PolicyRootSecurity.ProtectedAtSuffix, false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "bare", "process-rules")), false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(Path.Combine(root, "bare", "process-rules")) + PolicyRootSecurity.ProtectedAtSuffix, false);
             });
             if (cleanupFault || harnessFault is not null) Console.WriteLine("Cleanup receipt: " + JsonSerializer.Serialize(new { root, tasks, processes }));
             foreach (var error in errors) Console.WriteLine("Cleanup: " + error.Message);
