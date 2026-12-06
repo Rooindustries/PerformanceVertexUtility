@@ -8,13 +8,17 @@ if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted
 Section 'tasks' {
     $listed=@(if([IO.File]::ReadAllText((Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss')) -match '(?m)^#define TaskFamilies "([^"]*)"'){$Matches[1] -split '\|'})
     $families=[ordered]@{'RooIndustriesOptimizationSuite.ProcessRules.'='Invoke-ProcessPolicyWorker.ps1';'RooOptimizationSuite.ProcessRules.'='BrandCompatibility.Common.ps1';'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'='Invoke-GovernorSetup.ps1';'Performance Vertex Utility Saved Launch Settings '='Invoke-ProtectedGameSession.ps1';'Roo Industries Protected Session '='Invoke-ProtectedGameSession.ps1';'Roo Protected Session '='BrandCompatibility.Common.ps1';'RooIndustries.Timer.'='TimerStartupControl.cs'}
-    $builders=@{'Invoke-ProcessPolicyWorker.ps1'=1;'Invoke-GovernorSetup.ps1'=2;'Invoke-ProtectedGameSession.ps1'=2;'TimerStartupControl.cs'=1}
+    $builders=@{'Invoke-ProcessPolicyWorker.ps1'=1;'Invoke-GovernorSetup.ps1'=3;'Invoke-ProtectedGameSession.ps1'=2;'TimerStartupControl.cs'=1}
     $files=@(Get-Content -LiteralPath (Join-Path $Source 'tools\release\shipped-scripts.txt')|Where-Object {$_ -like '*.ps1'}|ForEach-Object {Get-Item -LiteralPath (Join-Path $Source ('backend\scripts\'+$_))})+@(Get-ChildItem -LiteralPath (Join-Path $Source 'backend\native'),(Join-Path $Source 'docs\internal\frontend') -Recurse -Filter *.cs)
     $found=@{};$text=@{}
     foreach($file in $files){$text[$file.Name]=[IO.File]::ReadAllText($file.FullName);$count=[regex]::Matches($text[$file.Name],'Register-ScheduledTask\b|RegisterTaskDefinition\(|/Create\b').Count;if($count){$found[$file.Name]=$count}}
     $unnamed=@($families.Keys|Where-Object {-not ($text[$families[$_]].Contains("'"+$_+"'") -or $text[$families[$_]].Contains('"'+$_+'"'))})
     $sites=(@($found.Keys|Sort-Object|ForEach-Object {$_+'='+$found[$_]}) -join ', ')
     Check (-not @(Compare-Object $listed @($families.Keys) -CaseSensitive).Count -and -not $unnamed.Count -and $sites -ceq (@($builders.Keys|Sort-Object|ForEach-Object {$_+'='+$builders[$_]}) -join ', ')) 'Uninstall lists every scheduled task name the app can register, current and earlier' ('listed: '+($listed -join '|')+'; not in the product: '+($unnamed -join '|')+'; task builders: '+$sites)
+    $moved=@(if([IO.File]::ReadAllText((Join-Path $Source 'backend\scripts\Invoke-GovernorSetup.ps1')) -match '(?m)^\$taskFamilies=@\(([^)]*)\)'){$Matches[1] -split ',' -replace "^\s*'|'\s*$"})
+    $kept=@($listed|Where-Object {$name=$_+'A';-not @($moved|Where-Object {$name -like $_}).Count})
+    $idle=@($moved|Where-Object {$pattern=$_;-not @($listed|Where-Object {($_+'A') -like $pattern}).Count})
+    Check (($kept -join '|') -ceq 'RooIndustries.Timer.' -and -not $idle.Count) 'An upgrade move replaces every task family uninstall removes, apart from timer startup, which it refreshes in place' ('not moved: '+($kept -join '|')+'; moved but never removed by uninstall: '+($idle -join '|'))
 }
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $main='fdb26845cc52183f1d27ee424f5446f6c564326e'
