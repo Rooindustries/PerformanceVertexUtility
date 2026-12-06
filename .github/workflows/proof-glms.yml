@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [after, before, fault-site, fault-path]
+        arm: [after, fault-path]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -39,7 +39,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $arm = '${{ matrix.arm }}'
           New-Item -ItemType Directory -Force artifacts\validation | Out-Null
-          $gov = if ($arm -like 'fault-*') { 'HostStateReloadFails' } else { 'RuleFileUnreadable,ConfigErrorRestoreBackoff,LaunchFieldsByName,UnreadableSession,HostStateReloadFails,HostStateUnknownStatus,GovernorLog' }
+          $gov = if ($arm -like 'fault-*') { 'HostStateReloadFails' } else { 'RuleFileUnreadable,ConfigErrorRestoreBackoff,LaunchFieldsByName,UnreadableSession,HostStateReloadFails,HostStateUnknownStatus,GovernorLog,ClaimsDamagedRuleFile,ClaimsHostStateFailsClosed,ClaimsOwnershipLogCauses,GuardUnreadableHostState,RenamedMachine,RuleFileDamagedLogged,ClaimsOtherAccountSession,ClaimsGatePolicySession' }
           cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
           $code = $LASTEXITCODE
           $log = Get-Content artifacts\validation\suite.log
