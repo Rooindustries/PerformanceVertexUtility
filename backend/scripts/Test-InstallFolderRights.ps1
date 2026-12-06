@@ -108,6 +108,18 @@ function Register-Governor([string]$App){
     Register-ScheduledTask -TaskName $name -TaskPath '\' -Description ('Roo Industries process rules | '+$sid+' | '+$root) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
     return $name
 }
+function Worker-Of([string]$App){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.ExecutablePath -ieq (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') -and [string]$_.CommandLine -match 'policy-run'})}
+function Start-Worker([string]$App){
+    $root=Join-Path $work ('rules-'+(Split-Path $App -Leaf))
+    $optimizer=Join-Path $App 'backend\bin\optimizer'
+    $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
+    $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
+    $sync=(@(& (Join-Path $Source 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -HostDirectory $optimizer -AppRoot $App -ConfirmApply) -join "`n")|ConvertFrom-Json
+    if($sync.data.taskName){$script:tasks+=$sync.data.taskName}
+    if($save.status -ne 'completed' -or $sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+$save.error.message+' '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
+    return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
+}
+function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
     $acl=Get-Acl -LiteralPath $Path
@@ -183,6 +195,9 @@ try {
     }
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
     $appMarker=New-Marker 'RooIndustriesAppMarker'
+    $flipHost=Join-Path $work 'flip-host'
+    New-Item -ItemType Directory -Path $flipHost|Out-Null
+    Add-Type -OutputAssembly (Join-Path $flipHost 'Optimizer.Host.exe') -OutputType ConsoleApplication -TypeDefinition 'public static class RooIndustriesFlipHost { public static int Main(string[] args) { bool protect = args.Length > 3; System.IO.File.WriteAllText(args[2], protect ? "pass\n" : args[1] + " changed after its first check"); return protect ? 0 : 1; } }'
     $silentHost=Join-Path $work 'silent-host'
     New-Item -ItemType Directory -Path $silentHost|Out-Null
     Copy-Item -LiteralPath (New-Marker 'RooIndustriesSilentHost') -Destination (Join-Path $silentHost 'Optimizer.Host.exe')
@@ -364,25 +379,46 @@ try {
 
     Section 'running' {
     $running=Join-Path $parent 'running'
-    $run=Install $govSetup $running 'running-install'
+    $run=Install $newSetup $running 'running-install'
     if($run.exit -ne 0){throw ('The install for the running case failed: '+$run.exit)}
-    [void](Register-Governor $running)
-    $script:held+=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    $governor=Start-Worker $running
+    $app=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    $script:held+=$app
     Start-Sleep -Seconds 2
+    Check ($governor.process.Count -eq 1 -and -not $app.HasExited) 'Before the upgrade the governor worker runs from its task and the app is open' ([string]$governor.process.Count)
+    $old=[int]@($governor.process)[0].ProcessId
     $run=Install $govSetup $running 'running-upgrade'
+    $now=@(Wait-Worker $running $old)
     Check ($run.exit -eq 0 -and $run.log -like '*Suspended 1 governor tasks*' -and [IO.File]::ReadAllText((Join-Path $running 'payload.txt')) -eq '0.10.1') 'An upgrade while the app is open and the governor is set up ends installed' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*Governor*' -or $_ -like '*close*'}) -join ' '))
+    Check (-not (Get-Process -Id $old -ErrorAction SilentlyContinue) -and $now.Count -eq 1 -and (Get-FileHash -LiteralPath $now[0].ExecutablePath).Hash -eq (Get-FileHash -LiteralPath $hostExe).Hash) 'After the upgrade the old governor process is gone and the worker runs from the new files' ([string]$now.Count)
+    }
+
+    Section 'recheck' {
+    $flipSetup=Stage $Source '0.10.4' -HostFrom $flipHost
+    $recheck=Join-Path $parent 'recheck'
+    $run=Install $newSetup $recheck 'recheck-install'
+    if($run.exit -ne 0){throw ('The install for the second check case failed: '+$run.exit)}
+    $script:held+=Start-Process -FilePath (Join-Path $recheck 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -WindowStyle Hidden -PassThru
+    Start-Sleep -Seconds 2
+    $before=Ran $appMarker
+    $run=Install $flipSetup $recheck 'recheck-upgrade'
+    Check ($run.exit -ne 0 -and $run.log -like '*because it is not protected (*changed after its first check)*' -and $run.log -like '*Closed the app running without a window*' -and $run.log -notlike '*Governor Resume*' -and $run.log -notlike '*Started the app again*' -and (Ran $appMarker) -ceq $before) 'A second folder check that refuses after the first passed resumes nothing and starts nothing' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*protected*' -or $_ -like '*app*' -or $_ -like '*Governor*'}) -join ' '))
     }
 
     Section 'rollback' {
     $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
+    $recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
     $trusted=Join-Path $parent 'trusted'
     $run=Install $newSetup $trusted 'trusted-install'
     if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
-    $task=Register-Governor $trusted
+    $governor=Start-Worker $trusted
+    $old=[int]@($governor.process)[0].ProcessId
     Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
     $run=Install $govSetup $trusted 'trusted-rollback'
-    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $task).State -ne 'Disabled') 'A failed upgrade of a protected install starts the governor again through setup''s own helper' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    $now=@(Wait-Worker $trusted $old)
+    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'))) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' '))
+    Unregister-ScheduledTask -TaskName $governor.task -Confirm:$false
+    foreach($worker in $now){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     $untrusted=Join-Path $parent 'untrusted'
     Open-Folder $untrusted
     $run=Install $oldSetup $untrusted 'untrusted-older'
@@ -390,6 +426,7 @@ try {
     $task=Register-Governor $untrusted
     Remove-Item -LiteralPath (Join-Path $untrusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $untrusted 'payload.txt')|Out-Null
     $run=Install $govSetup $untrusted 'untrusted-rollback'
+    & $recover
     Check ($run.exit -ne 0 -and $run.log -like ('*The Governor stays suspended because '+$untrusted+' did not pass the folder check with nothing changed by others*') -and $run.log -notlike '*Governor Resume*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A failed upgrade of a folder others could change removes the recovery task, keeps its governor suspended and says why' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
     $refused=Join-Path $parent 'refused'
@@ -399,23 +436,25 @@ try {
     $task=Register-Governor $refused
     [void](Plant (Join-Path $refused 'backend\planted.ps1'))
     $run=Install $govSetup $refused 'refused-upgrade'
+    & $recover
     Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' '))
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
     $run=Install $newSetup $stopped 'stopped-install'
     if($run.exit -ne 0){throw ('The install for the suspend failure failed: '+$run.exit)}
-    $script:held+=Start-Process -FilePath (Join-Path $stopped 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    $script:held+=Start-Process -FilePath (Join-Path $stopped 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 2
     $before=Ran $appMarker
     $run=Install $failSetup $stopped 'stopped-upgrade'
-    Check ($run.exit -ne 0 -and $run.log -like '*Closed the app running without a window*' -and $run.log -notlike '*Started the app again*' -and (Ran $appMarker) -ceq $before) 'A setup that fails after protecting the folder does not start the old app again' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*app*' -or $_ -like '*Governor*'}) -join ' '))
+    Check ($run.exit -ne 0 -and $run.log -like '*Closed the app running without a window*' -and $run.log -notlike '*Started the app again*' -and $run.log -notlike '*Governor Resume*' -and (Ran $appMarker) -ceq $before) 'A setup that fails after protecting the folder does not start the old app again' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*app*' -or $_ -like '*Governor*'}) -join ' '))
     }
 } catch {
     $errors.Add($_)
 } finally {
     foreach($held in $script:held){try {if(-not $held.HasExited){$held.Kill()}} catch {$errors.Add($_)}}
     foreach($task in @($script:tasks)+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'){try {if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}} catch {$errors.Add($_)}}
+    foreach($worker in @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.ExecutablePath -like ($parent+'\*')})){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
