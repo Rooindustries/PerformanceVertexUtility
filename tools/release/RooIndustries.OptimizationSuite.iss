@@ -467,7 +467,7 @@ begin
   SetupInstallFolder := Registered;
   if (ExtractPayloadHost and CheckInstallFolder(PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe', Registered, ' --protectable', Problem)) or (SetupFolderRefusal <> '') then
     exit;
-  Target := ExpandConstant('{autopf}\Roo Industries\Optimization Suite');
+  Target := ExpandConstant('{#SetupSetting("DefaultDirName")}');
   Physical := FinalPath(Registered);
   if Physical = '' then
     SetupFolderRefusal := 'Setup will not move the install from ' + Registered + ', which is not protected (' + Problem + '), because Windows could not say where that folder is.'
