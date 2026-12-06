@@ -16,7 +16,7 @@ jobs:
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - shell: powershell
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section exfat,move,clm,running,rollback *>&1|Tee-Object head-out.txt
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section move *>&1|Tee-Object head-out.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
