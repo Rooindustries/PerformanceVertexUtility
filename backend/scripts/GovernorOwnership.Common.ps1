@@ -8,13 +8,17 @@ $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
 $script:RooIndustriesGovernorAllControls=@('cpuPriority','affinity','cpuSets','ioPriority','gpuPriority','memoryPriority','executionQoS','priorityBoost')
 $script:RooIndustriesProcessOperationPreview=$null
 
-$script:RooIndustriesGovernorLogExceptions=@('IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','UnauthorizedAccessException','InvalidDataException','InvalidOperationException','ArgumentException','Win32Exception')
+$script:RooIndustriesGovernorLogExceptions=@('Other','IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','DriveNotFoundException','EndOfStreamException',
+    'UnauthorizedAccessException','InvalidDataException','JsonException','InvalidOperationException','ArgumentException','ArgumentNullException',
+    'ArgumentOutOfRangeException','FormatException','NotSupportedException','TimeoutException','OverflowException','Win32Exception','COMException',
+    'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException')
 
 function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
     while($Exception -is [Management.Automation.MethodInvocationException] -and $Exception.InnerException){$Exception=$Exception.InnerException}
     for($inner=$Exception.InnerException;$inner;$inner=$inner.InnerException){if($inner -is [IO.IOException] -or $inner -is [UnauthorizedAccessException] -or $inner -is [ComponentModel.Win32Exception]){$Exception=$inner}}
-    $name=$Exception.GetType().Name
-    $failure=[ordered]@{exception=$(if($name -in $script:RooIndustriesGovernorLogExceptions){$name}else{'Other'});hResult=$Exception.HResult}
+    $type=$Exception.GetType()
+    while($type.Name -cnotin $script:RooIndustriesGovernorLogExceptions -and $type.BaseType){$type=$type.BaseType}
+    $failure=[ordered]@{exception=$(if($type.Name -cin $script:RooIndustriesGovernorLogExceptions){$type.Name}else{'Other'});hResult=$Exception.HResult}
     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
     elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
     return $failure
@@ -23,14 +27,16 @@ function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root)){return}
-    for($attempt=0;$attempt -lt 5;$attempt++){
+    $path=Join-Path $root 'logs\governor.log'
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while($true){
         try {
-            $directory=Join-Path $root 'logs'
-            [IO.Directory]::CreateDirectory($directory)|Out-Null
-            $path=Join-Path $directory 'governor.log'
-            if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Move-Item -LiteralPath $path -Destination ($path+'.1') -Force}
-            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+            [IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null
+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
             try {
+                if($stream.Length -gt 262144){
+                    try {[IO.File]::Delete($path+'.1');[IO.File]::Move($path,$path+'.1');continue} catch {}
+                }
                 $lead=''
                 if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
                 $stream.Position=$stream.Length
@@ -38,7 +44,12 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
                 $stream.Write($bytes,0,$bytes.Length)
             } finally {$stream.Dispose()}
             return
-        } catch {Start-Sleep -Milliseconds 20}
+        } catch {
+            $failure=$_.Exception
+            while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){$failure=$failure.InnerException}
+            if($failure.HResult -notin @(0x80070020,0x80070021) -or $clock.ElapsedMilliseconds -ge 2000){return}
+            Start-Sleep -Milliseconds 20
+        }
     }
 }
 

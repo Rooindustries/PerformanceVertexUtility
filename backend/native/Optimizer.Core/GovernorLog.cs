@@ -1,5 +1,6 @@
 #nullable enable
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -26,8 +27,14 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
         for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
             if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
-        return new(Enum.TryParse<GovernorException>(error.GetType().Name, out var type) && Enum.IsDefined(type) ? type : GovernorException.Other, error.HResult, win32);
+        var type = error.GetType();
+        while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
+        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32);
     }
+
+    internal bool Valid => Exception == GovernorException.Win32Exception
+        ? Win32Error is not null
+        : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null);
 }
 
 public abstract record GovernorRecord
@@ -35,35 +42,54 @@ public abstract record GovernorRecord
     internal virtual bool Valid => true;
 }
 
-public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due);
+public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due)
+{
+    internal bool Valid => Attempt > 0 && Scheduled >= 0 && Due >= Scheduled;
+}
 
 public sealed record GovernorCheck(int ProcessId, string Created, long Check, long FirstCheck, long FirstCheckStarted, long BeforeFirstCheckStarted,
     string[] Applied, Dictionary<string, GovernorRefusal> Refused, long Started, double ProcessorSeconds) : GovernorRecord
 {
-    internal override bool Valid => Created.Length is > 0 and <= 20 && Created.All(char.IsAsciiDigit) && Applied.Concat(Refused.Keys).All(ProcessTarget.ControlNames.Contains);
+    internal override bool Valid => ProcessId > 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created) && created > 0
+        && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
+        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
+        && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
 }
 
-public sealed record GovernorAdoption(int KeptRules, bool DiscardedWorkerState) : GovernorRecord;
+public sealed record GovernorAdoption(int KeptRules, bool DiscardedWorkerState) : GovernorRecord
+{
+    internal override bool Valid => KeptRules > 0 || KeptRules == 0 && DiscardedWorkerState;
+}
 
 public sealed record GovernorRefusedChange(GovernorRecordKind Record, GovernorDoubt? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
 {
-    internal override bool Valid => Reason is null != Failure is null;
+    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
 }
 
-public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord;
+public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => RuleId != Guid.Empty && Failure is { Valid: true };
+}
 
 public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures) : GovernorRecord
 {
-    internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length;
+    internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
 }
 
-public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord;
+public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
 
-public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord;
+public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => RetrySeconds is 1 or 2 or 4 or 8 or 16 && Failure is { Valid: true };
+}
 
 public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, GovernorFailure? Folder, GovernorFailure? HostState, int Previews, int RuleFiles) : GovernorRecord
 {
-    internal override bool Valid => Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0;
+    internal override bool Valid => Attempts > 0 && ElapsedMs >= 0 && Previews >= 0 && RuleFiles >= 0 && Folder is null or { Valid: true } && HostState is null or { Valid: true }
+        && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
 }
 
 public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
@@ -74,6 +100,8 @@ public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
 public static class GovernorLog
 {
     public const long Limit = 256 * 1024;
+    private const int SharingViolation = unchecked((int)0x80070020), LockViolation = unchecked((int)0x80070021);
+    private static readonly TimeSpan BusyWait = TimeSpan.FromSeconds(2);
     private const string Stamp = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -130,7 +158,7 @@ public static class GovernorLog
                 if (line.Length > 0) leftOut++;
                 break;
             }
-            if (Parse(line.TrimEnd('\r')) is null) leftOut++;
+            if (Parse(line.EndsWith('\r') ? line[..^1] : line) is null) leftOut++;
             else kept.Append(line).Append('\n');
         }
         return (kept.ToString(), leftOut);
@@ -146,19 +174,44 @@ public static class GovernorLog
             TestStorage.Data(path);
 #endif
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new FileInfo(path);
-            if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
-            using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-            var lead = "";
-            if (log.Length > 0)
+            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
-                log.Position = log.Length - 1;
-                if (log.ReadByte() != '\n') lead = Environment.NewLine;
+                try
+                {
+                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+                    if (log.Length > Limit && Rotated(path)) continue;
+                    var lead = "";
+                    if (log.Length > 0)
+                    {
+                        log.Position = log.Length - 1;
+                        if (log.ReadByte() != '\n') lead = Environment.NewLine;
+                    }
+                    log.Position = log.Length;
+                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
+                    return;
+                }
+                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
             }
-            log.Position = log.Length;
-            log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static bool Rotated(string path)
+    {
+#if GOVERNOR_TEST_HOOKS
+        var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
+        if (File.Exists(pause) && int.TryParse(File.ReadAllText(pause), out var held) && held > 0)
+        {
+            File.Delete(pause);
+            Thread.Sleep(Math.Min(held, 60000));
+        }
+#endif
+        try
+        {
+            File.Move(path, path + ".1", true);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 }
