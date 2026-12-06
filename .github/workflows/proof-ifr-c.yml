@@ -45,6 +45,7 @@ jobs:
           - {fault: suspend-failure-kept, section: rollback, expect: 'FAIL A setup that fails after protecting the folder does not start the old app again'}
           - {fault: relaunch-default, section: appdata, expect: 'FAIL reparse-parent with the silent update switch never starts the app'}
           - {fault: worker-from-app, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
+          - {fault: held-widened, section: uninstall, expect: 'FAIL Uninstall refuses while another program holds a file in the folder open for writing'}
           - {fault: cleanup, section: fresh, expect: 'uninstall fault for'}
           - {fault: deleted-before-copy, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
           - {fault: launcher-from-copy, section: rollback, expect: 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought'}
@@ -101,17 +102,17 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
         run: |
-          git checkout 8e2c16f6 -- backend/native backend/scripts tools/release
+          git checkout 84ee889d -- backend/native backend/scripts tools/release
           git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1 backend/scripts/Invoke-ProcessPolicyWorker.ps1
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - shell: powershell
         continue-on-error: true
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section parity,unsafe,clean,uninstall,rollback,recheck,running *>&1|Tee-Object before-out.txt
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section parity,uninstall,clm *>&1|Tee-Object before-out.txt
       - shell: powershell
         run: |
           $text=Get-Content before-out.txt -Raw
           Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
-          $missing=@('FAIL The script check refuses when the helper exits 0 without a pass report', 'FAIL Setup refuses when its helper exits 0 without a pass report', 'FAIL Both install folder checks refuse a third-party read entry on the folder itself', 'FAIL A refused upgrade removes the recovery task and keeps the old governor off after setup exits', 'FAIL That uninstall leaves the folder as it is and deletes nothing through a link inside it', 'FAIL The upgrade of a folder others could change drops its old session records unread and names them', 'FAIL A setup that fails after protecting the folder does not start the old app again', 'FAIL A failed upgrade of a protected install starts the governor again through the worker setup brought', 'FAIL A failed upgrade of a folder others could change removes the recovery task'|Where-Object {-not $text.Contains($_)})
-          foreach($line in $missing){Write-Output ('NOT RED on 8e2c16f6: '+$line)}
-          if($missing.Count){throw ($missing.Count.ToString()+' new checks did not fail on 8e2c16f6')}
+          $missing=@('FAIL Both install folder checks pass a folder whose only file open for writing is the uninstaller log they were given', 'FAIL Uninstall of a clean install removes the governor and its task', 'FAIL Uninstall of a clean install removes its uninstall entry and the install folder', 'FAIL In Constrained Language uninstall removes the governor'|Where-Object {-not $text.Contains($_)})
+          foreach($line in $missing){Write-Output ('NOT RED on 84ee889d: '+$line)}
+          if($missing.Count){throw ($missing.Count.ToString()+' new checks did not fail on 84ee889d')}
