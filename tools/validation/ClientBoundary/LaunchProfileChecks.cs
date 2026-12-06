@@ -807,13 +807,35 @@ static class LaunchProfileChecks
                 await CloseLauncher(launchers[^1].Process);
                 await Until(async () => await Restored(ended.SessionRoot), "Closing the launcher did not end the session.");
                 Check(TaskExists(ended.SessionRoot), "A session that ended with its launcher still has its task");
-                var live = await OpenLauncher();
-                await Arm(live, controls);
-                var uninstall = await RemoveAll();
-                Console.WriteLine((uninstall.Output + uninstall.Error).Trim());
-                var sessions = await Sessions();
-                Check(uninstall.Exit == 0 && sessions.Length == 6 && sessions.All(entry => GameSessionDisplay.Restored(entry.Worker) && !TaskExists(entry.SessionRoot)) && NoLaunchPolicy() && Affinity(live) == original && Io(live) == 1,
-                    "Uninstall cleanup stops the running session, restores everything and removes every session task");
+                using var reused = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 900 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+                try
+                {
+                    var emptyAcl = new RawAcl(GenericAcl.AclRevision, 0);
+                    var aclBytes = new byte[emptyAcl.BinaryLength];
+                    emptyAcl.GetBinaryForm(aclBytes, 0);
+                    var aclHandle = GCHandle.Alloc(aclBytes, GCHandleType.Pinned);
+                    try { Check(SetSecurityInfo(reused.Handle, 6, 4, IntPtr.Zero, IntPtr.Zero, aclHandle.AddrOfPinnedObject(), IntPtr.Zero) == 0, "A process nobody may open is running"); }
+                    finally { aclHandle.Free(); }
+                    var endedJournal = Path.Combine(ended.SessionRoot, "session.json");
+                    var journal = JsonNode.Parse(File.ReadAllText(endedJournal))!;
+                    journal["host"]!["processId"] = reused.Id;
+                    OperationFiles.Write(endedJournal, journal);
+                    var reusedRead = await App().ReadGameSessionAsync(ended.SessionRoot);
+                    string? reusedStop = null;
+                    try { reusedStop = GameSessionDisplay.Restored(await App().StopGameSessionAsync(ended.SessionRoot)) ? "restored" : "not restored"; }
+                    catch (Exception error) { reusedStop = error.Message; }
+                    Console.WriteLine(JsonSerializer.Serialize(new { reusedRunning = reusedRead.HostRunning, reusedError = reusedRead.Error, reusedStop }));
+                    Check(reusedRead.HostRunning == false && GameSessionDisplay.Restored(reusedRead) && reusedStop == "restored",
+                        "A finished session whose worker's process number now belongs to a process the app can't open still reads as finished and stops cleanly");
+                    var live = await OpenLauncher();
+                    await Arm(live, controls);
+                    var uninstall = await RemoveAll();
+                    Console.WriteLine((uninstall.Output + uninstall.Error).Trim());
+                    var sessions = await Sessions();
+                    Check(uninstall.Exit == 0 && sessions.Length == 6 && sessions.All(entry => GameSessionDisplay.Restored(entry.Worker) && !TaskExists(entry.SessionRoot)) && NoLaunchPolicy() && Affinity(live) == original && Io(live) == 1,
+                        "Uninstall cleanup stops the running session, restores everything and removes every session task, including the session whose worker's process number was reused");
+                }
+                finally { reused.Kill(); reused.WaitForExit(10000); }
                 Check(TaskExists(unrelatedSession), "Uninstall cleanup leaves tasks from another recovery folder alone");
 
                 var legacyLauncher = await OpenLauncher();
@@ -1016,8 +1038,16 @@ static class LaunchProfileChecks
                 OperationFiles.Write(Path.Combine(failed.SessionRoot, "worker-error.json"), new { error = "An earlier worker for this start stopped before it changed anything.", type = "InvalidOperationException", hresult = "0x80131509", detail = "" });
                 var failedTask = Path.Combine(root, "failed-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, failed.SessionRoot, StringComparison.Ordinal)).Save(failedTask);
-                Check(Schtasks("/Create", "/TN", TaskName(failed.SessionRoot), "/XML", failedTask).Exit == 0 && GameSessionDisplay.Restored(await App().ReadGameSessionAsync(failed.SessionRoot)),
-                    "A start whose worker already gave up counts as finished, though its sign-in task couldn't be removed");
+                Check(Schtasks("/Create", "/TN", TaskName(failed.SessionRoot), "/XML", failedTask).Exit == 0 && GameSessionDisplay.Restored(await App().ReadGameSessionAsync(failed.SessionRoot)) && !TaskExists(failed.SessionRoot),
+                    "A start whose worker already gave up counts as finished, and reading it removes the sign-in task its worker couldn't remove");
+                var noted = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                OperationFiles.Write(Path.Combine(noted.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = noted.SessionRoot, previewPath = noted.PreviewPath, reviewHash = noted.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(noted.SessionRoot, "start-cancelled.json"), new { atUtc = DateTime.UtcNow });
+                var notedTask = Path.Combine(root, "noted-task.xml");
+                XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, noted.SessionRoot, StringComparison.Ordinal)).Save(notedTask);
+                Check(Schtasks("/Create", "/TN", TaskName(noted.SessionRoot), "/XML", notedTask).Exit == 0 && GameSessionDisplay.Restored(await App().ReadGameSessionAsync(noted.SessionRoot)) && !TaskExists(noted.SessionRoot),
+                    "A cancelled start counts as finished, and reading it removes its leftover sign-in task");
+                Check(Schtasks("/Create", "/TN", TaskName(failed.SessionRoot), "/XML", failedTask).Exit == 0, "The given-up start's sign-in task is registered again");
                 Schtasks("/Run", "/TN", TaskName(failed.SessionRoot));
                 await Until(() => Task.FromResult(!TaskExists(failed.SessionRoot) || File.Exists(Path.Combine(failed.SessionRoot, "session.json"))), "The finished start's sign-in task neither finished nor armed.");
                 Check(!File.Exists(Path.Combine(failed.SessionRoot, "session.json")) && File.ReadAllText(Path.Combine(failed.SessionRoot, "worker-error.json")).Contains("already stopped", StringComparison.Ordinal) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
@@ -1045,6 +1075,32 @@ static class LaunchProfileChecks
                     Check(!Directory.Exists(Path.Combine(bare, "process-rules")) && bareMarkers?.GetValue(PolicyRootSecurity.MarkerName(Path.Combine(bare, "process-rules"))) is null,
                         "A worker that fails where no governor rules folder exists creates and secures nothing to log its failure in");
                 new ProcessPolicyStore(Path.Combine(root, "process-rules")).Secure();
+
+                var absentParent = Path.Combine(operations, "absent-" + Guid.NewGuid().ToString("N")[..8]);
+                var absentSession = Path.Combine(absentParent, "session");
+                var absentHolder = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                var absentRequest = Path.Combine(absentHolder.SessionRoot, "worker-request.json");
+                OperationFiles.Write(absentRequest, new { schemaVersion = 1, repoRoot = repo, sessionRoot = absentSession, previewPath = absentHolder.PreviewPath, reviewHash = absentHolder.Hash, confirm = true });
+                using var absentHeld = new ManualResetEventSlim();
+                using var absentRelease = new ManualResetEventSlim();
+                var absentGate = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); absentHeld.Set(); absentRelease.Wait(); }) { IsBackground = true };
+                absentGate.Start(); absentHeld.Wait();
+                string? absentMove = null;
+                try
+                {
+                    using var absentWorker = Start(workerExe, "run", absentRequest);
+                    try
+                    {
+                        await Until(() => Task.FromResult(File.Exists(Path.Combine(absentSession, "worker.lock"))), "The worker given a missing session folder did not reach its start lock.");
+                        try { Directory.Move(absentSession, absentSession + "-moved"); absentMove = "moved"; }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { absentMove = "refused: " + error.Message; }
+                    }
+                    finally { absentWorker.Kill(); absentWorker.WaitForExit(10000); }
+                }
+                finally { absentRelease.Set(); absentGate.Join(); Directory.Delete(absentParent, true); }
+                Console.WriteLine(JsonSerializer.Serialize(new { absentMove }));
+                Check(absentMove?.StartsWith("refused", StringComparison.Ordinal) == true,
+                    "A worker whose session folder doesn't exist yet creates it while holding it, so it can't be moved away before the worker writes into it");
 
                 var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
                 var openSession = Path.Combine(openParent, "session");
@@ -1317,6 +1373,7 @@ static class LaunchProfileChecks
     }
 
     [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint securityInfo, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int information, ref int value, int length, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr mask, out UIntPtr system);
     [DllImport("gdi32.dll")] static extern int D3DKMTGetProcessSchedulingPriorityClass(IntPtr process, out int value);
