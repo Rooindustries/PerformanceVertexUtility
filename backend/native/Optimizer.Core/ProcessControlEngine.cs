@@ -271,29 +271,21 @@ public sealed class ProcessControlEngine
         ValidateJournal(journal);
         if (journal.Status is "restored" or "expired") return journal;
         using var instanceLease = InstanceLease(journal.Preview.Identity);
+        ProcessControlJournal Expired()
+        {
+            journal.Status = "expired";
+            Save(journalPath, journal);
+            return journal;
+        }
+        if (!ProcessSnapshot.Running(journal.Preview.Identity)) return Expired();
         ProcessTarget target;
         try { target = Open(journal.Preview.Identity.ProcessId, journal.Changes.Where(IsAttempted).Select(change => change.Name)); }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87)
-        {
-            journal.Status = "expired";
-            Save(journalPath, journal);
-            return journal;
-        }
-        catch (ProcessEndedException)
-        {
-            journal.Status = "expired";
-            Save(journalPath, journal);
-            return journal;
-        }
+        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return Expired(); }
+        catch (ProcessEndedException) { return Expired(); }
         using (target)
         {
             var identity = target.Identity();
-            if (identity.CreationTimeFileTimeUtc != journal.Preview.Identity.CreationTimeFileTimeUtc)
-            {
-                journal.Status = "expired";
-                Save(journalPath, journal);
-                return journal;
-            }
+            if (identity.CreationTimeFileTimeUtc != journal.Preview.Identity.CreationTimeFileTimeUtc) return Expired();
             journal.Preview.Identity.Verify(identity);
             target.RequireUnprotected();
             var conflicts = false;

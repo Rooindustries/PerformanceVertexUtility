@@ -9,6 +9,8 @@ public sealed record SnapshotProcess(int ProcessId, string CreationTimeFileTimeU
 
 public static class ProcessSnapshot
 {
+    public static bool Running(RunningProcess identity) => Take().TryGetValue(identity.ProcessId, out var live) && live.CreationTimeFileTimeUtc == identity.CreationTimeFileTimeUtc;
+
     public static Dictionary<int, SnapshotProcess> Take()
     {
         if (IntPtr.Size != 8) return Fallback();

@@ -4,7 +4,7 @@ using RooIndustries.Optimizer;
 
 static class StartRaceChecks
 {
-    static readonly string[] Orders = ["before", "read", "lookup", "locked", "decided", "after"];
+    static readonly string[] Orders = ["before", "read", "lookup", "locked", "removing", "decided", "after"];
 
     public static void Run(Action<bool, string> check)
     {
@@ -23,42 +23,55 @@ static class StartRaceChecks
     {
         var root = Path.Combine(operations, "game-session-" + Guid.NewGuid().ToString("N"), "session");
         var task = ProtectedSessions.StartTaskName(root);
+        var tasks = new[] { task, BrandCompatibility.LegacyGameTaskPrefix + task[^16..] };
         var journal = Path.Combine(root, "session.json");
         string? published = null;
+        Thread? worker = null;
+        using var contended = new ManualResetEventSlim();
+        void Work()
+        {
+            for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
+                try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, (_, _) => { }, CancellationToken.None); return; }
+                catch (OperationCanceledException) { published = "saved"; return; }
+                catch (InvalidOperationException error) { published = "refused: " + error.Message; return; }
+                catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && DateTime.UtcNow < until) { contended.Set(); }
+        }
         try
         {
             Directory.CreateDirectory(root);
             OperationFiles.Write(Path.Combine(root, "worker-request.json"), new { schemaVersion = 1 });
-            check(Schtasks("/Create", "/TN", task, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c exit", "/F") == 0 && Schtasks("/Change", "/TN", task, "/DISABLE") == 0,
-                "A start's sign-in task that can no longer run is registered (" + order + ")");
-            void Save()
+            foreach (var name in tasks)
+                check(Schtasks("/Create", "/TN", name, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c exit", "/F") == 0 && Schtasks("/Change", "/TN", name, "/DISABLE") == 0,
+                    "A start's sign-in task that can no longer run is registered (" + order + ")");
+            ProtectedSessions.Steps = step =>
             {
-                if (Schtasks("/Query", "/TN", task) != 0) { published = "no task left to start a worker"; return; }
-                try
-                {
-                    using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
-                    OperationFiles.Write(journal, new { schemaVersion = 1 });
-                    published = "saved";
-                }
-                catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { published = "refused: the worker lock is held"; }
-            }
-            if (order == "before") Save();
-            ProtectedSessions.StatusSteps = step => { if (step == order) Save(); };
+                if (step == "run") { OperationFiles.Write(journal, new { schemaVersion = 1 }); throw new OperationCanceledException(); }
+                if (step != order) return;
+                if (order is not ("locked" or "removing")) { Work(); return; }
+                worker = new Thread(Work);
+                worker.Start();
+                contended.Wait(TimeSpan.FromSeconds(10));
+            };
+            if (order == "before") Work();
             string read;
             try { read = new ProtectedSessions(_ => false).Status(root).State is null ? "ended or starting" : "journal"; }
             catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { read = "journal"; }
-            finally { ProtectedSessions.StatusSteps = null; }
-            if (order == "after") Save();
+            if (order == "after") Work();
+            worker?.Join(TimeSpan.FromSeconds(40));
             var saved = File.Exists(journal);
-            var kept = Schtasks("/Query", "/TN", task) == 0;
-            Console.WriteLine("MEASURE startRace " + order + " published=" + published + " read=" + read + " journal=" + saved + " task=" + kept);
-            check(!saved || kept, "Status with the worker saving its journal at '" + order + "' never leaves a saved journal without its sign-in task");
+            var kept = tasks.Select(name => Schtasks("/Query", "/TN", name) == 0).ToArray();
+            Console.WriteLine("MEASURE startRace " + order + " published=" + published + " read=" + read + " journal=" + saved + " task=" + kept[0] + " legacyTask=" + kept[1]);
+            check(published is not null && (order is not ("locked" or "removing") || contended.IsSet),
+                "A worker already started reaches the worker lock at '" + order + "' and finishes its startup checks");
+            check(kept.All(exists => exists == saved),
+                "Status with a worker already started reaching its lock at '" + order + "' ends with the journal saved and both sign-in tasks kept, or with no journal and no task");
             check(read == "journal" || !saved || order is "decided" or "after", "Status with the worker saving its journal at '" + order + "' reads the journal once it was saved before status decided");
         }
         finally
         {
-            ProtectedSessions.StatusSteps = null;
-            if (Schtasks("/Query", "/TN", task) == 0) Schtasks("/Delete", "/TN", task, "/F");
+            ProtectedSessions.Steps = null;
+            worker?.Join(TimeSpan.FromSeconds(40));
+            foreach (var name in tasks) if (Schtasks("/Query", "/TN", name) == 0) Schtasks("/Delete", "/TN", name, "/F");
         }
     }
 
