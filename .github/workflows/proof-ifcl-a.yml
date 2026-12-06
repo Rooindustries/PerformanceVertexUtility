@@ -1,0 +1,95 @@
+name: proof-ifcl-a
+on: push
+jobs:
+  head:
+    runs-on: windows-2025
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1,Test-InstallFolderRights.ps1
+      - if: always()
+        shell: powershell
+        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'PASS |FAIL |TIMEOUT' | ForEach-Object { $_.Line }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-ifcl-a-head
+          path: artifacts/validation/
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: |
+          git checkout 35fe5620 -- backend/native backend/scripts tools/release
+          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section uninstall,move,rollback *>&1|Tee-Object before-out.txt
+      - shell: powershell
+        run: |
+          $text=Get-Content before-out.txt -Raw
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
+          foreach($expect in 'FAIL The silent move deletes the old folder without administrator rights','FAIL The updater move deletes the old folder without administrator rights','FAIL That uninstall deletes the folder it ran nothing from','FAIL A folder swapped for a link while that uninstall deletes','FAIL That retry deletes the folder the install moved from'){if(-not $text.Contains($expect)){throw ('Not red on 35fe5620: '+$expect)}}
+  faults:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fault: delete-elevated
+            sections: uninstall
+            expect: FAIL That uninstall deletes the folder it ran nothing from without administrator rights and logs the admin-only file it keeps
+          - fault: junction-followed
+            sections: uninstall
+            expect: FAIL That uninstall removes a link in the folder and deletes nothing behind it
+          - fault: cleanup-early
+            sections: rollback
+            expect: FAIL A move that did not finish deletes nothing from the old folder
+          - fault: refused-kept
+            sections: uninstall
+            expect: FAIL That uninstall deletes the folder it ran nothing from without administrator rights and logs the admin-only file it keeps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section ${{ matrix.sections }} *>&1|Tee-Object fault-out.txt
+      - shell: powershell
+        run: |
+          $text=Get-Content fault-out.txt -Raw
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
+          if(-not $text.Contains('${{ matrix.expect }}')){throw 'The fault ${{ matrix.fault }} was not caught at its own check'}
