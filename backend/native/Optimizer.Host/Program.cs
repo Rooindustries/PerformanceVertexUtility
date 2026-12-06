@@ -249,7 +249,12 @@ try
         case "governor-log-read":
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
             var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path => GovernorLog.Records(File.ReadAllText(path))).ToArray();
-            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut) };
+            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+                exceptions = Enum.GetNames<GovernorException>() };
+            break;
+        case "governor-log-write":
+            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false));
+            data = new { };
             break;
 #endif
         case "policy-secure":

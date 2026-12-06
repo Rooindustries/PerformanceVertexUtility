@@ -213,6 +213,7 @@ function Test-ScenarioRuleFileDamagedLogged {
     $logged=Read-GovernorRecords
     Note 'damagedRuleRecords' @($logged.records|ForEach-Object {$_.kind})
     Assert (@(@(Get-GovernorRecords $logged 'Skipped damaged saved rules')+@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')|Where-Object {$_.rules -ge 1}).Count -gt 0) 'The skipped rule is counted in the governor log when the ownership check reads the rules'
+    Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -ge 1 -and $_.failures[0].exception -ceq 'JsonException'}).Count -gt 0) 'The governor logs the damaged rule as a JSON failure'
     Assert-GovernorLogSafe $logged @($script:policyRoot,$id)
     Core 'process-restore' @{journalPath=$journal}|Out-Null
 }
