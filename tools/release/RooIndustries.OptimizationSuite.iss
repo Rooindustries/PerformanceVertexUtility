@@ -361,7 +361,7 @@ begin
     Log('Setup protected ' + ExpandConstant('{app}') + ' and runs none of its old files, because ' + Problem + '.');
   Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, ExpandConstant('{app}'), '', Problem) and (Clean or DropOldState(ExpandConstant('{app}')));
   InstallFolderTrusted := Result;
-  InstallFolderClean := Result and Clean and (OldInstallFolder = '');
+  InstallFolderClean := Result and Clean and (MovedFrom = '');
   if Result or (SetupFolderRefusal <> '') then exit;
   SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it.';
   Log(SetupFolderRefusal);
@@ -655,8 +655,8 @@ begin
   else if GovernorSuspended and not GovernorResumed then
   begin
     DisarmRecovery;
-    if OldInstallFolder <> '' then
-      Log('The Governor stays suspended because ' + OldInstallFolder + ' is not protected and the move to ' + ExpandConstant('{app}') + ' did not finish, so setup does not start its old files again. Install again, then press Start governor in the app.')
+    if MovedFrom <> '' then
+      Log('The Governor stays suspended because ' + MovedFrom + ' is not protected and the move to ' + ExpandConstant('{app}') + ' did not finish, so setup does not start its old files again. Install again, then press Start governor in the app.')
     else
       Log('The Governor stays suspended because ' + ExpandConstant('{app}') + ' did not pass the folder check with nothing changed by others, so setup does not start its old files again. Install again, then press Start governor in the app.');
   end;

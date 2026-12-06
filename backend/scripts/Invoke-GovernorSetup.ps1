@@ -20,6 +20,7 @@ $schtasks=Join-Path $system 'schtasks.exe'
 $powershell=Join-Path $PSHOME 'powershell.exe'
 $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
+$taskFamilies=@('*OptimizationSuite.*','Performance Vertex Utility Saved Launch Settings *','*Protected Session *')
 $script:SetupCommonLoaded=$false
 $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
@@ -366,10 +367,21 @@ function Remove-Watchdog {
     if($script:SchtasksExit -eq 0){Write-Log 'Removed setup recovery'}else{Write-Log ('Task Scheduler could not remove setup recovery (exit '+$script:SchtasksExit+')')}
 }
 
+function Test-TaskFamily([string]$Name){return @($taskFamilies|Where-Object {$Name -like $_}).Count -gt 0}
+
 function Get-OldTasks {
-    if(-not $fromRootPath -or $script:SchedulerOnly){return @(Get-GovernorTasks|Where-Object {$_.trusted -and $_.old})}
-    $prefix=$fromRootPath+'\'
-    return @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop|Where-Object {($_.TaskName -like '*OptimizationSuite.*' -or $_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -or $_.TaskName -like '*Protected Session *') -and @($_.Actions|Where-Object {([string]$_.Execute+' '+$_.Arguments+' '+$_.WorkingDirectory).IndexOf($prefix,[StringComparison]::OrdinalIgnoreCase) -ge 0}).Count})
+    if(-not $fromRootPath){return @()}
+    $prefix=($fromRootPath+'\').ToUpperInvariant()
+    if(-not $script:SchedulerOnly){return @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop|Where-Object {(Test-TaskFamily $_.TaskName) -and @($_.Actions|Where-Object {([string]$_.Execute+' '+$_.Arguments+' '+$_.WorkingDirectory).ToUpperInvariant().Contains($prefix)}).Count})}
+    foreach($name in @(Invoke-Schtasks /Query /FO CSV /NH|ForEach-Object {([string]$_ -split '","')[0].Trim('"')}|Where-Object {$_ -match '^\\[^\\]+$' -and (Test-TaskFamily $_.Substring(1))}|Select-Object -Unique)){
+        $xml=@(Invoke-Schtasks /Query /TN $name /XML) -join "`n"
+        if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not describe '+$name+' (exit '+$script:SchtasksExit+')')}
+        $actions=if($xml -match '(?s)<Actions[^>]*>.*?</Actions>'){ConvertFrom-XmlText $Matches[0]}else{''}
+        if(-not $actions.ToUpperInvariant().Contains($prefix)){continue}
+        $settings=if($xml -match '(?s)<Settings>.*?</Settings>'){$Matches[0]}else{''}
+        $description=if($xml -match '(?s)<Description>(.*?)</Description>'){ConvertFrom-XmlText $Matches[1]}else{''}
+        @{TaskName=$name.Substring(1);TaskPath='\';Description=$description;State=$(if($settings -match '<Enabled>false</Enabled>'){'Disabled'}else{'Ready'})}
+    }
 }
 
 function Test-OldTasksLeft {
@@ -379,20 +391,58 @@ function Test-OldTasksLeft {
     return $left.Count -gt 0
 }
 
-function Move-SchedulerTask($Task,[bool]$Enabled){
-    $name=$Task.taskPath+$Task.taskName
-    $xml=@(Invoke-Schtasks /Query /TN $name /XML) -join "`n"
-    if($script:SchtasksExit -ne 0 -or $xml -notmatch '(?s)<Actions[^>]*>.*?</Actions>'){throw ('Task Scheduler could not describe '+$name)}
-    $actions=$Matches[0] -replace ('(?i)'+[regex]::Escape((ConvertTo-XmlText $fromRootPath)+'\backend\')),((ConvertTo-XmlText $appRootPath)+'\backend\').Replace('$','$$')
-    Save-SetupFile (Join-Path $Task.policyRoot 'worker-request.json') (ConvertTo-Json -InputObject @{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$Task.policyRoot;confirm=$true})
+function Move-SchedulerTask([string]$Name,[bool]$Enabled){
+    $xml=@(Invoke-Schtasks /Query /TN $Name /XML) -join "`n"
+    if($script:SchtasksExit -ne 0 -or $xml -notmatch '(?s)<Actions[^>]*>.*?</Actions>'){throw ('Task Scheduler could not describe '+$Name)}
+    $actions=$Matches[0] -replace ('(?i)'+[regex]::Escape((ConvertTo-XmlText $fromRootPath)+'\')),((ConvertTo-XmlText $appRootPath)+'\').Replace('$','$$')
     $file=Join-Path (Split-Path $StatePath -Parent) 'governor-move.xml'
     Set-Content -LiteralPath $file -Value $xml.Replace($Matches[0],$actions) -Encoding Unicode
-    Invoke-Schtasks /Create /TN $name /XML $file /F|Out-Null
+    Invoke-Schtasks /Create /TN $Name /XML $file /F|Out-Null
     $code=$script:SchtasksExit
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     if($code -ne 0){throw ('Task Scheduler could not register it again (exit '+$code+')')}
-    if($Enabled){Invoke-Schtasks /Change /TN $name /ENABLE|Out-Null}
-    Write-Log ('Moved governor task '+$Task.taskName+' to '+$appRootPath+': enabled='+$Enabled)
+    if($Enabled){
+        Invoke-Schtasks /Change /TN $Name /ENABLE|Out-Null
+        if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not enable it again (exit '+$script:SchtasksExit+')')}
+    }
+    Write-Log ('Moved task '+$Name.TrimStart('\')+' to '+$appRootPath+': enabled='+$Enabled)
+}
+
+function Set-SessionRequestRoot($Task){
+    $request=Join-Path @([string]$Task.Description -split ' \| ')[-1] 'worker-request.json'
+    if(Test-Path -LiteralPath $request){$saved=Read-SetupJson $request;$saved.repoRoot=$appRootPath;Save-SetupFile $request ($saved|ConvertTo-Json -Depth 5)}
+    return $request
+}
+
+function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
+    $ErrorActionPreference='Continue'
+    $output=if($Path){@(& $runHost $HostAction $Path 2>&1)}else{@($Json|& $runHost $HostAction '-' 2>&1)}
+    $code=$global:LASTEXITCODE
+    $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
+    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
+    $result=$null
+    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
+    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+}
+
+function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
+    $request=@{schemaVersion=1;repoRoot=$HostRoot;policyRoot=$PolicyRoot;confirm=$true}
+    foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
+    $json=$request|ConvertTo-Json -Depth 5 -Compress
+    $run=Start-HostProcess $HostAction $json ''
+    if($run.exitCode -ne 0 -and [string]$run.result.error.message -match "Could not find file '.*\\-'"){
+        $directory=New-AdminOnlyDirectory (Join-Path $AppRoot ('setup-request-'+[Guid]::NewGuid().ToString('N')))
+        try {
+            $path=Join-Path $directory 'request.json'
+            [IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
+            $run=Start-HostProcess $HostAction '' $path
+        } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
+    }
+    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
+        $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
+        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
+    }
+    return $run.result.data
 }
 
 $appRootPath=(Resolve-PathText $AppRoot).TrimEnd('\')
@@ -428,8 +478,14 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         }
         foreach($task in $tasks){
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /DISABLE|Out-Null
+            if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not disable governor task '+$task.taskName+' (exit '+$script:SchtasksExit+')')}
             Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null
             Write-Log ('Disabled and ended governor task '+$task.taskName+'; its apps keep the rule settings until they close or the governor starts again')
+        }
+        foreach($task in @(Get-OldTasks|Where-Object {$_.State -ne 'Disabled'})){
+            Invoke-Schtasks /Change /TN ($task.TaskPath+$task.TaskName) /DISABLE|Out-Null
+            if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not disable task '+$task.TaskName+' (exit '+$script:SchtasksExit+')')}
+            Write-Log ('Disabled task '+$task.TaskName+' until setup replaces it, because it starts a program from '+$fromRootPath)
         }
         Write-Log ('Suspended '+$tasks.Count+' governor tasks')
     } elseif($Action -eq 'Resume'){
@@ -439,7 +495,10 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         foreach($task in $tasks){
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
             if($task.old){
-                try {Move-SchedulerTask $task ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))} catch {Write-Log ('Left governor task '+$task.taskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
+                try {
+                    Save-SetupFile (Join-Path $task.policyRoot 'worker-request.json') (ConvertTo-Json -InputObject @{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$task.policyRoot;confirm=$true})
+                    Move-SchedulerTask ($task.taskPath+$task.taskName) ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))
+                } catch {Write-Log ('Left governor task '+$task.taskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
                 continue
             }
             if(-not ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))){Write-Log ('Left governor task '+$task.taskName+' disabled because its rules are paused or missing');continue}
@@ -447,6 +506,18 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             if(-not $task.disabled){continue}
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /ENABLE|Out-Null
             if($script:SchtasksExit -eq 0){Write-Log ('Enabled governor task '+$task.taskName+' again')}else{$failures++;Write-Log ('Could not enable governor task '+$task.taskName)}
+        }
+        foreach($task in @(Get-OldTasks|Where-Object {$_.TaskName -notlike '*OptimizationSuite.*'})){
+            try {
+                if($task.TaskName -like '*Protected Session *'){$null=Set-SessionRequestRoot $task}
+                Move-SchedulerTask ($task.TaskPath+$task.TaskName) $true
+            } catch {Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
+        }
+        $installedHost=$appRootPath+'\backend\bin\optimizer\Optimizer.Host.exe'
+        if((-not $HostRoot -or (Resolve-PathText $HostRoot).TrimEnd('\') -ieq $appRootPath) -and (Test-Path -LiteralPath $installedHost)){
+            $HostRoot=$appRootPath;$AppRoot=$appRootPath;$runHost=$installedHost
+            try {foreach($message in @((Invoke-Host 'timer-refresh-profiles' '').messages)){Write-Log ('Timer startup: '+[string]$message)}}
+            catch {if($fromRootPath){$failures++};Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }
         if(Test-OldTasksLeft){$failures++}
         Write-Log ('Resumed '+$resumed+' governor tasks with '+$failures+' failures')
@@ -475,37 +546,6 @@ $runHost=Join-Path $HostRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 
 function Save-Records($Records){
     if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5)}
-}
-
-function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
-    $ErrorActionPreference='Continue'
-    $output=if($Path){@(& $runHost $HostAction $Path 2>&1)}else{@($Json|& $runHost $HostAction '-' 2>&1)}
-    $code=$global:LASTEXITCODE
-    $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
-    $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
-    $result=$null
-    if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
-}
-
-function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
-    $request=@{schemaVersion=1;repoRoot=$HostRoot;policyRoot=$PolicyRoot;confirm=$true}
-    foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
-    $json=$request|ConvertTo-Json -Depth 5 -Compress
-    $run=Start-HostProcess $HostAction $json ''
-    if($run.exitCode -ne 0 -and [string]$run.result.error.message -match "Could not find file '.*\\-'"){
-        $directory=New-AdminOnlyDirectory (Join-Path $AppRoot ('setup-request-'+[Guid]::NewGuid().ToString('N')))
-        try {
-            $path=Join-Path $directory 'request.json'
-            [IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
-            $run=Start-HostProcess $HostAction '' $path
-        } finally {Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue}
-    }
-    if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
-        $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
-        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
-    }
-    return $run.result.data
 }
 
 function Invoke-Worker([string]$WorkerAction,[string]$PolicyRoot){
@@ -647,8 +687,7 @@ function Move-OldAppTasks {
         try {
             if($task.TaskName -like 'Performance Vertex Utility Saved Launch Settings *'){$action=New-RooIndustriesElevatedTaskAction (Join-Path $AppRoot 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $AppRoot 'app')}
             else {
-                $request=Join-Path @([string]$task.Description -split ' \| ')[-1] 'worker-request.json'
-                if(Test-Path -LiteralPath $request){$saved=Read-SetupJson $request;$saved.repoRoot=$AppRoot;Save-SetupFile $request ($saved|ConvertTo-Json -Depth 5)}
+                $request=Set-SessionRequestRoot $task
                 $worker=Join-Path $AppRoot 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe'
                 $action=New-RooIndustriesElevatedTaskAction $worker @('run',$request) (Split-Path $worker -Parent)
             }
