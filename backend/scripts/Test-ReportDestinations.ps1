@@ -70,8 +70,8 @@ try {
         $again=Read-Result (& $run.script @facts -OutputPath $once 2>&1)
         Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($once) -ceq $first) ($name+' refuses a rerun on the same path')
         $failed=Join-Path $root ($name+'-failed.json');$fail=$run.fail
-        if($run.shadow){Set-Item ('function:global:'+$run.shadow) {throw 'Forced failure inside the facts run.'}}
-        try {$text=@(& $run.script @fail -OutputPath $failed 2>&1) -join "`n"}finally{if($run.shadow){Remove-Item ('function:'+$run.shadow)}}
+        if($run.shadow){Set-Item "function:global:$($run.shadow)" {throw 'Forced failure inside the facts run.'}}
+        try {$text=@(& $run.script @fail -OutputPath $failed 2>&1) -join "`n"}finally{if($run.shadow){Remove-Item "function:$($run.shadow)"}}
         Assert ((Test-Path -LiteralPath $failed) -and ([IO.File]::ReadAllText($failed)|ConvertFrom-Json).status -eq 'failed' -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its failure once when its try fails')
     }
 
