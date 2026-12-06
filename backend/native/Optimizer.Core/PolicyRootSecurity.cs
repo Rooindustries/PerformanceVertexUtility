@@ -990,8 +990,6 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder, bool protect = false) => InstallFolderProblem(root, folder, protect, out _);
-
     public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened)
     {
         opened = null;
@@ -1022,7 +1020,7 @@ public static class PolicyRootSecurity
                 if (info.IsLink) return path + " is a link";
                 if (!info.IsDirectory) return path + " is not a folder";
                 if (index > 0 && !NativeFiles.SameFinalPath(NativeFiles.Normalize(NativeFiles.FinalPath(handle) ?? ""), CanonicalPath(path))) return path + " is reached through a link";
-                var security = DescriptorOf(handle, true, path);
+                var security = DescriptorOf(handle, path);
                 if (!top)
                 {
                     if (AncestorProblem(security, path) is { } problem) return problem;
@@ -1033,7 +1031,7 @@ public static class PolicyRootSecurity
                 {
                     opened = Writers(security) is { } writer ? writer + " could change " + path : null;
                     new DirectoryInfo(path).SetAccessControl(Secured(BuiltinUsers));
-                    security = DescriptorOf(handle, true, path);
+                    security = DescriptorOf(handle, path);
                 }
                 if (!security.AreAccessRulesProtected) return path + " inherits permissions";
                 if (!Limited(security, OwnerRights)) return path + " does not limit owner rights";
@@ -1067,9 +1065,9 @@ public static class PolicyRootSecurity
         finally { foreach (var handle in held) handle.Dispose(); }
     }
 
-    private static FileSystemSecurity DescriptorOf(SafeFileHandle handle, bool directory, string path)
+    private static DirectorySecurity DescriptorOf(SafeFileHandle handle, string path)
     {
-        FileSystemSecurity security = directory ? new DirectorySecurity() : new FileSecurity();
+        var security = new DirectorySecurity();
         security.SetSecurityDescriptorBinaryForm(NativeFiles.SecurityDescriptor(handle) ?? throw new IOException("The permissions of " + path + " could not be read."));
         return security;
     }
