@@ -26,9 +26,10 @@ while ($ancestor = Split-Path $ancestor -Parent) {
     $folder = [IO.DirectoryInfo]::new($ancestor)
     $acl = $folder.GetAccessControl('Access')
     $replace = [int][Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
-    foreach ($rule in @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))) {
+    $replacing = { param($Explicit, $Inherited) @($acl.GetAccessRules($Explicit, $Inherited, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' -and -not $_.PropagationFlags.HasFlag([Security.AccessControl.PropagationFlags]::InheritOnly) -and $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' -and ([int]$_.FileSystemRights -band ($replace -bor 0x10000000)) }) }
+    if ((& $replacing $false $true).Count) { $acl.SetAccessRuleProtection($true, $true); $folder.SetAccessControl($acl); $acl = $folder.GetAccessControl('Access') }
+    foreach ($rule in (& $replacing $true $false)) {
         $rights = [int]$rule.FileSystemRights
-        if ($rule.AccessControlType -ne 'Allow' -or $rule.PropagationFlags.HasFlag([Security.AccessControl.PropagationFlags]::InheritOnly) -or $rule.IdentityReference.Value -in 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' -or -not ($rights -band ($replace -bor 0x10000000))) { continue }
         [void]$acl.RemoveAccessRuleSpecific($rule)
         if ($rule.InheritanceFlags -ne 'None') { $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($rule.IdentityReference, $rule.FileSystemRights, $rule.InheritanceFlags, 'InheritOnly', 'Allow')) }
         if ($rights -band 0x10000000) { $rights = [int][Security.AccessControl.FileSystemRights]'Modify, Synchronize' }
