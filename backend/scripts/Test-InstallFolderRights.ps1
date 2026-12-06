@@ -710,6 +710,16 @@ try {
         $mode=& powershell.exe -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode'|Out-String
         $before=Install $oldGovernor (Join-Path $parent 'clm-main\app') 'clm-main'
         $after=Install $govSetup (Join-Path $parent 'clm-head\app') 'clm-head'
+        $gone=Join-Path $parent 'clm-gone\app'
+        $removal=Install $govSetup $gone 'clm-gone'
+        Uninstall $gone (Join-Path $work 'clm-gone-uninstall.log')
+        $removed=Read-Log (Join-Path $work 'clm-gone-uninstall.log')
+        $refused=Join-Path $parent 'clm-refused\app'
+        $refusedInstall=Install $govSetup $refused 'clm-refused'
+        $families=Register-Families $refused
+        Grant (Join-Path $refused 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+        Uninstall $refused (Join-Path $work 'clm-refused-uninstall.log')
+        $refusedLog=Read-Log (Join-Path $work 'clm-refused-uninstall.log')
         $app=Join-Path $parent 'clm-head\app'
         $state=Join-Path $app 'setup\governor-suspended.json'
         New-Item -ItemType Directory -Force -Path (Split-Path $state -Parent)|Out-Null
@@ -721,17 +731,6 @@ try {
         Grant (Join-Path $app 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
         $outcome=Plant (Join-Path $app 'backend\planted.txt')
         $changed=& $governor;$changedExit=$LASTEXITCODE
-        $ErrorActionPreference='Stop'
-        $gone=Join-Path $parent 'clm-gone\app'
-        $removal=Install $govSetup $gone 'clm-gone'
-        Uninstall $gone (Join-Path $work 'clm-gone-uninstall.log')
-        $removed=Read-Log (Join-Path $work 'clm-gone-uninstall.log')
-        $refused=Join-Path $parent 'clm-refused\app'
-        $refusedInstall=Install $govSetup $refused 'clm-refused'
-        $families=Register-Families $refused
-        Grant (Join-Path $refused 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
-        Uninstall $refused (Join-Path $work 'clm-refused-uninstall.log')
-        $refusedLog=Read-Log (Join-Path $work 'clm-refused-uninstall.log')
     } finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
     Check ($protectedExit -eq 0 -and $written) 'In Constrained Language the installed governor setup uses the state folder of a protected install' $protected
     Check ($outcome -eq 'created' -and $changedExit -ne 0 -and ($changed -replace '\s') -like ('*becauseitsinstallfolderisnotprotected('+$app+'\backend*') -and -not (Test-Path -LiteralPath $state)) 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason' $changed
