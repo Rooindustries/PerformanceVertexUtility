@@ -170,7 +170,9 @@ function Test-ScenarioHostStateUnknownStatus {
     Assert ($status.hostRunning -ne $true) 'The governor does not start while a saved record has an unknown status'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Idle') 'The app named by the unknown record is not enforced'
     Assert ($kept.Count -eq 1 -and $kept[0].status -eq 'weird' -and @($after.instances).Count -eq $count) 'The record is left as it was and no record is added'
-    Assert ($text -like '*A governor record has an unknown status*') 'The refusal is written to the governor log'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used'|Where-Object {$_.failure.exception -eq 'InvalidDataException'}).Count -gt 0) 'The refusal is written to the governor log with its failure type'
+    Assert-GovernorLogSafe $logged @($script:policyRoot)
     $refusal=$null
     try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {$refusal=$_.Exception.Message}
     Note 'putBack' $refusal
@@ -208,7 +210,10 @@ function Test-ScenarioRuleFileDamagedLogged {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'damagedRuleLog' ([ordered]@{status=$applied.status;log=$text})
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
-    Assert (Test-InOneEntry $text 'Skipped a damaged saved rule' ($id+'.json')) 'The skipped file is named in the governor log when the ownership check reads the rules'
+    $logged=Read-GovernorRecords
+    Note 'damagedRuleRecords' @($logged.records|ForEach-Object {$_.kind})
+    Assert ((@(Get-GovernorRecords $logged 'Skipped damaged saved rules')+@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')|Where-Object {$_.rules -ge 1}).Count -gt 0) 'The skipped rule is counted in the governor log when the ownership check reads the rules'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$id)
     Core 'process-restore' @{journalPath=$journal}|Out-Null
 }
 

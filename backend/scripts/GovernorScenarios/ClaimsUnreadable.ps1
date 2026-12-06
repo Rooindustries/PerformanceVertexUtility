@@ -329,7 +329,9 @@ $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -E
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'governorLog' $text
-    Assert (Test-InOneEntry $text 'Could not read the saved rules' 'host.json') 'The unreadable host.json is logged'
+    $logged=Read-GovernorRecords $script:claimsRules
+    Assert (@(Get-GovernorRecords $logged 'Could not read the saved rules'|Where-Object {$_.PSObject.Properties['hostState'] -and $_.hostState.win32Error -in @(32,33)}).Count -gt 0) 'The locked host.json is logged as a host state sharing violation'
+    Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 
 function Test-ScenarioClaimsGatePolicySession {
@@ -358,4 +360,67 @@ function Test-ScenarioClaimsGatePolicySession {
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the persistent policy session put the probe back'
     Wait-ClaimsChild $holder.child|Out-Null
+}
+
+function Get-OwnershipCause($Record){
+    if($Record.kind -ne 'Could not read the saved rules'){return $Record.kind+' '+$Record.data.rules}
+    $parts=@()
+    foreach($name in @('folder','hostState')){if($Record.data.PSObject.Properties[$name]){$parts+=$name+' '+$Record.data.$name.exception}}
+    return (@($parts)+@('previews '+$Record.data.previews,'ruleFiles '+$Record.data.ruleFiles)) -join ', '
+}
+
+function Test-ScenarioClaimsOwnershipLogCauses {
+    Initialize-ClaimsRedirect
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
+$rules=Join-Path $root 'rules'
+$hostPath=Join-Path $root 'host.json'
+$log=Join-Path $root 'logs\governor.log'
+[IO.Directory]::CreateDirectory($rules)|Out-Null
+$locked=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
+$damaged=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
+[IO.File]::WriteAllText($locked,'{"enabled":false}')
+$noPreview='{"instances":[{"status":"active","previewPath":'+(ConvertTo-Json (Join-Path $root 'missing-preview.json'))+',"process":{"processId":4,"creationTimeFileTimeUtc":"1"}}]}'
+function Step([string[]]$Hold,[bool]$Deny=$false){
+    $script:RooIndustriesGovernorOwnership=$null
+    $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
+    $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::MinValue
+    $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
+    $before=if(Test-Path -LiteralPath $log){@([IO.File]::ReadAllLines($log)).Count}else{0}
+    $streams=@($Hold|ForEach-Object {[IO.File]::Open($_,'Open','Read','None')})
+    $folder=[IO.DirectoryInfo]::new($rules)
+    $deny=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
+    $acl=$folder.GetAccessControl()
+    if($Deny){$acl.AddAccessRule($deny);$folder.SetAccessControl($acl)}
+    try {Get-RooIndustriesGovernorOwnership|Out-Null}
+    finally {
+        foreach($stream in $streams){$stream.Dispose()}
+        if($Deny){[void]$acl.RemoveAccessRule($deny);$folder.SetAccessControl($acl)}
+    }
+    return @([IO.File]::ReadAllLines($log)).Count-$before
+}
+$counts=@()
+$counts+=Step @($locked)
+[IO.File]::WriteAllText($hostPath,$noPreview)
+$counts+=Step @()
+$counts+=Step @($hostPath)
+[IO.File]::Delete($hostPath)
+$counts+=Step @() $true
+[IO.File]::WriteAllText($damaged,'{"schemaVersion":1,"ruleId":')
+[IO.File]::WriteAllText($hostPath,$noPreview)
+$counts+=Step @($locked)
+$counts+=Step @($locked,$hostPath)
+[IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
+'@
+    $result=Invoke-ClaimsChild $body
+    $logged=Read-GovernorRecords $script:claimsRules
+    $causes=@($logged.records|ForEach-Object {Get-OwnershipCause $_})
+    Note 'ownershipLogCauses' ([ordered]@{counts=$result.counts;causes=$causes;log=$logged.text})
+    $skipped='Skipped damaged saved rules while checking which process settings the governor manages 1'
+    $expected=@('previews 0, ruleFiles 1','previews 1, ruleFiles 0','hostState IOException, previews 0, ruleFiles 0','folder UnauthorizedAccessException, previews 0, ruleFiles 0',
+        'previews 1, ruleFiles 1',$skipped,'hostState IOException, previews 0, ruleFiles 1',$skipped)
+    Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
+    Assert (($causes -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
+    Assert-GovernorLogSafe $logged (@($script:claimsData)+@($result.files))
 }

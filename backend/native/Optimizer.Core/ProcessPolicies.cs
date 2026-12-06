@@ -63,29 +63,6 @@ public sealed record PolicyStopRequest(OperationOwner Owner, RunningProcess Host
 public sealed record GovernorSettings([property: JsonRequired] int SchemaVersion, [property: JsonRequired] bool Paused);
 public sealed record PolicySummary(bool Secured, string? SecurityProblem, bool Paused, int Rules, int EnabledRules, string? RulesError, string[]? UnreadableRules = null);
 
-public static class GovernorLog
-{
-    public const long Limit = 256 * 1024;
-
-    public static void Write(string policyRoot, string message)
-    {
-        try
-        {
-            if (!Directory.Exists(policyRoot)) return;
-            var path = Path.Combine(policyRoot, "logs", "governor.log");
-#if GOVERNOR_TEST_HOOKS
-            TestStorage.Data(path);
-#endif
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new FileInfo(path);
-            if (file.Exists && file.Length > Limit) File.Move(path, path + ".1", true);
-            File.AppendAllText(path, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-}
-
 public sealed class ProcessPolicyStore
 {
     public static readonly string[] LaunchFields = ["cpuPriority", "ioPriority", "memoryPriority"];
@@ -340,7 +317,7 @@ public sealed class ProcessPolicyStore
                 catch (Exception) { }
                 if (reviewed is null || Shared(rule, fields, reviewed).Length == 0)
                 {
-                    GovernorLog.Write(Root, "Skipped a game session that could not be read while checking the rule " + rule.Name + ": " + directory + " (" + error.Message + ")");
+                    GovernorLog.Write(Root, new GovernorSkippedSession(Guid.ParseExact(rule.RuleId, "N"), GovernorFailure.Of(error)));
                     continue;
                 }
                 throw new InvalidOperationException("A game session for " + Path.GetFileName(reviewed.GamePath) + " could not be read (" + error.Message + "). Open Games and stop or recover it before saving this rule.", error);
@@ -371,6 +348,7 @@ public sealed class ProcessPolicyStore
         var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
         var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var damaged = new List<GovernorFailure>();
         foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
         {
             try
@@ -404,9 +382,10 @@ public sealed class ProcessPolicyStore
                 var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
                 if (unreadable is not null) unreadable.Add(named);
                 else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
-                else GovernorLog.Write(Root, "Skipped a damaged saved rule while reading the saved rules. " + named);
+                else damaged.Add(GovernorFailure.Of(error));
             }
         }
+        if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
     }
@@ -597,7 +576,7 @@ public sealed partial class ProcessPolicyHost
         try { _state = Load(); }
         catch (Exception error)
         {
-            GovernorLog.Write(store.Root, "The governor did not start because its saved state could not be used: " + error.Message);
+            GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
             throw;
         }
     }
@@ -704,7 +683,7 @@ public sealed partial class ProcessPolicyHost
                     failures++;
                     wait = (int)Math.Min(16000, 1000L << Math.Min(failures - 1, 4));
                     _state.Errors = ["A governor check failed and will be retried in " + wait / 1000 + " s: " + error.Message];
-                    GovernorLog.Write(_store.Root, _state.Errors[0]);
+                    GovernorLog.Write(_store.Root, new GovernorCheckFailed(wait / 1000, GovernorFailure.Of(error)));
                     try { Save(); } catch (Exception) { }
                 }
                 if (_enabledRules == 0 && _unreadableRules == 0 && _state.Instances.All(Terminal)) break;

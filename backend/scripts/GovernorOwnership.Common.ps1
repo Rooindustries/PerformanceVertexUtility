@@ -8,7 +8,18 @@ $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
 $script:RooIndustriesGovernorAllControls=@('cpuPriority','affinity','cpuSets','ioPriority','gpuPriority','memoryPriority','executionQoS','priorityBoost')
 $script:RooIndustriesProcessOperationPreview=$null
 
-function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
+$script:RooIndustriesGovernorLogExceptions=@('IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','UnauthorizedAccessException','InvalidDataException','InvalidOperationException','ArgumentException','Win32Exception')
+
+function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
+    while($Exception.InnerException){$Exception=$Exception.InnerException}
+    $name=$Exception.GetType().Name
+    $failure=[ordered]@{exception=$(if($name -in $script:RooIndustriesGovernorLogExceptions){$name}else{'Other'});hResult=$Exception.HResult}
+    if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
+    elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
+    return $failure
+}
+
+function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root)){return}
     for($attempt=0;$attempt -lt 5;$attempt++){
@@ -17,7 +28,14 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $path=Join-Path $directory 'governor.log'
             if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Move-Item -LiteralPath $path -Destination ($path+'.1') -Force}
-            [IO.File]::AppendAllText($path,[DateTime]::UtcNow.ToString('o')+' '+$Message+[Environment]::NewLine)
+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+            try {
+                $lead=''
+                if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
+                $stream.Position=$stream.Length
+                $bytes=[Text.UTF8Encoding]::new($false).GetBytes($lead+[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
+                $stream.Write($bytes,0,$bytes.Length)
+            } finally {$stream.Dispose()}
             return
         } catch {Start-Sleep -Milliseconds 20}
     }
@@ -38,13 +56,13 @@ function Read-RooIndustriesGovernorJson {
             try {
                 $data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop
                 if($null -eq $data){throw [IO.InvalidDataException]::new('The file holds no JSON value.')}
-                return [pscustomobject]@{state='read';data=$data;message=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
+                return [pscustomobject]@{state='read';data=$data;message=$null;failure=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
             } catch {$failure=$_.Exception;$content=$true}
         }
-        if($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]){return [pscustomobject]@{state='missing';data=$null;message=$failure.Message}}
+        if($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]){return [pscustomobject]@{state='missing';data=$null;message=$failure.Message;failure=$failure}}
         $expired=$Clock.ElapsedMilliseconds -ge $Budget
-        if($content -and (-not $RetryContent -or $expired)){return [pscustomobject]@{state='damaged';data=$null;message=$failure.Message}}
-        if($expired){return [pscustomobject]@{state='unreadable';data=$null;message=$failure.Message}}
+        if($content -and (-not $RetryContent -or $expired)){return [pscustomobject]@{state='damaged';data=$null;message=$failure.Message;failure=$failure}}
+        if($expired){return [pscustomobject]@{state='unreadable';data=$null;message=$failure.Message;failure=$failure}}
         Start-Sleep -Milliseconds 50
     }
 }
@@ -195,18 +213,20 @@ function Get-RooIndustriesGovernorOwnership {
     $readAtUtc=[DateTime]::UtcNow
     $rules=New-Object System.Collections.Generic.List[object]
     $instances=New-Object System.Collections.Generic.List[object]
-    $damaged=New-Object System.Collections.Generic.List[string]
-    $unreadable=New-Object System.Collections.Generic.List[string]
-    $unknown=New-Object System.Collections.Generic.List[string]
+    $damaged=0
+    $unreadable=0
+    $unknown=0
     $hostFailure=$null
     $failure=$null
+    $hostError=$null
+    $folderError=$null
     try {
         $rulesPath=Join-Path $root 'rules'
         if(Test-Path -LiteralPath $rulesPath){
             foreach($file in @(Get-ChildItem -LiteralPath $rulesPath -Filter '*.json' -File)){
                 $read=Read-RooIndustriesGovernorJson $file.FullName $budget $clock
                 if($read.state -eq 'missing'){continue}
-                if($read.state -eq 'unreadable'){$unreadable.Add($file.Name+' ('+$read.message+')');continue}
+                if($read.state -eq 'unreadable'){$unreadable++;continue}
                 try {
                     if($read.state -ne 'read'){throw $read.message}
                     $rule=$read.data
@@ -215,13 +235,13 @@ function Get-RooIndustriesGovernorOwnership {
                     $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
                     if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
                     $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
-                } catch {$damaged.Add($file.Name)}
+                } catch {$damaged++}
             }
         }
         $statePath=Join-Path $root 'host.json'
         if(Test-Path -LiteralPath $statePath){
             $hostRead=Read-RooIndustriesGovernorJson $statePath $budget $clock $true
-            if($hostRead.state -in @('unreadable','damaged')){$hostFailure=$hostRead.message}
+            if($hostRead.state -in @('unreadable','damaged')){$hostFailure=$hostRead.message;$hostError=$hostRead.failure}
             elseif($hostRead.state -eq 'read'){
                 try {
                     foreach($instance in @($hostRead.data.instances)){
@@ -230,37 +250,38 @@ function Get-RooIndustriesGovernorOwnership {
                         else {
                             $preview=Read-RooIndustriesGovernorJson ([string]$instance.previewPath) $budget $clock $true
                             if($preview.state -eq 'read'){$fields=@($preview.data.desired.PSObject.Properties|ForEach-Object {$_.Name})}
-                            else {$fields=$script:RooIndustriesGovernorAllControls;$unknown.Add([IO.Path]::GetFileName([string]$instance.previewPath)+' ('+$preview.message+')')}
+                            else {$fields=$script:RooIndustriesGovernorAllControls;$unknown++}
                         }
                         $instances.Add([pscustomobject]@{processId=[int]$instance.process.processId;creationTimeFileTimeUtc=[string]$instance.process.creationTimeFileTimeUtc;controls=$fields})
                     }
-                } catch {$hostFailure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName}}
+                } catch {$hostFailure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName};$hostError=$_.Exception}
             }
         }
-    } catch {$failure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName}}
+    } catch {$failure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName};$folderError=$_.Exception}
     if(-not $failure -or $clock.ElapsedMilliseconds -ge $budget){break}
     Start-Sleep -Milliseconds 50
     }
     $ownership=[pscustomobject]@{readAtUtc=$readAtUtc;rules=@($rules.ToArray());instances=@($instances.ToArray());failure=$failure;hostFailure=$hostFailure}
-    if($failure -or $hostFailure -or $unreadable.Count -gt 0 -or $unknown.Count -gt 0){
+    $failed=$failure -or $hostFailure -or $unreadable -gt 0 -or $unknown -gt 0
+    if($failed){
         $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::UtcNow
         $sinceLog=([DateTime]::UtcNow-$script:RooIndustriesGovernorOwnershipLoggedAtUtc).TotalSeconds
         if($sinceLog -lt 0 -or $sinceLog -ge 60){
             $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::UtcNow
-            $parts=New-Object System.Collections.Generic.List[string]
-            if($failure){$parts.Add('the folder failed after '+$attempts+' attempts over '+$clock.ElapsedMilliseconds+' ms, so this change treats every process setting as managed by the governor ('+$failure+')')}
-            if($hostFailure){$parts.Add('host.json is unreadable ('+$hostFailure+'), so this change treats every setting of an app a saved rule matches as managed by the governor')}
-            if($unknown.Count -gt 0){$parts.Add('these records of changed processes are unreadable, so this change treats every setting of those processes as managed by the governor ('+($unknown -join '; ')+')')}
-            if($unreadable.Count -gt 0){$parts.Add('these rule files are unreadable and claim nothing until they can be read ('+($unreadable -join '; ')+')')}
-            Write-RooIndustriesGovernorOwnershipLog ('Could not read the saved rules in '+$root+': '+($parts -join '; '))}
-        return $ownership
+            $record=[ordered]@{attempts=$attempts;elapsedMs=$clock.ElapsedMilliseconds}
+            if($failure){$record.folder=ConvertTo-RooIndustriesGovernorFailure $folderError}
+            if($hostFailure){$record.hostState=ConvertTo-RooIndustriesGovernorFailure $hostError}
+            $record.previews=$unknown
+            $record.ruleFiles=$unreadable
+            Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record}
     }
-    if($damaged.Count -gt 0){
+    if($damaged -gt 0){
         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
             $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
-            Write-RooIndustriesGovernorOwnershipLog ('Skipped a damaged saved rule while checking which process settings the governor manages: '+($damaged -join ', '))}
+            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged})}
     }
+    if($failed){return $ownership}
     $script:RooIndustriesGovernorOwnership=$ownership
     return $ownership
 }
