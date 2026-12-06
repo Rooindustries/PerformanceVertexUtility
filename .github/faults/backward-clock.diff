@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
+index 9a85ff017..79e247930 100644
+--- a/backend/native/Optimizer.Core/GovernorLog.cs
++++ b/backend/native/Optimizer.Core/GovernorLog.cs
+@@ -54,7 +54,7 @@ public sealed record GovernorCheck(int ProcessId, string Created, long Check, lo
+ {
+     internal override bool Valid => ProcessId >= 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created)
+         && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
+-        && FirstCheckStarted > 0 && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
++        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
+         && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
+ }
+ 

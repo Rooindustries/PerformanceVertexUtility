@@ -1,0 +1,17 @@
+diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
+index 9d2716247..98710c453 100644
+--- a/backend/native/Optimizer.Core/ProcessPolicies.cs
++++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
+@@ -389,10 +389,8 @@ public sealed class ProcessPolicyStore
+                 }
+             }
+         }
+-        finally
+-        {
+-            if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
+-        }
++        catch (Exception) { throw; }
++        if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
+         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
+         return found.ToArray();
+     }

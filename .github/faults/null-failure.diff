@@ -1,13 +1,13 @@
 diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
-index 066121f2f..e4a9876d1 100644
+index 9a85ff017..73389c6eb 100644
 --- a/backend/native/Optimizer.Core/GovernorLog.cs
 +++ b/backend/native/Optimizer.Core/GovernorLog.cs
-@@ -78,7 +78,7 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
+@@ -80,7 +80,7 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
  
- public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
+ public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
  {
--    internal override bool Valid => Failure is { Valid: true };
-+    internal override bool Valid => Failure is null or { Valid: true };
+-    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
++    internal override bool Valid => Reason is null ? Failure is null or { Valid: true } : Failure is null;
  }
  
  public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord

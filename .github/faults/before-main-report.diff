@@ -1,5 +1,5 @@
 diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-index 778f94766..b968b6551 100644
+index 7901e3082..b968b6551 100644
 --- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
 +++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
 @@ -70,7 +70,6 @@ public sealed class BugReportService
@@ -10,7 +10,7 @@ index 778f94766..b968b6551 100644
      private const int MinimumDescription = 500;
      private static readonly JsonSerializerOptions ReadableJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
  
-@@ -285,51 +284,19 @@ public sealed class BugReportService
+@@ -285,60 +284,19 @@ public sealed class BugReportService
          using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
          Add(zip, "specs.json", SpecsJson(specs));
          Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
@@ -42,9 +42,18 @@ index 778f94766..b968b6551 100644
 -            var name = Path.GetFileName(log);
 -            try
 -            {
--                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(ReadTail(log, remaining));
+-                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+-                var length = stream.Length;
+-                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+-                if (remaining <= 0) continue;
+-                var bytes = new byte[Math.Min(length, remaining)];
+-                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+-                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
+-                var text = reader.ReadToEnd();
+-                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
+-                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
 -                if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
--                AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
+-                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
 -            }
 -            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
 -            {
@@ -70,24 +79,3 @@ index 778f94766..b968b6551 100644
      }
  
      private string SpecsJson(IReadOnlyList<BugSpec> specs)
-@@ -355,15 +322,13 @@ public sealed class BugReportService
-     private static string ReadTail(string path, long maxBytes)
-     {
-         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
--        var length = stream.Length;
--        var cut = maxBytes < length;
--        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
--        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
--        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
-+        var trimmed = stream.Length > maxBytes;
-+        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
-+        using var reader = new StreamReader(stream, Encoding.UTF8);
-         var text = reader.ReadToEnd();
--        if (!cut) return text;
-+        if (!trimmed) return text;
-         var newline = text.IndexOf('\n');
--        return newline >= 0 ? text[(newline + 1)..] : "";
-+        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
-     }
- 
-     private static void Add(ZipArchive zip, string name, string text)

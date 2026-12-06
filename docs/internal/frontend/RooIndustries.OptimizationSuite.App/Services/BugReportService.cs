@@ -311,9 +311,18 @@ public sealed class BugReportService
             var name = Path.GetFileName(log);
             try
             {
-                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(ReadTail(log, remaining));
+                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var length = stream.Length;
+                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+                if (remaining <= 0) continue;
+                var bytes = new byte[Math.Min(length, remaining)];
+                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
+                var text = reader.ReadToEnd();
+                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
+                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
                 if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
-                AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
+                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -355,15 +364,13 @@ public sealed class BugReportService
     private static string ReadTail(string path, long maxBytes)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var length = stream.Length;
-        var cut = maxBytes < length;
-        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
-        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
-        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
+        var trimmed = stream.Length > maxBytes;
+        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
         var text = reader.ReadToEnd();
-        if (!cut) return text;
+        if (!trimmed) return text;
         var newline = text.IndexOf('\n');
-        return newline >= 0 ? text[(newline + 1)..] : "";
+        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
     }
 
     private static void Add(ZipArchive zip, string name, string text)

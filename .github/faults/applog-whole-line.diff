@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 7901e3082..686ab9ebc 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -370,7 +370,7 @@ public sealed class BugReportService
+         var text = reader.ReadToEnd();
+         if (!trimmed) return text;
+         var newline = text.IndexOf('\n');
+-        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
++        return newline >= 0 ? text[(newline + 1)..] : "";
+     }
+ 
+     private static void Add(ZipArchive zip, string name, string text)

@@ -1,295 +1,265 @@
 diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
-index 066121f2f..6fc87158d 100644
+index 9a85ff017..066121f2f 100644
 --- a/backend/native/Optimizer.Core/GovernorLog.cs
 +++ b/backend/native/Optimizer.Core/GovernorLog.cs
-@@ -1,6 +1,5 @@
- #nullable enable
- using System.ComponentModel;
--using System.Diagnostics;
- using System.Globalization;
- using System.Text;
- using System.Text.Json;
-@@ -27,14 +26,8 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
-         for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
-             if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
-         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
--        var type = error.GetType();
--        while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
--        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32);
-+        return new(Enum.TryParse<GovernorException>(error.GetType().Name, out var type) && Enum.IsDefined(type) ? type : GovernorException.Other, error.HResult, win32);
-     }
+@@ -20,8 +20,6 @@ public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities,
+ 
+ public enum GovernorDoubt { NotComplete, UnknownSetting, NoProcess, NoSessionState, NoSnapshot, NotSnapshot, NotRecord }
+ 
+-public enum GovernorStateProblem { UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus }
 -
--    internal bool Valid => Exception == GovernorException.Win32Exception
--        ? Win32Error is not null
--        : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null);
- }
- 
- public abstract record GovernorRecord
-@@ -42,54 +35,35 @@ public abstract record GovernorRecord
-     internal virtual bool Valid => true;
- }
- 
--public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due)
--{
--    internal bool Valid => Attempt > 0 && Scheduled >= 0 && Due >= Scheduled;
--}
-+public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due);
- 
+ public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null)
+ {
+     public static GovernorFailure Of(Exception error)
+@@ -52,9 +50,9 @@ public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due)
  public sealed record GovernorCheck(int ProcessId, string Created, long Check, long FirstCheck, long FirstCheckStarted, long BeforeFirstCheckStarted,
      string[] Applied, Dictionary<string, GovernorRefusal> Refused, long Started, double ProcessorSeconds) : GovernorRecord
  {
--    internal override bool Valid => ProcessId > 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created) && created > 0
--        && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
--        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
--        && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
-+    internal override bool Valid => Created.Length is > 0 and <= 20 && Created.All(char.IsAsciiDigit) && Applied.Concat(Refused.Keys).All(ProcessTarget.ControlNames.Contains);
+-    internal override bool Valid => ProcessId >= 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created)
++    internal override bool Valid => ProcessId > 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created) && created > 0
+         && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
+-        && FirstCheckStarted > 0 && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
++        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
+         && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
  }
  
--public sealed record GovernorAdoption(int KeptRules, bool DiscardedWorkerState) : GovernorRecord
--{
--    internal override bool Valid => KeptRules > 0 || KeptRules == 0 && DiscardedWorkerState;
--}
-+public sealed record GovernorAdoption(int KeptRules, bool DiscardedWorkerState) : GovernorRecord;
+@@ -68,9 +66,9 @@ public sealed record GovernorRefusedChange(GovernorRecordKind Record, GovernorDo
+     internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
+ }
  
- public sealed record GovernorRefusedChange(GovernorRecordKind Record, GovernorDoubt? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
+-public sealed record GovernorSkippedSession(string RuleId, GovernorFailure Failure) : GovernorRecord
++public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord
  {
--    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
-+    internal override bool Valid => Reason is null != Failure is null;
+-    internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Failure is { Valid: true };
++    internal override bool Valid => RuleId != Guid.Empty && Failure is { Valid: true };
  }
- 
--public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord
--{
--    internal override bool Valid => RuleId != Guid.Empty && Failure is { Valid: true };
--}
-+public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord;
  
  public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures) : GovernorRecord
- {
--    internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
-+    internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length;
+@@ -78,9 +76,9 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
+     internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
  }
  
--public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
--{
--    internal override bool Valid => Failure is { Valid: true };
--}
-+public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord;
- 
--public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
--{
--    internal override bool Valid => RetrySeconds is 1 or 2 or 4 or 8 or 16 && Failure is { Valid: true };
--}
-+public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord;
- 
- public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, GovernorFailure? Folder, GovernorFailure? HostState, int Previews, int RuleFiles) : GovernorRecord
+-public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
++public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
  {
--    internal override bool Valid => Attempts > 0 && ElapsedMs >= 0 && Previews >= 0 && RuleFiles >= 0 && Folder is null or { Valid: true } && HostState is null or { Valid: true }
--        && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
-+    internal override bool Valid => Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0;
+-    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
++    internal override bool Valid => Failure is { Valid: true };
  }
  
- public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
-@@ -100,8 +74,6 @@ public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
- public static class GovernorLog
- {
-     public const long Limit = 256 * 1024;
--    private const int SharingViolation = unchecked((int)0x80070020), LockViolation = unchecked((int)0x80070021);
--    private static readonly TimeSpan BusyWait = TimeSpan.FromSeconds(2);
-     private const string Stamp = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
- 
-     private static readonly JsonSerializerOptions Json = new()
-@@ -158,7 +130,7 @@ public static class GovernorLog
-                 if (line.Length > 0) leftOut++;
-                 break;
-             }
--            if (Parse(line.EndsWith('\r') ? line[..^1] : line) is null) leftOut++;
-+            if (Parse(line.TrimEnd('\r')) is null) leftOut++;
-             else kept.Append(line).Append('\n');
-         }
-         return (kept.ToString(), leftOut);
-@@ -174,44 +146,30 @@ public static class GovernorLog
-             TestStorage.Data(path);
- #endif
-             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
--            for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
-+            var file = new FileInfo(path);
-+            if (file.Exists && file.Length > Limit)
-             {
--                try
-+#if GOVERNOR_TEST_HOOKS
-+                var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
-+                if (File.Exists(pause) && int.TryParse(File.ReadAllText(pause), out var held) && held > 0)
-                 {
--                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
--                    if (log.Length > Limit && Rotated(path)) continue;
--                    var lead = "";
--                    if (log.Length > 0)
--                    {
--                        log.Position = log.Length - 1;
--                        if (log.ReadByte() != '\n') lead = Environment.NewLine;
--                    }
--                    log.Position = log.Length;
--                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
--                    return;
-+                    File.Delete(pause);
-+                    Thread.Sleep(Math.Min(held, 60000));
+ public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
+@@ -192,12 +190,7 @@ public static class GovernorLog
+                     log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
+                     return;
                  }
--                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
-+#endif
-+                File.Move(path, path + ".1", true);
+-                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
+-                {
+-#if GOVERNOR_TEST_HOOKS
+-                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "write-busy.signal"), "");
+-#endif
+-                }
++                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
              }
-+            using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-+            var lead = "";
-+            if (log.Length > 0)
-+            {
-+                log.Position = log.Length - 1;
-+                if (log.ReadByte() != '\n') lead = Environment.NewLine;
-+            }
-+            log.Position = log.Length;
-+            log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
          }
          catch (IOException) { }
-         catch (UnauthorizedAccessException) { }
+diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
+index 9d2716247..796794960 100644
+--- a/backend/native/Optimizer.Core/ProcessPolicies.cs
++++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
+@@ -185,23 +185,22 @@ public sealed class ProcessPolicyStore
+         var directory = Path.GetDirectoryName(full)!;
+         if (!string.Equals(Path.GetFileName(full), file, StringComparison.Ordinal) || !Guid.TryParseExact(Path.GetFileName(directory), "N", out _) ||
+             !string.Equals(Path.GetDirectoryName(directory), Path.Combine(Root, "operations"), StringComparison.OrdinalIgnoreCase))
+-            throw StateProblem(GovernorStateProblem.OutsideOperations, "A governor record points outside its protected operations folder.");
++            throw new InvalidDataException("A governor record points outside its protected operations folder.");
+         return full;
      }
--
--    private static bool Rotated(string path)
--    {
--#if GOVERNOR_TEST_HOOKS
--        var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
--        if (File.Exists(pause) && int.TryParse(File.ReadAllText(pause), out var held) && held > 0)
--        {
--            File.Delete(pause);
--            Thread.Sleep(Math.Min(held, 60000));
--        }
--#endif
+ 
+     public void ValidateState(PolicyHostState state)
+     {
+-        try { state.Owner.Verify(); }
+-        catch (InvalidDataException error) { error.Data[nameof(GovernorStateProblem)] = GovernorStateProblem.OtherOwner; throw; }
+-        if (state.SchemaVersion != 1) throw StateProblem(GovernorStateProblem.UnsupportedVersion, "Unsupported policy-host state version.");
++        state.Owner.Verify();
++        if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.");
+         foreach (var instance in state.Instances)
+         {
+             OperationPath(instance.PreviewPath, "preview.json");
+             OperationPath(instance.JournalPath, "journal.json");
+             if (!string.Equals(Path.GetDirectoryName(instance.PreviewPath), Path.GetDirectoryName(instance.JournalPath), StringComparison.OrdinalIgnoreCase))
+-                throw StateProblem(GovernorStateProblem.MixedOperations, "A governor record mixes two operations.");
+-            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw StateProblem(GovernorStateProblem.UnknownControl, "A governor record names an unknown process control.");
+-            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw StateProblem(GovernorStateProblem.UnknownStatus, "A governor record has an unknown status.");
++                throw new InvalidDataException("A governor record mixes two operations.");
++            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw new InvalidDataException("A governor record names an unknown process control.");
++            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw new InvalidDataException("A governor record has an unknown status.");
+         }
+     }
+ 
+@@ -318,7 +317,7 @@ public sealed class ProcessPolicyStore
+                 catch (Exception) { }
+                 if (reviewed is null || Shared(rule, fields, reviewed).Length == 0)
+                 {
+-                    GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
++                    GovernorLog.Write(Root, new GovernorSkippedSession(Guid.ParseExact(rule.RuleId, "N"), GovernorFailure.Of(error)));
+                     continue;
+                 }
+                 throw new InvalidOperationException("A game session for " + Path.GetFileName(reviewed.GamePath) + " could not be read (" + error.Message + "). Open Games and stop or recover it before saving this rule.", error);
+@@ -339,7 +338,7 @@ public sealed class ProcessPolicyStore
+         Secure();
+         using var rootLease = PolicyRootLease.Acquire(Root);
+         using var lease = LockRules();
+-        if (!IsRuleId(ruleId)) throw new InvalidDataException("Invalid process rule ID.");
++        if (!Guid.TryParseExact(ruleId, "N", out _)) throw new InvalidDataException("Invalid process rule ID.");
+         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
+         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
+     }
+@@ -350,57 +349,47 @@ public sealed class ProcessPolicyStore
+         var found = new List<(SavedProcessRule Rule, string Hash)>();
+         var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+         var damaged = new List<GovernorFailure>();
 -        try
++        foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
+         {
+-            foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
++            try
+             {
+-                try
++                var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
++                if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
+                 {
+-                    var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
+-                    if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
+-                    {
+-                        RequireNamed(path, known.Rule);
+-                        read.Add(path);
+-                        found.Add((known.Rule, known.Hash));
+-                        continue;
+-                    }
+-    #if GOVERNOR_TEST_HOOKS
+-                    var readPause = Path.Combine(Root, "rule-read-pause.request");
+-                    if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
+-                    {
+-                        File.Delete(readPause);
+-                        Thread.Sleep(Math.Min(held, 60000));
+-                    }
+-    #endif
+-                    var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
+-                    Validate(rule);
+-                    RequireNamed(path, rule);
+-                    var hash = OperationFiles.Hash(bytes);
+-                    if (seen is not null) seen[path] = (bytes, rule, hash);
++                    RequireNamed(path, known.Rule);
+                     read.Add(path);
+-                    found.Add((rule, hash));
++                    found.Add((known.Rule, known.Hash));
++                    continue;
+                 }
+-                catch (Exception error)
++#if GOVERNOR_TEST_HOOKS
++                var readPause = Path.Combine(Root, "rule-read-pause.request");
++                if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
+                 {
+-                    var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
+-                    if (unreadable is not null) unreadable.Add(named);
+-                    else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
+-                    else damaged.Add(GovernorFailure.Of(error));
++                    File.Delete(readPause);
++                    Thread.Sleep(Math.Min(held, 60000));
+                 }
++#endif
++                var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
++                Validate(rule);
++                RequireNamed(path, rule);
++                var hash = OperationFiles.Hash(bytes);
++                if (seen is not null) seen[path] = (bytes, rule, hash);
++                read.Add(path);
++                found.Add((rule, hash));
++            }
++            catch (Exception error)
++            {
++                var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
++                if (unreadable is not null) unreadable.Add(named);
++                else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
++                else damaged.Add(GovernorFailure.Of(error));
+             }
+         }
+-        finally
 -        {
--            File.Move(path, path + ".1", true);
--            return true;
+-            if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
 -        }
--        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
--    }
- }
-diff --git a/backend/scripts/GovernorOwnership.Common.ps1 b/backend/scripts/GovernorOwnership.Common.ps1
-index f4d8bac3c..84f5380bf 100644
---- a/backend/scripts/GovernorOwnership.Common.ps1
-+++ b/backend/scripts/GovernorOwnership.Common.ps1
-@@ -8,17 +8,13 @@ $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
- $script:RooIndustriesGovernorAllControls=@('cpuPriority','affinity','cpuSets','ioPriority','gpuPriority','memoryPriority','executionQoS','priorityBoost')
- $script:RooIndustriesProcessOperationPreview=$null
- 
--$script:RooIndustriesGovernorLogExceptions=@('Other','IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','DriveNotFoundException','EndOfStreamException',
--    'UnauthorizedAccessException','InvalidDataException','JsonException','InvalidOperationException','ArgumentException','ArgumentNullException',
--    'ArgumentOutOfRangeException','FormatException','NotSupportedException','TimeoutException','OverflowException','Win32Exception','COMException',
--    'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException')
-+$script:RooIndustriesGovernorLogExceptions=@('IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','UnauthorizedAccessException','InvalidDataException','InvalidOperationException','ArgumentException','Win32Exception')
- 
- function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
-     while($Exception -is [Management.Automation.MethodInvocationException] -and $Exception.InnerException){$Exception=$Exception.InnerException}
-     for($inner=$Exception.InnerException;$inner;$inner=$inner.InnerException){if($inner -is [IO.IOException] -or $inner -is [UnauthorizedAccessException] -or $inner -is [ComponentModel.Win32Exception]){$Exception=$inner}}
--    $type=$Exception.GetType()
--    while($type.Name -cnotin $script:RooIndustriesGovernorLogExceptions -and $type.BaseType){$type=$type.BaseType}
--    $failure=[ordered]@{exception=$(if($type.Name -cin $script:RooIndustriesGovernorLogExceptions){$type.Name}else{'Other'});hResult=$Exception.HResult}
-+    $name=$Exception.GetType().Name
-+    $failure=[ordered]@{exception=$(if($name -in $script:RooIndustriesGovernorLogExceptions){$name}else{'Other'});hResult=$Exception.HResult}
-     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
-     elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
-     return $failure
-@@ -27,16 +23,14 @@ function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
- function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
-     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
-     if(-not (Test-Path -LiteralPath $root)){return}
--    $path=Join-Path $root 'logs\governor.log'
--    $clock=[Diagnostics.Stopwatch]::StartNew()
--    while($true){
-+    for($attempt=0;$attempt -lt 5;$attempt++){
-         try {
--            [IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null
--            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
-+            $directory=Join-Path $root 'logs'
-+            [IO.Directory]::CreateDirectory($directory)|Out-Null
-+            $path=Join-Path $directory 'governor.log'
-+            if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 262144){Move-Item -LiteralPath $path -Destination ($path+'.1') -Force}
-+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
-             try {
--                if($stream.Length -gt 262144){
--                    try {[IO.File]::Delete($path+'.1');[IO.File]::Move($path,$path+'.1');continue} catch {}
--                }
-                 $lead=''
-                 if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
-                 $stream.Position=$stream.Length
-@@ -44,12 +38,7 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
-                 $stream.Write($bytes,0,$bytes.Length)
-             } finally {$stream.Dispose()}
-             return
--        } catch {
--            $failure=$_.Exception
--            while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){$failure=$failure.InnerException}
--            if($failure.HResult -notin @(0x80070020,0x80070021) -or $clock.ElapsedMilliseconds -ge 2000){return}
--            Start-Sleep -Milliseconds 20
--        }
-+        } catch {Start-Sleep -Milliseconds 20}
++        if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
+         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
+         return found.ToArray();
      }
- }
  
+-    public static bool IsRuleId(string? id) => Guid.TryParseExact(id, "N", out _);
+-
+-    private static InvalidDataException StateProblem(GovernorStateProblem problem, string message) => new(message) { Data = { [nameof(GovernorStateProblem)] = problem } };
+-
+     private static void RequireNamed(string path, SavedProcessRule rule)
+     {
+         if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+@@ -471,7 +460,7 @@ public sealed class ProcessPolicyStore
+     private static void Validate(SavedProcessRule rule)
+     {
+         rule.Owner.Verify();
+-        if (rule.SchemaVersion != 1 || !IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
++        if (rule.SchemaVersion != 1 || !Guid.TryParseExact(rule.RuleId, "N", out _) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
+             rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
+             string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
+             rule.Controls is null || (rule.Controls.Count == 0 && rule.CpuSelection is null))
+@@ -587,7 +576,7 @@ public sealed partial class ProcessPolicyHost
+         try { _state = Load(); }
+         catch (Exception error)
+         {
+-            GovernorLog.Write(store.Root, error.Data[nameof(GovernorStateProblem)] is GovernorStateProblem problem ? new GovernorStartFailed(problem) : new GovernorStartFailed(Failure: GovernorFailure.Of(error)));
++            GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
+             throw;
+         }
+     }
 diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-index 778f94766..89a850be8 100644
+index 7901e3082..778f94766 100644
 --- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
 +++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-@@ -70,7 +70,6 @@ public sealed class BugReportService
-     public const string WebhookResource = "RooIndustries.BugReportWebhook";
-     public static readonly TimeSpan SendInterval = TimeSpan.FromSeconds(60);
-     private const long LogBudgetBytes = 7_000_000;
--    private const int GovernorNotesRoom = 256;
-     private const int MinimumDescription = 500;
-     private static readonly JsonSerializerOptions ReadableJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
- 
-@@ -285,7 +284,7 @@ public sealed class BugReportService
-         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
-         Add(zip, "specs.json", SpecsJson(specs));
-         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
--        var remaining = budget - GovernorNotesRoom;
-+        var remaining = budget;
-         var logs = Directory.Exists(_logFolder)
-             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
-             : Array.Empty<FileInfo>();
-@@ -308,6 +307,7 @@ public sealed class BugReportService
-         var notes = new StringBuilder();
-         foreach (var log in new[] { governor, governor + ".1" })
-         {
-+            if (remaining <= 0) return;
+@@ -311,18 +311,9 @@ public sealed class BugReportService
              var name = Path.GetFileName(log);
              try
              {
-@@ -320,9 +320,8 @@ public sealed class BugReportService
-                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+-                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+-                var length = stream.Length;
+-                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+-                if (remaining <= 0) continue;
+-                var bytes = new byte[Math.Min(length, remaining)];
+-                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+-                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
+-                var text = reader.ReadToEnd();
+-                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
+-                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
++                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(ReadTail(log, remaining));
+                 if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+-                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
++                AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
              }
-         }
--        remaining += GovernorNotesRoom;
-         var note = Encoding.UTF8.GetBytes(notes.ToString());
--        if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
-+        if (note.Length > 0 && note.LongLength <= remaining) AddBytes(zip, "governor/notes.txt", note, ref remaining);
-     }
- 
-     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
-@@ -355,15 +354,13 @@ public sealed class BugReportService
+             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+             {
+@@ -364,13 +355,15 @@ public sealed class BugReportService
      private static string ReadTail(string path, long maxBytes)
      {
          using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
--        var length = stream.Length;
--        var cut = maxBytes < length;
--        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
--        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
--        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
-+        var trimmed = stream.Length > maxBytes;
-+        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
-+        using var reader = new StreamReader(stream, Encoding.UTF8);
+-        var trimmed = stream.Length > maxBytes;
+-        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
+-        using var reader = new StreamReader(stream, Encoding.UTF8);
++        var length = stream.Length;
++        var cut = maxBytes < length;
++        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
++        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
++        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
          var text = reader.ReadToEnd();
--        if (!cut) return text;
-+        if (!trimmed) return text;
+-        if (!trimmed) return text;
++        if (!cut) return text;
          var newline = text.IndexOf('\n');
--        return newline >= 0 ? text[(newline + 1)..] : "";
-+        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
+-        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
++        return newline >= 0 ? text[(newline + 1)..] : "";
      }
  
      private static void Add(ZipArchive zip, string name, string text)

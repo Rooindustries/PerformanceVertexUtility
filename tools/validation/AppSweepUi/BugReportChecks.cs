@@ -1397,15 +1397,17 @@ static class BugReportChecks
             new GovernorAdoption(3, true),
             new GovernorRefusedChange(GovernorRecordKind.ApplyOnce, GovernorDoubt.NotComplete),
             new GovernorRefusedChange(GovernorRecordKind.GamePriority, Failure: new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)),
-            new GovernorSkippedSession(Guid.Parse("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f"), failure),
             new GovernorDamagedRules(2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
-            new GovernorStartFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501))),
+            new GovernorStartFailed(Failure: new(GovernorException.InvalidDataException, unchecked((int)0x80131501))),
             new GovernorCheckFailed(2, new(GovernorException.Win32Exception, unchecked((int)0x80004005), 5)),
             new GovernorOwnershipUnread(3, 812, failure, failure, 1, 2),
             new GovernorDamagedRulesSkipped(1),
+            new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
         ];
-        var current = records.Select(record => GovernorLog.Line(record, stamp)).ToArray();
         var prefix = stamp.ToString("o") + " ";
+        string Skipped(string ruleId) => prefix + @"Skipped a game session that could not be read: {""ruleId"":""" + ruleId + @""",""failure"":{""exception"":""IOException"",""hResult"":-2147024864,""win32Error"":32}}";
+        var current = records.Select(record => GovernorLog.Line(record, stamp)).Append(Skipped("00000000000000000000000000000000")).ToList();
+        current.Insert(4, Skipped("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f"));
         string[] legacy =
         [
             prefix + @"Checked a matching process: {""processId"":4242,""created"":""133456789012345678"",""check"":7,""firstCheck"":6,""firstCheckStarted"":1,""beforeFirstCheckStarted"":0,""applied"":[""C:\\Users\\Carol\\game.exe on QUILL-RIG9""],""refused"":{},""started"":1,""processorSeconds"":0.5}",
@@ -1436,6 +1438,7 @@ static class BugReportChecks
             current[1].Replace(@"""keptRules"":3,""discardedWorkerState"":true", @"""keptRules"":0,""discardedWorkerState"":false", StringComparison.Ordinal),
             current[8].Replace(@"""attempts"":3", @"""attempts"":0", StringComparison.Ordinal),
             current[3].Replace(@"""win32Error"":5", @"""win32Error"":6", StringComparison.Ordinal),
+            current[4].Replace("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", "Carol", StringComparison.Ordinal),
         ];
         var torn = current[5][40..];
         check(current.All(line => GovernorLog.Parse(line) is not null) && legacy.Concat(forged).Append(torn).Append(current[0][..^1]).All(line => GovernorLog.Parse(line) is null),
@@ -1449,7 +1452,7 @@ static class BugReportChecks
             File.WriteAllText(governor + ".1", Lines(new[] { torn }.Concat(rotatedKept.Take(2)).Append(legacy[6]).Concat(rotatedKept.Skip(2)).Append(legacy[7])));
             File.WriteAllText(governor, Lines(activeKept.Take(3).Concat(legacy).Concat(forged).Concat(activeKept.Skip(3)), "\r\n") + current[9]);
             File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-07 10:00:00 [backend] Process rules page opened" + Environment.NewLine);
-            const string Notes = "governor.log: 26 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
+            const string Notes = "governor.log: 27 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
             void Verify(string path, string flow, string extra = "")
             {
                 using var zip = ZipFile.OpenRead(path);
@@ -1491,15 +1494,24 @@ static class BugReportChecks
             {
                 var tail = Entry(zip, "governor/governor.log") ?? "";
                 check(Logged(zip) <= Budget && tail.Length > 0 && full.EndsWith(tail, StringComparison.Ordinal) && tail.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).All(line => GovernorLog.Parse(line) is not null)
-                    && Entry(zip, "governor/notes.txt") == "governor.log: 1 lines left out because they are not governor records.\ngovernor.log.1 was not found.\n",
+                    && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log: 1 lines left out because they are not governor records.\ngovernor.log.1 was not found.\n",
                     "With the log budget nearly spent, the governor log still sends only whole current records and the notes, and everything stays within the shared limit");
             }
             var refusals = ProcessTarget.ControlNames.ToDictionary(name => name, _ => new GovernorRefusal(12, 133456789012345678, 133456789012345678));
             File.WriteAllText(governor, full + GovernorLog.Line(new GovernorCheck(4242, "133456789012345678", 7, 6, 133456789012340000, 133456789012330000, [], refusals, 1500, 0.25), stamp) + "\r\n");
             File.WriteAllText(Path.Combine(logs, "app.log"), Filler(Budget - 556));
             using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
-                check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") == "" && Entry(zip, "governor/notes.txt") == "governor.log.1 was not found.\n",
-                    "A governor log tail cut inside a record starts at the next whole record and the cut part is not counted as left out");
+                check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "A governor log tail cut inside a record starts at the next whole record, the cut part is not counted as left out and the notes say the log was cut");
+            var single = new string('a', (int)Budget + 1);
+            File.WriteAllText(Path.Combine(logs, "app.log"), single);
+            File.WriteAllText(governor, full);
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+            {
+                check(Entry(zip, "logs/app.log") == single[^(int)(Budget - 256)..], "A one-line app log longer than its share keeps its newest bytes, as before");
+                check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was left out to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "With the log budget spent, the notes say the governor log was left out and no empty governor entry is added");
+            }
         }
         finally
         {

@@ -432,13 +432,20 @@ function Test-ScenarioClaimsLogTwoWriters {
     [IO.Directory]::CreateDirectory($logs)|Out-Null
     $log=Join-Path $logs 'governor.log'
     $pause=Join-Path $logs 'rotate-pause.request'
-    $ready=Join-Path $script:scenarioRoot ('ready-'+[Guid]::NewGuid().ToString('N'))
+    $busy=Join-Path $logs 'write-busy.signal'
     $seeded='2026-12-07T10:00:00.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":9}'+"`r`n"
     $seeded=$seeded*2400
-    [IO.File]::WriteAllText($log,$seeded)
-    [IO.File]::WriteAllText($pause,'1000')
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+if($first -ceq 'PowerShell'){
+    Set-PSBreakpoint -Variable stream -Mode Write -Action {
+        if(-not (Test-Path -LiteralPath $heldPath)){
+            [IO.File]::WriteAllText($heldPath,'')
+            $wait=[Diagnostics.Stopwatch]::StartNew()
+            while(-not (Test-Path -LiteralPath $busyPath) -and $wait.Elapsed.TotalSeconds -lt 60){Start-Sleep -Milliseconds 5}
+        }
+    }|Out-Null
+}
 [IO.File]::WriteAllText($readyPath,'')
 $clock=[Diagnostics.Stopwatch]::StartNew()
 while((Test-Path -LiteralPath $pausePath) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 5}
@@ -446,20 +453,29 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
 $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketException]::new(10061)|ForEach-Object {ConvertTo-RooIndustriesGovernorFailure $_})
 [IO.File]::WriteAllText($resultPath,(@{exceptions=$script:RooIndustriesGovernorLogExceptions;mapped=$mapped}|ConvertTo-Json -Compress -Depth 4))
 '@
-    $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause}
-    try {
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while(-not (Test-Path -LiteralPath $ready)){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The PowerShell writer did not start.'};Start-Sleep -Milliseconds 10}
-        Core 'governor-log-write' @{} $script:claimsRules|Out-Null
-    } finally {[IO.File]::Delete($pause)}
-    $result=Wait-ClaimsChild $child
-    $read=Core 'governor-log-read' @{} $script:claimsRules
-    $lines=@([IO.File]::ReadAllLines($log))
-    Note 'twoWriters' ([ordered]@{log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;mapped=$result.mapped})
-    Assert ([IO.File]::ReadAllText($log+'.1') -ceq $seeded) 'Two writers meeting a full log rotate it once and the previous log is kept whole'
-    $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
-    Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
-        $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2}' -and $read.leftOut -eq 0) 'The writer that waited for the busy log still adds its record next to the other one'
+    foreach($first in @('App','PowerShell')){
+        [IO.File]::WriteAllText($log,$seeded)
+        [IO.File]::WriteAllText($log+'.1','2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")
+        if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
+        if($first -ceq 'App'){[IO.File]::WriteAllText($pause,'1000')}
+        $ready=Join-Path $script:scenarioRoot ('ready-'+[Guid]::NewGuid().ToString('N'))
+        $held=Join-Path $script:scenarioRoot ('held-'+[Guid]::NewGuid().ToString('N'))
+        $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause;heldPath=$held;busyPath=$busy;first=$first}
+        try {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while(-not (Test-Path -LiteralPath $(if($first -ceq 'App'){$ready}else{$held}))){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The PowerShell writer did not start.'};Start-Sleep -Milliseconds 10}
+            Core 'governor-log-write' @{} $script:claimsRules|Out-Null
+        } finally {[IO.File]::Delete($pause)}
+        $result=Wait-ClaimsChild $child
+        $read=Core 'governor-log-read' @{} $script:claimsRules
+        $lines=@([IO.File]::ReadAllLines($log))
+        Note ('twoWriters'+$first) ([ordered]@{log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;appWaited=(Test-Path -LiteralPath $busy);mapped=$result.mapped})
+        Assert ([IO.File]::ReadAllText($log+'.1') -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
+        $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
+        Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
+            $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
+        if($first -ceq 'PowerShell'){Assert (Test-Path -LiteralPath $busy) 'The app writer found the log busy while the PowerShell writer held it'}
+    }
     Assert ((@($result.exceptions) -join ',') -ceq (@($read.exceptions) -join ',')) 'The PowerShell writer and the app use the same list of failure types'
     Assert ((@($result.mapped|ForEach-Object {[string]$_.exception+' '+$_.win32Error}) -join ',') -ceq 'OperationCanceledException ,Win32Exception 10061') 'A failure type the list does not name is logged as its nearest listed type'
 }
