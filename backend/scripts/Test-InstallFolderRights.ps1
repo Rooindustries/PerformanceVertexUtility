@@ -112,18 +112,24 @@ function New-Scheduler {
 function Step-Wizard($Process){
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $element=[Windows.Automation.AutomationElement]
-    $deadline=[DateTime]::UtcNow.AddMinutes(5)
+    $deadline=[DateTime]::UtcNow.AddMinutes(3)
+    $seen=''
     while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
         Start-Sleep -Milliseconds 500
         $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
-        if(-not $window){continue}
+        if(-not $window){$seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name}) -join ', ');continue}
         $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
-        foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled -and $_.Current.IsOffscreen -eq $false})){
+        $seen='wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
+        foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled})){
             $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
             if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
         }
-        $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.IsOffscreen -eq $false -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
+        $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
         if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    }
+    if(-not $Process.HasExited){
+        & taskkill.exe /PID $Process.Id /T /F|Out-Null
+        throw ('The wizard did not finish; last seen '+$seen)
     }
 }
 function Install([string]$Setup,[string]$App,[string]$Label,[switch]$Updater,[switch]$Wizard){
@@ -192,13 +198,13 @@ function Start-Worker([string]$App){
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
-    $run=Install $oldSetup $Old ($Label+'-older')
-    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit)}
+    $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
+    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Select-Object -Last 12) -join ' '))}
     $task=Register-Governor $Old
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $acl=(Get-Acl -LiteralPath $Old).Sddl
     $before=Snapshot $Old
-    $run=Install $govSetup $Dir ($Label+'-upgrade') -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')
+    $run=Install $govSetup $Dir ($Label+'-'+$Mode) -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')
     $payload=Join-Path $default 'payload.txt'
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 1 governor tasks*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' ')
