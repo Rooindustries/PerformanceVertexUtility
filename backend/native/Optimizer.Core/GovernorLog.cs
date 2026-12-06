@@ -112,7 +112,7 @@ public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRec
 public sealed record GovernorSessionConflict(Guid RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
 {
     internal override bool Valid => Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
-        && Controls.Order(StringComparer.Ordinal).Distinct().SequenceEqual(Controls) && Failure is null or { Valid: true };
+        && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
 }
 
 public static class GovernorLog
