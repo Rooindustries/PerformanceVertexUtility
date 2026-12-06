@@ -169,12 +169,12 @@ try {
         if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
     }
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
-    $appMarker=New-Marker 'RooAppMarker'
+    $appMarker=New-Marker 'RooIndustriesAppMarker'
     if($problem=Get-RooIndustriesInstallFolderProblem $parent -Protect){throw ('The custom drive folder could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
     Section 'parity' {Test-Parity}
-    $hostMarker=New-Marker 'RooHostMarker'
+    $hostMarker=New-Marker 'RooIndustriesHostMarker'
     $older=Join-Path $work 'older'
     New-Item -ItemType Directory -Path $older|Out-Null
     & git -C $Source fetch --quiet --depth 1 origin $main
@@ -289,8 +289,8 @@ try {
     [IO.File]::WriteAllText($commands,('create vdisk file="'+$script:vhd+'" maximum=64 type=expandable'+"`r`nselect vdisk file=`""+$script:vhd+"`"`r`nattach vdisk`r`nconvert mbr`r`ncreate partition primary`r`nformat fs=exfat quick label=ROOX`r`nassign letter="+$letter[0]+"`r`n"))
     $text=& diskpart.exe /s $commands|Out-String
     if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
-    $run=Install $newSetup ($letter+'\Roo') 'exfat'
-    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\Roo because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
+    $run=Install $newSetup ($letter+'\RooIndustries') 'exfat'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\RooIndustries because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
     }
 
     Section 'clm' {
