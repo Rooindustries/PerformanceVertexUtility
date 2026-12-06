@@ -93,7 +93,7 @@ public sealed record ApplicationCleanupRegistrations
 
     private static void Delete(string path)
     {
-        try { File.Delete(path); }
+        try { OperationFiles.Delete<ApplicationCleanupRegistrations>(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
