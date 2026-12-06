@@ -365,7 +365,7 @@ try {
         Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*the scheduled tasks, shortcuts and uninstall entry were removed*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*') 'Uninstall from a folder a standard user changed runs nothing from it and says why' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
         Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and (Test-Path -LiteralPath (Join-Path $failing 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'
         Check ($had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and -not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'That uninstall removes the scheduled tasks, shortcuts and uninstall entry' ([string]$had)
-        $left=Left $families
+        $left=@(Left $families)
         Check ($left.Count -eq 1 -and $left[0] -like 'Other Vendor Updater *') 'That uninstall removes every task of the app under its current and earlier names and keeps the task of another program' ($left -join ', ')
     } finally {if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
     $whole=Join-Path $parent 'whole'
@@ -439,7 +439,7 @@ try {
     Check ($protectedExit -eq 0 -and $written) 'In Constrained Language the installed governor setup uses the state folder of a protected install' $protected
     Check ($outcome -eq 'created' -and $changedExit -ne 0 -and ($changed -replace '\s') -like ('*becauseitsinstallfolderisnotprotected('+$app+'\backend*') -and -not (Test-Path -LiteralPath $state)) 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason' $changed
     Check ($removal.exit -eq 0 -and $removed -like '*Governor removal finished with exit code 0*') 'In Constrained Language uninstall removes the governor' (($removed -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
-    $left=Left $families
+    $left=@(Left $families)
     Check ($refusedInstall.exit -eq 0 -and $refusedLog -like ('*Uninstall ran nothing from '+$refused+' because it is not protected*') -and $left.Count -eq 1 -and $left[0] -like 'Other Vendor Updater *') 'In Constrained Language a refused uninstall removes every task of the app and keeps the task of another program' ([string]$refusedInstall.exit+' '+($left -join ', ')+' '+(($refusedLog -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*task*'}) -join ' '))
     $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
     Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
