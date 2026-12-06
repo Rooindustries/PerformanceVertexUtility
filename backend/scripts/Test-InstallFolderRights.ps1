@@ -126,8 +126,8 @@ function Test-Parity {
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
     $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
     $path=& $case 'rootdeny';Grant $path (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'a deny entry on the folder itself' $false
-    $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$saved=Get-Acl -LiteralPath $file;$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
-    try {Parity $path 'a file administrators cannot open' $false} finally {[IO.File]::SetAccessControl($file,$saved)}
+    $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
+    try {Parity $path 'a file administrators cannot open' $false} finally {& icacls.exe $file /reset /Q|Out-Null}
     $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
     $path=& $case 'inherits';$acl=Get-Acl -LiteralPath $path;$acl.SetAccessRuleProtection($false,$true);Set-Acl -LiteralPath $path -AclObject $acl;Parity $path 'a folder that inherits permissions' $false
     $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
