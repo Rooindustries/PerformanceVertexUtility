@@ -82,6 +82,17 @@ public sealed class ProtectedSessions
     private static string BootPath(string root) => Path.Combine(Path.GetFullPath(root), "boot.json");
     private static string CancelPath(string root) => Path.Combine(Path.GetFullPath(root), "start-cancelled.json");
     private static string FailurePath(string root) => Path.Combine(Path.GetFullPath(root), "worker-error.json");
+    public static void SaveFailure<T>(string path, T failure)
+    {
+#if GOVERNOR_TEST_HOOKS
+        if (File.Exists(path + ".pause"))
+        {
+            File.WriteAllText(path + ".paused", "");
+            for (var until = DateTime.UtcNow.AddSeconds(30); File.Exists(path + ".pause") && DateTime.UtcNow < until;) Thread.Sleep(20);
+        }
+#endif
+        OperationFiles.Write(path, failure);
+    }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
     // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
@@ -89,7 +100,8 @@ public sealed class ProtectedSessions
     private static bool Starting(string root)
     {
         if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
-        return ScheduledTasks.CanRun(StartTaskName(root)) is not false || ScheduledTasks.CanRun(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
+        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root));
+        return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false || current is not false;
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     private static readonly string[] StartupFields = ["cpuPriority", "ioPriority", "memoryPriority"];
@@ -498,6 +510,7 @@ public sealed class ProtectedSessions
                         var inherited = field.Name == "ioPriority" && ProcessTarget.Equivalent(field.Name, field.Observed.Require(), desired) ? InheritedOriginal(state, identity, target, desired) : null;
                         if (field.Name == "ioPriority" && RuntimeIo(field.Name, desired) && inherited is null) using (new PrivilegeScope("High I/O priority", "SeIncreaseBasePriorityPrivilege")) { }
                         var folder = Path.Combine(root, "games", identity.ProcessId + "-" + identity.CreationTimeFileTimeUtc, field.Name);
+                        using var folderLease = OperationsFolder.LeaseFolder(folder);
                         var path = Path.Combine(folder, "preview.json");
                         var preview = controls.Preview(processId, new() { [field.Name] = desired });
                         if (inherited is not null) preview = preview with { Original = new(preview.Original, StringComparer.Ordinal) { [field.Name] = inherited } };
@@ -618,7 +631,9 @@ public sealed class ProtectedSessions
                     var saved = OperationFiles.Read<ProcessControlJournal>(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
                     if (saved.Preview.Desired.Count != 1 || !saved.Preview.Desired.TryGetValue(field.Name, out var savedDesired) || !ProcessTarget.Equivalent(field.Name, savedDesired, state.Preview.Controls[field.Name])) throw new InvalidDataException("Native recovery belongs to another control.");
                     var retained = field.Name is "gpuPriority" or "ioPriority" ? gpuHandles?.Find(game.Identity) : null;
-                    var result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;
+                    ProcessControlJournal result;
+                    using (OperationsFolder.LeaseContaining(field.JournalPath!)) result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!);
+                    field.Status = result.Status;
                     var last = result.Changes.Single(change => change.Name == field.Name);
                     if (result.Status == "restored" && last.Status == "unchanged") field.Status = "leftAsIs";
                     field.Observed = last.Observed is { } observed ? ControlRead.From(observed) : null; field.Error = last.Error; if (result.Status is not ("restored" or "expired")) errors.Add("Native restoration needs reconciliation: " + field.Name); }

@@ -6,7 +6,7 @@ namespace RooIndustries.Optimizer;
 
 internal static class ScheduledTasks
 {
-    public static bool? CanRun(string name)
+    public static bool? CanRunElseRemove(string name)
     {
         object? scheduler = null, folder = null, task = null;
         try
@@ -15,7 +15,10 @@ internal static class ScheduledTasks
             Call(scheduler, "Connect");
             folder = Call(scheduler, "GetFolder", @"\")!;
             task = Call(folder, "GetTask", name);
-            return task is not null && (Get(task, "State") is 2 or 4 || Get(task, "LastTaskResult") is 0x41303);
+            if (task is null) return false;
+            if (Get(task, "State") is 2 or 4 || Get(task, "State") is 3 && Get(task, "LastTaskResult") is 0x41303) return true;
+            Call(folder, "DeleteTask", name, 0);
+            return false;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException || error is COMException { HResult: unchecked((int)0x80070002) or unchecked((int)0x80070003) }) { return false; }
         catch (Exception error) when (error is COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeLoadException) { return null; }
