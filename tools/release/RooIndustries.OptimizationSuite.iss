@@ -373,7 +373,7 @@ begin
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
   end;
-  if Result and LoadStringFromFile(LogPath, Output) then Log(String(Output));
+  if LoadStringFromFile(LogPath, Output) then Log(String(Output));
   Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
 end;
 
