@@ -36,6 +36,13 @@
       "reason": "Windows system-directory path fixture stored as a registry AppData value; keep the exact input to the redirected-folder refusal."
     },
     {
+      "text": "Roo(Industries)?OptimizationSuite",
+      "files": [
+        "tools/release/RooIndustries.OptimizationSuite.iss"
+      ],
+      "reason": "Uninstall on a refused folder removes scheduled tasks under the current and the legacy prefix by name, without running anything from the folder."
+    },
+    {
       "text": "'Roo'",
       "files": [
         "tools/validation/Governor/Test-GovernorInstalled.ps1"
