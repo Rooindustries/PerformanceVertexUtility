@@ -87,8 +87,13 @@ public static class GovernorLog
             var log = Open(path);
             if (log?.Length > Limit)
             {
-                try { if (!Rotate(log.SafeFileHandle, path + ".1")) return; }
-                finally { log.Dispose(); }
+                log.Dispose();
+                try
+                {
+                    using var live = Open(path, forDelete: true);
+                    if (live is null || !Rotate(live.SafeFileHandle, path + ".1")) return;
+                }
+                catch (IOException error) when ((error.HResult & 0xffff) == 32) { }
                 log = Open(path);
             }
             if (log is null) return;
@@ -112,9 +117,9 @@ public static class GovernorLog
         return OperationFiles.Rename(live, archive, OperationFiles.RenameInfo, 0);
     }
 
-    private static FileStream? Open(string path)
+    private static FileStream? Open(string path, bool forDelete = false)
     {
-        var handle = NativeFiles.OpenAppend(path);
+        var handle = NativeFiles.OpenAppend(path, forDelete);
         try
         {
             if (NativeFiles.Info(handle).Links == 1 && PolicyRootSecurity.AdministratorOnlyEntry(handle, path, false)) return new FileStream(handle, FileAccess.Write);
