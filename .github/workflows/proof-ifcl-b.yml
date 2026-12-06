@@ -43,7 +43,7 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
         run: |
-          git checkout 3e05966bc21dc7d3fbf9c387652ecad16155921d -- backend/native backend/scripts tools/release
+          git checkout cf0d178aa5d81021d962ba76ff8c3d5c4abf8bf1 -- backend/native backend/scripts tools/release
           git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
@@ -54,7 +54,7 @@ jobs:
         run: |
           $text=Get-Content before-out.txt -Raw
           Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
-          foreach($expect in 'FAIL The silent move deletes the old folder without administrator rights','FAIL The updater move deletes the old folder without administrator rights','FAIL That uninstall deletes the folder it ran nothing from','FAIL A folder swapped for a link while that uninstall deletes','FAIL That retry deletes the folder the install moved from'){if(-not $text.Contains($expect)){throw ('Not red on 3e05966b: '+$expect)}}
+          foreach($expect in 'FAIL The silent move deletes the old folder without administrator rights','FAIL The updater move deletes the old folder without administrator rights','FAIL That uninstall deletes the folder it ran nothing from','FAIL A folder swapped for a link while that uninstall deletes','FAIL That retry deletes the folder the install moved from'){if(-not $text.Contains($expect)){throw ('Not red on cf0d178a: '+$expect)}}
   faults:
     runs-on: windows-2025
     timeout-minutes: 60
