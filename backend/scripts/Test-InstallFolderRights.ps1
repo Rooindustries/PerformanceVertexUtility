@@ -189,12 +189,9 @@ $script:held=@()
 $script:vhd=''
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
-    $hostDir=Join-Path $Source 'backend\bin\optimizer'
-    if(-not (Test-Path -LiteralPath (Join-Path $hostDir 'Optimizer.Host.exe'))){
-        $hostDir=Join-Path $work 'host'
-        & (Join-Path $Source 'backend\scripts\Build-OptimizerHost.ps1') -OutputPath $hostDir|Out-Host
-        if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
-    }
+    $hostDir=Join-Path $work 'host'
+    & dotnet.exe publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $hostDir -p:UseSharedCompilation=false|Out-Host
+    if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
     $appMarker=New-Marker 'RooIndustriesAppMarker'
     $flipHost=Join-Path $work 'flip-host'
@@ -425,7 +422,7 @@ try {
     $kept=& $program
     $run=Install $govSetup $trusted 'trusted-rollback'
     $now=@(Wait-Worker $trusted $old)
-    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and (& $program) -ceq $kept) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
+    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and (& $program) -ceq $kept -and @((Get-ScheduledTask -TaskName $governor.task).Actions)[0].Arguments -like ('*"'+$trusted+'\backend\scripts\Start-RooIndustriesHelper.cmd"*')) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
     Unregister-ScheduledTask -TaskName $governor.task -Confirm:$false
     foreach($worker in $now){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     $untrusted=Join-Path $parent 'untrusted'
