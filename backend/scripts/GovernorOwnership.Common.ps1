@@ -48,7 +48,6 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
 
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
-    if(-not (Test-Path -LiteralPath $root)){return}
     try {
         $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         $hostDirectory=Join-Path $repo 'backend\bin\optimizer'

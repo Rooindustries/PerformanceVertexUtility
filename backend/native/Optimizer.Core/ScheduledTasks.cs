@@ -6,7 +6,7 @@ namespace RooIndustries.Optimizer;
 
 internal static class ScheduledTasks
 {
-    public static bool? CanRunElseRemove(string name)
+    public static bool? CanRunElseRemove(string name, bool remove, bool ended)
     {
         object? scheduler = null, folder = null, task = null;
         try
@@ -17,7 +17,8 @@ internal static class ScheduledTasks
             task = Call(folder, "GetTask", name);
             if (task is null) return false;
             var state = Get(task, "State");
-            if (state is 2 or 4 || state is 3 && Get(task, "LastTaskResult") is 0x41303) return true;
+            if (!ended && (state is 2 or 4 || state is 3 && Get(task, "LastTaskResult") is 0x41303)) return true;
+            if (!remove) return false;
             try { Call(folder, "DeleteTask", name, 0); }
             catch (Exception error) when (error is COMException or UnauthorizedAccessException) { }
             return false;
