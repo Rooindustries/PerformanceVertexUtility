@@ -105,9 +105,12 @@ var
   InstallFolderTrusted: Boolean;
   InstallFolderClean: Boolean;
   InstallPins: array of THandle;
+  PayloadExtracted: Boolean;
+  OldInstallFolder: String;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
+function GetFinalPathNameByHandle(Handle: Integer; Buffer: String; Size, Flags: DWORD): DWORD; external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -182,7 +185,7 @@ begin
   Result := True;
 end;
 
-function CheckInstallFolder(const HostExe: String; const Protect: Boolean; var Problem: String): Boolean;
+function CheckInstallFolder(const HostExe, Folder, Option: String; var Problem: String): Boolean;
 var
   Code: DWORD;
   Arguments, Report: String;
@@ -190,9 +193,7 @@ var
 begin
   Report := ExpandConstant('{tmp}\install-folder.txt');
   DeleteFile(Report);
-  Arguments := '--install-folder "' + ExpandConstant('{app}') + '" "' + Report + '"';
-  if Protect then
-    Arguments := Arguments + ' --protect';
+  Arguments := '--install-folder "' + Folder + '" "' + Report + '"' + Option;
   Code := 1;
   try
     Result := RunBounded(HostExe, Arguments, ExpandConstant('{tmp}'), GovernorSetupTimeout, Code) and (Code = 0);
@@ -245,11 +246,14 @@ function ExtractPayloadHost: Boolean;
 var
   Started: DWORD;
 begin
+  Result := PayloadExtracted;
+  if Result then exit;
   Started := GetTickCount;
   try
     ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
     ExtractTemporaryFiles('{app}\backend\profiles\protected-processes.json');
     Result := True;
+    PayloadExtracted := True;
   except
     Log('Setup could not unpack its helper: ' + GetExceptionMessage);
     Result := False;
@@ -263,11 +267,11 @@ var
 begin
   Problem := 'setup could not check it';
   HostExe := PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe';
-  Result := CheckInstallFolder(HostExe, True, Problem);
-  InstallFolderClean := Result and (Problem = '');
+  Result := CheckInstallFolder(HostExe, ExpandConstant('{app}'), ' --protect', Problem);
+  InstallFolderClean := Result and (Problem = '') and (OldInstallFolder = '');
   if Result and not InstallFolderClean then
     Log('Setup protected ' + ExpandConstant('{app}') + ' and runs none of its old files, because ' + Problem + '.');
-  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
+  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, ExpandConstant('{app}'), '', Problem);
   InstallFolderTrusted := Result;
   if Result or (SetupFolderRefusal <> '') then exit;
   SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it.';
@@ -305,7 +309,7 @@ begin
     Log('The copied setup folder helper did not match the installer.');
 end;
 
-function RunGovernorSetup(const Action, HostRoot: String): Boolean;
+function RunGovernorSetup(const Action, AppRoot, HostRoot: String): Boolean;
 var
   Code: DWORD;
   LogPath, HostArgument: String;
@@ -319,7 +323,7 @@ begin
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
-      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostArgument,
+      ' -AppRoot "' + AppRoot + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostArgument,
       SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
@@ -331,10 +335,69 @@ end;
 
 // While saved launch settings are on, a copy of the app runs without a window and holds the app's files.
 // Setup ends that copy before it replaces them and starts it again afterwards.
-function CloseSavedSettingsCopy(): Boolean;
+function CloseSavedSettingsCopy(const AppRoot: String): Boolean;
 begin
-  Result := CloseWindowlessCopy(ExpandConstant('{app}\app\{#AppExe}'));
+  Result := CloseWindowlessCopy(AppRoot + '\app\{#AppExe}');
   if Result then Log('Closed the app running without a window for saved launch settings.');
+end;
+
+function FinalPath(const Path: String): String;
+var
+  Handle: Integer;
+  Size: DWORD;
+begin
+  Result := Path;
+  Handle := CreateFile(Path, 0, 7, 0, 3, $02000000, 0);
+  if Handle = -1 then exit;
+  SetLength(Result, 32768);
+  Size := GetFinalPathNameByHandle(Handle, Result, 32768, 0);
+  CloseHandle(Handle);
+  if (Size = 0) or (Size >= 32768) then
+    Result := ''
+  else
+  begin
+    SetLength(Result, Size);
+    if Copy(Result, 1, 8) = '\\?\UNC\' then
+      Result := '\' + Copy(Result, 8, Length(Result))
+    else if Copy(Result, 1, 4) = '\\?\' then
+      Result := Copy(Result, 5, Length(Result));
+  end;
+end;
+
+function Overlaps(const Left, Right: String): Boolean;
+begin
+  Result := (Pos(Uppercase(AddBackslash(Left)), Uppercase(AddBackslash(Right))) = 1) or (Pos(Uppercase(AddBackslash(Right)), Uppercase(AddBackslash(Left))) = 1);
+end;
+
+procedure ChooseInstallFolder;
+var
+  Registered, Problem, Target, Physical: String;
+begin
+  if not RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1', 'Inno Setup: App Path', Registered) or (Registered = '') then
+    exit;
+  Problem := 'setup could not check it';
+  SetupInstallFolder := Registered;
+  if (ExtractPayloadHost and CheckInstallFolder(PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe', Registered, ' --protectable', Problem)) or (SetupFolderRefusal <> '') then
+    exit;
+  Target := ExpandConstant('{autopf}\Roo Industries\Optimization Suite');
+  Physical := FinalPath(Registered);
+  if Physical = '' then
+    SetupFolderRefusal := 'Setup will not move the install from ' + Registered + ', which is not protected (' + Problem + '), because Windows could not say where that folder is.'
+  else if Overlaps(Registered, Target) or Overlaps(Physical, Target) then
+    SetupFolderRefusal := 'Setup will not move the install from ' + Registered + ', which is not protected (' + Problem + '), because it overlaps the protected folder ' + Target + '.';
+  if SetupFolderRefusal <> '' then
+  begin
+    Log(SetupFolderRefusal);
+    exit;
+  end;
+  OldInstallFolder := Registered;
+  WizardForm.DirEdit.Text := Target;
+  Log('Setup moves the install from ' + Registered + ' to ' + Target + ' and runs nothing from the old folder, because it cannot be protected (' + Problem + ').');
+end;
+
+procedure InitializeWizard;
+begin
+  ChooseInstallFolder;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -342,14 +405,25 @@ var
   Suspended: Boolean;
 begin
   Result := '';
+  if SetupFolderRefusal <> '' then
+  begin
+    Result := SetupFolderRefusal + ' No files were changed.';
+    exit;
+  end;
   SetupInstallFolder := ExpandConstant('{app}');
-  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
+  if OldInstallFolder <> '' then
+    SavedSettingsCopyClosed := CloseSavedSettingsCopy(OldInstallFolder)
+  else
+    SavedSettingsCopyClosed := CloseSavedSettingsCopy(SetupInstallFolder);
   if not (ExtractPayloadHost and PrepareSetupFolder) then
   begin
     Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
     exit;
   end;
-  Suspended := RunGovernorSetup('Suspend', PayloadRoot);
+  if OldInstallFolder <> '' then
+    Suspended := RunGovernorSetup('Suspend', OldInstallFolder, PayloadRoot)
+  else
+    Suspended := RunGovernorSetup('Suspend', SetupInstallFolder, PayloadRoot);
   if not Suspended and (SetupFolderRefusal <> '') then
   begin
     Result := SetupFolderRefusal + ' No files were changed.';
@@ -370,7 +444,7 @@ begin
   if (CurStep = ssPostInstall) and GovernorSuspended then
   begin
     GovernorResumed := True;
-    if not RunGovernorSetup('Resume', '') then
+    if not RunGovernorSetup('Resume', ExpandConstant('{app}'), '') then
       Log('The Governor could not be started again. Open the app and press Start governor.');
   end;
 end;
@@ -381,7 +455,9 @@ var
   Code: Integer;
 begin
   if GovernorSuspended and not GovernorResumed and InstallFolderClean then
-    RunGovernorSetup('Resume', PayloadRoot)
+    RunGovernorSetup('Resume', ExpandConstant('{app}'), PayloadRoot)
+  else if GovernorSuspended and not GovernorResumed and (OldInstallFolder <> '') then
+    Log('The Governor stays suspended because ' + OldInstallFolder + ' is not protected and the move to ' + ExpandConstant('{app}') + ' did not finish, so setup does not start its old files again. Install again, then press Start governor in the app.')
   else if GovernorSuspended and not GovernorResumed then
     Log('The Governor stays suspended because ' + ExpandConstant('{app}') + ' was not protected when setup started, so setup does not start its old files again. Install again, then press Start governor in the app.');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
@@ -429,7 +505,7 @@ begin
   begin
     SetupInstallFolder := ExpandConstant('{app}');
     Problem := 'setup could not check it';
-    if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, Problem)) then
+    if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), ExpandConstant('{app}'), '', Problem)) then
     begin
       UnpinInstallFolder;
       Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. Only the installed files are removed.');
