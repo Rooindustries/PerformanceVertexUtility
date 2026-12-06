@@ -760,6 +760,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    RegDeleteValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom');
     UninstallData := ChangeFileExt(ExpandConstant('{uninstallexe}'), '.dat');
     SetupInstallFolder := ExpandConstant('{app}');
     Problem := 'setup could not check it';

@@ -237,6 +237,22 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$saved
     Register-ScheduledTask -TaskName $saved -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
+    $session=Join-Path $work ('session-'+$Mode)
+    New-Item -ItemType Directory -Force -Path $session|Out-Null
+    $request=Join-Path $session 'worker-request.json'
+    [IO.File]::WriteAllText($request,(@{schemaVersion=1;repoRoot=$Old;sessionRoot=$session;confirm=$true}|ConvertTo-Json))
+    $protected='Roo Industries Protected Session '+$id+$Mode
+    $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $Old 'backend\scripts'
+    try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $Old 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe') @('run',$request) (Join-Path $Old 'backend\bin\optimizer\session')}
+    finally {$script:RooIndustriesScriptsRoot=$scripts}
+    $script:tasks+=$protected
+    Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
+    $other=(Get-LocalUser -Name $user).SID.Value
+    $otherRoot=Join-Path $work ('other-rules-'+$Mode)
+    New-Item -ItemType Directory -Force -Path $otherRoot|Out-Null
+    $secured=(@((@{schemaVersion=1;policyRoot=$otherRoot;userSid=$other;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
+    if($secured.status -ne 'completed'){throw ('The rules folder of another Windows user was not secured: '+$secured.error.message)}
+    $otherTask=Register-Governor $Old $other $otherRoot
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
@@ -264,21 +280,23 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
-    Check ($run.log -like '*Suspended 1 governor tasks*') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (Governor-Lines $run)
-    foreach($family in @(@{name=$task;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$env:LOCALAPPDATA;folder=$default+'\backend\bin\optimizer'},@{name=$saved;program=$default+'\app\RooIndustries.OptimizationSuite.App.exe?--saved-settings';folder=$default+'\app'})){
+    Check ($run.log -like '*Suspended 2 governor tasks*') ('The '+$Mode+' upgrade suspends the governors of both Windows users in the old folder '+$Label) (Governor-Lines $run)
+    foreach($family in @(@{name=$task;sid=$me;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$env:LOCALAPPDATA;folder=$default+'\backend\bin\optimizer'},@{name=$otherTask;sid=$other;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$otherRoot+'\worker-request.json';folder=$default+'\backend\bin\optimizer'},@{name=$saved;sid=$me;program=$default+'\app\RooIndustries.OptimizationSuite.App.exe?--saved-settings';folder=$default+'\app'},@{name=$protected;sid=$me;program=$default+'\backend\bin\optimizer\session\RooIndustries.SessionHost.exe?run?'+$request;folder=$default+'\backend\bin\optimizer\session'})){
         $now=Get-ScheduledTask -TaskName $family.name -ErrorAction SilentlyContinue
         $action=@($now.Actions)[0]
         $shown=[string]$now.State+' '+$now.Principal.UserId+' '+$action.Execute+' '+$action.Arguments+' '+$action.WorkingDirectory
-        Check ($now -and $now.State -ne 'Disabled' -and @($now.Actions).Count -eq 1 -and $action.Execute -ieq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and $action.Arguments -like ('*"'+$default+'\backend\scripts\Start-RooIndustriesHelper.cmd" " ?'+$family.program+'*') -and $action.WorkingDirectory -ieq $family.folder -and ([Security.Principal.NTAccount]$now.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $me -and $shown -notlike ('*'+$Old+'\*')) ('The '+$Mode+' upgrade from '+$Label+' replaces task '+$family.name+' with one that starts the new folder''s program, enabled, as the same user') $shown
+        Check ($now -and $now.State -ne 'Disabled' -and @($now.Actions).Count -eq 1 -and $action.Execute -ieq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and $action.Arguments -like ('*"'+$default+'\backend\scripts\Start-RooIndustriesHelper.cmd" " ?'+$family.program+'*') -and $action.WorkingDirectory -ieq $family.folder -and ([Security.Principal.NTAccount]$now.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $family.sid -and $shown -notlike ('*'+$Old+'\*')) ('The '+$Mode+' upgrade from '+$Label+' replaces task '+$family.name+' with one that starts the new folder''s program, enabled, as the same user') $shown
     }
+    Check ((Get-Content -LiteralPath $request -Raw|ConvertFrom-Json).repoRoot -ieq $default) ('The '+$Mode+' upgrade from '+$Label+' points the protected session request at the new folder') (Get-Content -LiteralPath $request -Raw)
     $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
     Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and $run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
     Check ((Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before) ('The '+$Mode+' upgrade changes neither the permissions nor the files of the old folder '+$Label)
     Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
     Assert-Admin $default ('Moved install '+$Label)
+    Unregister-ScheduledTask -TaskName $protected -Confirm:$false
     Uninstall $default
-    foreach($name in $task,$saved){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
+    foreach($name in $task,$saved,$otherTask){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){

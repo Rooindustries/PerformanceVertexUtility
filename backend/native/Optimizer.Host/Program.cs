@@ -70,6 +70,9 @@ try
         case "timer-refresh-installed":
             RequireConfirmation(request);
             data = new { message = TimerStartupControl.RefreshInstalled() }; break;
+        case "timer-refresh-profiles":
+            RequireConfirmation(request);
+            data = new { messages = TimerStartupControl.RefreshProfiles() }; break;
         case "timer-remove-installed":
             RequireConfirmation(request);
             data = new { messages = TimerStartupControl.RemoveInstalled() }; break;

@@ -762,7 +762,7 @@ switch($Action){
             }
         }
         if($HostRoot -ieq $AppRoot -and (Test-Path -LiteralPath $hostExe)){
-            try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
+            try {foreach($message in @((Invoke-Host 'timer-refresh-profiles' '').messages)){Write-Log ('Timer startup: '+[string]$message)}}
             catch {if($fromRootPath){$failures++};Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }
         if($fromRootPath){Move-OldAppTasks}
