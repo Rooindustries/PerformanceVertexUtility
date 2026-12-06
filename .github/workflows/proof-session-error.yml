@@ -1,0 +1,97 @@
+name: proof-session-error
+on:
+  push:
+    branches: [servi/proof-session-error-10]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [clean, core, gov-clean, old-reused, old-ended, old-lease, fault-outside, fault-race, fault-lease, fault-ended, fault-alive]
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Click tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $arm = '${{ matrix.arm }}'
+          $env:ROO_INDUSTRIES_DOTNET_EXE = (Get-Command dotnet).Source
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $gov = @{
+            'gov-clean' = 'GovernorLog,GovernorLogText,SessionErrorUnderLease,GateRace,RootLease,RenamedMachine,UnreadableSession,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,HostStateUnknownStatus,RuleFileDamagedLogged'
+            'fault-outside' = 'SessionErrorUnderLease'
+          }[$arm]
+          $code = 0
+          if ($gov) {
+            cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure > artifacts\validation\suite.log 2>&1"
+            $code = $LASTEXITCODE
+          } elseif ($arm -in @('core', 'fault-race')) {
+            $runs = if ($arm -eq 'core') { @('backend\scripts\Test-ProcessPolicyWorker.ps1', 'backend\scripts\Test-OptimizerCore.ps1 -Area operation-files', 'backend\scripts\Test-OptimizerCore.ps1 -Area data-folder') } else { @('backend\scripts\Test-OptimizerCore.ps1 -Area operation-files') }
+            foreach ($run in $runs) {
+              "RUN $run" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
+              cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File $run >> artifacts\validation\suite.log 2>&1"
+              "RUN exit $LASTEXITCODE" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
+              if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+            }
+          } else {
+            cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-GameSessionClient.ps1 -Mode session-recovery > artifacts\validation\suite.log 2>&1"
+            $code = $LASTEXITCODE
+          }
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Select-Object -Last 40 | ForEach-Object { "TAIL $_" }
+          $log | Where-Object { $_ -match '^(PASS|FAIL) |Exception|^RUN |unsavedError|crashError|MEASURE (plantedArchive|openParentEntries|textLog|sessionErrorUnderLease)|exitedRunning|gpuStatus|On a drive|exitedLimited|olderRemoveAll|reusedRunning|absentMove|startRace' } | ForEach-Object { "RESULT $_" }
+          "RESULT suite exit $code"
+          $red = @{
+            'old-reused' = @('A finished session whose worker''s process number now belongs to a process the app can''t open')
+            'old-ended' = @('A start whose worker already gave up counts as finished, and reading it removes')
+            'old-lease' = @('A worker whose session folder doesn''t exist yet creates it while holding it')
+            'fault-outside' = @('While the worker saves its reason, its session folder is held')
+            'fault-race' = @('never leaves a saved journal without its sign-in task')
+            'fault-lease' = @('A worker whose session folder doesn''t exist yet creates it while holding it')
+            'fault-ended' = @('A start whose worker already gave up counts as finished, and reading it removes')
+            'fault-alive' = @('A finished session whose worker''s process number now belongs to a process the app can''t open')
+          }[$arm]
+          if (-not $red) {
+            $want = @{
+              'clean' = @('PASS A finished session whose worker''s process number now belongs to a process the app can''t open', 'PASS Uninstall cleanup stops the running session, restores everything and removes every session task, including', 'PASS Earlier restored journals do not block cleanup', 'PASS A start whose worker already gave up counts as finished, and reading it removes', 'PASS A cancelled start counts as finished, and reading it removes', 'PASS A worker whose session folder doesn''t exist yet creates it while holding it', 'PASS A worker whose session folder inside the recovery folder', 'PASS Start of a worker that can''t save its reason', 'PASS A worker that ends abruptly', 'PASS A worker that fails where no governor rules folder exists', 'PASS When Start has already exited and its worker then ends abruptly', 'PASS A session whose per-game folder became a link', 'PASS That session still stops and puts the launcher back', 'PASS Read without administrator rights')
+              'gov-clean' = @('PASS A governor.log.1 planted as a hard link', 'PASS No log folder is created inside a rules folder', 'PASS From Windows PowerShell 5.1', 'PASS While the worker saves its reason', 'PASS Start reports the reason the worker saved', 'PASS A log over 256 KB is moved aside', 'PASS Nothing is written through a governor.log planted as a HardLink')
+              'core' = @('PASS On a drive without handle renames', 'PASS Status with the worker saving its journal at ''before'' never leaves', 'PASS Status with the worker saving its journal at ''read'' never leaves', 'PASS Status with the worker saving its journal at ''lookup'' never leaves', 'PASS Status with the worker saving its journal at ''locked'' never leaves', 'PASS Status with the worker saving its journal at ''decided'' never leaves', 'PASS Status with the worker saving its journal at ''after'' never leaves')
+            }[$arm]
+            $passes = @($want | Where-Object { $p = $_; $log | Where-Object { $_.StartsWith($p) } })
+            $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+            "RESULT new checks passed: $($passes.Count) of $($want.Count), FAIL lines: $($fails.Count)"
+            if ($code -or $passes.Count -ne $want.Count -or $fails.Count) { exit 1 }
+            exit 0
+          }
+          $missing = @($red | Where-Object { $r = $_; -not ($log | Where-Object { $_.Contains($r) -and -not $_.StartsWith('PASS ') }) })
+          "RESULT expected red at: $($red -join ' | '), missing: $($missing.Count)"
+          if ($code -and -not $missing.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
