@@ -72,7 +72,7 @@ function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-O
 
 function Assert-GovernorLogSafe($Read,[string[]]$Private){
     Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
-    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_ -and (Test-HasText $Read.text $_)})
+    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_ -and ((Test-HasText $Read.text $_) -or (Test-HasText $Read.text (ConvertTo-Json ([string]$_) -Compress).Trim('"')))})
     Assert ($found.Count -eq 0) ('The governor log holds no path, file or rule name, PC name or profile'+$(if($found.Count -gt 0){': '+($found -join ', ')}))
 }
 

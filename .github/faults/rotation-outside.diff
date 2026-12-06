@@ -1,0 +1,14 @@
+diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
+index 066121f2f..e49df3e5c 100644
+--- a/backend/native/Optimizer.Core/GovernorLog.cs
++++ b/backend/native/Optimizer.Core/GovernorLog.cs
+@@ -178,8 +178,8 @@ public static class GovernorLog
+             {
+                 try
+                 {
++                    if (new FileInfo(path) is { Exists: true, Length: > Limit } && Rotated(path)) continue;
+                     using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+-                    if (log.Length > Limit && Rotated(path)) continue;
+                     var lead = "";
+                     if (log.Length > 0)
+                     {

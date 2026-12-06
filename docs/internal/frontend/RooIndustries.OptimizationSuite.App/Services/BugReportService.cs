@@ -70,6 +70,7 @@ public sealed class BugReportService
     public const string WebhookResource = "RooIndustries.BugReportWebhook";
     public static readonly TimeSpan SendInterval = TimeSpan.FromSeconds(60);
     private const long LogBudgetBytes = 7_000_000;
+    private const int GovernorNotesRoom = 256;
     private const int MinimumDescription = 500;
     private static readonly JsonSerializerOptions ReadableJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -284,7 +285,7 @@ public sealed class BugReportService
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
         Add(zip, "specs.json", SpecsJson(specs));
         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
-        var remaining = budget;
+        var remaining = budget - GovernorNotesRoom;
         var logs = Directory.Exists(_logFolder)
             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
             : Array.Empty<FileInfo>();
@@ -307,7 +308,6 @@ public sealed class BugReportService
         var notes = new StringBuilder();
         foreach (var log in new[] { governor, governor + ".1" })
         {
-            if (remaining <= 0) return;
             var name = Path.GetFileName(log);
             try
             {
@@ -320,8 +320,9 @@ public sealed class BugReportService
                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
             }
         }
+        remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
-        if (note.Length > 0 && note.LongLength <= remaining) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+        if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
@@ -354,13 +355,15 @@ public sealed class BugReportService
     private static string ReadTail(string path, long maxBytes)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var trimmed = stream.Length > maxBytes;
-        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var length = stream.Length;
+        var cut = maxBytes < length;
+        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
+        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
         var text = reader.ReadToEnd();
-        if (!trimmed) return text;
+        if (!cut) return text;
         var newline = text.IndexOf('\n');
-        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
+        return newline >= 0 ? text[(newline + 1)..] : "";
     }
 
     private static void Add(ZipArchive zip, string name, string text)

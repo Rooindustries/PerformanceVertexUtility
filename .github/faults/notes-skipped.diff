@@ -1,0 +1,24 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 778f94766..847da149d 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -285,7 +285,7 @@ public sealed class BugReportService
+         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
+         Add(zip, "specs.json", SpecsJson(specs));
+         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
+-        var remaining = budget - GovernorNotesRoom;
++        var remaining = budget;
+         var logs = Directory.Exists(_logFolder)
+             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
+             : Array.Empty<FileInfo>();
+@@ -320,9 +320,8 @@ public sealed class BugReportService
+                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+             }
+         }
+-        remaining += GovernorNotesRoom;
+         var note = Encoding.UTF8.GetBytes(notes.ToString());
+-        if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
++        if (note.Length > 0 && note.LongLength <= remaining) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+     }
+ 
+     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)

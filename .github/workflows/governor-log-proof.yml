@@ -8,14 +8,16 @@ jobs:
   proof:
     name: proof (${{ matrix.case }})
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - case: head
+          - case: before
           - case: fault-k8-path
           - case: faults-report
+          - case: faults-governor
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +35,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
           $code=$LASTEXITCODE
           if($code -ne 0 -or (Select-String -Path artifacts\proof\scenarios.log -Pattern '^FAIL ' -Quiet)){throw "governor scenarios failed ($code)"}
       - name: Governor worker test on the head
@@ -48,6 +50,20 @@ jobs:
         run: |
           dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\bug-report.log
           if($LASTEXITCODE -ne 0){throw "bug report checks failed ($LASTEXITCODE)"}
+      - name: The new checks fail on the earlier code
+        if: matrix.case == 'before'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          git apply .github\faults\before.diff
+          if($LASTEXITCODE -ne 0){throw 'patch failed'}
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'UnreadableSession,RuleFileDamagedLogged,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\before-scenarios.log | Out-Null
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\before-bug-report.log | Out-Null
+          $failed=@(Select-String -Path artifacts\proof\before-scenarios.log,artifacts\proof\before-bug-report.log -Pattern 'Unhandled exception|^FAIL ')
+          $failed | ForEach-Object { 'before: '+$_.Line }
+          if($failed.Count -eq 0){throw 'the earlier code stayed green'}
+          exit 0
       - name: A K8 record that carries the rules folder path is caught
         if: matrix.case == 'fault-k8-path'
         shell: powershell
@@ -67,14 +83,29 @@ jobs:
         run: |
           $ErrorActionPreference='Continue'
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
-          foreach($fault in @('before-main-report','prefix-parser','report-omits')){
+          foreach($fault in @('before-main-report','prefix-parser','report-omits','null-failure','notes-skipped')){
             git apply (".github\faults\"+$fault+".diff")
             if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
             dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
             $code=$LASTEXITCODE
-            Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ' | Select-Object -First 2 | ForEach-Object { $fault+': '+$_.Line }
+            Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ' | ForEach-Object { $fault+': '+$_.Line }
             git checkout -- .
             if($code -eq 0){throw "$fault stayed green"}
+          }
+      - name: Governor writer faults are caught
+        if: matrix.case == 'faults-governor'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          foreach($fault in @('type-leaf','rotation-outside')){
+            git apply (".github\faults\"+$fault+".diff")
+            if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'UnreadableSession,RuleFileDamagedLogged,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
+            $failed=@(Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ')
+            $failed | ForEach-Object { $fault+': '+$_.Line }
+            git checkout -- .
+            if($failed.Count -eq 0){throw "$fault stayed green"}
           }
       - uses: actions/upload-artifact@v4
         if: always()
