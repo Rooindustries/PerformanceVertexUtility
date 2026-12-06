@@ -251,7 +251,7 @@ static class RelevantOwnerChecks
                 File.SetLastWriteTimeUtc(meeting, DateTime.UtcNow.AddDays(-100));
             }
             if (row.Folder == "junction") Link(maps, Fill(outside, 51, 8));
-            if (row.SecondReview) previews.Add(engine.Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true));
+            if (row.SecondReview) previews.Add(engine.Preview(Path.Combine(dir, "earlier-review.json"), selection.Select(item => item.ItemId).ToArray(), true, true));
             if (row.Unreadable == "review") context = context with { LocationsComplete = false };
             calls = 0;
             try { plan = (row.OldReview ? unmapped : engine).Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true); }

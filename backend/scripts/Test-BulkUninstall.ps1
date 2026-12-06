@@ -553,7 +553,7 @@ function global:Get-FileHash {
     $hash=(Get-FileHash $reviewPath).Hash
     $again=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
     Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $reviewPath).Hash -eq $hash) 'A leftover preview given the approved review as its destination refuses and keeps it byte for byte'
-    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') leftoverScanResult $reviewPath
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') leftoverScanResult $reviewPath data
     Assert ($LASTEXITCODE -eq 0) 'The leftover review matches its published schema'
     $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash @fixtureStorage)
     Assert ($previewOnly.status -eq 'preview' -and $previewOnly.dryRun -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath)) 'Unconfirmed leftover cleanup creates no deletion or recovery files'
