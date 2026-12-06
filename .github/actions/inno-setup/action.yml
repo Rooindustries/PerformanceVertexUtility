@@ -15,7 +15,10 @@ runs:
         $dir = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6'
         $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`"" -Wait -PassThru
         if ($setup.ExitCode -ne 0) { throw "The Inno Setup $version installer exited with $($setup.ExitCode)." }
-        $info = (Get-Item -LiteralPath (Join-Path $dir 'ISCC.exe')).VersionInfo
-        $found = '{0}.{1}.{2}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart
-        if ($found -ne $version) { throw "ISCC reports Inno Setup $found, not $version." }
-        Write-Output "ISCC $($info.FileName) reports Inno Setup $found"
+        $script = Join-Path $env:RUNNER_TEMP 'inno-version.iss'
+        [IO.File]::WriteAllLines($script, [string[]]('[Setup]', 'AppName=Version', 'AppVersion=1', 'DefaultDirName=Version'))
+        $report = & (Join-Path $dir 'ISCC.exe') /O- $script
+        if ($LASTEXITCODE -ne 0) { throw "ISCC could not compile a minimal script: $report" }
+        $banner = @($report | Where-Object { $_ -like 'Compiler engine version: *' })
+        if ($banner.Count -ne 1 -or $banner[0] -cne "Compiler engine version: Inno Setup $version") { throw "ISCC reports $banner, not Inno Setup $version." }
+        Write-Output $banner[0]
