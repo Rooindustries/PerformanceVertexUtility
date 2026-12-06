@@ -500,7 +500,10 @@ begin
   begin
     Base := '';
     if ((Info.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and ((Info.Attributes and $400) = 0) then
-      Base := Path;
+      if Top then
+        Base := '\\?\' + Path
+      else
+        Base := Path;
     if (Base <> '') and FindFirst(Base + '\*', Find) then
       try
         repeat
@@ -582,7 +585,7 @@ begin
     if not Dropped then
       Log('Kept ' + Folder + ', because setup could not give up its administrator rights to delete it.')
     else
-      Result := RemoveEntry('\\?\' + Folder, True);
+      Result := RemoveEntry(Folder, True);
     if Result then
       Log('Deleted ' + Folder + ' without administrator rights.');
   finally
