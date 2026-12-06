@@ -750,6 +750,10 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'damaged' ([ordered]@{unreadableRules=$summary.unreadableRules;rulesError=$summary.rulesError;rules=$summary.rules;errors=$state.errors;status=$state.status})
     Assert (@($summary.unreadableRules).Count -eq 1 -and (Test-HasText @($summary.unreadableRules)[0] ($ruleB.ruleId+'.json')) -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Normal') 'The app of the damaged rule is given its original setting back'
+    $logged=Read-GovernorRecords
+    Note 'damagedRuleWorkerLog' @($logged.records|ForEach-Object {$_.kind})
+    Assert (@(Get-GovernorRecords $logged 'The running governor could not use saved rules').Count -eq 1 -and @(Get-GovernorRecords $logged 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -and $null -ne $_.failures[0].hResult}).Count -eq 1) 'The running governor logs the damaged rule file once, with its failure type'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
     Worker 'Pause'|Out-Null
     $resumed=$null;$resumeError=$null
     try {$resumed=Worker 'Resume'} catch {$resumeError=$_.Exception.Message}
@@ -873,6 +877,9 @@ function Test-ScenarioConfigErrorRestoreBackoff {
     $configError=Wait-Until {(Get-GovernorState).status -eq 'configurationError'} 30 500
     Note 'secondsToConfigurationError' $(if($configError){[Math]::Round($configError,1)})
     Assert ($null -ne $configError) 'With the rules folder unreadable the governor reports a configuration error after its grace period'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'The running governor could not use saved rules'|Where-Object {$_.folder.exception -and $_.rules -eq 0}).Count -eq 1) 'The running governor logs the unreadable rules folder once, with its failure type'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Config error backoff')
     $null=Wait-Until {$started.Elapsed.TotalSeconds -ge 49} 55 500
     $stillHeld=[string](Read-Field $fixture 'cpuPriority')
     Note 'fiveSecondsAfterDenialEnded' $stillHeld

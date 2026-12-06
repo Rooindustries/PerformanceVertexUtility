@@ -71,6 +71,18 @@ public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
     internal override bool Valid => Rules > 0;
 }
 
+public sealed record GovernorRulesUnusable(GovernorFailure? Folder, int Rules, GovernorFailure[] Failures) : GovernorRecord
+{
+    internal override bool Valid => Folder is null ? Failures.Length > 0 && Rules >= Failures.Length : Rules == 0 && Failures.Length == 0;
+}
+
+public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord;
+
+public sealed record GovernorSessionConflict(Guid RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
+{
+    internal override bool Valid => Controls.Length > 0 && Controls.All(ProcessTarget.ControlNames.Contains);
+}
+
 public static class GovernorLog
 {
     public const long Limit = 256 * 1024;
@@ -95,6 +107,9 @@ public static class GovernorLog
         [typeof(GovernorCheckFailed)] = "A governor check failed and will be retried",
         [typeof(GovernorOwnershipUnread)] = "Could not read the saved rules",
         [typeof(GovernorDamagedRulesSkipped)] = "Skipped damaged saved rules while checking which process settings the governor manages",
+        [typeof(GovernorRulesUnusable)] = "The running governor could not use saved rules",
+        [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
+        [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
     };
 
     public static string Line(GovernorRecord record, DateTime utc) =>

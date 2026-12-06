@@ -195,6 +195,23 @@ function Test-ScenarioHostStateUnknownStatus {
     Assert ((Read-Field $a 'cpuPriority') -eq 'Normal' -and (Read-Field $b 'cpuPriority') -eq 'Normal' -and @(Get-Open $a.Id).Count -eq 0 -and @(Get-Open $b.Id).Count -eq 0) 'Put settings back then restores every app that the records cover'
 }
 
+function Test-ScenarioHostStateReloadFails {
+    Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Reload rule')|Out-Null
+    $statePath=Join-Path $script:policyRoot 'host.json'
+    $pause=Join-Path $script:policyRoot 'state-reload-pause.request'
+    $script:cleanups.Add({Remove-Item -LiteralPath $statePath,$pause -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    [IO.File]::WriteAllText($pause,'15000')
+    $call=Invoke-HostLater 'policy-run' @{durationSeconds=0}
+    Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 20 20)) 'The governor loaded its saved state and paused before loading it again'
+    [IO.File]::WriteAllText($statePath,'not json',[Text.UTF8Encoding]::new($false))
+    $result=Read-HostLater $call
+    $logged=Read-GovernorRecords
+    Note 'stateReload' ([ordered]@{status=$result.status;log=$logged.text})
+    Assert ($null -ne $result -and $result.status -ne 'completed') 'The run still fails when its saved state cannot be loaded again'
+    Assert (@(Get-GovernorRecords $logged 'The governor stopped because its saved state could not be reloaded'|Where-Object {$_.failure.exception -and $null -ne $_.failure.hResult}).Count -eq 1 -and @(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used').Count -eq 0) 'The failed reload is written to the governor log with its failure type'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Reload rule')
+}
+
 function Test-ScenarioRuleFileDamagedLogged {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorDamagedValid.exe' 'valid') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $id=[Guid]::NewGuid().ToString('N')
