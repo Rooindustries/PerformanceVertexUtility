@@ -4,9 +4,9 @@ $iss='tools\release\RooIndustries.OptimizationSuite.iss'
 $common='backend\scripts\BrandCompatibility.Common.ps1'
 $native='backend\native\Optimizer.Core\PolicyRootSecurity.cs'
 $faults=@{
-    'clm-refuses'=@(,@($common,'if($code -eq 0 -and $text.StartsWith("pass`n")){return ''''}','if($false){return ''''}'))
-    'clm-allows'=@(,@($common,'if($code -eq 0 -and $text.StartsWith("pass`n")){return ''''}','return '''''))
-    'ps-pass-skipped'=@(,@($common,'if($code -eq 0 -and $text.StartsWith("pass`n")){return ''''}','if($code -eq 0){return ''''}'))
+    'clm-refuses'=@(,@($common,'if($code -eq 0 -and $text -clike "pass`n*"){return ''''}','if($false){return ''''}'))
+    'clm-allows'=@(,@($common,'if($code -eq 0 -and $text -clike "pass`n*"){return ''''}','return '''''))
+    'ps-pass-skipped'=@(,@($common,'if($code -eq 0 -and $text -clike "pass`n*"){return ''''}','if($code -eq 0){return ''''}'))
     'setup-pass-skipped'=@(,@($iss,'  Result := Passed and (Copy(Text, 1, 5) = ''pass'' + #10);','  Result := Passed;'))
     'root-allow'=@(,@($native,'!rule.IsInherited && !(top && Prescribed(rule))','!rule.IsInherited && !top'))
     'deny-accepted'=@(,@($native,'if (rule.AccessControlType == AccessControlType.Deny || !rule.IsInherited && !(top && Prescribed(rule))) return','if (rule.AccessControlType == AccessControlType.Deny) continue; if (!rule.IsInherited && !(top && Prescribed(rule))) return'))
