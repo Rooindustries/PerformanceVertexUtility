@@ -13,9 +13,9 @@ try
     if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
-    if (args is ["--install-folder", _, _, .. var options] && options is [] or ["--protect"] or ["--held", _] or ["--allow-writers"])
+    if (args is ["--install-folder", _, _, .. var options] && options is [] or ["--protect"] or ["--protectable"] or ["--held", _] or ["--allow-writers"])
     {
-        var problem = PolicyRootSecurity.InstallFolderProblem(args[1], args[1], options is ["--protect"], out var opened, options is ["--held", var held] ? held : null, options is ["--allow-writers"]);
+        var problem = PolicyRootSecurity.InstallFolderProblem(args[1], args[1], options is ["--protect"], out var opened, options is ["--held", var held] ? held : null, options is ["--protectable"], options is ["--allow-writers"]);
         File.WriteAllText(args[2], problem ?? "pass\n" + opened);
         Environment.ExitCode = problem is null ? 0 : 1;
         return;

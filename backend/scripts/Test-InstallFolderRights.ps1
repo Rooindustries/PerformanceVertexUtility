@@ -29,6 +29,7 @@ $password=[Convert]::ToBase64String($bytes)+'aA1!'
 $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
 if(-not $iscc){throw 'Inno Setup 6 was not found'}
 $parity=Join-Path $drive ('roo-industries-parity-'+$id)
+$default=Join-Path $env:ProgramFiles 'Roo Industries\Optimization Suite'
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -108,9 +109,28 @@ function New-Scheduler {
     Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class RooIndustriesScheduler { public static int Main(string[] args) { string line = string.Join(" ", System.Array.ConvertAll(args, a => a.Contains(" ") ? "\"" + a + "\"" : a)); string rule = @"'+$path+'.fail"; if (System.IO.File.Exists(rule) && line.StartsWith(System.IO.File.ReadAllText(rule), System.StringComparison.Ordinal)) return 1; var start = new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(System.Environment.SystemDirectory, "schtasks.exe"), line) { UseShellExecute = false }; using (var child = System.Diagnostics.Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } } }')
     return $path
 }
-function Install([string]$Setup,[string]$App,[string]$Label){
+function Step-Wizard($Process){
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $element=[Windows.Automation.AutomationElement]
+    $deadline=[DateTime]::UtcNow.AddMinutes(5)
+    while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
+        Start-Sleep -Milliseconds 500
+        $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
+        if(-not $window){continue}
+        $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
+        foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled -and $_.Current.IsOffscreen -eq $false})){
+            $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
+        }
+        $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.IsOffscreen -eq $false -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
+        if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    }
+}
+function Install([string]$Setup,[string]$App,[string]$Label,[switch]$Updater,[switch]$Wizard){
     $log=Join-Path $work ($Label+'.log')
-    $process=Start-Process -FilePath $Setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$App+'" /LOG="'+$log+'"') -PassThru
+    $arguments=if($Wizard){'/LOG="'+$log+'"'}elseif($Updater){'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$log+'" /ROORELAUNCH=1'}else{'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$App+'" /LOG="'+$log+'"'}
+    $process=Start-Process -FilePath $Setup -ArgumentList $arguments -PassThru
+    if($Wizard){Step-Wizard $process}
     if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
     return [pscustomobject]@{exit=$process.ExitCode;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''})}
 }
@@ -171,6 +191,24 @@ function Start-Worker([string]$App){
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
+function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
+    $run=Install $oldSetup $Old ($Label+'-older')
+    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit)}
+    $task=Register-Governor $Old
+    Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
+    $acl=(Get-Acl -LiteralPath $Old).Sddl
+    $before=Snapshot $Old
+    $run=Install $govSetup $Dir ($Label+'-upgrade') -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')
+    $payload=Join-Path $default 'payload.txt'
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
+    Check ($run.log -like '*Suspended 1 governor tasks*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' ')
+    Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
+    Check ((Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before) ('The '+$Mode+' upgrade changes neither the permissions nor the files of the old folder '+$Label)
+    Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
+    Assert-Admin $default ('Moved install '+$Label)
+    Uninstall $default
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+}
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
     $acl=Get-Acl -LiteralPath $Path
@@ -325,9 +363,11 @@ try {
     Check ($outcome -eq 'created') 'The earlier version leaves its custom install folder open to a standard user' $outcome
     $before=Snapshot $planted
     $run=Install $newSetup $planted 'planted-upgrade'
-    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$planted+' because it is not protected (*backend\planted.ps1 is owned by *No files were changed.*')) 'The upgrade refuses a custom install folder with a file a standard user added and names the folder' $run.exit
-    Check ((Snapshot $planted) -ceq $before) 'The refused upgrade changes no file in the install folder'
-    Uninstall $planted
+    $payload=Join-Path $default 'payload.txt'
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$planted+' to '+$default+' and runs nothing from the old folder, because it cannot be protected (*backend\planted.ps1 is owned by *') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.0') 'The upgrade moves a custom install folder with a file a standard user added to the protected default and names the reason' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*'}) -join ' '))
+    Check ((Snapshot $planted) -ceq $before) 'The move changes no file in the old install folder'
+    Assert-Admin $default 'Moved install'
+    Uninstall $default
     }
 
     Section 'clean' {
@@ -493,6 +533,21 @@ try {
     if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
     $run=Install $newSetup ($letter+'\RooIndustries') 'exfat'
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\RooIndustries because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
+    Test-Move ($letter+'\RooIndustries') ($letter+'\RooIndustries') 'on an exFAT drive' 'silent' ($letter+'\ is a network drive or a drive that cannot hold permissions')
+    }
+
+    Section 'move' {
+    foreach($mode in 'silent','wizard'){
+        $owned=Join-Path $parent ('owned-'+$mode)
+        New-RooIndustriesProtectedFolder $owned
+        & icacls.exe $owned /setowner $user|Out-Null
+        Test-Move (Join-Path $owned 'app') (Join-Path $parent ('elsewhere-'+$mode)) 'behind a parent a standard user owns' $mode ($owned+' is owned by ')
+    }
+    $real=Join-Path $parent 'real-move'
+    New-RooIndustriesProtectedFolder $real
+    $chain=Join-Path $parent 'chain-move'
+    New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
+    Test-Move (Join-Path $chain 'app') (Join-Path $chain 'app') 'behind a junction' 'updater' ($chain+' is a link')
     }
 
     Section 'clm' {
@@ -634,11 +689,11 @@ try {
     foreach($key in $script:keys){try {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)} catch {$errors.Add($_)}}
     foreach($worker in @(Workers ($parent+'\'))){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
-    foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
+    foreach($app in @($default)+@(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue|ForEach-Object FullName)){try {Uninstall $app} catch {$errors.Add($_)}}
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
-    foreach($folder in $parent,$parity,$work,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
+    foreach($folder in $parent,$parity,$work,$default,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
 if($errors.Count){throw $errors[0]}
-Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work) -and -not @($script:keys|Where-Object {Test-Path -LiteralPath ('HKLM:\'+$_)}).Count) 'The test removes its standard user, installs, folders and fixture keys'
+Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $default) -and -not @($script:keys|Where-Object {Test-Path -LiteralPath ('HKLM:\'+$_)}).Count) 'The test removes its standard user, installs, folders and fixture keys'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
 exit 0
