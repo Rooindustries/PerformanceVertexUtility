@@ -5,6 +5,17 @@ function Check([bool]$Passed,[string]$Message,[string]$Detail=''){if($Passed){Wr
 function Section([string]$Name,[scriptblock]$Body){if($Section.Count -and $Name -notin $Section){return};try {& $Body} catch {Check $false ('The '+$Name+' cases finish') ([string]$_)}}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Installing setup needs administrator rights';return}
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){Write-Output 'SKIP Setup installs the app and adds a Windows user only on disposable GitHub-hosted runners';return}
+Section 'tasks' {
+    $listed=@(if([IO.File]::ReadAllText((Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss')) -match '(?m)^#define TaskFamilies "([^"]*)"'){$Matches[1] -split '\|'})
+    $families=[ordered]@{'RooIndustriesOptimizationSuite.ProcessRules.'='Invoke-ProcessPolicyWorker.ps1';'RooOptimizationSuite.ProcessRules.'='BrandCompatibility.Common.ps1';'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'='Invoke-GovernorSetup.ps1';'Performance Vertex Utility Saved Launch Settings '='Invoke-ProtectedGameSession.ps1';'Roo Industries Protected Session '='Invoke-ProtectedGameSession.ps1';'Roo Protected Session '='BrandCompatibility.Common.ps1';'RooIndustries.Timer.'='TimerStartupControl.cs'}
+    $builders=@{'Invoke-ProcessPolicyWorker.ps1'=1;'Invoke-GovernorSetup.ps1'=2;'Invoke-ProtectedGameSession.ps1'=2;'TimerStartupControl.cs'=1}
+    $files=@(Get-Content -LiteralPath (Join-Path $Source 'tools\release\shipped-scripts.txt')|Where-Object {$_ -like '*.ps1'}|ForEach-Object {Get-Item -LiteralPath (Join-Path $Source ('backend\scripts\'+$_))})+@(Get-ChildItem -LiteralPath (Join-Path $Source 'backend\native'),(Join-Path $Source 'docs\internal\frontend') -Recurse -Filter *.cs)
+    $found=@{};$text=@{}
+    foreach($file in $files){$text[$file.Name]=[IO.File]::ReadAllText($file.FullName);$count=[regex]::Matches($text[$file.Name],'Register-ScheduledTask\b|RegisterTaskDefinition\(|/Create\b').Count;if($count){$found[$file.Name]=$count}}
+    $unnamed=@($families.Keys|Where-Object {-not ($text[$families[$_]].Contains("'"+$_+"'") -or $text[$families[$_]].Contains('"'+$_+'"'))})
+    $sites=(@($found.Keys|Sort-Object|ForEach-Object {$_+'='+$found[$_]}) -join ', ')
+    Check (-not @(Compare-Object $listed @($families.Keys) -CaseSensitive).Count -and -not $unnamed.Count -and $sites -ceq (@($builders.Keys|Sort-Object|ForEach-Object {$_+'='+$builders[$_]}) -join ', ')) 'Uninstall lists every scheduled task name the app can register, current and earlier' ('listed: '+($listed -join '|')+'; not in the product: '+($unnamed -join '|')+'; task builders: '+$sites)
+}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $main='fdb26845cc52183f1d27ee424f5446f6c564326e'
 $drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
@@ -106,6 +117,17 @@ function Register-Governor([string]$App,[string]$Sid=[Security.Principal.Windows
     Register-ScheduledTask -TaskName $name -TaskPath '\' -Description ('Roo Industries process rules | '+$sid+' | '+$root) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
     return $name
 }
+function Register-Families([string]$App){
+    $suffix=-join (1..16|ForEach-Object {'{0:X}' -f (Get-Random -Maximum 16)})
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $names=@(@('RooIndustriesOptimizationSuite.ProcessRules.','RooOptimizationSuite.ProcessRules.','Performance Vertex Utility Saved Launch Settings ','Roo Industries Protected Session ','Roo Protected Session ','RooIndustries.Timer.','Other Vendor Updater '|ForEach-Object {$_+$suffix})+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog')
+    foreach($name in $names){
+        $script:tasks+=$name
+        Register-ScheduledTask -TaskName $name -TaskPath '\' -Action (New-ScheduledTaskAction -Execute (Join-Path $App 'app\RooIndustries.OptimizationSuite.App.exe')) -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
+    }
+    return $names
+}
+function Left([string[]]$Names){@($Names|Where-Object {Get-ScheduledTask -TaskName $_ -TaskPath '\' -ErrorAction SilentlyContinue})}
 function Workers([string]$Under){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe' or Name='dotnet.exe'"|Where-Object {[string]$_.CommandLine -match 'policy-run' -and ([string]$_.CommandLine).IndexOf($Under,[StringComparison]::OrdinalIgnoreCase) -ge 0})}
 function Worker-Of([string]$App){Workers (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.')}
 function Governor-Lines($Run){($Run.log -split "`n"|Where-Object {$_ -match 'overnor|uspend|esum|Ignoring|recovery|not protected' -and $_ -notmatch 'Extracting'}) -join ' '}
@@ -324,6 +346,7 @@ try {
     $run=Install $govSetup $failing 'failing-install'
     if($run.exit -ne 0){throw ('The install for the uninstall case failed: '+$run.exit)}
     $task=Register-Governor $failing
+    $families=Register-Families $failing
     $canary=Join-Path $parent 'canary'
     New-RooIndustriesProtectedFolder $canary
     [IO.File]::WriteAllText((Join-Path $canary 'keep.txt'),'canary')
@@ -342,6 +365,8 @@ try {
         Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*the scheduled tasks, shortcuts and uninstall entry were removed*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*') 'Uninstall from a folder a standard user changed runs nothing from it and says why' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
         Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and (Test-Path -LiteralPath (Join-Path $failing 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'
         Check ($had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and -not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'That uninstall removes the scheduled tasks, shortcuts and uninstall entry' ([string]$had)
+        $left=Left $families
+        Check ($left.Count -eq 1 -and $left[0] -like 'Other Vendor Updater *') 'That uninstall removes every task of the app under its current and earlier names and keeps the task of another program' ($left -join ', ')
     } finally {if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
     $whole=Join-Path $parent 'whole'
     $run=Install $govSetup $whole 'whole-install'
@@ -381,7 +406,7 @@ try {
 
     Section 'clm' {
     $oldGovernor=Stage $older '0.9.1' -Governor
-    foreach($name in 'clm-main','clm-head','clm-gone'){New-RooIndustriesProtectedFolder (Join-Path $parent $name)}
+    foreach($name in 'clm-main','clm-head','clm-gone','clm-refused'){New-RooIndustriesProtectedFolder (Join-Path $parent $name)}
     $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
     [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
     try {
@@ -404,10 +429,18 @@ try {
         $removal=Install $govSetup $gone 'clm-gone'
         Uninstall $gone (Join-Path $work 'clm-gone-uninstall.log')
         $removed=Read-Log (Join-Path $work 'clm-gone-uninstall.log')
+        $refused=Join-Path $parent 'clm-refused\app'
+        $refusedInstall=Install $govSetup $refused 'clm-refused'
+        $families=Register-Families $refused
+        Grant (Join-Path $refused 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+        Uninstall $refused (Join-Path $work 'clm-refused-uninstall.log')
+        $refusedLog=Read-Log (Join-Path $work 'clm-refused-uninstall.log')
     } finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
     Check ($protectedExit -eq 0 -and $written) 'In Constrained Language the installed governor setup uses the state folder of a protected install' $protected
     Check ($outcome -eq 'created' -and $changedExit -ne 0 -and ($changed -replace '\s') -like ('*becauseitsinstallfolderisnotprotected('+$app+'\backend*') -and -not (Test-Path -LiteralPath $state)) 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason' $changed
     Check ($removal.exit -eq 0 -and $removed -like '*Governor removal finished with exit code 0*') 'In Constrained Language uninstall removes the governor' (($removed -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
+    $left=Left $families
+    Check ($refusedInstall.exit -eq 0 -and $refusedLog -like ('*Uninstall ran nothing from '+$refused+' because it is not protected*') -and $left.Count -eq 1 -and $left[0] -like 'Other Vendor Updater *') 'In Constrained Language a refused uninstall removes every task of the app and keeps the task of another program' ([string]$refusedInstall.exit+' '+($left -join ', ')+' '+(($refusedLog -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*task*'}) -join ' '))
     $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
     Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
     Check ($mode -like 'ConstrainedLanguage*' -and $after.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $parent 'clm-head\app\payload.txt')) -eq '0.10.1') 'Setup installs while Windows forces Constrained Language' $after.exit

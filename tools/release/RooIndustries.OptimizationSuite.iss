@@ -13,6 +13,7 @@
 
 #define AppName "Performance Vertex Utility"
 #define AppExe "RooIndustries.OptimizationSuite.App.exe"
+#define TaskFamilies "RooIndustriesOptimizationSuite.ProcessRules.|RooOptimizationSuite.ProcessRules.|RooIndustriesOptimizationSuite.GovernorSetupWatchdog|Performance Vertex Utility Saved Launch Settings |Roo Industries Protected Session |Roo Protected Session |RooIndustries.Timer."
 
 [Setup]
 #ifdef SignInstaller
@@ -552,12 +553,41 @@ begin
   end;
 end;
 
+function IsProductTask(const Name: String): Boolean;
+var
+  Rest, Family: String;
+  Split: Integer;
+begin
+  Result := False;
+  Rest := '{#TaskFamilies}|';
+  while (Rest <> '') and not Result do
+  begin
+    Split := Pos('|', Rest);
+    Family := Copy(Rest, 1, Split - 1);
+    Rest := Copy(Rest, Split + 1, Length(Rest));
+    Result := CompareText(Copy(Name, 1, Length(Family)), Family) = 0;
+  end;
+end;
+
 procedure RemoveOutsideFolder;
 var
-  Code: Integer;
+  Code, Index: Integer;
+  Listing, Name: String;
+  Rows: TArrayOfString;
 begin
-  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath ''\'' | Where-Object {$_.TaskName -match ''^Roo(Industries)?OptimizationSuite\.''} | ForEach-Object {Stop-ScheduledTask -InputObject $_ -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $_ -Confirm:$false}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Log('Removing the scheduled tasks finished with exit code ' + IntToStr(Code));
+  Listing := ExpandConstant('{tmp}\scheduled-tasks.csv');
+  Exec(ExpandConstant('{sys}\cmd.exe'), '/d /c ""' + ExpandConstant('{sys}\schtasks.exe') + '" /Query /FO CSV /NH > "' + Listing + '""', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if (Code <> 0) or not LoadStringsFromFile(Listing, Rows) then
+    Log('Task Scheduler could not list the scheduled tasks (exit ' + IntToStr(Code) + ').');
+  for Index := 0 to GetArrayLength(Rows) - 1 do
+  begin
+    Name := Copy(Rows[Index], 3, Pos('","', Rows[Index]) - 3);
+    if (Copy(Rows[Index], 1, 2) <> '"\') or (Name = '') or (Pos('\', Name) > 0) or not IsProductTask(Name) then
+      continue;
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "\' + Name + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "\' + Name + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+      Log('Removed the scheduled task ' + Name + '.');
+  end;
   DeleteFile(ExpandConstant('{group}\{#AppName}.lnk'));
   DeleteFile(ExpandConstant('{group}\Beta tester guide.lnk'));
   DeleteFile(ExpandConstant('{group}\Uninstall {#AppName}.lnk'));
