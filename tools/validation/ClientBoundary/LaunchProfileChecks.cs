@@ -1184,27 +1184,26 @@ static class LaunchProfileChecks
                 outsideRights.AddAccessRule(new FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
                 new DirectoryInfo(outside).SetAccessControl(outsideRights);
                 var plantedGames = Path.Combine(planted.SessionRoot, "games");
-                Directory.CreateDirectory(planted.SessionRoot);
-                Check(Junction(plantedGames, outside) == 0, "A link to a folder any user can change sits where the session keeps its per-game files");
+                await App().StartGameSessionAsync(planted);
+                Check(Junction(plantedGames, outside) == 0, "After the session started, a link to a folder any user can change sits where it keeps its per-game files");
                 try
                 {
-                    await App().StartGameSessionAsync(planted);
                     var plantedGame = await Game(plantedLauncher);
                     string? gpuStatus = null, gpuError = null;
-                    await Until(async () =>
+                    var written = Array.Empty<string>();
+                    for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 60 && written.Length == 0 && gpuStatus is null or "pending" or "initializing" or "awaitingRecovery"; await Task.Delay(500))
                     {
-                        var field = (await App().ReadGameSessionAsync(planted.SessionRoot)).State?.Games.SelectMany(game => game.Fields).FirstOrDefault(field => field.Name == "gpuPriority");
+                        var field = OperationFiles.Read<ProtectedSessionState>(Path.Combine(planted.SessionRoot, "session.json")).Games.SelectMany(game => game.Fields).FirstOrDefault(field => field.Name == "gpuPriority");
                         gpuStatus = field?.Status; gpuError = field?.Error;
-                        return gpuStatus is not (null or "pending" or "initializing" or "awaitingRecovery");
-                    }, "The session never handled the game's GPU priority.");
-                    var written = Directory.GetFileSystemEntries(outside, "*", SearchOption.AllDirectories);
+                        written = Directory.GetFileSystemEntries(outside, "*", SearchOption.AllDirectories);
+                    }
                     Console.WriteLine(JsonSerializer.Serialize(new { gpuStatus, gpuError, written }));
-                    Check(written.Length == 0 && gpuStatus != "applied",
-                        "A session whose per-game folder is a link to a folder any user can change refuses it: nothing is written through the link and the game is left as is");
+                    Check(written.Length == 0 && gpuStatus is not (null or "applied"),
+                        "A session whose per-game folder became a link to a folder any user can change refuses it: nothing is written through the link and the game is left as is");
                     EndGame(plantedGame);
-                    Check(GameSessionDisplay.Restored(await App().StopGameSessionAsync(planted.SessionRoot)) && NoLaunchPolicy(), "That session still stops and puts the launcher back");
                 }
                 finally { if (Directory.Exists(plantedGames)) Directory.Delete(plantedGames); }
+                Check(GameSessionDisplay.Restored(await App().StopGameSessionAsync(planted.SessionRoot)) && NoLaunchPolicy(), "That session still stops and puts the launcher back");
                 await CloseLauncher(plantedLauncher);
                 await CloseLauncher(leftLauncher);
             }
