@@ -82,7 +82,6 @@ public sealed class ProtectedSessions
     private static string BootPath(string root) => Path.Combine(Path.GetFullPath(root), "boot.json");
     private static string CancelPath(string root) => Path.Combine(Path.GetFullPath(root), "start-cancelled.json");
     private static string FailurePath(string root) => Path.Combine(Path.GetFullPath(root), "worker-error.json");
-    private static string RequestPath(string root) => Path.Combine(Path.GetFullPath(root), "worker-request.json");
     private static string EndedPath(string root) => Path.Combine(Path.GetFullPath(root), "start-ended.json");
     public static void SaveFailure<T>(string path, T failure)
     {
@@ -101,7 +100,7 @@ public sealed class ProtectedSessions
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static bool Starting(string root)
     {
-        if (!File.Exists(RequestPath(root))) return false;
+        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json"))) return false;
         var ended = File.Exists(FailurePath(root)) || File.Exists(CancelPath(root)) || File.Exists(EndedPath(root));
         if (!ended && Runnable(root, false, false)) return true;
         Step("lookup");
@@ -280,7 +279,7 @@ public sealed class ProtectedSessions
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
     }
 
-    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)
+    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, string? request, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)
     {
         cancellation.ThrowIfCancellationRequested();
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
@@ -288,7 +287,7 @@ public sealed class ProtectedSessions
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
-        if (File.Exists(FailurePath(root)) || File.Exists(EndedPath(root)) || !File.Exists(RequestPath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
+        if (File.Exists(FailurePath(root)) || File.Exists(EndedPath(root)) || request is not null && !File.Exists(request)) throw new InvalidOperationException("This start already stopped before it changed anything.");
         Step("run");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
