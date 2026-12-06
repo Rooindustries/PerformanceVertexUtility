@@ -102,7 +102,7 @@ function Test-Parity {
     $reset=[Security.AccessControl.DirectorySecurity]::new();$reset.SetAccessRuleProtection($false,$true);[IO.DirectoryInfo]::new((Join-Path $path 'sub')).SetAccessControl($reset)
     Parity $path 'a file a standard user owns' $false
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
-    $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
+    $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
     $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
     $path=& $case 'inherits';$acl=Get-Acl -LiteralPath $path;$acl.SetAccessRuleProtection($false,$true);Set-Acl -LiteralPath $path -AclObject $acl;Parity $path 'a folder that inherits permissions' $false
     $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
