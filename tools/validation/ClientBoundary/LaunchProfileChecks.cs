@@ -214,12 +214,13 @@ static class LaunchProfileChecks
             finally { aclHandle.Free(); }
             return process;
         }
-        void Repoint(string journalPath, int processId, string created, string? statePath = null)
+        string Repoint(string journalPath, int processId, string created, string? statePath = null)
         {
             var journal = JsonNode.Parse(File.ReadAllText(journalPath))!;
             var previewPath = journal["previewPath"]!.GetValue<string>();
             var preview = JsonNode.Parse(File.ReadAllText(previewPath))!;
             var state = statePath is null ? null : JsonNode.Parse(File.ReadAllText(statePath))!;
+            var from = journal["preview"]!["identity"]!["processId"]!.GetValue<int>() + "-" + journal["preview"]!["identity"]!["creationTimeFileTimeUtc"]!.GetValue<string>();
             foreach (var identity in new[] { journal["preview"]!["identity"], preview["identity"], state?["games"]![0]!["identity"] }.OfType<JsonNode>())
             {
                 identity["processId"] = processId;
@@ -227,8 +228,14 @@ static class LaunchProfileChecks
             }
             OperationFiles.Write(previewPath, preview);
             journal["reviewHash"] = OperationFiles.HashFile(previewPath);
-            OperationFiles.Write(journalPath, journal);
-            if (state is not null) OperationFiles.Write(statePath!, state);
+            if (state is null) { OperationFiles.Write(journalPath, journal); return journalPath; }
+            var to = processId + "-" + created;
+            var folder = Path.GetDirectoryName(Path.GetDirectoryName(journalPath))!;
+            Directory.Move(folder, Path.Combine(Path.GetDirectoryName(folder)!, to));
+            journalPath = journalPath.Replace(from, to);
+            OperationFiles.Write(journalPath, JsonNode.Parse(journal.ToJsonString().Replace(from, to)));
+            OperationFiles.Write(statePath!, JsonNode.Parse(state.ToJsonString().Replace(from, to)));
+            return journalPath;
         }
         async Task<bool> Restored(string sessionRoot) => GameSessionDisplay.Restored(await App().ReadGameSessionAsync(sessionRoot));
         async Task<(int Exit, string Output, string Error)> RemoveAll(string? operationsRoot = null, bool failTaskDiscovery = false)
@@ -661,11 +668,11 @@ static class LaunchProfileChecks
                 try
                 {
                     Repoint(launcherJournal, stranger.Id, reusedState.Preview.Launcher.CreationTimeFileTimeUtc);
-                    Repoint(gameJournal, stranger.Id, ProcessSnapshot.Take()[stranger.Id].CreationTimeFileTimeUtc, reusedPath);
+                    gameJournal = Repoint(gameJournal, stranger.Id, ProcessSnapshot.Take()[stranger.Id].CreationTimeFileTimeUtc, reusedPath);
                     var same = await App().RecoverGameSessionAsync(reused.SessionRoot);
                     Check(same.State?.Status == "recoveryRequired" && same.State.Games.Single().Fields.Single(field => field.JournalPath is not null).Status != "expired" && TaskExists(reused.SessionRoot),
                         "Recovery still stops at a saved game it confirms is the same process but can't open");
-                    Repoint(gameJournal, stranger.Id, gameCreated, reusedPath);
+                    gameJournal = Repoint(gameJournal, stranger.Id, gameCreated, reusedPath);
                     var uninstall = await RemoveAll();
                     var after = await App().ReadGameSessionAsync(reused.SessionRoot);
                     var gameStatus = OperationFiles.Read<ProcessControlJournal>(gameJournal).Status;
