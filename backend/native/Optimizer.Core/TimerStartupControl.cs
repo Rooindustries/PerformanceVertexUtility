@@ -66,14 +66,68 @@ public static class TimerStartupControl
     }
     public static string[] RemoveInstalled() => RemoveForInstall(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..")));
 
+    private static (string Root, string Sid)[] MarkedDataRoots()
+    {
+        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+        return (markers?.GetValueNames() ?? []).Where(root => !root.Contains('|') && Path.IsPathFullyQualified(root) &&
+            (string.Equals(Path.GetFileName(root), BrandCompatibility.LegacyDataFolder, StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(root), "RooIndustriesOptimizationSuite", StringComparison.OrdinalIgnoreCase)))
+            .Select(root => (Root: root, Sid: markers!.GetValue(root, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string)).Where(row => row.Sid is not null).Select(row => (row.Root, row.Sid!)).ToArray();
+    }
+
+    public static string[] RefreshProfiles()
+    {
+        if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
+        var (assembly, launcher, bundled) = StartupLauncher();
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var prefix = "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"";
+        var messages = new List<string>(); var kept = new List<string>();
+        var scheduler = ConnectScheduler();
+        try
+        {
+            foreach (var (marked, sid) in MarkedDataRoots())
+            {
+                var name = "RooIndustries.Timer." + OperationFiles.Hash(Encoding.UTF8.GetBytes(sid))[..16];
+                var found = Find(scheduler, name);
+                if (found is null) continue;
+                try
+                {
+                    var dataRoot = PolicyRootSecurity.CanonicalPath(marked);
+                    using var rootLease = PolicyRootLease.Acquire(dataRoot, DataFolder.Kind, deep: false);
+                    var operations = Path.Combine(dataRoot, "operations");
+                    var root = Path.Combine(operations, OperationsFolder.TimerFolder);
+                    using var operationLease = PolicyRootLease.Acquire(operations, OperationsFolder.Kind, deep: false);
+                    using var guard = OperationFiles.Lock(Path.Combine(root, "startup"));
+                    var receiptPath = ReceiptPath(root); var scriptPath = Path.Combine(root, "startup.ps1");
+                    if (!PolicyRootSecurity.AdministratorOnlyEntry(root, true) || !PolicyRootSecurity.AdministratorOnlyEntry(receiptPath, false) || !PolicyRootSecurity.AdministratorOnlyEntry(scriptPath, false)) throw new InvalidDataException("The timer startup files are not administrator-only.");
+                    var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
+                    if (receipt.Owner.Machine != Environment.MachineName || receipt.Owner.UserSid != sid || receipt.TaskName != name || receipt.Phase != "created" || !Digest(receipt.ScriptHash) ||
+                        !string.Equals(Fingerprint(found), receipt.DefinitionHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer task or its receipt does not match its Windows owner.");
+                    var bytes = File.ReadAllBytes(scriptPath);
+                    if (!string.Equals(OperationFiles.Hash(bytes), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer startup script differs from its receipt.");
+                    var arguments = (string)((dynamic)found).Definition.Actions.Item(1).Arguments;
+                    if (!arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !arguments.EndsWith("\"", StringComparison.Ordinal) || !string.Equals(arguments[prefix.Length..^1], scriptPath, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer action does not start its startup script.");
+                    var script = new UTF8Encoding(false).GetBytes(StartupScript(assembly, launcher, bundled, Path.GetDirectoryName(arguments[prefix.Length..^1])!));
+                    if (bytes.AsSpan().SequenceEqual(script)) { messages.Add("current: timer startup " + name); continue; }
+                    if (rootLease.Moved || operationLease.Moved) throw new IOException("The timer recovery folder moved while its ownership was checked.");
+                    File.WriteAllBytes(scriptPath, script);
+                    OperationFiles.Write(receiptPath, receipt with { ScriptHash = OperationFiles.Hash(script) });
+                    messages.Add("refreshed: timer startup " + name);
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or JsonException or ArgumentException or COMException)
+                { kept.Add("kept: timer startup " + name + ": " + error.Message); }
+                finally { Marshal.FinalReleaseComObject(found); }
+            }
+        }
+        finally { Marshal.FinalReleaseComObject(scheduler); }
+        if (kept.Count > 0) throw new InvalidDataException(string.Join("; ", messages.Concat(kept)));
+        return messages.ToArray();
+    }
+
     public static string[] RemoveForInstall(string install)
     {
         if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
         install = PolicyRootSecurity.Normalize(install);
-        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-        var roots = (markers?.GetValueNames() ?? []).Where(root => !root.Contains('|') && Path.IsPathFullyQualified(root) &&
-            (string.Equals(Path.GetFileName(root), BrandCompatibility.LegacyDataFolder, StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(root), "RooIndustriesOptimizationSuite", StringComparison.OrdinalIgnoreCase)))
-            .Select(root => (Root: root, Sid: markers!.GetValue(root, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string)).Where(row => row.Sid is not null).ToArray();
+        var roots = MarkedDataRoots();
         var messages = new List<string>();
         var scheduler = ConnectScheduler();
         object folder = CallTaskMember(scheduler, "GetFolder", @"\")!;

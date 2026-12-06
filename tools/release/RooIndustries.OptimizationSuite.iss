@@ -678,6 +678,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    RegDeleteValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom');
     SetupInstallFolder := ExpandConstant('{app}');
     Problem := 'setup could not check it';
     if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), ExpandConstant('{app}'), '', Problem)) then
