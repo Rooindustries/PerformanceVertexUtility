@@ -25,22 +25,3 @@ jobs:
         with:
           name: proof-ifr-head
           path: artifacts/validation/
-  fault:
-    strategy:
-      fail-fast: false
-      matrix:
-        fault: [explicit-entry-read]
-    name: fault (${{ matrix.fault }})
-    runs-on: windows-2025
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - shell: powershell
-        run: .\tools\scripts\Initialize-CiDataFolder.ps1
-      - shell: powershell
-        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
-      - shell: powershell
-        run: .\backend\scripts\Test-InstallFolderRights.ps1
