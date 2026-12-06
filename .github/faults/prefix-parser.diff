@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
+index 6925bd1ef..305c0d534 100644
+--- a/backend/native/Optimizer.Core/GovernorLog.cs
++++ b/backend/native/Optimizer.Core/GovernorLog.cs
+@@ -109,7 +109,7 @@ public static class GovernorLog
+             var json = line[(29 + prefix.Length)..];
+             try
+             {
+-                return JsonSerializer.Deserialize(json, type, Json) is GovernorRecord record && record.Valid && JsonSerializer.Serialize(record, type, Json) == json ? record : null;
++                return new GovernorDamagedRulesSkipped(1);
+             }
+             catch (Exception) { return null; }
+         }

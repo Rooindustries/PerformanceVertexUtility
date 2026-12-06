@@ -1,0 +1,80 @@
+name: Governor log proof
+on:
+  push:
+    branches: ['servi/proof-governor-log-safe-source']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: proof (${{ matrix.case }})
+    runs-on: windows-2025
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: head
+          - case: fault-k8-path
+          - case: faults-report
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Governor scenarios on the head
+        if: matrix.case == 'head'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
+          $code=$LASTEXITCODE
+          if($code -ne 0 -or (Select-String -Path artifacts\proof\scenarios.log -Pattern '^FAIL ' -Quiet)){throw "governor scenarios failed ($code)"}
+      - name: Governor worker test on the head
+        if: matrix.case == 'head'
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-ProcessPolicyWorker.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\worker.log
+          if($LASTEXITCODE -ne 0){throw "worker test failed ($LASTEXITCODE)"}
+      - name: Bug report checks on the head
+        if: matrix.case == 'head'
+        shell: powershell
+        run: |
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\bug-report.log
+          if($LASTEXITCODE -ne 0){throw "bug report checks failed ($LASTEXITCODE)"}
+      - name: A K8 record that carries the rules folder path is caught
+        if: matrix.case == 'fault-k8-path'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          git apply .github\faults\k8-path.diff
+          if($LASTEXITCODE -ne 0){throw 'patch failed'}
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'GuardUnreadableHostState,ClaimsOwnershipLogCauses' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\fault-k8-path.log
+          $failed=@(Select-String -Path artifacts\proof\fault-k8-path.log -Pattern '^FAIL ')
+          $failed | ForEach-Object { $_.Line }
+          if($failed.Count -eq 0){throw 'the fault stayed green'}
+      - name: Report faults are caught
+        if: matrix.case == 'faults-report'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          foreach($fault in @('before-main-report','prefix-parser','report-omits')){
+            git apply (".github\faults\"+$fault+".diff")
+            if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
+            dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
+            $code=$LASTEXITCODE
+            Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ' | Select-Object -First 2 | ForEach-Object { $fault+': '+$_.Line }
+            git checkout -- .
+            if($code -eq 0){throw "$fault stayed green"}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: governor-log-proof-${{ matrix.case }}
+          path: artifacts/

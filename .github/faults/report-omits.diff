@@ -1,0 +1,12 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 89a850be8..acccf048c 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -289,7 +289,6 @@ public sealed class BugReportService
+             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
+             : Array.Empty<FileInfo>();
+         foreach (var log in logs.Take(1)) AddLog(zip, log, ref remaining);
+-        AddGovernorLogs(zip, ref remaining);
+         foreach (var log in logs.Skip(1)) AddLog(zip, log, ref remaining);
+     }
+ 
