@@ -266,6 +266,7 @@ public sealed class ProtectedSessions
         if (status.State is null) throw new InvalidOperationException("The session is still starting. Try again in a moment.");
         if (action == "affinity" && !status.State!.Preview.Controls.ContainsKey("affinity")) throw new InvalidDataException("Affinity was not part of the reviewed session.");
         if (action == "affinity") ValidateAffinity(affinity ?? throw new InvalidDataException("Select an affinity."), status.State!.Preview.OriginalAffinity);
+        using var folder = OperationsFolder.LeaseContaining(root);
         using var lease = OperationFiles.Lock(CommandPath(root));
         if (File.Exists(CommandPath(root))) throw new InvalidOperationException("A session command is still pending.");
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
@@ -402,6 +403,7 @@ public sealed class ProtectedSessions
     {
         var initial = ReadState(root);
         if (Alive(initial.Host)) throw new InvalidOperationException("The worker is still running; request stop first.");
+        using var folder = OperationsFolder.LeaseContaining(root);
         using var lease = RecoveryLease(Path.Combine(Path.GetFullPath(root), "worker"));
         var state = ReadState(root);
         if (state.Preview.OperationId != operationId) throw new InvalidDataException("Recovery belongs to another session.");
