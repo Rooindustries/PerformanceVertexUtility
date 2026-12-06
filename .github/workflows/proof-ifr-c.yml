@@ -18,7 +18,7 @@ jobs:
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - shell: powershell
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section rollback
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section rollback,running
       - if: always()
         shell: powershell
         run: Write-Output done
