@@ -37,13 +37,13 @@ jobs:
           $code=$LASTEXITCODE
           if($code -ne 0 -or (Select-String -Path artifacts\proof\scenarios.log -Pattern '^FAIL ' -Quiet)){throw "governor scenarios failed ($code)"}
       - name: Governor worker test on the head
-        if: matrix.case == 'head'
+        if: always() && matrix.case == 'head'
         shell: powershell
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-ProcessPolicyWorker.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\worker.log
           if($LASTEXITCODE -ne 0){throw "worker test failed ($LASTEXITCODE)"}
       - name: Bug report checks on the head
-        if: matrix.case == 'head'
+        if: always() && matrix.case == 'head'
         shell: powershell
         run: |
           dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\bug-report.log
@@ -53,6 +53,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          $ErrorActionPreference='Continue'
           git apply .github\faults\k8-path.diff
           if($LASTEXITCODE -ne 0){throw 'patch failed'}
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'GuardUnreadableHostState,ClaimsOwnershipLogCauses' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\fault-k8-path.log
@@ -63,6 +64,7 @@ jobs:
         if: matrix.case == 'faults-report'
         shell: powershell
         run: |
+          $ErrorActionPreference='Continue'
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
           foreach($fault in @('before-main-report','prefix-parser','report-omits')){
             git apply (".github\faults\"+$fault+".diff")
