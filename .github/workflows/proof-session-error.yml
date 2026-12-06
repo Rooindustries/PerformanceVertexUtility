@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [clean, core, gov-clean, old-race, old-read, old-completion, fault-outside, fault-race, fault-lease, fault-ended, fault-alive, fault-unmarked, fault-unrefused, fault-reused, fault-publish, fault-delete, fault-gate]
+        arm: [clean, core, gov-clean, old-race, old-read, old-completion, fault-outside, fault-race, fault-lease, fault-ended, fault-alive, fault-unmarked, fault-unrefused, fault-reused, fault-publish, fault-delete, fault-gate, main-discovery, fault-ps-delete, fault-launcher]
     runs-on: windows-2025
     timeout-minutes: 110
     steps:
@@ -48,8 +48,8 @@ jobs:
           if ($gov) {
             cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure > artifacts\validation\suite.log 2>&1"
             $code = $LASTEXITCODE
-          } elseif ($arm -in @('core', 'old-race', 'old-read', 'fault-race', 'fault-unmarked', 'fault-unrefused', 'fault-publish', 'fault-delete')) {
-            $runs = if ($arm -eq 'core') { @('backend\scripts\Test-ProcessPolicyWorker.ps1', 'backend\scripts\Test-OptimizerCore.ps1 -Area operation-files', 'backend\scripts\Test-OptimizerCore.ps1 -Area data-folder') } else { @('backend\scripts\Test-OptimizerCore.ps1 -Area operation-files') }
+          } elseif ($arm -in @('core', 'old-race', 'old-read', 'fault-race', 'fault-unmarked', 'fault-unrefused', 'fault-publish', 'fault-delete', 'fault-ps-delete', 'fault-launcher')) {
+            $runs = if ($arm -eq 'core') { @('backend\scripts\Test-ProcessPolicyWorker.ps1', 'backend\scripts\Test-OptimizerCore.ps1 -Area operation-files', 'backend\scripts\Test-OptimizerCore.ps1 -Area data-folder', 'backend\scripts\Test-OperationStateFiles.ps1') } elseif ($arm -eq 'fault-ps-delete') { @('backend\scripts\Test-OperationStateFiles.ps1') } else { @('backend\scripts\Test-OptimizerCore.ps1 -Area operation-files') }
             foreach ($run in $runs) {
               "RUN $run" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
               cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File $run >> artifacts\validation\suite.log 2>&1"
@@ -57,7 +57,7 @@ jobs:
               if ($LASTEXITCODE) { $code = $LASTEXITCODE }
             }
           } else {
-            $modes = if ($arm -eq 'clean') { @('session-recovery', 'recovery-completion') } elseif ($arm -in @('old-completion', 'fault-reused')) { @('recovery-completion') } else { @('session-recovery') }
+            $modes = if ($arm -eq 'clean') { @('session-recovery', 'recovery-completion') } elseif ($arm -in @('old-completion', 'fault-reused', 'main-discovery')) { @('recovery-completion') } else { @('session-recovery') }
             foreach ($mode in $modes) {
               "RUN $mode" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
               cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\scripts\Test-GameSessionClient.ps1 -Mode $mode >> artifacts\validation\suite.log 2>&1"
@@ -67,7 +67,7 @@ jobs:
           }
           $log = Get-Content artifacts\validation\suite.log
           $log | Select-Object -Last 40 | ForEach-Object { "TAIL $_" }
-          $log | Where-Object { $_ -match '^(PASS|FAIL) |Exception|^RUN |unsavedError|crashError|MEASURE (plantedArchive|openParentEntries|textLog|missingRulesLog|sessionErrorUnderLease)|exitedRunning|gpuStatus|On a drive|exitedLimited|olderRemoveAll|reusedRunning|absentProbe|startRace|gameStatus|discoveryOutput' } | ForEach-Object { "RESULT $_" }
+          $log | Where-Object { $_ -match '^(PASS|FAIL) |Exception|^RUN |unsavedError|crashError|MEASURE (plantedArchive|openParentEntries|textLog|missingRulesLog|sessionErrorUnderLease)|exitedRunning|gpuStatus|On a drive|exitedLimited|olderRemoveAll|reusedRunning|absentProbe|startRace|gameStatus|discoveryOutput|discoveryFailed' } | ForEach-Object { "RESULT $_" }
           "RESULT suite exit $code"
           $red = @{
             'old-race' = @('reaching its lock at ''locked'' ends with the journal saved and both sign-in tasks kept, or with no journal and no task')
@@ -84,12 +84,15 @@ jobs:
             'fault-publish' = @('A complete new generation left under its temporary name while the file is missing is read where it is')
             'fault-delete' = @('A removed cleanup review takes its finished staged copy with it')
             'fault-gate' = @('From PowerShell, a governor log line still goes to the app''s log writer when no rules folder exists')
+            'main-discovery' = @('A task discovery error makes cleanup fail instead of reporting success')
+            'fault-ps-delete' = @('A record PowerShell deletes takes its finished staged copy with it')
+            'fault-launcher' = @('A launcher whose process number now belongs to a process the app can''t open no longer counts')
           }[$arm]
           if (-not $red) {
             $want = @{
-              'clean' = @('PASS A finished session whose worker''s process number now belongs to a process the app can''t open', 'PASS Uninstall cleanup stops the running session, restores everything and removes every session task, including', 'PASS Earlier restored journals do not block cleanup', 'PASS A start whose worker already gave up counts as finished, and reading it removes', 'PASS A cancelled start counts as finished, and reading it removes', 'PASS A worker whose session folder doesn''t exist yet creates it while holding it', 'PASS A worker whose session folder inside the recovery folder', 'PASS Start of a worker that can''t save its reason', 'PASS A worker that ends abruptly', 'PASS A worker that fails where no governor rules folder exists', 'PASS When Start has already exited and its worker then ends abruptly', 'PASS A session whose per-game folder became a link', 'PASS That session still stops and puts the launcher back', 'PASS Read without administrator rights', 'PASS A worker that runs after the cancel changes nothing', 'PASS Its sign-in task then changes nothing, even though', 'PASS Recovery still stops at a saved game it confirms is the same process', 'PASS A saved game and launcher whose process numbers now belong')
+              'clean' = @('PASS A finished session whose worker''s process number now belongs to a process the app can''t open', 'PASS Uninstall cleanup stops the running session, restores everything and removes every session task, including', 'PASS Earlier restored journals do not block cleanup', 'PASS A start whose worker already gave up counts as finished, and reading it removes', 'PASS A cancelled start counts as finished, and reading it removes', 'PASS A worker whose session folder doesn''t exist yet creates it while holding it', 'PASS A worker whose session folder inside the recovery folder', 'PASS Start of a worker that can''t save its reason', 'PASS A worker that ends abruptly', 'PASS A worker that fails where no governor rules folder exists', 'PASS When Start has already exited and its worker then ends abruptly', 'PASS A session whose per-game folder became a link', 'PASS That session still stops and puts the launcher back', 'PASS Read without administrator rights', 'PASS A worker that runs after the cancel changes nothing', 'PASS Its sign-in task then changes nothing, even though', 'PASS Recovery still stops at a saved game it confirms is the same process', 'PASS A saved game and launcher whose process numbers now belong', 'PASS A task discovery error makes cleanup fail instead of reporting success')
               'gov-clean' = @('PASS A governor.log.1 planted as a hard link', 'PASS No log folder is created inside a rules folder', 'PASS From Windows PowerShell 5.1', 'PASS While the worker saves its reason', 'PASS Start reports the reason the worker saved', 'PASS A log over 256 KB is moved aside', 'PASS Nothing is written through a governor.log planted as a HardLink', 'PASS From PowerShell, a governor log line still goes to the app''s log writer when no rules folder exists')
-              'core' = @('PASS On a drive without handle renames', 'PASS Status with a worker already started reaching its lock at ''before'' ends with', 'PASS Status with a worker already started reaching its lock at ''read'' ends with', 'PASS Status with a worker already started reaching its lock at ''lookup'' ends with', 'PASS Status with a worker already started reaching its lock at ''locked'' ends with', 'PASS Status with a worker already started reaching its lock at ''removing'' ends with', 'PASS Status with a worker already started reaching its lock at ''decided'' ends with', 'PASS Status with a worker already started reaching its lock at ''after'' ends with', 'PASS A worker already started reaches the worker lock at ''locked''', 'PASS A worker already started reaches the worker lock at ''removing''', 'PASS A complete new generation left under its temporary name while the file is missing is read where it is', 'PASS The next read of the missing file reads the carried write where it is', 'PASS A deleted record takes its finished staged copy with it', 'PASS A record set aside under another name keeps the staged copy that was read', 'PASS A removed cleanup review takes its finished staged copy with it')
+              'core' = @('PASS On a drive without handle renames', 'PASS Status with a worker already started reaching its lock at ''before'' ends with', 'PASS Status with a worker already started reaching its lock at ''read'' ends with', 'PASS Status with a worker already started reaching its lock at ''lookup'' ends with', 'PASS Status with a worker already started reaching its lock at ''locked'' ends with', 'PASS Status with a worker already started reaching its lock at ''removing'' ends with', 'PASS Status with a worker already started reaching its lock at ''decided'' ends with', 'PASS Status with a worker already started reaching its lock at ''after'' ends with', 'PASS A worker already started reaches the worker lock at ''locked''', 'PASS A worker already started reaches the worker lock at ''removing''', 'PASS A complete new generation left under its temporary name while the file is missing is read where it is', 'PASS The next read of the missing file reads the carried write where it is', 'PASS A deleted record takes its finished staged copy with it', 'PASS A record set aside under another name keeps the staged copy that was read', 'PASS A removed cleanup review takes its finished staged copy with it', 'PASS A record PowerShell deletes takes its finished staged copy with it', 'PASS A launcher whose process number now belongs to a process the app can''t open no longer counts', 'PASS A launcher the app can''t open that is still the same process may still have set')
             }[$arm]
             $passes = @($want | Where-Object { $p = $_; $log | Where-Object { $_.StartsWith($p) } })
             $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })

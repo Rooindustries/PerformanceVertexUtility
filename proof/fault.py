@@ -7,6 +7,7 @@ engine = pathlib.Path('backend/native/Optimizer.Core/ProcessControlEngine.cs')
 files = pathlib.Path('backend/native/Optimizer.Core/OperationFiles.cs')
 cleanup = pathlib.Path('backend/native/Optimizer.Core/ApplicationCleanup.cs')
 ownership = pathlib.Path('backend/scripts/GovernorOwnership.Common.ps1')
+state = pathlib.Path('backend/scripts/OperationState.Common.ps1')
 
 
 def swap(path, old, new):
@@ -22,12 +23,16 @@ if arm.startswith('old-'):
 if arm.startswith('old-') and arm != 'old-race':
     swap(files, '    public static bool Recover(', '    public static void Delete<T>(string path, string? keepAt = null) { if (keepAt is null) File.Delete(path); else File.Move(path, keepAt); }\n\n    public static bool Recover(')
 if arm.startswith('old-') and arm != 'old-read':
-    text = sessions.read_text(encoding='utf-8').replace('StatusSteps', 'Steps').replace('StatusStep(', 'Step(')
+    text = sessions.read_text(encoding='utf-8').replace('StatusSteps', 'Steps').replace('StatusStep(', 'Step(').replace('private static bool LauncherMayHave(', 'internal static bool LauncherMayHave(')
     sessions.write_text(text, encoding='utf-8')
     refusal = '        if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");\n'
     swap(sessions, refusal, refusal + '        Step("run");\n')
     run = '    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)\n'
     swap(sessions, run, '    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, string? request, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null) => Run(previewPath, reviewHash, root, startWatch, cancellation, duration);\n' + run)
+if arm == 'main-discovery':
+    subprocess.check_call(['git', 'checkout', 'fdb26845', '--', 'backend', 'docs', 'tools'])
+    for added in subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=A', 'fdb26845', 'HEAD', '--', 'backend', 'docs', 'tools']).decode().splitlines():
+        pathlib.Path(added).unlink()
 if arm == 'fault-outside':
     swap(program, '    catch (Exception error)\n    {\n        try { ' + save + ' }\n        catch { }\n        throw;', '    catch\n    {\n        throw;')
     swap(program, '    if (!recorded) Console.Error.WriteLine(error.Message);\n',
@@ -62,4 +67,8 @@ if arm == 'fault-delete':
 if arm == 'fault-gate':
     line = "function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {\n    $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'\n"
     swap(ownership, line, line + "    if(-not (Test-Path -LiteralPath $root)){return}\n")
+if arm == 'fault-ps-delete':
+    swap(state, '        if (Test-RooIndustriesOperationComplete $staged.FullName) { [IO.File]::Delete($staged.FullName) }\n', '')
+if arm == 'fault-launcher':
+    swap(sessions, 'when (ProcessFailures.Refused(error)) { return ProcessSnapshot.Running(launcher); }', 'when (ProcessFailures.Refused(error)) { return true; }')
 print(subprocess.check_output(['git', 'diff', '--stat']).decode())
