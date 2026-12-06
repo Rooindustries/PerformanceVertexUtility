@@ -626,7 +626,7 @@ public sealed class ProtectedSessions
     private static bool Replaced(RunningProcess identity) =>
         ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var live) && live.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc;
 
-    private static bool LauncherMayHave(RunningProcess launcher, JsonElement desired)
+    internal static bool LauncherMayHave(RunningProcess launcher, JsonElement desired)
     {
         try
         {
@@ -637,7 +637,7 @@ public sealed class ProtectedSessions
         }
         catch (ProcessEndedException) { return false; }
         catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-        catch (Exception error) when (ProcessFailures.Refused(error)) { return true; }
+        catch (Exception error) when (ProcessFailures.Refused(error)) { return ProcessSnapshot.Running(launcher); }
     }
 
     private void Release(string root, ProtectedSessionState state, ProcessJob? job, LaunchGpuHandles? gpuHandles)
