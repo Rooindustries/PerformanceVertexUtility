@@ -103,6 +103,7 @@ var
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
   InstallFolderTrusted: Boolean;
+  InstallFolderClean: Boolean;
   InstallPins: array of THandle;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -199,7 +200,7 @@ begin
     Log('The install folder check could not start: ' + GetExceptionMessage);
     Result := False;
   end;
-  if not LoadStringFromFile(Report, Text) or (Text = '') then
+  if not LoadStringFromFile(Report, Text) or (not Result and (Text = '')) then
     Text := 'setup could not check it';
   Problem := String(Text);
 end;
@@ -235,20 +236,38 @@ begin
   SetArrayLength(InstallPins, 0);
 end;
 
+function PayloadRoot: String;
+begin
+  Result := ExpandConstant('{tmp}\') + '{app}';
+end;
+
+function ExtractPayloadHost: Boolean;
+var
+  Started: DWORD;
+begin
+  Started := GetTickCount;
+  try
+    ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
+    ExtractTemporaryFiles('{app}\backend\profiles\protected-processes.json');
+    Result := True;
+  except
+    Log('Setup could not unpack its helper: ' + GetExceptionMessage);
+    Result := False;
+  end;
+  Log('Setup unpacked its helper in ' + IntToStr(GetTickCount - Started) + ' ms.');
+end;
+
 function ProtectInstallFolder: Boolean;
 var
   HostExe, Problem: String;
 begin
-  Result := False;
   Problem := 'setup could not check it';
-  try
-    ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
-    ExtractTemporaryFiles('{app}\backend\profiles\protected-processes.json');
-    HostExe := ExpandConstant('{tmp}\') + '{app}\backend\bin\optimizer\Optimizer.Host.exe';
-    Result := CheckInstallFolder(HostExe, True, Problem) and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
-  except
-    Log('The install folder check could not start: ' + GetExceptionMessage);
-  end;
+  HostExe := PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe';
+  Result := CheckInstallFolder(HostExe, True, Problem);
+  InstallFolderClean := Result and (Problem = '');
+  if Result and not InstallFolderClean then
+    Log('Setup protected ' + ExpandConstant('{app}') + ' and runs none of its old files, because ' + Problem + '.');
+  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
   InstallFolderTrusted := Result;
   if Result or (SetupFolderRefusal <> '') then exit;
   SetupFolderRefusal := 'Setup will not use the install folder ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it.';
@@ -259,7 +278,7 @@ function PrepareSetupFolder: Boolean;
 var
   Script: String;
 begin
-  SetupFolder := ExpandConstant('{app}\setup');
+  SetupFolder := ExpandConstant('{tmp}\governor');
   if DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
   Result := ForceDirectories(SetupFolder);
@@ -286,21 +305,21 @@ begin
     Log('The copied setup folder helper did not match the installer.');
 end;
 
-function RunGovernorSetup(const Action: String): Boolean;
+function RunGovernorSetup(const Action, HostRoot: String): Boolean;
 var
   Code: DWORD;
-  LogPath, HostRoot: String;
+  LogPath, HostArgument: String;
   Output: AnsiString;
 begin
   LogPath := SetupFolder + '\governor-setup.log';
-  HostRoot := '';
-  if Action = 'Suspend' then
-    HostRoot := ' -HostRoot "' + ExpandConstant('{tmp}\') + '{app}"';
+  HostArgument := '';
+  if HostRoot <> '' then
+    HostArgument := ' -HostRoot "' + HostRoot + '"';
   Code := 1;
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
-      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostRoot,
+      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostArgument,
       SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
@@ -319,32 +338,31 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Suspended: Boolean;
 begin
   Result := '';
   SetupInstallFolder := ExpandConstant('{app}');
+  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
+  if not (ExtractPayloadHost and PrepareSetupFolder) then
+  begin
+    Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
+    exit;
+  end;
+  Suspended := RunGovernorSetup('Suspend', PayloadRoot);
+  if not Suspended and (SetupFolderRefusal <> '') then
+  begin
+    Result := SetupFolderRefusal + ' No files were changed.';
+    exit;
+  end;
+  GovernorSuspended := True;
   if not ProtectInstallFolder then
   begin
     Result := SetupFolderRefusal + ' No files were changed.';
     exit;
   end;
-  SavedSettingsCopyClosed := CloseSavedSettingsCopy();
-  if not PrepareSetupFolder then
-  begin
-    Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
-    exit;
-  end;
-  if not RunGovernorSetup('Suspend') then
-  begin
-    if SetupFolderRefusal <> '' then
-    begin
-      Result := SetupFolderRefusal + ' No files were changed.';
-      exit;
-    end;
-    RunGovernorSetup('Resume');
+  if not Suspended then
     Result := 'Setup could not stop the Governor safely, so no files were changed. Restart Windows and run setup again.';
-  end
-  else
-    GovernorSuspended := True;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -352,7 +370,7 @@ begin
   if (CurStep = ssPostInstall) and GovernorSuspended then
   begin
     GovernorResumed := True;
-    if not RunGovernorSetup('Resume') then
+    if not RunGovernorSetup('Resume', '') then
       Log('The Governor could not be started again. Open the app and press Start governor.');
   end;
 end;
@@ -362,8 +380,10 @@ var
   AppPath: String;
   Code: Integer;
 begin
-  if GovernorSuspended and not GovernorResumed then
-    RunGovernorSetup('Resume');
+  if GovernorSuspended and not GovernorResumed and InstallFolderClean then
+    RunGovernorSetup('Resume', PayloadRoot)
+  else if GovernorSuspended and not GovernorResumed then
+    Log('The Governor stays suspended because ' + ExpandConstant('{app}') + ' was not protected when setup started, so setup does not start its old files again. Install again, then press Start governor in the app.');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
   UnpinInstallFolder;

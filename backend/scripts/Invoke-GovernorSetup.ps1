@@ -695,7 +695,7 @@ switch($Action){
                 if($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
             }
         }
-        if(Test-Path -LiteralPath $hostExe){
+        if($HostRoot -ieq $AppRoot -and (Test-Path -LiteralPath $hostExe)){
             try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
             catch {Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }

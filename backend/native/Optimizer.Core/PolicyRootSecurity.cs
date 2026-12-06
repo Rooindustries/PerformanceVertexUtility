@@ -990,8 +990,11 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder, bool protect = false)
+    public static string? InstallFolderProblem(string root, string folder, bool protect = false) => InstallFolderProblem(root, folder, protect, out _);
+
+    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened)
     {
+        opened = null;
         root = Normalize(root);
         folder = Normalize(folder);
         if (!string.Equals(folder, root, StringComparison.OrdinalIgnoreCase) && !folder.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return folder + " is outside " + root;
@@ -1028,6 +1031,7 @@ public static class PolicyRootSecurity
                 if (!InstallOwner(security.GetOwner(typeof(SecurityIdentifier)))) return path + " is owned by " + security.GetOwner(typeof(SecurityIdentifier));
                 if (protect)
                 {
+                    opened = Writers(security) is { } writer ? writer + " could change " + path : null;
                     new DirectoryInfo(path).SetAccessControl(Secured(BuiltinUsers));
                     security = DescriptorOf(handle, true, path);
                 }

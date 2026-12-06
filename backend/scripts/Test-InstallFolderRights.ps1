@@ -16,8 +16,6 @@ $bytes=New-Object byte[] 18;[Security.Cryptography.RandomNumberGenerator]::Creat
 $password=[Convert]::ToBase64String($bytes)+'aA1!'
 $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
 if(-not $iscc){throw 'Inno Setup 6 was not found'}
-$hostExe=Join-Path $Source 'backend\bin\optimizer\Optimizer.Host.exe'
-if(-not (Test-Path -LiteralPath $hostExe)){throw 'The native helper was not built'}
 $parity=Join-Path $drive ('roo-industries-parity-'+$id)
 Add-Type -TypeDefinition @'
 using System;
@@ -49,6 +47,9 @@ function Stage([string]$From,[string]$Version){
         Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $stage $file)
     }
     Copy-Item -LiteralPath (Join-Path $From 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+    Copy-Item -LiteralPath $hostDir -Destination (Join-Path $stage 'backend\bin\optimizer') -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $stage 'backend\profiles')|Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles\protected-processes.json') -Destination (Join-Path $stage 'backend\profiles')
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action)`r`nexit 0`r`n")
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
@@ -79,6 +80,7 @@ function Assert-Admin([string]$App,[string]$Label){
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
 }
+function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
     $acl=Get-Acl -LiteralPath $Path
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$Sid,$Rights,$Inherit,'None',$Type))
@@ -110,6 +112,16 @@ function Test-Parity {
     $parent=& $case 'parent';Grant $parent 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';$path=Join-Path $parent 'app';New-RooIndustriesProtectedFolder $path;Parity $path 'a folder whose parent standard users can rename' $false
     $real=& $case 'real';New-RooIndustriesProtectedFolder (Join-Path $real 'app');$link=Join-Path $base 'chain';New-Item -ItemType Junction -Path $link -Target $real|Out-Null;Parity (Join-Path $link 'app') 'a folder reached through a junction' $false
     Parity (Join-Path $base 'absent') 'a missing folder' $false
+    $letter=@(68..90|ForEach-Object {[string][char]$_+':'}|Where-Object {-not (Test-Path -LiteralPath ($_+'\'))})[-1]
+    $mapped=& $case 'mapped';New-RooIndustriesProtectedFolder (Join-Path $mapped 'app')
+    & subst.exe $letter $mapped
+    try {Parity ($letter+'\app') 'a folder reached through a substituted drive' $false} finally {& subst.exe $letter /D}
+    $volume=$drive.TrimEnd('\');$state=(& fsutil.exe 8dot3name query $volume|Out-String)
+    & fsutil.exe 8dot3name set $volume 0|Out-Null
+    try {$long=& $case 'a folder with a long name';$short=(& cmd.exe /c ('for %I in ("'+$long+'") do @echo %~sI')|Out-String).Trim()}
+    finally {if($state -match 'state is: (\d)'){& fsutil.exe 8dot3name set $volume $Matches[1]|Out-Null}}
+    if($short -ieq $long){throw ('The runner gave '+$long+' no short name: '+$state)}
+    New-RooIndustriesProtectedFolder (Join-Path $long 'app');Parity (Join-Path $short 'app') 'a folder named by its short name' $true
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
     $env:__PSLockdownPolicy='4'
     try {$text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('$ExecutionContext.SessionState.LanguageMode;try{. '''+$common+''';$p=Get-RooIndustriesInstallFolderProblem '''+(Join-Path $base 'clean')+'''}catch{$p=$_.Exception.Message};if($p){''REFUSED ''+$p}else{''ALLOWED''}') 2>&1|Out-String}
@@ -120,14 +132,18 @@ function Test-Parity {
 }
 $errors=[Collections.Generic.List[object]]::new()
 try {
-    New-Item -ItemType Directory -Path $work,$parent|Out-Null
-    $acl=Get-Acl -LiteralPath $parent
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545','Modify','ContainerInherit, ObjectInherit','None','Allow'))
-    Set-Acl -LiteralPath $parent -AclObject $acl
+    New-Item -ItemType Directory -Path $work|Out-Null
+    $hostDir=Join-Path $Source 'backend\bin\optimizer'
+    if(-not (Test-Path -LiteralPath (Join-Path $hostDir 'Optimizer.Host.exe'))){
+        $hostDir=Join-Path $work 'host'
+        & (Join-Path $Source 'backend\scripts\Build-OptimizerHost.ps1') -OutputPath $hostDir|Out-Host
+        if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
+    }
+    $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
+    if($problem=Get-RooIndustriesInstallFolderProblem $parent -Protect){throw ('The custom drive folder could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
     Test-Parity
-    Check ((Plant (Join-Path $parent 'probe.txt')) -eq 'created') 'The standard user can write to the custom drive folder before any install'
     $older=Join-Path $work 'older'
     New-Item -ItemType Directory -Path $older|Out-Null
     & git -C $Source fetch --quiet --depth 1 origin $main
@@ -145,6 +161,7 @@ try {
     Uninstall $fresh
 
     $planted=Join-Path $parent 'planted'
+    Open-Folder $planted
     $run=Install $oldSetup $planted 'planted-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $outcome=Plant (Join-Path $planted 'backend\planted.ps1')
@@ -156,6 +173,7 @@ try {
     Uninstall $planted
 
     $clean=Join-Path $parent 'clean'
+    Open-Folder $clean
     $run=Install $oldSetup $clean 'clean-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $run=Install $newSetup $clean 'clean-upgrade'
@@ -164,6 +182,7 @@ try {
     Uninstall $clean
 
     $dev=Join-Path $parent 'dev'
+    Open-Folder $dev
     New-Item -ItemType Directory -Path (Join-Path $dev 'backend'),(Join-Path $dev 'setup')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts') -Destination (Join-Path $dev 'backend\scripts') -Recurse
     foreach($site in @(@('GameTuneSession.Common.ps1','Resolve-RooIndustriesGameTuneStateRoot'),@('ProcessGovernor.Common.ps1','Resolve-RooIndustriesProcessGovernorStateRoot'),@('ProcessPolicy.Common.ps1','Resolve-RooIndustriesProcessPolicyStateRoot'))){

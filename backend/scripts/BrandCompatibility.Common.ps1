@@ -139,6 +139,7 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 public static class RooIndustriesInstallFiles {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -149,6 +150,19 @@ public static class RooIndustriesInstallFiles {
     static extern bool GetVolumeInformationW(string root, IntPtr name, uint nameSize, out uint serial, out uint component, out uint flags, IntPtr system, uint systemSize);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     static extern uint GetDriveTypeW(string root);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetLongPathNameW(string path, StringBuilder longPath, uint size);
+    public static bool ReachedDirectly(string path) {
+        using (SafeFileHandle file = CreateFileW(path, 0x80, 3u, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+            StringBuilder final = new StringBuilder(1024), full = new StringBuilder(1024);
+            if (file.IsInvalid || GetFinalPathNameByHandleW(file, final, 1024, 0) == 0) { int code = Marshal.GetLastWin32Error(); throw new IOException(new Win32Exception(code).Message, unchecked((int)0x80070000) | code); }
+            string reached = final.ToString(), named = GetLongPathNameW(path, full, 1024) == 0 ? path : full.ToString();
+            if (reached.StartsWith(@"\\?\") && !reached.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) reached = reached.Substring(4);
+            return string.Equals(reached.TrimEnd('\\'), named.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+    }
     public static bool HoldsPermissions(string root) {
         uint serial, component, flags;
         return GetDriveTypeW(root) != 4 && GetVolumeInformationW(root, IntPtr.Zero, 0, out serial, out component, out flags, IntPtr.Zero, 0) && (flags & 8) != 0;
@@ -219,6 +233,7 @@ function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Ro
             $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
             if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $path+' is a link'}
             if(-not $item.PSIsContainer){return $path+' is not a folder'}
+            if($index -and -not [RooIndustriesInstallFiles]::ReachedDirectly($path)){return $path+' is reached through a link'}
             $acl=$item.GetAccessControl()
             if(-not $top){
                 if($problem=Get-RooIndustriesInstallAncestorProblem $acl $path){return $problem}

@@ -15,8 +15,8 @@ try
     RuntimeEnvironment.Establish();
     if (args.Length is 3 or 4 && args[0] == "--install-folder" && (args.Length == 3 || args[3] == "--protect"))
     {
-        var problem = PolicyRootSecurity.InstallFolderProblem(args[1], args[1], args.Length == 4);
-        File.WriteAllText(args[2], problem ?? "");
+        var problem = PolicyRootSecurity.InstallFolderProblem(args[1], args[1], args.Length == 4, out var opened);
+        File.WriteAllText(args[2], problem ?? opened ?? "");
         Environment.ExitCode = problem is null ? 0 : 1;
         return;
     }

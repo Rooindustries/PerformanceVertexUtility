@@ -2,6 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][s
 $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir|Out-Null
 $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
+$cases=Join-Path ([IO.Path]::GetPathRoot($work)) ('roo-industries-appdata-'+[Guid]::NewGuid().ToString('N').Substring(0,10))
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
@@ -66,6 +67,15 @@ try {
     $stage=Join-Path $work 'payload';New-Item -ItemType Directory -Path (Join-Path $stage 'backend\scripts'),(Join-Path $stage 'assets\brand\roo-industries')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'assets\brand\roo-industries\favicon.ico') -Destination (Join-Path $stage 'assets\brand\roo-industries\favicon.ico')
     Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
+    $hostDir=Join-Path $Source 'backend\bin\optimizer'
+    if(-not (Test-Path -LiteralPath (Join-Path $hostDir 'Optimizer.Host.exe'))){
+        $hostDir=Join-Path $work 'host'
+        & (Join-Path $Source 'backend\scripts\Build-OptimizerHost.ps1') -OutputPath $hostDir|Out-Host
+        if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
+    }
+    Copy-Item -LiteralPath $hostDir -Destination (Join-Path $stage 'backend\bin\optimizer') -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $stage 'backend\profiles')|Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles\protected-processes.json') -Destination (Join-Path $stage 'backend\profiles')
     [IO.File]::WriteAllText((Join-Path $stage 'proof-payload.txt'),'replacement payload')
     $recorder=@'
 param([string]$Action)
@@ -146,6 +156,8 @@ OutputDir={#OutputDir}
 OutputBaseFilename=SetupEventProof
 [Files]
 $setupFiles
+Source: "{#SourceDir}\backend\bin\optimizer\*"; DestDir: "{app}\backend\bin\optimizer"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\backend\profiles\protected-processes.json"; DestDir: "{app}\backend\profiles"; Flags: ignoreversion
 Source: "{#SourceDir}\proof-payload.txt"; DestDir: "{app}"; Flags: ignoreversion
 [Code]
 $code
@@ -153,10 +165,11 @@ $wrapper
 "@
     $fixturePath=Join-Path $work 'SetupEventProof.iss';[IO.File]::WriteAllText($fixturePath,$fixture,[Text.UTF8Encoding]::new($false))
     Compile $fixturePath 'SetupEventProof'
+    if($problem=Get-RooIndustriesInstallFolderProblem $cases -Protect){throw ('The setup fixture folder could not be protected: '+$problem)}
     foreach($case in @('reparse-parent','unc','valid')){
         try{[FolderFixture]::Begin($work,$(if($case -eq 'valid'){'redirect-string'}else{$case}),'setup');$sid=[FolderFixture]::Sid}finally{[FolderFixture]::End()}
         $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
-        $caseRoot=Join-Path $work $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
+        $caseRoot=Join-Path $cases $case;New-RooIndustriesProtectedFolder $caseRoot;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -188,8 +201,8 @@ $wrapper
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
+    foreach($folder in $work,$cases){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Continue}}
 }
-Check (-not(Test-Path -LiteralPath $work)) 'The compiled private installer and hive fixtures are removed'
+Check (-not(Test-Path -LiteralPath $work) -and -not(Test-Path -LiteralPath $cases)) 'The compiled private installer and hive fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
