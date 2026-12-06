@@ -99,14 +99,20 @@ public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
 
 public sealed record GovernorRulesUnusable(GovernorFailure? Folder, int Rules, GovernorFailure[] Failures) : GovernorRecord
 {
-    internal override bool Valid => Folder is null ? Failures.Length > 0 && Rules >= Failures.Length : Rules == 0 && Failures.Length == 0;
+    internal override bool Valid => Failures is not null && (Folder is null
+        ? Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length
+        : Folder.Valid && Rules == 0 && Failures.Length == 0);
 }
 
-public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord;
+public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
 
 public sealed record GovernorSessionConflict(Guid RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
 {
-    internal override bool Valid => Controls.Length > 0 && Controls.All(ProcessTarget.ControlNames.Contains);
+    internal override bool Valid => Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
+        && Controls.Order(StringComparer.Ordinal).Distinct().SequenceEqual(Controls) && Failure is null or { Valid: true };
 }
 
 public static class GovernorLog

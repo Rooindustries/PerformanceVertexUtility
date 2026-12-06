@@ -208,7 +208,7 @@ function Test-ScenarioHostStateReloadFails {
     $logged=Read-GovernorRecords
     Note 'stateReload' ([ordered]@{status=$result.status;log=$logged.text})
     Assert ($null -ne $result -and $result.status -ne 'completed') 'The run still fails when its saved state cannot be loaded again'
-    Assert (@(Get-GovernorRecords $logged 'The governor stopped because its saved state could not be reloaded'|Where-Object {$_.failure.exception -and $null -ne $_.failure.hResult}).Count -eq 1 -and @(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used').Count -eq 0) 'The failed reload is written to the governor log with its failure type'
+    Assert (@(Get-GovernorRecords $logged 'The governor stopped because its saved state could not be reloaded'|Where-Object {$_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult}).Count -eq 1 -and @(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used').Count -eq 0) 'The failed reload is written to the governor log as a JSON failure'
     Assert-GovernorLogSafe $logged @($script:policyRoot,'Reload rule')
 }
 
