@@ -1085,21 +1085,21 @@ static class LaunchProfileChecks
                 using var absentRelease = new ManualResetEventSlim();
                 var absentGate = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); absentHeld.Set(); absentRelease.Wait(); }) { IsBackground = true };
                 absentGate.Start(); absentHeld.Wait();
-                string? absentMove = null;
+                string? absentProbe = null;
                 try
                 {
                     using var absentWorker = Start(workerExe, "run", absentRequest);
                     try
                     {
                         await Until(() => Task.FromResult(File.Exists(Path.Combine(absentSession, "worker.lock"))), "The worker given a missing session folder did not reach its start lock.");
-                        try { Directory.Move(absentSession, absentSession + "-moved"); absentMove = "moved"; }
-                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { absentMove = "refused: " + error.Message; }
+                        using var probe = CreateFile(absentSession, 0x10000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+                        absentProbe = probe.IsInvalid ? "held " + Marshal.GetLastWin32Error() : "open to rename";
                     }
                     finally { absentWorker.Kill(); absentWorker.WaitForExit(10000); }
                 }
                 finally { absentRelease.Set(); absentGate.Join(); Directory.Delete(absentParent, true); }
-                Console.WriteLine(JsonSerializer.Serialize(new { absentMove }));
-                Check(absentMove?.StartsWith("refused", StringComparison.Ordinal) == true,
+                Console.WriteLine(JsonSerializer.Serialize(new { absentProbe }));
+                Check(absentProbe == "held 32",
                     "A worker whose session folder doesn't exist yet creates it while holding it, so it can't be moved away before the worker writes into it");
 
                 var openParent = Path.Combine(operations, "open-" + Guid.NewGuid().ToString("N")[..8]);
@@ -1373,6 +1373,7 @@ static class LaunchProfileChecks
     }
 
     [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint securityInfo, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int information, ref int value, int length, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr mask, out UIntPtr system);
