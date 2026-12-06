@@ -87,6 +87,11 @@ Type: dirifempty; Name: "{autopf}\Roo Industries"
 const
   GovernorSetupTimeout = 300000;
 
+type
+  TByHandleInfo = record
+    Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow: DWORD;
+  end;
+
 var
   GovernorSuspended: Boolean;
   GovernorResumed: Boolean;
@@ -104,6 +109,13 @@ var
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
 function GetFinalPathNameByHandle(Handle: Integer; Buffer: String; Size, Flags: DWORD): DWORD; external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
+function GetFileInformationByHandle(Handle: Integer; var Info: TByHandleInfo): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function SetFileInformationByHandle(Handle: Integer; InfoClass: Integer; var Info: DWORD; Size: DWORD): BOOL; external 'SetFileInformationByHandle@kernel32.dll stdcall';
+function SaferCreateLevel(Scope, Level, Flags: DWORD; var Handle: THandle; Reserved: DWORD): BOOL; external 'SaferCreateLevel@advapi32.dll stdcall';
+function SaferComputeTokenFromLevel(Level, InToken: THandle; var OutToken: THandle; Flags, Reserved: DWORD): BOOL; external 'SaferComputeTokenFromLevel@advapi32.dll stdcall';
+function SaferCloseLevel(Level: THandle): BOOL; external 'SaferCloseLevel@advapi32.dll stdcall';
+function ImpersonateLoggedOnUser(Token: THandle): BOOL; external 'ImpersonateLoggedOnUser@advapi32.dll stdcall';
+function RevertToSelf: BOOL; external 'RevertToSelf@advapi32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -393,26 +405,96 @@ begin
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 
+function HandlePath(Handle: Integer): String;
+var
+  Size: DWORD;
+begin
+  SetLength(Result, 32768);
+  Size := GetFinalPathNameByHandle(Handle, Result, 32768, 0);
+  if (Size = 0) or (Size >= 32768) then
+    Result := ''
+  else
+    SetLength(Result, Size);
+end;
+
 function FinalPath(const Path: String): String;
 var
   Handle: Integer;
-  Size: DWORD;
 begin
   Result := Path;
   Handle := CreateFile(Path, 0, 7, 0, 3, $02000000, 0);
   if Handle = -1 then exit;
-  SetLength(Result, 32768);
-  Size := GetFinalPathNameByHandle(Handle, Result, 32768, 0);
+  Result := HandlePath(Handle);
   CloseHandle(Handle);
-  if (Size = 0) or (Size >= 32768) then
-    Result := ''
-  else
+  if Copy(Result, 1, 8) = '\\?\UNC\' then
+    Result := '\' + Copy(Result, 8, Length(Result))
+  else if Copy(Result, 1, 4) = '\\?\' then
+    Result := Copy(Result, 5, Length(Result));
+end;
+
+function RemoveEntry(const Path: String): Boolean;
+var
+  Handle: Integer;
+  Info: TByHandleInfo;
+  Find: TFindRec;
+  Base: String;
+  Flag: DWORD;
+begin
+  Handle := CreateFile(Path, $10080, 3, 0, 3, $02200000, 0);
+  if Handle = -1 then
+    Handle := CreateFile(Path, $81, 3, 0, 3, $02200000, 0);
+  Result := Handle <> -1;
+  if Result then
+    Result := GetFileInformationByHandle(Handle, Info);
+  if Result then
   begin
-    SetLength(Result, Size);
-    if Copy(Result, 1, 8) = '\\?\UNC\' then
-      Result := '\' + Copy(Result, 8, Length(Result))
-    else if Copy(Result, 1, 4) = '\\?\' then
-      Result := Copy(Result, 5, Length(Result));
+    Base := '';
+    if ((Info.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and ((Info.Attributes and $400) = 0) then
+      Base := HandlePath(Handle);
+    if (Base <> '') and FindFirst(Base + '\*', Find) then
+      try
+        repeat
+          if (Find.Name <> '.') and (Find.Name <> '..') then
+            RemoveEntry(Base + '\' + Find.Name);
+        until not FindNext(Find);
+      finally
+        FindClose(Find);
+      end;
+    Flag := 1;
+    Result := SetFileInformationByHandle(Handle, 4, Flag, 1);
+  end;
+  if not Result then
+    Log('Left ' + Path + ' in place: ' + SysErrorMessage(DLLGetLastError));
+  if Handle <> -1 then
+    CloseHandle(Handle);
+end;
+
+procedure DeleteWithoutAdminRights(const Folder: String);
+var
+  Level, Token: THandle;
+  Dropped: Boolean;
+begin
+  Dropped := SaferCreateLevel(2, $20000, 1, Level, 0);
+  if Dropped then
+  begin
+    Dropped := SaferComputeTokenFromLevel(Level, 0, Token, 0, 0);
+    SaferCloseLevel(Level);
+  end;
+  if Dropped then
+  begin
+    Dropped := ImpersonateLoggedOnUser(Token);
+    CloseHandle(Token);
+  end;
+  if not Dropped then
+  begin
+    Log('Kept ' + Folder + ', because setup could not give up its administrator rights to delete it.');
+    exit;
+  end;
+  try
+    if RemoveEntry(Folder) then
+      Log('Deleted ' + Folder + ' without administrator rights.');
+  finally
+    RevertToSelf;
   end;
 end;
 
@@ -583,8 +665,6 @@ begin
   RemoveOldBrandShortcuts;
   if (OldInstallFolder <> '') and not RegWriteStringValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom', OldInstallFolder) then
     Log('Setup could not note that the install moved from ' + OldInstallFolder + '.');
-  if (OldInstallFolder <> '') and FileExists(OldInstallFolder + '\unins000.exe') then
-    Log('The uninstall entry now runs ' + ExpandConstant('{uninstallexe}') + '. The old uninstaller ' + OldInstallFolder + '\unins000.exe stays until the old folder is cleaned up.');
   if GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := RunGovernorSetup('Resume', ExpandConstant('{app}'), '');
@@ -603,6 +683,10 @@ begin
   end;
   if PayloadInstalled and (OldInstallFolder <> '') then
     LogOldState(OldInstallFolder + '\backend\state');
+  if GovernorResumed and (MovedFrom <> '') then
+    DeleteWithoutAdminRights(MovedFrom);
+  if (MovedFrom <> '') and FileExists(MovedFrom + '\unins000.exe') then
+    Log('The uninstall entry now runs ' + ExpandConstant('{uninstallexe}') + '. The old uninstaller ' + MovedFrom + '\unins000.exe stays in the old folder.');
 end;
 
 procedure DeinitializeSetup();
@@ -705,6 +789,7 @@ var
   LogPath: String;
   Output: AnsiString;
   Problem: String;
+  Registered: String;
   UninstallData: String;
 begin
   if CurUninstallStep = usUninstall then
@@ -716,8 +801,14 @@ begin
     if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), ExpandConstant('{app}'), ' --held "' + UninstallData + '"', Problem)) then
     begin
       UnpinInstallFolder;
+      if not RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1', 'Inno Setup: App Path', Registered) then
+        Registered := '';
       RemoveOutsideFolder;
-      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. The folder stays as it is; the scheduled tasks, shortcuts and uninstall entry were removed.');
+      if CompareText(Registered, ExpandConstant('{app}')) = 0 then
+        DeleteWithoutAdminRights(Registered)
+      else
+        Log('Kept ' + ExpandConstant('{app}') + ', because the registered install folder is ' + Registered + '.');
+      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. Its files were deleted without administrator rights, apart from any listed above; the scheduled tasks, shortcuts and uninstall entry were removed.');
       Abort;
     end;
     Code := 1;
