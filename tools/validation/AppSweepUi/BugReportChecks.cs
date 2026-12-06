@@ -1445,12 +1445,15 @@ static class BugReportChecks
                 && !new[] { "DOCUME~1", "Documents and Settings", "QUILLF~1", "HOMEDI~1", "DEPART~1", "Quill", "Department Folder", "Home Directories", "People Data", "PEOPLE~1", "LOCALA~1" }.Any(secret => all.Contains(secret, StringComparison.OrdinalIgnoreCase)),
                 "A known profile and the data folder are scrubbed whole in a mix of long and short folder names");
             var current = new BugRedactor(moved, "Carol", "ZQX-RIG7");
+            current.AwaitShortNames();
             check(new[] { moved, movedShort, movedMixed, Path.Combine(ShortPath(department), "Home Directories", "QUILLF~1") }.All(form => current.Redact(form + @"\AppData\x") == @"%USERPROFILE%\AppData\x"),
                 "The signed-in profile with identifying parent folders is scrubbed whole in long, short and mixed spellings");
             await UnavailableDriveAsync(check);
             await GrowingTailAsync(check, view, governor, outgoing);
             foreach (var folder in new[] { local, person, people, moved, homes, department, roaming, settings }) ShortName(folder, "");
-            var longOnly = new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved]).Redact(ShortPath(moved) + @"\AppData\z");
+            var unnamed = new BugRedactor(@"C:\Users\Carol", "Carol", "ZQX-RIG7", [moved]);
+            unnamed.AwaitShortNames();
+            var longOnly = unnamed.Redact(ShortPath(moved) + @"\AppData\z");
             check(ShortPath(moved).EndsWith(@"\Department Folder\Home Directories\Quill Feathers", StringComparison.Ordinal) && longOnly == @"<user>\AppData\z",
                 "A profile with no short name keeps its long form and is still redacted");
             using (File.Open(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) await view.AttachAsync();
