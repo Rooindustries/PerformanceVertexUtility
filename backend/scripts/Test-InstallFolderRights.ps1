@@ -593,17 +593,19 @@ try {
     }
 
     Section 'move' {
-    foreach($mode in 'silent','wizard'){
-        $owned=Join-Path $parent ('owned-'+$mode)
-        New-RooIndustriesProtectedFolder $owned
-        & icacls.exe $owned /setowner $user|Out-Null
-        Test-Move (Join-Path $owned 'app') (Join-Path $parent ('elsewhere-'+$mode)) 'behind a parent a standard user owns' $mode ($owned+' is owned by ')
-    }
+    $owned=Join-Path $parent 'owned-silent'
+    New-RooIndustriesProtectedFolder $owned
+    & icacls.exe $owned /setowner $user|Out-Null
+    Test-Move (Join-Path $owned 'app') (Join-Path $parent 'elsewhere-silent') 'behind a parent a standard user owns' 'silent' ($owned+' is owned by ')
     $real=Join-Path $parent 'real-move'
     New-RooIndustriesProtectedFolder $real
     $chain=Join-Path $parent 'chain-move'
     New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
     Test-Move (Join-Path $chain 'app') (Join-Path $chain 'app') 'behind a junction' 'updater' ($chain+' is a link')
+    $owned=Join-Path $parent 'owned-wizard'
+    New-RooIndustriesProtectedFolder $owned
+    & icacls.exe $owned /setowner $user|Out-Null
+    Test-Move (Join-Path $owned 'app') (Join-Path $parent 'elsewhere-wizard') 'behind a parent a standard user owns' 'wizard' ($owned+' is owned by ')
     }
 
     Section 'clm' {
