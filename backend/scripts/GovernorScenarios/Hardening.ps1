@@ -212,7 +212,7 @@ function Test-ScenarioRuleFileDamagedLogged {
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
     $logged=Read-GovernorRecords
     Note 'damagedRuleRecords' @($logged.records|ForEach-Object {$_.kind})
-    Assert ((@(Get-GovernorRecords $logged 'Skipped damaged saved rules')+@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')|Where-Object {$_.rules -ge 1}).Count -gt 0) 'The skipped rule is counted in the governor log when the ownership check reads the rules'
+    Assert (@(@(Get-GovernorRecords $logged 'Skipped damaged saved rules')+@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')|Where-Object {$_.rules -ge 1}).Count -gt 0) 'The skipped rule is counted in the governor log when the ownership check reads the rules'
     Assert-GovernorLogSafe $logged @($script:policyRoot,$id)
     Core 'process-restore' @{journalPath=$journal}|Out-Null
 }
