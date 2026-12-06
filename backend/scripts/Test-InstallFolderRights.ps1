@@ -96,10 +96,8 @@ function Assert-Admin([string]$App,[string]$Label){
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
 }
-function Register-Governor([string]$App){
-    $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id)
-    New-Item -ItemType Directory -Force -Path $root|Out-Null
-    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+function Register-Governor([string]$App,[string]$Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[string]$Root=(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){
+    New-Item -ItemType Directory -Force -Path $Root|Out-Null
     $name='RooIndustriesOptimizationSuite.ProcessRules.'+(-join (1..20|ForEach-Object {'{0:X}' -f (Get-Random -Maximum 16)}))
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $App 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') @('policy-run',(Join-Path $root 'worker-request.json')) (Join-Path $App 'backend\bin\optimizer')}
@@ -195,6 +193,8 @@ $errors=[Collections.Generic.List[object]]::new()
 $script:tasks=@()
 $script:held=@()
 $script:vhd=''
+$script:marker=''
+$markers='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
     $hostDir=Join-Path $work 'host'
@@ -452,6 +452,13 @@ try {
     if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
     $governor=Start-Worker $trusted
     $old=[int]@($governor.process)[0].ProcessId
+    $otherSid=(Get-LocalUser -Name $user).SID.Value
+    $otherRoot=Join-Path $parent 'other-rules'
+    New-RooIndustriesProtectedFolder $otherRoot
+    $script:marker=Get-RooIndustriesDataRootMarkerName $otherRoot
+    if(-not (Test-Path -LiteralPath $markers)){New-Item -Path $markers -Force|Out-Null}
+    New-ItemProperty -LiteralPath $markers -Name $script:marker -Value $otherSid -PropertyType String -Force|Out-Null
+    $other=Register-Governor $trusted $otherSid $otherRoot
     Remove-Item -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')
     Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
     $program={(Snapshot (Join-Path $trusted 'backend\scripts'))+(Snapshot (Join-Path $trusted 'backend\bin\optimizer'))}
@@ -459,6 +466,10 @@ try {
     $run=Install $govSetup $trusted 'trusted-rollback'
     $now=@(Wait-Worker $trusted $old)
     Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and (& $program) -ceq $kept -and @((Get-ScheduledTask -TaskName $governor.task).Actions)[0].Arguments -like ('*"'+$trusted+'\backend\scripts\Start-RooIndustriesHelper.cmd"*')) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
+    $launcher=Join-Path $trusted 'backend\scripts\Start-RooIndustriesHelper.cmd'
+    $action=[string]@((Get-ScheduledTask -TaskName $other).Actions)[0].Arguments
+    Check ($run.log -like ('*Registered the governor of Windows user '+$otherSid+' again*') -and $action -like ('*"'+$launcher+'"*') -and (Test-Path -LiteralPath $launcher -PathType Leaf)) 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher' ($action+' '+(Governor-Lines $run))
+    Unregister-ScheduledTask -TaskName $other -Confirm:$false
     Unregister-ScheduledTask -TaskName $governor.task -Confirm:$false
     foreach($worker in $now){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     $untrusted=Join-Path $parent 'untrusted'
@@ -496,6 +507,7 @@ try {
 } finally {
     foreach($held in $script:held){try {if(-not $held.HasExited){$held.Kill()}} catch {$errors.Add($_)}}
     foreach($task in @($script:tasks)+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'){try {if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}} catch {$errors.Add($_)}}
+    if($script:marker){try {Remove-ItemProperty -LiteralPath $markers -Name $script:marker -ErrorAction SilentlyContinue} catch {$errors.Add($_)}}
     foreach($worker in @(Workers ($parent+'\'))){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
