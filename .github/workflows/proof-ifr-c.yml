@@ -1,7 +1,7 @@
 name: proof-ifr-c
 on: push
 jobs:
-  setup:
+  head:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -14,19 +14,33 @@ jobs:
           dotnet-version: '8.0.x'
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
-        run: |
-          $p = (Get-Location).Path
-          while ($p) { Write-Host ($p + ' ' + (Get-Acl -LiteralPath $p).Sddl); $q = Split-Path $p -Parent; if ($q -eq $p -or -not $q) { break }; $p = $q }
-          Write-Host ('D:\ ' + (Get-Acl -LiteralPath 'D:\').Sddl)
-      - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - shell: powershell
         run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1,Test-InstallFolderRights.ps1
       - if: always()
         shell: powershell
-        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'unpacked its helper|install folder|Governor ' | Select-Object -First 60 | ForEach-Object { $_.Line }
+        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'unpacked its helper|PASS |FAIL ' | Select-Object -First 120 | ForEach-Object { $_.Line }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: proof-ifr-c
+          name: proof-ifr-head
           path: artifacts/validation/
+  fault:
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [explicit-entry-read]
+    name: fault (${{ matrix.fault }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        run: .\backend\scripts\Test-InstallFolderRights.ps1
