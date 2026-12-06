@@ -95,14 +95,39 @@ public sealed class ProtectedSessions
     }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
-    // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
-    // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
+    // A start can still change something only while its sign-in task can run a worker for it and no worker gave up or was cancelled. An ended start
+    // keeps no sign-in task; it is removed under the worker lock, the lock every journal is published under, so no journal can appear while it is decided.
     private static bool Starting(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
-        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root));
-        return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false || current is not false;
+        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json"))) return false;
+        var ended = File.Exists(FailurePath(root)) || File.Exists(CancelPath(root));
+        if (!ended && Runnable(root, false, false)) return true;
+        StatusStep("lookup");
+        FileStream lease;
+        try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return !ended; }
+        catch (UnauthorizedAccessException) { return false; }
+        using (lease)
+        {
+            StatusStep("locked");
+            return !File.Exists(StatePath(root)) && Runnable(root, true, ended);
+        }
     }
+    private static bool Runnable(string root, bool remove, bool ended)
+    {
+        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root), remove, ended);
+        return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root), remove, ended) is not false || current is not false;
+    }
+    [System.Diagnostics.Conditional("GOVERNOR_TEST_HOOKS")]
+    private static void StatusStep(string step)
+    {
+#if GOVERNOR_TEST_HOOKS
+        StatusSteps?.Invoke(step);
+#endif
+    }
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? StatusSteps;
+#endif
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     private static readonly string[] StartupFields = ["cpuPriority", "ioPriority", "memoryPriority"];
     private static readonly string[] NativeFields = ["gpuPriority", "executionQoS", "priorityBoost"];
@@ -221,7 +246,13 @@ public sealed class ProtectedSessions
     }
     public ProtectedSessionStatus Status(string root)
     {
-        if (!File.Exists(StatePath(root))) return new(null, Starting(root), null);
+        if (!File.Exists(StatePath(root)))
+        {
+            StatusStep("read");
+            var starting = Starting(root);
+            StatusStep("decided");
+            if (!File.Exists(StatePath(root))) return new(null, starting, null);
+        }
         var state = ReadState(root);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
@@ -580,12 +611,8 @@ public sealed class ProtectedSessions
         return change is { Status: "applied" } && ProcessTarget.Equivalent("ioPriority", change.Desired, desired) ? ControlRead.From(change.Original) : null;
     }
 
-    private static bool Replaced(RunningProcess identity)
-    {
-        try { using var live = new ProcessTarget(identity.ProcessId); return ReadIdentity(live).CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc; }
-        catch (ProcessEndedException) { return false; }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-    }
+    private static bool Replaced(RunningProcess identity) =>
+        ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var live) && live.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc;
 
     private static bool LauncherMayHave(RunningProcess launcher, JsonElement desired)
     {
@@ -824,12 +851,8 @@ public sealed class ProtectedSessions
         try { return processes.Select(process => process.Id).ToArray(); }
         finally { foreach (var process in processes) process.Dispose(); }
     }
-    private static bool Alive(RunningProcess identity)
-    {
-        try { using var process = new ProcessTarget(identity.ProcessId); var actual = ReadIdentity(process); if (actual.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc) return false; identity.Verify(actual); return true; }
-        catch (ProcessEndedException) { return false; }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-    }
+    private static bool Alive(RunningProcess identity) =>
+        ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var live) && live.CreationTimeFileTimeUtc == identity.CreationTimeFileTimeUtc;
     internal static RunningProcess ReadIdentity(ProcessTarget process)
     {
         try { return process.Identity(); }

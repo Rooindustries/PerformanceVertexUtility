@@ -147,7 +147,7 @@ try
             break;
         case "protected-session-run":
             RequireConfirmation(request);
-            using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
+            using (OperationsFolder.LeaseFolder(Require(request.SessionRoot, "session directory")))
             using (var cancellation = new CancellationTokenSource())
             {
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
@@ -176,7 +176,7 @@ try
             break;
         case "protected-session-watch":
             RequireConfirmation(request);
-            using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
+            using (OperationsFolder.LeaseFolder(Require(request.SessionRoot, "session directory")))
                 new ProtectedSessions(Excluded).Watch(Require(request.SessionRoot, "session directory"), Require(request.OperationId, "session identity"));
             data = new { recovered = true };
             break;
