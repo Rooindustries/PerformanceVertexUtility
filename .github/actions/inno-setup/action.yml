@@ -1,0 +1,21 @@
+name: Inno Setup 6.7.1
+description: Installs Inno Setup 6.7.1 where the build scripts look first and fails if ISCC reports another version.
+runs:
+  using: composite
+  steps:
+    - shell: powershell
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $version = '6.7.1'
+        $installer = Join-Path $env:RUNNER_TEMP "innosetup-$version.exe"
+        Invoke-WebRequest -UseBasicParsing -Uri https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe -OutFile $installer
+        $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+        if ($hash -ne '4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0') { throw "The Inno Setup $version installer has checksum $hash, not the published one." }
+        $dir = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6'
+        $setup = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`"" -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw "The Inno Setup $version installer exited with $($setup.ExitCode)." }
+        $info = (Get-Item -LiteralPath (Join-Path $dir 'ISCC.exe')).VersionInfo
+        $found = '{0}.{1}.{2}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart
+        if ($found -ne $version) { throw "ISCC reports Inno Setup $found, not $version." }
+        Write-Output "ISCC $($info.FileName) reports Inno Setup $found"
