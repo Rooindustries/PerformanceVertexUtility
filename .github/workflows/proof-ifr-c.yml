@@ -25,3 +25,79 @@ jobs:
         with:
           name: proof-ifr-head
           path: artifacts/validation/
+  fault:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fault: explicit-entry-read, section: parity, expect: 'FAIL Both install folder checks pass a protected folder'}
+          - {fault: old-host-run, section: swap, expect: 'FAIL The upgrade never runs the program the standard user put in place of the helper'}
+          - {fault: ancestor-skipped, section: unsafe, expect: 'FAIL Setup refuses an install folder whose parent a standard user owns'}
+          - {fault: path-re-resolved, section: fresh, expect: 'FAIL Setup holds the install folder and its parent'}
+          - {fault: relaunch-default, section: appdata, expect: 'FAIL reparse-parent with the silent update switch never starts the app'}
+          - {fault: state-reader-skips, section: dev, expect: 'FAIL Resolve-RooIndustriesProcessGovernorStateRoot refuses'}
+          - {fault: uninstall-setup-first, section: uninstall, expect: 'FAIL Uninstall from a folder a standard user changed runs nothing'}
+          - {fault: deny-accepted, section: parity, expect: 'FAIL Both install folder checks refuse a deny entry on the folder itself'}
+          - {fault: failed-lookup-as-absent, section: parity, expect: 'FAIL Both install folder checks refuse a file administrators cannot open'}
+          - {fault: cleanup, section: fresh, expect: 'uninstall fault for'}
+    name: fault (${{ matrix.fault }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        continue-on-error: true
+        run: |
+          if('${{ matrix.section }}' -eq 'appdata'){.\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1 *>&1|Tee-Object fault-out.txt}
+          else {.\backend\scripts\Test-InstallFolderRights.ps1 -Section ${{ matrix.section }} *>&1|Tee-Object fault-out.txt}
+      - shell: powershell
+        run: |
+          $text=(Get-Content fault-out.txt -Raw)+(Get-ChildItem -Recurse -Filter *.log artifacts\validation -ErrorAction SilentlyContinue|Get-Content -Raw|Out-String)
+          if(-not $text.Contains('${{ matrix.expect }}')){throw 'The fault was not caught at its check'}
+          Write-Output ('Caught: '+(($text -split "`n"|Where-Object {$_.Contains('${{ matrix.expect }}')})[0]))
+          if('${{ matrix.fault }}' -eq 'cleanup'){
+            $users=@(Get-LocalUser|Where-Object {$_.Name -like 'rooinst*'})
+            $drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+            $folders=@(Get-ChildItem -LiteralPath $drive -Directory|Where-Object {$_.Name -like 'roo-industries-install-*' -or $_.Name -like 'roo-industries-parity-*'})
+            if($users.Count -or $folders.Count){throw ('Cleanup left '+(($users.Name+$folders.FullName) -join ', '))}
+            Write-Output 'Cleanup removed the standard user and every fixture folder after uninstall failed'
+          }
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: |
+          git checkout 4c93d630 -- backend/native backend/scripts tools/release
+          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1 tools/validation/Release/Test-SetupAppDataAbort.ps1
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section fresh,swap,unsafe,uninstall,exfat,clm,running,rollback
+      - shell: powershell
+        continue-on-error: true
+        run: |
+          .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1
+          Get-ChildItem -Recurse -Filter *.log artifacts\validation|Select-String -Pattern 'PASS |FAIL '|ForEach-Object {$_.Line}
