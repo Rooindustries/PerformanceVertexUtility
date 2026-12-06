@@ -1,0 +1,44 @@
+name: Proof rcn b
+on:
+  push:
+    branches: ['servi/proof-rcn-b']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: 'head touched', steps: 'head::touched'}
+          - {label: 'main touched', steps: 'main:ref=fdb26845:touched'}
+          - {label: 'faults', steps: 'writer-replaces:patch=writer-replaces:Test-ReportDestinations.ps1,not-sticky:patch=refusal-not-sticky:Test-ReportDestinations.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,around:patch=writes-around-writer:Test-ReportDestinations.ps1,facts-twice:patch=facts-writes-twice:Test-ReportDestinations.ps1'}
+          - {label: 'head suites 1', steps: 'head::shard0'}
+          - {label: 'head suites 2', steps: 'head::shard1'}
+          - {label: 'head suites 3', steps: 'head::shard2'}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Run
+        run: .\.proof\run.ps1 -Steps '${{ matrix.steps }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ strategy.job-index }}
+          path: artifacts/validation/
