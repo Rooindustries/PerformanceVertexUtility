@@ -258,7 +258,8 @@ function IsPlainEntry(Handle: Integer; const Path: String): Boolean;
 var
   Info: TByHandleInfo;
 begin
-  Result := GetFileInformationByHandle(Handle, Info) and ((Info.Attributes and $400) = 0) and (CompareText(PlainPath(HandlePath(Handle)), Path) = 0);
+  Result := GetFileInformationByHandle(Handle, Info);
+  Result := Result and ((Info.Attributes and $400) = 0) and (CompareText(PlainPath(HandlePath(Handle)), Path) = 0);
 end;
 
 function HoldFolder(Path: String; Plain: Boolean; var Pins: THandles; var Problem: String): Boolean;
@@ -536,7 +537,9 @@ begin
   Lowered.Attributes := $20;
   Result := SetTokenLabel(Token, 25, Lowered, 8);
   LocalFree(Sid);
-  if Result and LookupPrivilegeValue('', 'SeChangeNotifyPrivilege', Luid) then
+  if Result then
+    Result := LookupPrivilegeValue('', 'SeChangeNotifyPrivilege', Luid);
+  if Result then
   begin
     Change.Count := 1;
     Change.Low := Luid.Low;
@@ -570,7 +573,9 @@ begin
   end;
   if Dropped then
   begin
-    Dropped := LowerToken(Token) and ImpersonateLoggedOnUser(Token);
+    Dropped := LowerToken(Token);
+    if Dropped then
+      Dropped := ImpersonateLoggedOnUser(Token);
     CloseHandle(Token);
   end;
   try
