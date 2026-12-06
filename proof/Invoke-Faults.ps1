@@ -11,6 +11,7 @@ $faults=@{
     'moved-kept'=@(,@($iss,"    RegDeleteValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom');`r`n    UninstallData :=","    UninstallData :="))
     'scheduler-family-skipped'=@(,@('backend\scripts\Invoke-GovernorSetup.ps1',"{`$null=Set-SessionRequestRoot `$task}","{continue}"))
     'retry-clean'=@(,@($iss,"  InstallFolderClean := Result and Clean and (MovedFrom = '');","  InstallFolderClean := Result and Clean and (OldInstallFolder = '');"))
+    'parity-dropped'=@(,@('backend\scripts\Invoke-GovernorSetup.ps1',",'Performance Vertex Utility Saved Launch Settings *'",''))
     'second-root'=@(,@('backend\native\Optimizer.Core\TimerStartupControl.cs','.FirstOrDefault(root =>','.Where(_ => marked.Count() == 1).FirstOrDefault(root =>'))
 }
 foreach($pair in $faults[$Fault]){

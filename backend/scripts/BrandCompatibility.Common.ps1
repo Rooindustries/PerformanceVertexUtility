@@ -414,7 +414,7 @@ function Get-RooIndustriesLocalDataRoot {
 $script:RooIndustriesClearedPrefixes=@('DOTNET_','COMPlus_','CORECLR_','COR_','COREHOST_')
 $script:RooIndustriesPinnedVariables=@('DOTNET_EnableDiagnostics','COMPlus_EnableDiagnostics','DOTNET_EnableDiagnostics_IPC','COMPlus_EnableDiagnostics_IPC','DOTNET_EnableDiagnostics_Debugger','COMPlus_EnableDiagnostics_Debugger','DOTNET_EnableDiagnostics_Profiler','COMPlus_EnableDiagnostics_Profiler')
 
-$script:RooIndustriesScriptsRoot=$PSScriptRoot
+$script:RooIndustriesScriptsRoot=if(Get-Variable -Name RooIndustriesInstallRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue){Join-Path $script:RooIndustriesInstallRoot 'backend\scripts'}else{$PSScriptRoot}
 
 function Get-RooIndustriesLaunchProblem([string]$Text,[switch]$Bare) {
     if([string]::IsNullOrEmpty($Text)){return 'is empty'}

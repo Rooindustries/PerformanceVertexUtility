@@ -7,6 +7,7 @@ param(
     [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
+if($AppRoot){$script:RooIndustriesInstallRoot=$AppRoot}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -14,7 +15,6 @@ $ProgressPreference='SilentlyContinue'
 try {
 if($Action -ne 'Status' -and -not $ConfirmApply){throw 'Confirm the governor operation before changing it.'}
 $repoRoot=if($AppRoot){[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')}else{Split-Path (Split-Path $PSScriptRoot -Parent) -Parent}
-if($AppRoot){$script:RooIndustriesScriptsRoot=Join-Path $repoRoot 'backend\scripts'}
 $PolicyRoot=[IO.Path]::GetFullPath($PolicyRoot)
 $owner=Get-RooIndustriesOperationOwner
 $hash=[Security.Cryptography.SHA256]::Create()

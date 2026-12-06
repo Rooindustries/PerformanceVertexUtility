@@ -41,46 +41,18 @@ jobs:
       - run: python -m pip install -r tools/validation/requirements.txt
       - shell: powershell
         run: |
-          git checkout 1d5e90ce -- backend/native backend/scripts tools/release
+          git checkout d32886bb -- backend/native backend/scripts tools/release
           git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
       - shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - shell: powershell
         continue-on-error: true
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section planted,exfat,move,clm,rollback *>&1|Tee-Object before-out.txt
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section tasks,planted,exfat,move,clm,rollback *>&1|Tee-Object before-out.txt
       - shell: powershell
         run: |
           $text=Get-Content before-out.txt -Raw
           Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
-          foreach($expect in 'FAIL The silent upgrade of an install behind a parent','FAIL The silent upgrade from behind a parent a standard user owns replaces task','FAIL The silent upgrade from behind a parent a standard user owns points the uninstall entry only at the new folder','FAIL The silent upgrade from behind a parent a standard user owns points the timer startup of another Windows user'){if(-not $text.Contains($expect)){throw ('Not red on 1d5e90ce: '+$expect)}}
-  previous:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - shell: powershell
-        run: |
-          git checkout cf0d178a -- backend/native backend/scripts tools/release
-          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
-      - shell: powershell
-        run: .\tools\scripts\Initialize-CiDataFolder.ps1
-      - shell: powershell
-        continue-on-error: true
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section planted,exfat,move,clm,rollback *>&1|Tee-Object previous-out.txt
-      - shell: powershell
-        run: |
-          $text=Get-Content previous-out.txt -Raw
-          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
-          foreach($expect in 'FAIL The clm upgrade from behind a parent a standard user owns replaces task Performance Vertex Utility Saved Launch Settings','FAIL The clm upgrade from behind a parent a standard user owns points the timer startup of another Windows user','FAIL A cancelled retry of an unfinished move removes the recovery task','FAIL A failed retry of an unfinished move removes the recovery task','FAIL The silent upgrade from behind a parent a standard user owns rewrites the timer startup of a Windows user with an earlier and a current data folder once'){if(-not $text.Contains($expect)){throw ('Not red on cf0d178a: '+$expect)}}
+          foreach($expect in 'FAIL An upgrade move replaces every task family uninstall removes','FAIL The silent upgrade of an install behind a parent','FAIL The silent upgrade from behind a parent a standard user owns replaces task','FAIL The silent upgrade from behind a parent a standard user owns points the uninstall entry only at the new folder','FAIL The silent upgrade from behind a parent a standard user owns points the timer startup of another Windows user'){if(-not $text.Contains($expect)){throw ('Not red on d32886bb: '+$expect)}}
   faults:
     runs-on: windows-2025
     timeout-minutes: 60
@@ -88,36 +60,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fault: move-skipped
-            sections: move
-            expect: FAIL The silent upgrade of an install behind a parent a standard user owns ends installed
-          - fault: protectable-ignored
-            sections: clean
-            expect: FAIL The upgrade of a clean earlier custom install succeeds
-          - fault: records-carried
-            sections: move
-            expect: FAIL The silent upgrade drops the old session records
-          - fault: close-skipped
-            sections: move
-            expect: FAIL The silent upgrade closes the old app
-          - fault: task-left
-            sections: move
-            expect: FAIL The silent upgrade from behind a parent a standard user owns replaces task Performance Vertex Utility Saved Launch Settings
-          - fault: timer-one-profile
-            sections: move
-            expect: FAIL The silent upgrade from behind a parent a standard user owns points the timer startup of another Windows user at the new folder
           - fault: scheduler-family-skipped
             sections: clm
             expect: FAIL The clm upgrade from behind a parent a standard user owns replaces task Roo Industries Protected Session
-          - fault: retry-clean
-            sections: rollback
-            expect: FAIL A cancelled retry of an unfinished move removes the recovery task
-          - fault: second-root
-            sections: move
-            expect: FAIL The silent upgrade from behind a parent a standard user owns rewrites the timer startup of a Windows user with an earlier and a current data folder once
-          - fault: moved-kept
-            sections: rollback
-            expect: FAIL Uninstalling an install whose move did not finish forgets the folder it moved from
+          - fault: parity-dropped
+            sections: tasks
+            expect: FAIL An upgrade move replaces every task family uninstall removes
+            keep: PASS Uninstall lists every scheduled task name the app can register
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -139,3 +88,4 @@ jobs:
           $text=Get-Content fault-out.txt -Raw
           Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
           if(-not $text.Contains('${{ matrix.expect }}')){throw 'The fault ${{ matrix.fault }} was not caught at its own check'}
+          if('${{ matrix.keep }}' -and -not $text.Contains('${{ matrix.keep }}')){throw 'The fault ${{ matrix.fault }} turned another check red'}
