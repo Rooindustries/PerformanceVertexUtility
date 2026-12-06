@@ -117,6 +117,11 @@ function Get-Sid([string]$Account){
     if($full){try {return [Security.Principal.NTAccount]::new($Account).Translate([Security.Principal.SecurityIdentifier]).Value} catch {return ''}}
     $user=Get-CurrentUser
     if($Account -and $user.sid -and ($Account -ieq $user.name -or $Account -ieq @($user.name -split '\\')[-1])){return $user.sid}
+    $name=@($Account -split '\\')[-1]
+    if(-not $name){return ''}
+    foreach($found in @(Get-CimInstance Win32_UserAccount -Filter ("Name='"+$name.Replace('\','\\').Replace("'","\'")+"'") -ErrorAction SilentlyContinue)){
+        if($Account -ieq $found.Name -or $Account -ieq ($found.Domain+'\'+$found.Name)){return [string]$found.SID}
+    }
     return ''
 }
 
@@ -422,7 +427,7 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
     $result=$null
     if($text){try {$result=$text|ConvertFrom-Json} catch {}}
-    return [pscustomobject]@{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
+    return @{exitCode=$code;text=$text;stderr=($errors -join ' ').Trim();result=$result}
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
@@ -440,7 +445,7 @@ function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@
     }
     if($run.exitCode -ne 0 -or $run.stderr -or -not $run.text.StartsWith('{') -or $run.result -isnot [pscustomobject] -or $run.result.status -isnot [string] -or $run.result.status -cne 'completed' -or $run.result.data -isnot [pscustomobject]){
         $reason=if($run.result -and $run.result.error.message){[string]$run.result.error.message}elseif($run.stderr){$run.stderr}elseif($run.text){$run.text}else{'the helper printed nothing'}
-        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$reason.Substring(0,[Math]::Min(400,$reason.Length)))
+        throw ($HostAction+' failed (exit '+$run.exitCode+'): '+$(if($reason.Length -gt 400){$reason.Substring(0,400)}else{$reason}))
     }
     return $run.result.data
 }
