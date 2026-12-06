@@ -61,7 +61,7 @@ jobs:
           }
           $log = Get-Content artifacts\validation\suite.log
           $log | Select-Object -Last 40 | ForEach-Object { "TAIL $_" }
-          $log | Where-Object { $_ -match '^(PASS|FAIL) |Exception|^RUN |unsavedError|crashError|MEASURE (plantedArchive|openParentEntries|textLog|sessionErrorUnderLease)|exitedRunning|gpuStatus|On a drive|exitedLimited|olderRemoveAll|reusedRunning|absentMove|startRace' } | ForEach-Object { "RESULT $_" }
+          $log | Where-Object { $_ -match '^(PASS|FAIL) |Exception|^RUN |unsavedError|crashError|MEASURE (plantedArchive|openParentEntries|textLog|sessionErrorUnderLease)|exitedRunning|gpuStatus|On a drive|exitedLimited|olderRemoveAll|reusedRunning|absentProbe|startRace' } | ForEach-Object { "RESULT $_" }
           "RESULT suite exit $code"
           $red = @{
             'old-reused' = @('A finished session whose worker''s process number now belongs to a process the app can''t open')
