@@ -132,7 +132,7 @@ function New-RooIndustriesProtectedFolder([string]$Path) {
     if($problem=Get-RooIndustriesFolderProblem $Path){throw ('The folder '+$Path+' could not be protected ('+$problem+').')}
 }
 
-function Get-RooIndustriesInstallLinks([string]$Path,[bool]$ShareWrite) {
+function Get-RooIndustriesInstallLinks([string]$Path,[bool]$ShareWrite,[bool]$Exempt=$false) {
     if(-not ('RooIndustriesInstallFiles' -as [type])){
         Add-Type -TypeDefinition @'
 using System;
@@ -167,8 +167,8 @@ public static class RooIndustriesInstallFiles {
         uint serial, component, flags;
         return GetDriveTypeW(root) != 4 && GetVolumeInformationW(root, IntPtr.Zero, 0, out serial, out component, out flags, IntPtr.Zero, 0) && (flags & 8) != 0;
     }
-    public static int Links(string path, bool shareWrite) {
-        using (SafeFileHandle file = CreateFileW(path, 0x120081, shareWrite ? 3u : 1u, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+    public static int Links(string path, bool shareWrite, bool exempt) {
+        using (SafeFileHandle file = CreateFileW(path, exempt ? 0x120080u : 0x120081u, exempt ? 7u : shareWrite ? 3u : 1u, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
             byte[] information = new byte[52];
             if (file.IsInvalid || !GetFileInformationByHandle(file, information)) { int code = Marshal.GetLastWin32Error(); throw new IOException(new Win32Exception(code).Message, unchecked((int)0x80070000) | code); }
             return BitConverter.ToInt32(information, 40);
@@ -177,7 +177,7 @@ public static class RooIndustriesInstallFiles {
 }
 '@
     }
-    try {return [RooIndustriesInstallFiles]::Links($Path,$ShareWrite)}
+    try {return [RooIndustriesInstallFiles]::Links($Path,$ShareWrite,$Exempt)}
     catch {if($_.Exception.InnerException.HResult -in @(-2147024894,-2147024893)){return 0};throw}
 }
 
@@ -203,8 +203,8 @@ function Get-RooIndustriesInstallAncestorProblem($Acl,[string]$Path) {
     return ''
 }
 
-function Get-RooIndustriesInstallEntryProblem([string]$Path,[bool]$ShareWrite=$false) {
-    $links=Get-RooIndustriesInstallLinks $Path $ShareWrite
+function Get-RooIndustriesInstallEntryProblem([string]$Path,[bool]$Exempt=$false) {
+    $links=Get-RooIndustriesInstallLinks $Path $false $Exempt
     $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $Path+' is a link'}
     if(-not $item.PSIsContainer -and $links -ne 1){return $Path+' has another hard link'}

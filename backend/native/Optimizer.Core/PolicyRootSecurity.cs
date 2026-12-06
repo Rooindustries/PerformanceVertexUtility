@@ -1086,9 +1086,9 @@ public static class PolicyRootSecurity
         return null;
     }
 
-    private static string? InstallEntryProblem(string path, ref byte[] descriptor, bool shareWrite = false)
+    private static string? InstallEntryProblem(string path, ref byte[] descriptor, bool exempt = false)
     {
-        using var handle = NativeFiles.OpenLocked(path, shareWrite);
+        using var handle = exempt ? NativeFiles.OpenEntry(path, false) : NativeFiles.OpenLocked(path, shareWrite: false);
         var info = NativeFiles.Info(handle);
         if (info.IsLink) return path + " is a link";
         if (!info.IsDirectory && info.Links != 1) return path + " has another hard link";
