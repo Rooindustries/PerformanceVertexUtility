@@ -647,6 +647,35 @@ static class LaunchProfileChecks
 
             async Task Completion()
             {
+                var reusedLauncher = await OpenLauncher();
+                var reused = await Arm(reusedLauncher, new() { ["priorityBoost"] = V(false), ["ioPriority"] = V(2) });
+                var reusedGame = await Game(reusedLauncher);
+                await Until(async () => (await App().ReadGameSessionAsync(reused.SessionRoot)).State?.Status == "active", "The game whose process number is reused later was not verified.");
+                PowerLoss(reused.SessionRoot); reusedLauncher.Kill(); reusedLauncher.WaitForExit(10000); EndGame(reusedGame);
+                var reusedPath = Path.Combine(reused.SessionRoot, "session.json");
+                var reusedState = OperationFiles.Read<ProtectedSessionState>(reusedPath);
+                var gameJournal = reusedState.Games.Single().Fields.Single(field => field.JournalPath is not null).JournalPath!;
+                var launcherJournal = reusedState.LauncherJournal!;
+                var gameCreated = reusedState.Games.Single().Identity.CreationTimeFileTimeUtc;
+                using var stranger = Unopenable();
+                try
+                {
+                    Repoint(launcherJournal, stranger.Id, reusedState.Preview.Launcher.CreationTimeFileTimeUtc);
+                    Repoint(gameJournal, stranger.Id, ProcessSnapshot.Take()[stranger.Id].CreationTimeFileTimeUtc, reusedPath);
+                    var same = await App().RecoverGameSessionAsync(reused.SessionRoot);
+                    Check(same.State?.Status == "recoveryRequired" && same.State.Games.Single().Fields.Single(field => field.JournalPath is not null).Status != "expired" && TaskExists(reused.SessionRoot),
+                        "Recovery still stops at a saved game it confirms is the same process but can't open");
+                    Repoint(gameJournal, stranger.Id, gameCreated, reusedPath);
+                    var uninstall = await RemoveAll();
+                    var after = await App().ReadGameSessionAsync(reused.SessionRoot);
+                    var gameStatus = OperationFiles.Read<ProcessControlJournal>(gameJournal).Status;
+                    var launcherStatus = OperationFiles.Read<ProcessControlJournal>(launcherJournal).Status;
+                    Console.WriteLine(JsonSerializer.Serialize(new { uninstall.Exit, gameStatus, launcherStatus, errors = after.State?.Errors, output = (uninstall.Output + uninstall.Error).Trim() }));
+                    Check(uninstall.Exit == 0 && GameSessionDisplay.Restored(after) && gameStatus == "expired" && launcherStatus == "expired" && !TaskExists(reused.SessionRoot) && NoLaunchPolicy(),
+                        "A saved game and launcher whose process numbers now belong to a process the app can't open expire, the session stops and uninstall cleanup is clean");
+                }
+                finally { stranger.Kill(); stranger.WaitForExit(10000); }
+
                 var empty = Directory.CreateDirectory(Path.Combine(root, "empty-operations")).FullName;
                 Check((await RemoveAll(empty)).Exit == 0, "Cleanup succeeds when the selected folder has no sessions or matching tasks");
                 var discovery = await RemoveAll(empty, true);
@@ -701,7 +730,7 @@ static class LaunchProfileChecks
                     }
                 }
                 Console.WriteLine(JsonSerializer.Serialize(new { discoveryFailed, signInSafe, updateBlocked }));
-                if (!discoveryFailed) Console.WriteLine(discovery.Error);
+                if (!discoveryFailed) Console.WriteLine("discoveryOutput " + (discovery.Output + discovery.Error).Trim());
                 Check(discoveryFailed, "A task discovery error makes cleanup fail instead of reporting success");
                 Check(signInSafe, "Sign-in recovery keeps its task and fails while a native backup is missing");
                 Check(updateBlocked, "An older stoppedWithErrors session with an unresolved native field blocks an update");
@@ -780,34 +809,6 @@ static class LaunchProfileChecks
                 }
                 EndGame(unchangedGame);
 
-                var reusedLauncher = await OpenLauncher();
-                var reused = await Arm(reusedLauncher, new() { ["priorityBoost"] = V(false), ["ioPriority"] = V(2) });
-                var reusedGame = await Game(reusedLauncher);
-                await Until(async () => (await App().ReadGameSessionAsync(reused.SessionRoot)).State?.Status == "active", "The game whose process number is reused later was not verified.");
-                PowerLoss(reused.SessionRoot); reusedLauncher.Kill(); reusedLauncher.WaitForExit(10000); EndGame(reusedGame);
-                var reusedPath = Path.Combine(reused.SessionRoot, "session.json");
-                var reusedState = OperationFiles.Read<ProtectedSessionState>(reusedPath);
-                var gameJournal = reusedState.Games.Single().Fields.Single(field => field.JournalPath is not null).JournalPath!;
-                var launcherJournal = reusedState.LauncherJournal!;
-                var gameCreated = reusedState.Games.Single().Identity.CreationTimeFileTimeUtc;
-                using var stranger = Unopenable();
-                try
-                {
-                    Repoint(launcherJournal, stranger.Id, reusedState.Preview.Launcher.CreationTimeFileTimeUtc);
-                    Repoint(gameJournal, stranger.Id, ProcessSnapshot.Take()[stranger.Id].CreationTimeFileTimeUtc, reusedPath);
-                    var same = await App().RecoverGameSessionAsync(reused.SessionRoot);
-                    Check(same.State?.Status == "recoveryRequired" && same.State.Games.Single().Fields.Single(field => field.JournalPath is not null).Status != "expired" && TaskExists(reused.SessionRoot),
-                        "Recovery still stops at a saved game it confirms is the same process but can't open");
-                    Repoint(gameJournal, stranger.Id, gameCreated, reusedPath);
-                    var uninstall = await RemoveAll();
-                    var after = await App().ReadGameSessionAsync(reused.SessionRoot);
-                    var gameStatus = OperationFiles.Read<ProcessControlJournal>(gameJournal).Status;
-                    var launcherStatus = OperationFiles.Read<ProcessControlJournal>(launcherJournal).Status;
-                    Console.WriteLine(JsonSerializer.Serialize(new { uninstall.Exit, gameStatus, launcherStatus, errors = after.State?.Errors, output = (uninstall.Output + uninstall.Error).Trim() }));
-                    Check(uninstall.Exit == 0 && GameSessionDisplay.Restored(after) && gameStatus == "expired" && launcherStatus == "expired" && !TaskExists(reused.SessionRoot) && NoLaunchPolicy(),
-                        "A saved game and launcher whose process numbers now belong to a process the app can't open expire, the session stops and uninstall cleanup is clean");
-                }
-                finally { stranger.Kill(); stranger.WaitForExit(10000); }
             }
 
             async Task Recovery()
