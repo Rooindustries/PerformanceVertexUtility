@@ -75,7 +75,7 @@ internal static class NativeFiles
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, OpenReparsePoint | NoRecallAnonymous);
 
     public static SafeFileHandle PinDirectory(string path)
-        => Open(path, ReadAttributes | ReadControl | Synchronize, 0x3, BackupSemantics | OpenReparsePoint);
+        => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, 0x3, BackupSemantics | OpenReparsePoint);
 
     public static SafeFileHandle OpenAppend(string path)
         => Open(path, 0x2 | 0x4 | Delete | ReadAttributes | ReadControl | Synchronize, 0x1, OpenReparsePoint, 4);
