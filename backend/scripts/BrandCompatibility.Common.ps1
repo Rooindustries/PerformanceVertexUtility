@@ -203,15 +203,15 @@ function Get-RooIndustriesInstallAncestorProblem($Acl,[string]$Path) {
     return ''
 }
 
-function Get-RooIndustriesInstallEntryProblem([string]$Path) {
-    $links=Get-RooIndustriesInstallLinks $Path $false
+function Get-RooIndustriesInstallEntryProblem([string]$Path,[bool]$ShareWrite=$false) {
+    $links=Get-RooIndustriesInstallLinks $Path $ShareWrite
     $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $Path+' is a link'}
     if(-not $item.PSIsContainer -and $links -ne 1){return $Path+' has another hard link'}
     return Get-RooIndustriesInstallRuleProblem $item.GetAccessControl() $Path $false
 }
 
-function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder,[bool]$Protect) {
+function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder,[bool]$Protect,[string]$Held='') {
     $Root=$Root.Replace('/','\').TrimEnd('\')
     $Folder=$Folder.Replace('/','\').TrimEnd('\')
     foreach($path in $Root,$Folder){if($path -notmatch '^[A-Za-z]:\\[^\\]' -or $path -match '\\\\|(^|\\)\.{1,2}(\\|$)'){return $path+' could not be checked because it is not a plain full path'}}
@@ -222,7 +222,7 @@ function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder
     $report=New-TemporaryFile
     try {
         $global:LASTEXITCODE=-1
-        & $exe --install-folder $Root $report.FullName @(if($Protect){'--protect'}) 2>$null|Out-Null
+        & $exe --install-folder $Root $report.FullName @(if($Protect){'--protect'}) @(if($Held){'--held',$Held}) 2>$null|Out-Null
         $code=$global:LASTEXITCODE
         $text=[string](Get-Content -LiteralPath $report.FullName -Raw -ErrorAction Stop)
     } catch {return $Root+' could not be checked ('+$_.Exception.Message+')'}
@@ -232,13 +232,14 @@ function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder
     return $Root+' could not be checked (the helper exited with '+$code+' without a decision)'
 }
 
-function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {
-    if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){return Get-RooIndustriesHostInstallFolderProblem $Root $Folder $Protect}
+function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect,[string]$Held='') {
+    if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){return Get-RooIndustriesHostInstallFolderProblem $Root $Folder $Protect $Held}
     $path=$Root
     try {
         $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
         $Folder=[IO.Path]::GetFullPath($Folder).TrimEnd('\')
         if($Folder -ine $Root -and -not $Folder.StartsWith($Root+'\',[StringComparison]::OrdinalIgnoreCase)){return $Folder+' is outside '+$Root}
+        $own=if($Held -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Held)) -ieq $Root){[IO.Path]::GetFullPath($Held)}else{''}
         $volume=[IO.Path]::GetPathRoot($Root)
         if($volume -notmatch '^[A-Za-z]:\\$' -or $Root.Length -le 3){return $Root+' is not a folder on a local drive'}
         $parts=$Root.Substring(3).Split('\')
@@ -282,7 +283,7 @@ function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Ro
         while($pending.Count){
             $path=$pending.Pop()
             foreach($child in [IO.DirectoryInfo]::new($path).GetFileSystemInfos()){
-                if($problem=Get-RooIndustriesInstallEntryProblem $child.FullName){return $problem}
+                if($problem=Get-RooIndustriesInstallEntryProblem $child.FullName ($child.FullName -ieq $own)){return $problem}
                 if($child -is [IO.DirectoryInfo]){$pending.Push($child.FullName)}
             }
         }
@@ -295,8 +296,8 @@ function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Ro
     }
 }
 
-function Assert-RooIndustriesInstallFolder([string]$Root,[string]$Folder) {
-    if($problem=Get-RooIndustriesInstallFolderProblem $Root $Folder){throw ('The app will not use '+$Folder+' because its install folder is not protected ('+$problem+'), so programs without administrator rights could have changed it. Run setup again to protect it.')}
+function Assert-RooIndustriesInstallFolder([string]$Root,[string]$Folder,[string]$Held='') {
+    if($problem=Get-RooIndustriesInstallFolderProblem $Root $Folder -Held $Held){throw ('The app will not use '+$Folder+' because its install folder is not protected ('+$problem+'), so programs without administrator rights could have changed it. Run setup again to protect it.')}
 }
 
 function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$FixtureMarkerKey='') {
