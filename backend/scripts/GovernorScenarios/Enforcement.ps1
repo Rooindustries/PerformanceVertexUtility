@@ -754,6 +754,23 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'damagedRuleWorkerLog' @($logged.records|ForEach-Object {$_.kind})
     Assert (@(Get-GovernorRecords $logged 'The running governor could not use saved rules').Count -eq 1 -and @(Get-GovernorRecords $logged 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'JsonException' -and $null -ne $_.failures[0].hResult}).Count -eq 1) 'The running governor logs the damaged rule file once as a JSON failure'
     Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
+    [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"schemaVersion"\s*:\s*1','"schemaVersion":2'),[Text.UTF8Encoding]::new($false))
+    Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures|Where-Object {$_.exception -ceq 'InvalidDataException'}).Count -gt 0}).Count -gt 0} 10 250)) 'A rule file that fails in a new way at the same count is logged again'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $script:deniedRules=$rules
+    $script:cleanups.Add({Set-ScenarioListDenied $script:deniedRules $false})
+    Set-ScenarioListDenied $rules $true
+    $folderLogged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$_.folder.exception -ceq 'UnauthorizedAccessException'}).Count -gt 0} 10 250
+    Set-ScenarioListDenied $rules $false
+    Assert ($null -ne $folderLogged) 'An unreadable rules folder after a damaged rule file is logged'
+    Start-Sleep -Seconds 3
+    $logged=Read-GovernorRecords
+    $sequence=@(Get-GovernorRecords $logged 'The running governor could not use saved rules'|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5})
+    Note 'ruleFailureSequence' $sequence
+    $repeats=0
+    for($index=1;$index -lt $sequence.Count;$index++){if($sequence[$index] -ceq $sequence[$index-1]){$repeats++}}
+    Assert ($repeats -eq 0) 'The same rule failure seen at every check is logged once, not again until it changes'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
     Worker 'Pause'|Out-Null
     $resumed=$null;$resumeError=$null
     try {$resumed=Worker 'Resume'} catch {$resumeError=$_.Exception.Message}
