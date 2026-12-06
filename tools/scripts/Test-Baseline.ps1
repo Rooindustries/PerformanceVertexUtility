@@ -33,7 +33,7 @@ $baselineProcess.Dispose()
 $tempBefore = @(Get-ValidationTempPaths)
 $results = New-Object System.Collections.Generic.List[object]
 $outputReaderFailure = $false
-$suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700; 'Test-InstallFolderRights.ps1' = 1800 }
+$suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700; 'Test-InstallFolderRights.ps1' = 2700 }
 if ($ShardIndex -ge $ShardCount) { throw 'ShardIndex must be lower than ShardCount.' }
 if ($ScenarioShardIndex -ge $ScenarioShardCount) { throw 'ScenarioShardIndex must be lower than ScenarioShardCount.' }
 $allTestScripts = @(Get-ChildItem (Join-Path $repoRoot 'backend\scripts') -Filter 'Test-*.ps1' -File | Sort-Object Name)

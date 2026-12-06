@@ -109,34 +109,36 @@ function New-Scheduler {
     Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class RooIndustriesScheduler { public static int Main(string[] args) { string line = string.Join(" ", System.Array.ConvertAll(args, a => a.Contains(" ") ? "\"" + a + "\"" : a)); string rule = @"'+$path+'.fail"; if (System.IO.File.Exists(rule) && line.StartsWith(System.IO.File.ReadAllText(rule), System.StringComparison.Ordinal)) return 1; var start = new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(System.Environment.SystemDirectory, "schtasks.exe"), line) { UseShellExecute = false }; using (var child = System.Diagnostics.Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } } }')
     return $path
 }
-function Step-Wizard($Process){
+function Step-Wizard($Process,[string]$Log){
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $element=[Windows.Automation.AutomationElement]
     $deadline=[DateTime]::UtcNow.AddMinutes(3)
     $seen=''
-    while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
-        Start-Sleep -Milliseconds 500
-        $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
-        if(-not $window){$seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name}) -join ', ');continue}
-        $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
-        $seen='wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
-        foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled})){
-            $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-            if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
+    try {
+        while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
+            Start-Sleep -Milliseconds 500
+            $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
+            if(-not $window){$seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name}) -join ', ');continue}
+            $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
+            $seen='wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
+            foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled})){
+                $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
+            }
+            $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
+            if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
         }
-        $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
-        if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
-    }
+    } catch {$seen+='; '+$_.Exception.Message}
     if(-not $Process.HasExited){
         & taskkill.exe /PID $Process.Id /T /F|Out-Null
-        throw ('The wizard did not finish; last seen '+$seen)
+        throw ('The wizard did not finish; last seen '+$seen+'; setup log ends '+((@((Read-Log $Log) -split "`n")|Select-Object -Last 12) -join ' '))
     }
 }
 function Install([string]$Setup,[string]$App,[string]$Label,[switch]$Updater,[switch]$Wizard){
     $log=Join-Path $work ($Label+'.log')
     $arguments=if($Wizard){'/LOG="'+$log+'"'}elseif($Updater){'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$log+'" /ROORELAUNCH=1'}else{'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$App+'" /LOG="'+$log+'"'}
     $process=Start-Process -FilePath $Setup -ArgumentList $arguments -PassThru
-    if($Wizard){Step-Wizard $process}
+    if($Wizard){Step-Wizard $process $log}
     if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
     return [pscustomobject]@{exit=$process.ExitCode;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''})}
 }
@@ -534,7 +536,7 @@ try {
     $script:vhd=Join-Path $work 'exfat.vhdx'
     $letter=@(68..90|ForEach-Object {[string][char]$_+':'}|Where-Object {-not (Test-Path -LiteralPath ($_+'\'))})[-1]
     $commands=Join-Path $work 'exfat.txt'
-    [IO.File]::WriteAllText($commands,('create vdisk file="'+$script:vhd+'" maximum=64 type=expandable'+"`r`nselect vdisk file=`""+$script:vhd+"`"`r`nattach vdisk`r`nconvert mbr`r`ncreate partition primary`r`nformat fs=exfat quick label=ROOX`r`nassign letter="+$letter[0]+"`r`n"))
+    [IO.File]::WriteAllText($commands,('create vdisk file="'+$script:vhd+'" maximum=512 type=expandable'+"`r`nselect vdisk file=`""+$script:vhd+"`"`r`nattach vdisk`r`nconvert mbr`r`ncreate partition primary`r`nformat fs=exfat quick label=ROOX`r`nassign letter="+$letter[0]+"`r`n"))
     $text=& diskpart.exe /s $commands|Out-String
     if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
     $run=Install $newSetup ($letter+'\RooIndustries') 'exfat'
@@ -596,6 +598,7 @@ try {
     $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
     Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
     Check ($mode -like 'ConstrainedLanguage*' -and $after.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $parent 'clm-head\app\payload.txt')) -eq '0.10.1') 'Setup installs while Windows forces Constrained Language' $after.exit
+    Uninstall $app
     }
 
     Section 'running' {
