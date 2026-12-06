@@ -21,6 +21,7 @@ $main='fdb26845cc52183f1d27ee424f5446f6c564326e'
 $drive=[IO.Path]::GetPathRoot($env:RUNNER_TEMP)
 if($drive -ieq [IO.Path]::GetPathRoot([Environment]::SystemDirectory)){throw 'The runner has no second drive for a custom install folder.'}
 $id=[Guid]::NewGuid().ToString('N').Substring(0,10)
+$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $parent=Join-Path $drive ('roo-industries-install-'+$id)
 $work=Join-Path $env:RUNNER_TEMP ('roo-industries-install-work-'+$id)
 $user='rooinst'+$id
@@ -227,7 +228,15 @@ function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSec
 function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
     $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
     if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
-    $task=Register-Governor $Old
+    $task=(Start-Worker $Old).task
+    Disable-ScheduledTask -TaskName $task|Out-Null;Stop-ScheduledTask -TaskName $task
+    foreach($worker in @(Worker-Of $Old)){Stop-Process -Id $worker.ProcessId -Force;Wait-Process -Id $worker.ProcessId -Timeout 10 -ErrorAction SilentlyContinue}
+    $saved='Performance Vertex Utility Saved Launch Settings '+$id+'000000'
+    $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $Old 'backend\scripts'
+    try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $Old 'app')}
+    finally {$script:RooIndustriesScriptsRoot=$scripts}
+    $script:tasks+=$saved
+    Register-ScheduledTask -TaskName $saved -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
@@ -255,13 +264,21 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
-    Check ($run.log -like '*Suspended 1 governor tasks*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' ')
+    Check ($run.log -like '*Suspended 1 governor tasks*') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (Governor-Lines $run)
+    foreach($family in @(@{name=$task;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$env:LOCALAPPDATA;folder=$default+'\backend\bin\optimizer'},@{name=$saved;program=$default+'\app\RooIndustries.OptimizationSuite.App.exe?--saved-settings';folder=$default+'\app'})){
+        $now=Get-ScheduledTask -TaskName $family.name -ErrorAction SilentlyContinue
+        $action=@($now.Actions)[0]
+        $shown=[string]$now.State+' '+$now.Principal.UserId+' '+$action.Execute+' '+$action.Arguments+' '+$action.WorkingDirectory
+        Check ($now -and $now.State -ne 'Disabled' -and @($now.Actions).Count -eq 1 -and $action.Execute -ieq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and $action.Arguments -like ('*"'+$default+'\backend\scripts\Start-RooIndustriesHelper.cmd" " ?'+$family.program+'*') -and $action.WorkingDirectory -ieq $family.folder -and ([Security.Principal.NTAccount]$now.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $me -and $shown -notlike ('*'+$Old+'\*')) ('The '+$Mode+' upgrade from '+$Label+' replaces task '+$family.name+' with one that starts the new folder''s program, enabled, as the same user') $shown
+    }
+    $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
+    Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and $run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
     Check ((Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before) ('The '+$Mode+' upgrade changes neither the permissions nor the files of the old folder '+$Label)
     Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
     Assert-Admin $default ('Moved install '+$Label)
     Uninstall $default
-    if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    foreach($name in $task,$saved){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
@@ -724,7 +741,9 @@ try {
     Open-Folder $refused
     $run=Install $oldSetup $refused 'refused-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
-    $task=Register-Governor $refused
+    $task=(Start-Worker $refused).task
+    Disable-ScheduledTask -TaskName $task|Out-Null;Stop-ScheduledTask -TaskName $task
+    foreach($worker in @(Worker-Of $refused)){Stop-Process -Id $worker.ProcessId -Force;Wait-Process -Id $worker.ProcessId -Timeout 10 -ErrorAction SilentlyContinue}
     [void](Plant (Join-Path $refused 'backend\planted.ps1'))
     New-Item -ItemType Directory -Force -Path $default|Out-Null
     $blocker=Join-Path $default 'blocker.txt'
@@ -735,8 +754,14 @@ try {
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$default+' because it is not protected ('+$blocker+' is owned by *') -and $run.log -like ('*The Governor stays suspended because '+$refused+' is not protected and the move to '+$default+' did not finish*')) 'A move refused at a protected default with a file a standard user owns names the reason and keeps the old governor suspended' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*stays suspended*'}) -join ' '))
     Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
     Remove-Item -LiteralPath $default -Recurse -Force
-    $run=Install $govSetup $refused 'refused-retry'
+    $lock=[IO.File]::Open((Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\refused\worker-request.json')),'Open','ReadWrite','None')
+    try {$run=Install $govSetup $refused 'refused-retry'} finally {$lock.Dispose()}
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
+    $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
+    $run=Install $govSetup $default 'refused-replace'
+    $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
     Uninstall $default
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $failSetup=Stage $Source '0.10.2' -SuspendFails
