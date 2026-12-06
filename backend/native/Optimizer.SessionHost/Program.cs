@@ -34,7 +34,7 @@ try
         }
         else
         {
-            var result = engine.Run(request.PreviewPath ?? throw new InvalidDataException("Missing preview."), request.ReviewHash ?? throw new InvalidDataException("Missing review hash."), root,
+            var result = engine.Run(request.PreviewPath ?? throw new InvalidDataException("Missing preview."), request.ReviewHash ?? throw new InvalidDataException("Missing review hash."), root, args[1],
                 (directory, operationId) =>
                 {
                     var path = Path.Combine(directory, "watch-request.json");

@@ -152,7 +152,7 @@ try
             {
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
                 data = new ProtectedSessions(Excluded).Run(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"),
-                    Require(request.SessionRoot, "session directory"), (root, operationId) => StartProtectedWatch(request.RepoRoot, root, operationId), cancellation.Token,
+                    Require(request.SessionRoot, "session directory"), fromInput ? null : args[1], (root, operationId) => StartProtectedWatch(request.RepoRoot, root, operationId), cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
             }
             break;
