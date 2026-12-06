@@ -280,7 +280,7 @@ begin
     repeat
       if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
         Log('Setup dropped ' + Path + '\' + Find.Name + ' unread, because the install folder was not protected when setup started.')
-      else if (Find.Name <> '.') and (Find.Name <> '..') then
+      else if (Find.Name <> '.') and (Find.Name <> '..') and ((Find.Attributes and $400) = 0) then
         LogOldState(Path + '\' + Find.Name);
     until not FindNext(Find);
   finally
@@ -488,6 +488,12 @@ begin
   ChooseInstallFolder;
 end;
 
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  if OldInstallFolder <> '' then
+    RegisterExtraCloseApplicationsResource(False, OldInstallFolder + '\app\{#AppExe}');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Suspended: Boolean;
@@ -602,20 +608,29 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep <> ssPostInstall then
+    exit;
+  PayloadInstalled := InstallFolderTrusted;
+  if GetArrayLength(SetAside) > 0 then
+    DelTree(AsidePath(''), True, True, True);
+  SetArrayLength(SetAside, 0);
+  RemoveOldBrandShortcuts;
+  if GovernorSuspended and InstallFolderTrusted then
   begin
-    PayloadInstalled := InstallFolderTrusted;
-    if GetArrayLength(SetAside) > 0 then
-      DelTree(AsidePath(''), True, True, True);
-    SetArrayLength(SetAside, 0);
-    RemoveOldBrandShortcuts;
-  end;
-  if (CurStep = ssPostInstall) and GovernorSuspended and InstallFolderTrusted then
-  begin
-    GovernorResumed := True;
-    if not RunGovernorSetup('Resume', ExpandConstant('{app}'), '') then
+    GovernorResumed := RunGovernorSetup('Resume', ExpandConstant('{app}'), '');
+    if not GovernorResumed and (OldInstallFolder = '') then
+    begin
+      GovernorResumed := True;
       Log('The Governor could not be started again. Open the app and press Start governor.');
+    end;
+    if not GovernorResumed then
+    begin
+      PayloadInstalled := False;
+      Log('Setup did not finish the move, because the Governor could not be set up from ' + ExpandConstant('{app}') + '.');
+    end;
   end;
+  if PayloadInstalled and (OldInstallFolder <> '') then
+    LogOldState(OldInstallFolder + '\backend\state');
 end;
 
 procedure DeinitializeSetup();
