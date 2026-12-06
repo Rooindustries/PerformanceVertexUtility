@@ -69,10 +69,9 @@ static class OperationFileChecks
             }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-        FallbackMove(check);
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
     }
-    private static void FallbackMove(Action<bool, string> check)
+    public static void FallbackMove(Action<bool, string> check)
     {
         var mount = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "roo-industries-fat-" + Guid.NewGuid().ToString("N"))).FullName;
         var image = mount + ".vhdx";
