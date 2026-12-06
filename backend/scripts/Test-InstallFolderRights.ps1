@@ -667,9 +667,18 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $task=Register-Governor $refused
     [void](Plant (Join-Path $refused 'backend\planted.ps1'))
+    New-Item -ItemType Directory -Force -Path $default|Out-Null
+    $blocker=Join-Path $default 'blocker.txt'
+    [IO.File]::WriteAllText($blocker,'fixture')
+    & icacls.exe $blocker /setowner $user|Out-Null
     $run=Install $govSetup $refused 'refused-upgrade'
     & $recover
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$default+' because it is not protected ('+$blocker+' is owned by *') -and $run.log -like ('*The Governor stays suspended because '+$refused+' is not protected and the move to '+$default+' did not finish*')) 'A move refused at a protected default with a file a standard user owns names the reason and keeps the old governor suspended' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*stays suspended*'}) -join ' '))
     Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
+    Remove-Item -LiteralPath $default -Recurse -Force
+    $run=Install $govSetup $refused 'refused-retry'
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
+    Uninstall $default
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
