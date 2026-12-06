@@ -389,7 +389,7 @@ function Test-ScenarioUnreadableSession {
     Note 'matching' $error2
     Assert ($error2 -like 'A game session for RooIndustriesGovernorGame.exe could not be read*') 'A broken session for the same game and field still blocks the rule'
     $logged=Read-GovernorRecords
-    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {$_.ruleId -eq [Guid]::ParseExact($gameRule.ruleId,'N').ToString() -and (@($_.controls) -join ',') -eq 'gpuPriority' -and $_.failure.exception -and $null -ne $_.failure.hResult}).Count -eq 1) 'The refusal over a broken session is logged with the rule ID, the setting and the failure type'
+    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {$_.ruleId -eq [Guid]::ParseExact($gameRule.ruleId,'N').ToString() -and (@($_.controls) -join ',') -eq 'gpuPriority' -and $_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult}).Count -eq 1) 'The refusal over a broken session is logged with the rule ID, the setting and the JSON failure type'
     Assert-GovernorLogSafe $logged @($script:policyParent,'RooIndustriesGovernorGame','Game rule')
     Remove-Item -LiteralPath (Join-Path $session.root 'session.json') -Force
 }
