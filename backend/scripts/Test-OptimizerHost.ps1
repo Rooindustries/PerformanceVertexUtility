@@ -185,7 +185,7 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $freshPreview)) ('A release helper writes a process preview to a fresh path '+$fresh.message)
         $controls=Join-Path $caseRoot 'session-controls.json'
         [IO.File]::WriteAllText($controls,'{}')
-        $session=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -PreviewPath $occupied -ControlsPath $controls -GamePath (Join-Path $env:SystemRoot 'System32\whoami.exe') -LauncherProcessId $PID -HostDirectory $releaseHost -DotNetPath $DotNetPath 2>&1) -join "`n"
+        $session=& {$ErrorActionPreference='Continue';@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -PreviewPath $occupied -ControlsPath $controls -GamePath (Join-Path $env:SystemRoot 'System32\whoami.exe') -LauncherProcessId $PID -HostDirectory $releaseHost -DotNetPath $DotNetPath 2>&1) -join "`n"}
         Assert ($session -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') 'The protected session preview wrapper refuses an existing preview path and keeps it byte for byte'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
