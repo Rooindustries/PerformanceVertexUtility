@@ -516,11 +516,10 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $outcome=Plant (Join-Path $planted 'backend\planted.ps1')
     Check ($outcome -eq 'created') 'The earlier version leaves its custom install folder open to a standard user' $outcome
-    $before=Snapshot $planted
     $run=Install $newSetup $planted 'planted-upgrade'
     $payload=Join-Path $default 'payload.txt'
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$planted+' to '+$default+' and runs nothing from the old folder, because it cannot be protected (*backend\planted.ps1 is owned by *') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.0') 'The upgrade moves a custom install folder with a file a standard user added to the protected default and names the reason' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*'}) -join ' '))
-    Check ((Snapshot $planted) -ceq $before) 'The move changes no file in the old install folder'
+    Check (-not (Test-Path -LiteralPath $planted) -and $run.log -like ('*Deleted '+$planted+' without administrator rights*')) 'After the move the old install folder is deleted without administrator rights' (Snapshot $planted)
     Assert-Admin $default 'Moved install'
     Uninstall $default
     }
