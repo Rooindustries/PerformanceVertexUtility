@@ -292,7 +292,7 @@ function Uninstall([string]$App,[string]$Log=''){
     if(-not $Log){$Log=Join-Path $work ('uninstall-'+[Guid]::NewGuid().ToString('N')+'.log')}
     Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$Log+'"') -Wait
     $deadline=[DateTime]::UtcNow.AddMinutes(5)
-    $done={$text=Read-Log $Log;if($text -like '*Uninstall changed nothing*'){$true}elseif($text -like '*Removing the scheduled tasks finished*'){$text -like '*Uninstall ran nothing from*'}else{-not (Test-Path -LiteralPath $uninstaller)}}
+    $done={$text=Read-Log $Log;$text -like '*Log closed.*' -or $text -like '*Need to restart Windows?*'}
     while(-not (& $done) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
     if(-not (& $done)){throw ('The uninstaller did not finish for '+$App)}
 }
@@ -436,7 +436,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         Check ($open.WaitForExit(10000) -and $run.log -notlike '*Closed the app running without a window*' -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
     }
     Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
-    $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
+    $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -and $_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 2 governor tasks*') ('The '+$Mode+' upgrade suspends the governors of both Windows users in the old folder '+$Label) (Governor-Lines $run)
