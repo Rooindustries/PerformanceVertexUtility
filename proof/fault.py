@@ -5,6 +5,7 @@ program = pathlib.Path('backend/native/Optimizer.SessionHost/Program.cs')
 sessions = pathlib.Path('backend/native/Optimizer.Core/ProtectedSessions.cs')
 engine = pathlib.Path('backend/native/Optimizer.Core/ProcessControlEngine.cs')
 files = pathlib.Path('backend/native/Optimizer.Core/OperationFiles.cs')
+cleanup = pathlib.Path('backend/native/Optimizer.Core/ApplicationCleanup.cs')
 ownership = pathlib.Path('backend/scripts/GovernorOwnership.Common.ps1')
 
 
@@ -17,7 +18,10 @@ def swap(path, old, new):
 
 save = 'ProtectedSessions.SaveFailure(Path.Combine(root, args[0] == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }); recorded = true;'
 if arm.startswith('old-'):
-    subprocess.check_call(['git', 'checkout', '5894a3bb8c24adc22e7ff4826586c74e5a86db3a', '--', 'backend/native'])
+    subprocess.check_call(['git', 'checkout', '5894a3bb8c24adc22e7ff4826586c74e5a86db3a', '--', {'old-race': sessions.as_posix(), 'old-read': files.as_posix()}.get(arm, 'backend/native')])
+if arm.startswith('old-') and arm != 'old-race':
+    swap(files, '    public static bool Recover(', '    public static void Delete<T>(string path, string? keepAt = null) { if (keepAt is null) File.Delete(path); else File.Move(path, keepAt); }\n\n    public static bool Recover(')
+if arm.startswith('old-') and arm != 'old-read':
     text = sessions.read_text(encoding='utf-8').replace('StatusSteps', 'Steps').replace('StatusStep(', 'Step(')
     sessions.write_text(text, encoding='utf-8')
     refusal = '        if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");\n'
@@ -50,8 +54,10 @@ if arm == 'fault-unrefused':
 if arm == 'fault-reused':
     swap(engine, '        if (!ProcessSnapshot.Running(journal.Preview.Identity)) return Expired();\n', '')
 if arm == 'fault-publish':
-    swap(files, 'catch (FileNotFoundException) when (accept is not null && Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault() is { } staged) { return staged; }',
+    swap(files, 'catch (FileNotFoundException) when (attempt < 41 && accept is not null && ((staged = Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault()) is not null || File.Exists(path))) { if (staged is not null) return staged; }',
          'catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }')
+if arm == 'fault-delete':
+    swap(cleanup, 'try { OperationFiles.Delete<ApplicationCleanupRegistrations>(path); }', 'try { File.Delete(path); }')
 if arm == 'fault-gate':
     line = "function Write-RooIndustriesGovernorOwnershipLog([string]$Message) {\n    $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'\n"
     swap(ownership, line, line + "    if(-not (Test-Path -LiteralPath $root)){return}\n")
