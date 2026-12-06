@@ -227,7 +227,7 @@ function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder
         $text=[string](Get-Content -LiteralPath $report.FullName -Raw -ErrorAction Stop)
     } catch {return $Root+' could not be checked ('+$_.Exception.Message+')'}
     finally {Remove-Item -LiteralPath $report.FullName -Force -ErrorAction SilentlyContinue}
-    if($code -eq 0 -and $text.StartsWith("pass`n")){return ''}
+    if($code -eq 0 -and $text -clike "pass`n*"){return ''}
     if($code -eq 1 -and $text){return $text}
     return $Root+' could not be checked (the helper exited with '+$code+' without a decision)'
 }
