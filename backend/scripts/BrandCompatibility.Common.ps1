@@ -116,87 +116,146 @@ function Assert-RooIndustriesProtectedFolder([string]$Path) {
     if($problem){throw ("The app's data folder is not protected ("+$problem+"). Open the app as an administrator, then try again.")}
 }
 
-function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing) {
+function New-RooIndustriesProtectedSecurity {
     $security=[Security.AccessControl.DirectorySecurity]::new()
     $security.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
     $security.SetAccessRuleProtection($true,$false)
     foreach($grant in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@('S-1-5-32-545','ReadAndExecute, Synchronize'))){
         $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$grant[0],[Security.AccessControl.FileSystemRights]$grant[1],[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
     }
+    return $security
+}
+
+function New-RooIndustriesProtectedFolder([string]$Path,[switch]$Existing) {
+    $security=New-RooIndustriesProtectedSecurity
     if($Existing){[IO.DirectoryInfo]::new($Path).SetAccessControl($security)}else{[IO.DirectoryInfo]::new($Path).Create($security)}
     if($problem=Get-RooIndustriesFolderProblem $Path){throw ('The folder '+$Path+' could not be protected ('+$problem+').')}
 }
 
-function Get-RooIndustriesInstallItemProblem([IO.FileSystemInfo]$Item) {
-    $trusted=@('S-1-5-32-544','S-1-5-18')
-    if($Item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'is a link'}
-    $acl=$Item.GetAccessControl()
-    $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-    if($trusted -notcontains $owner){return 'is owned by '+$owner}
-    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-        $who=$rule.IdentityReference.Value
-        if($rule.AccessControlType -ne 'Allow' -or $trusted -contains $who){continue}
-        if(-not $rule.IsInherited){return 'gives '+$who+' permissions of its own'}
-        if(([int64]$rule.FileSystemRights -band 0x500D0156) -ne 0){return 'lets '+$who+' change it'}
-    }
-    if($Item -is [IO.FileInfo]){
-        if(-not ('RooIndustriesFileLinks' -as [type])){
-            Add-Type -TypeDefinition @'
+function Get-RooIndustriesInstallLinks([string]$Path,[bool]$ShareWrite) {
+    if(-not ('RooIndustriesInstallFiles' -as [type])){
+        Add-Type -TypeDefinition @'
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-public static class RooIndustriesFileLinks {
+public static class RooIndustriesInstallFiles {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern SafeFileHandle CreateFileW(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
-    public static int Count(string path) {
-        using (SafeFileHandle file = CreateFileW(path, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x00200000, IntPtr.Zero)) {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetVolumeInformationW(string root, IntPtr name, uint nameSize, out uint serial, out uint component, out uint flags, IntPtr system, uint systemSize);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern uint GetDriveTypeW(string root);
+    public static bool HoldsPermissions(string root) {
+        uint serial, component, flags;
+        return GetDriveTypeW(root) != 4 && GetVolumeInformationW(root, IntPtr.Zero, 0, out serial, out component, out flags, IntPtr.Zero, 0) && (flags & 8) != 0;
+    }
+    public static int Links(string path, bool shareWrite) {
+        using (SafeFileHandle file = CreateFileW(path, 0x120081, shareWrite ? 3u : 1u, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
             byte[] information = new byte[52];
-            if (file.IsInvalid || !GetFileInformationByHandle(file, information)) throw new IOException("Cannot read the file's details.", Marshal.GetHRForLastWin32Error());
+            if (file.IsInvalid || !GetFileInformationByHandle(file, information)) { int code = Marshal.GetLastWin32Error(); throw new IOException(new Win32Exception(code).Message, unchecked((int)0x80070000) | code); }
             return BitConverter.ToInt32(information, 40);
         }
     }
 }
 '@
-        }
-        if([RooIndustriesFileLinks]::Count($Item.FullName) -ne 1){return 'has another hard link'}
+    }
+    try {return [RooIndustriesInstallFiles]::Links($Path,$ShareWrite)}
+    catch {if($_.Exception.InnerException.HResult -in @(-2147024894,-2147024893)){return 0};throw}
+}
+
+function Get-RooIndustriesInstallRuleProblem($Acl,[string]$Path,[bool]$Top) {
+    $owner=$Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if(@('S-1-5-32-544','S-1-5-18') -notcontains $owner){return $Path+' is owned by '+$owner}
+    foreach($rule in $Acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        $who=$rule.IdentityReference.Value
+        if(@('S-1-5-32-544','S-1-5-18') -contains $who){continue}
+        if($rule.AccessControlType -eq 'Deny' -or (-not $Top -and -not $rule.IsInherited)){return $Path+' gives '+$who+' permissions of its own'}
+        if(-not (([int]$rule.PropagationFlags -band 2) -and $who -eq 'S-1-3-0') -and ([int64]$rule.FileSystemRights -band 0x500D0156)){return $who+' can change '+$Path}
     }
     return ''
 }
 
-function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {
-    $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
-    $Folder=[IO.Path]::GetFullPath($Folder).TrimEnd('\')
-    if($Folder -ine $Root -and -not $Folder.StartsWith($Root+'\',[StringComparison]::OrdinalIgnoreCase)){return $Folder+' is outside '+$Root}
-    $item=Get-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue
-    if($item -and $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
-        $owner=$item.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if(@('S-1-5-32-544','S-1-5-18') -notcontains $owner){return $Root+' is owned by '+$owner}
-        if($Protect){New-RooIndustriesProtectedFolder $Root -Existing}
-    } elseif($Protect -and -not $item){
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Root))|Out-Null
-        New-RooIndustriesProtectedFolder $Root
-    }
-    if($problem=Get-RooIndustriesFolderProblem $Root){return $Root+' '+$problem}
-    $pending=[Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-    $path=$Root
-    foreach($part in @($Folder.Substring($Root.Length).Split('\')|Where-Object {$_})){
-        $path=Join-Path $path $part
-        $step=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-        if(-not $step){return ''}
-        if($problem=Get-RooIndustriesInstallItemProblem $step){return $path+' '+$problem}
-        if(-not $step.PSIsContainer){return $path+' is not a folder'}
-    }
-    $pending.Push([IO.DirectoryInfo]::new($Folder))
-    while($pending.Count){
-        foreach($child in $pending.Pop().GetFileSystemInfos()){
-            if($problem=Get-RooIndustriesInstallItemProblem $child){return $child.FullName+' '+$problem}
-            if($child -is [IO.DirectoryInfo]){$pending.Push($child)}
-        }
+function Get-RooIndustriesInstallAncestorProblem($Acl,[string]$Path) {
+    $trusted=@('S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $owner=$Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if($trusted -notcontains $owner){return $Path+' is owned by '+$owner}
+    foreach($rule in $Acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value -and -not ([int]$rule.PropagationFlags -band 2) -and ([int64]$rule.FileSystemRights -band 0x100D0040)){return $rule.IdentityReference.Value+' can rename or replace '+$Path}
     }
     return ''
+}
+
+function Get-RooIndustriesInstallEntryProblem([string]$Path) {
+    $links=Get-RooIndustriesInstallLinks $Path $false
+    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $Path+' is a link'}
+    if(-not $item.PSIsContainer -and $links -ne 1){return $Path+' has another hard link'}
+    return Get-RooIndustriesInstallRuleProblem $item.GetAccessControl() $Path $false
+}
+
+function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {
+    $path=$Root
+    try {
+        $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+        $Folder=[IO.Path]::GetFullPath($Folder).TrimEnd('\')
+        if($Folder -ine $Root -and -not $Folder.StartsWith($Root+'\',[StringComparison]::OrdinalIgnoreCase)){return $Folder+' is outside '+$Root}
+        $volume=[IO.Path]::GetPathRoot($Root)
+        if($volume -notmatch '^[A-Za-z]:\\$' -or $Root.Length -le 3){return $Root+' is not a folder on a local drive'}
+        $parts=$Root.Substring(3).Split('\')
+        $path=$volume
+        for($index=0;$index -le $parts.Count;$index++){
+            if($index){$path=Join-Path $path $parts[$index-1]}
+            $top=$index -eq $parts.Count
+            if(-not (Get-RooIndustriesInstallLinks $path $true)){
+                if(-not $Protect){return $path+' is missing'}
+                if($top){New-RooIndustriesProtectedFolder $path}else{[void][IO.Directory]::CreateDirectory($path)}
+                [void](Get-RooIndustriesInstallLinks $path $true)
+            }
+            if($index -eq 0 -and -not [RooIndustriesInstallFiles]::HoldsPermissions($volume)){return $volume+' is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT'}
+            $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $path+' is a link'}
+            if(-not $item.PSIsContainer){return $path+' is not a folder'}
+            $acl=$item.GetAccessControl()
+            if(-not $top){
+                if($problem=Get-RooIndustriesInstallAncestorProblem $acl $path){return $problem}
+                continue
+            }
+            $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+            if(@('S-1-5-32-544','S-1-5-18') -notcontains $owner){return $path+' is owned by '+$owner}
+            if($Protect){
+                $item.SetAccessControl((New-RooIndustriesProtectedSecurity))
+                $acl=(Get-Item -LiteralPath $path -Force -ErrorAction Stop).GetAccessControl()
+            }
+            if(-not $acl.AreAccessRulesProtected){return $path+' inherits permissions'}
+            if(-not @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -eq 'S-1-3-4'}).Count){return $path+' does not limit owner rights'}
+            if($problem=Get-RooIndustriesInstallRuleProblem $acl $path $true){return $problem}
+        }
+        foreach($part in @($Folder.Substring($Root.Length).Split('\')|Where-Object {$_})){
+            $path=Join-Path $path $part
+            if(-not (Get-RooIndustriesInstallLinks $path $false)){return ''}
+            if($problem=Get-RooIndustriesInstallEntryProblem $path){return $problem}
+            if(-not (Get-Item -LiteralPath $path -Force -ErrorAction Stop).PSIsContainer){return $path+' is not a folder'}
+        }
+        $pending=[Collections.Generic.Stack[string]]::new()
+        $pending.Push($Folder)
+        while($pending.Count){
+            $path=$pending.Pop()
+            foreach($child in [IO.DirectoryInfo]::new($path).GetFileSystemInfos()){
+                if($problem=Get-RooIndustriesInstallEntryProblem $child.FullName){return $problem}
+                if($child -is [IO.DirectoryInfo]){$pending.Push($child.FullName)}
+            }
+        }
+        return ''
+    } catch {
+        $failure=$_.Exception
+        if($failure.InnerException){$failure=$failure.InnerException}
+        if($failure.HResult -eq -2147024864){return $path+' or a file in it is open for writing by another program'}
+        return $path+' could not be checked ('+$failure.Message+')'
+    }
 }
 
 function Assert-RooIndustriesInstallFolder([string]$Root,[string]$Folder) {

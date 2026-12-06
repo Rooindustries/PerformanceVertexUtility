@@ -16,6 +16,9 @@ $bytes=New-Object byte[] 18;[Security.Cryptography.RandomNumberGenerator]::Creat
 $password=[Convert]::ToBase64String($bytes)+'aA1!'
 $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
 if(-not $iscc){throw 'Inno Setup 6 was not found'}
+$hostExe=Join-Path $Source 'backend\bin\optimizer\Optimizer.Host.exe'
+if(-not (Test-Path -LiteralPath $hostExe)){throw 'The native helper was not built'}
+$parity=Join-Path $drive ('roo-industries-parity-'+$id)
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -76,6 +79,45 @@ function Assert-Admin([string]$App,[string]$Label){
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
 }
+function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
+    $acl=Get-Acl -LiteralPath $Path
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$Sid,$Rights,$Inherit,'None',$Type))
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+function Parity([string]$Root,[string]$Label,[bool]$Pass){
+    $report=Join-Path $work 'parity.txt'
+    & $hostExe --install-folder $Root $report|Out-Null
+    $hostProblem=if($LASTEXITCODE -eq 0){''}else{'refused: '+[IO.File]::ReadAllText($report)}
+    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root
+    Check ([bool]$hostProblem -eq [bool]$scriptProblem -and [bool]$scriptProblem -ne $Pass) ('Both install folder checks '+$(if($Pass){'pass'}else{'refuse'})+' '+$Label) ('host: '+$hostProblem+'; script: '+$scriptProblem)
+}
+function Test-Parity {
+    $base=$parity
+    if($problem=Get-RooIndustriesInstallFolderProblem $base -Protect){throw ('The parity fixture under '+$drive+' could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
+    $case={param($Name)$path=Join-Path $base $Name;New-RooIndustriesProtectedFolder $path;New-Item -ItemType Directory -Path (Join-Path $path 'sub')|Out-Null;[IO.File]::WriteAllText((Join-Path $path 'sub\file.txt'),'fixture');$path}
+    Parity (& $case 'clean') 'a protected folder' $true
+    $path=& $case 'owner';Grant (Join-Path $path 'sub') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';[void](Plant (Join-Path $path 'sub\planted.txt'))
+    $reset=[Security.AccessControl.DirectorySecurity]::new();$reset.SetAccessRuleProtection($false,$true);[IO.DirectoryInfo]::new((Join-Path $path 'sub')).SetAccessControl($reset)
+    Parity $path 'a file a standard user owns' $false
+    $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
+    $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
+    $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
+    $path=& $case 'inherits';$acl=Get-Acl -LiteralPath $path;$acl.SetAccessRuleProtection($false,$true);Set-Acl -LiteralPath $path -AclObject $acl;Parity $path 'a folder that inherits permissions' $false
+    $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
+    $path=& $case 'junction';New-Item -ItemType Junction -Path (Join-Path $path 'link') -Target (Join-Path $path 'sub')|Out-Null;Parity $path 'a link inside the folder' $false
+    $path=& $case 'open';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
+    try {Parity $path 'a file another program holds open for writing' $false} finally {$stream.Dispose()}
+    $parent=& $case 'parent';Grant $parent 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';$path=Join-Path $parent 'app';New-RooIndustriesProtectedFolder $path;Parity $path 'a folder whose parent standard users can rename' $false
+    $real=& $case 'real';New-RooIndustriesProtectedFolder (Join-Path $real 'app');$link=Join-Path $base 'chain';New-Item -ItemType Junction -Path $link -Target $real|Out-Null;Parity (Join-Path $link 'app') 'a folder reached through a junction' $false
+    Parity (Join-Path $base 'absent') 'a missing folder' $false
+    $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
+    $env:__PSLockdownPolicy='4'
+    try {$text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('$ExecutionContext.SessionState.LanguageMode;try{. '''+$common+''';$p=Get-RooIndustriesInstallFolderProblem '''+(Join-Path $base 'clean')+'''}catch{$p=$_.Exception.Message};if($p){''REFUSED ''+$p}else{''ALLOWED''}') 2>&1|Out-String}
+    finally {Remove-Item Env:\__PSLockdownPolicy}
+    Check ($text -like 'ConstrainedLanguage*' -and $text -like '*REFUSED *' -and $text -notlike '*ALLOWED*') 'In Constrained Language the script check cannot run, so it refuses even a protected folder' $text
+    & $hostExe --install-folder (Join-Path $base 'clean') (Join-Path $work 'parity.txt')|Out-Null
+    Check ($LASTEXITCODE -eq 0) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
+}
 $errors=[Collections.Generic.List[object]]::new()
 try {
     New-Item -ItemType Directory -Path $work,$parent|Out-Null
@@ -84,6 +126,7 @@ try {
     Set-Acl -LiteralPath $parent -AclObject $acl
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
+    Test-Parity
     Check ((Plant (Join-Path $parent 'probe.txt')) -eq 'created') 'The standard user can write to the custom drive folder before any install'
     $older=Join-Path $work 'older'
     New-Item -ItemType Directory -Path $older|Out-Null
@@ -136,9 +179,9 @@ try {
 } finally {
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
-    foreach($folder in $parent,$work){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
+    foreach($folder in $parent,$parity,$work){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
 if($errors.Count){throw $errors[0]}
-Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
+Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
 exit 0
