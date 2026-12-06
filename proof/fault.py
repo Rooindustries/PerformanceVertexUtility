@@ -7,6 +7,7 @@ engine = pathlib.Path('backend/native/Optimizer.Core/ProcessControlEngine.cs')
 files = pathlib.Path('backend/native/Optimizer.Core/OperationFiles.cs')
 cleanup = pathlib.Path('backend/native/Optimizer.Core/ApplicationCleanup.cs')
 ownership = pathlib.Path('backend/scripts/GovernorOwnership.Common.ps1')
+native = pathlib.Path('backend/native/Optimizer.Core/NativeFiles.cs')
 state = pathlib.Path('backend/scripts/OperationState.Common.ps1')
 
 
@@ -71,4 +72,6 @@ if arm == 'fault-ps-delete':
     swap(state, '        if (Test-RooIndustriesOperationComplete $staged.FullName) { [IO.File]::Delete($staged.FullName) }\n', '')
 if arm == 'fault-launcher':
     swap(sessions, 'when (ProcessFailures.Refused(error)) { return ProcessSnapshot.Running(launcher); }', 'when (ProcessFailures.Refused(error)) { return true; }')
+if arm == 'fault-log-reader':
+    swap(native, '0x2 | 0x4 | (forDelete ? Delete : 0) |', '0x2 | 0x4 | Delete |')
 print(subprocess.check_output(['git', 'diff', '--stat']).decode())
