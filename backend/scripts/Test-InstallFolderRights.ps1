@@ -836,7 +836,7 @@ try {
     Open-Folder $unfinished
     $run=Install $oldSetup $unfinished 'unfinished-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
-    $run=Install (Stage $Source '0.10.3' -ResumeFails) $unfinished 'unfinished-move'
+    $run=Install (Stage $Source '0.10.4' -ResumeFails) $unfinished 'unfinished-move'
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     Uninstall $default
     Check ($run.log -like '*Setup did not finish the move*' -and $moved -ieq $unfinished -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'Uninstalling an install whose move did not finish forgets the folder it moved from' ([string]$run.exit+' '+$moved)
