@@ -243,7 +243,7 @@ function Start-Worker([string]$App){
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Secure-For([string]$Root,[string]$Sid,[string]$Label){
-    $secured=(@((@{schemaVersion=1;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
+    $secured=(@((@{schemaVersion=1;repoRoot=$Source;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
     if($secured.status -ne 'completed'){throw ('The '+$Label+' was not secured: '+$secured.error.message)}
 }
 function Register-OldGovernor([string]$App){
