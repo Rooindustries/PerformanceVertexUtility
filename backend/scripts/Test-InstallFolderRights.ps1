@@ -158,6 +158,7 @@ try {
     $fresh=Join-Path $parent 'fresh'
     $run=Install $newSetup $fresh 'fresh'
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $fresh 'payload.txt')) -eq '0.10.0') 'A fresh install to a folder on another drive succeeds' $run.exit
+    Write-Output (($run.log -split "`n"|Where-Object {$_ -like '*unpacked its helper*'}) -join ' ')
     Assert-Admin $fresh 'Fresh install'
     foreach($round in 1,2){
         $run=Install $newSetup $fresh ('fresh-upgrade-'+$round)
