@@ -84,14 +84,18 @@ public static class TimerStartupControl
         var scheduler = ConnectScheduler();
         try
         {
-            foreach (var (marked, sid) in MarkedDataRoots())
+            foreach (var marked in MarkedDataRoots().GroupBy(row => row.Sid, StringComparer.Ordinal))
             {
+                var sid = marked.Key;
                 var name = "RooIndustries.Timer." + OperationFiles.Hash(Encoding.UTF8.GetBytes(sid))[..16];
                 var found = Find(scheduler, name);
                 if (found is null) continue;
                 try
                 {
-                    var dataRoot = PolicyRootSecurity.CanonicalPath(marked);
+                    var started = (string)((dynamic)found).Definition.Actions.Item(1).Arguments;
+                    if (!started.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !started.EndsWith("\"", StringComparison.Ordinal)) throw new InvalidDataException("The timer action does not start its startup script.");
+                    var dataRoot = marked.Select(row => PolicyRootSecurity.CanonicalPath(row.Root)).FirstOrDefault(root => string.Equals(Path.Combine(root, "operations", OperationsFolder.TimerFolder, "startup.ps1"), started[prefix.Length..^1], StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidDataException("The timer action does not start the startup script of a marked data folder.");
                     using var rootLease = PolicyRootLease.Acquire(dataRoot, DataFolder.Kind, deep: false);
                     var operations = Path.Combine(dataRoot, "operations");
                     var root = Path.Combine(operations, OperationsFolder.TimerFolder);
