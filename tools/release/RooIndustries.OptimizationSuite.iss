@@ -108,6 +108,7 @@ var
   SetAside: TArrayOfString;
   PayloadExtracted: Boolean;
   OldInstallFolder: String;
+  MovedFrom: String;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
@@ -407,6 +408,8 @@ begin
   HostArgument := '';
   if HostRoot <> '' then
     HostArgument := ' -HostRoot "' + HostRoot + '"';
+  if MovedFrom <> '' then
+    HostArgument := HostArgument + ' -FromRoot "' + MovedFrom + '"';
   Code := 1;
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
@@ -466,7 +469,11 @@ begin
   Problem := 'setup could not check it';
   SetupInstallFolder := Registered;
   if (ExtractPayloadHost and CheckInstallFolder(PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe', Registered, ' --protectable', Problem)) or (SetupFolderRefusal <> '') then
+  begin
+    if RegQueryStringValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom', MovedFrom) then
+      Log('Setup replaces the tasks that still start programs from ' + MovedFrom + ', where the install was before.');
     exit;
+  end;
   Target := ExpandConstant('{#SetupSetting("DefaultDirName")}');
   Physical := FinalPath(Registered);
   if Physical = '' then
@@ -479,6 +486,7 @@ begin
     exit;
   end;
   OldInstallFolder := Registered;
+  MovedFrom := Registered;
   WizardForm.DirEdit.Text := Target;
   Log('Setup moves the install from ' + Registered + ' to ' + Target + ' and runs nothing from the old folder, because it cannot be protected (' + Problem + ').');
 end;
@@ -514,10 +522,7 @@ begin
     Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
     exit;
   end;
-  if OldInstallFolder <> '' then
-    Suspended := RunGovernorSetup('Suspend', OldInstallFolder, PayloadRoot)
-  else
-    Suspended := RunGovernorSetup('Suspend', SetupInstallFolder, PayloadRoot);
+  Suspended := RunGovernorSetup('Suspend', SetupInstallFolder, PayloadRoot);
   if not Suspended and (SetupFolderRefusal <> '') then
   begin
     Result := SetupFolderRefusal + ' No files were changed.';
@@ -615,10 +620,16 @@ begin
     DelTree(AsidePath(''), True, True, True);
   SetArrayLength(SetAside, 0);
   RemoveOldBrandShortcuts;
+  if (OldInstallFolder <> '') and not RegWriteStringValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom', OldInstallFolder) then
+    Log('Setup could not note that the install moved from ' + OldInstallFolder + '.');
+  if (OldInstallFolder <> '') and FileExists(OldInstallFolder + '\unins000.exe') then
+    Log('The uninstall entry now runs ' + ExpandConstant('{uninstallexe}') + '. The old uninstaller ' + OldInstallFolder + '\unins000.exe stays until the old folder is cleaned up.');
   if GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := RunGovernorSetup('Resume', ExpandConstant('{app}'), '');
-    if not GovernorResumed and (OldInstallFolder = '') then
+    if GovernorResumed and (MovedFrom <> '') then
+      RegDeleteValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom');
+    if not GovernorResumed and (MovedFrom = '') then
     begin
       GovernorResumed := True;
       Log('The Governor could not be started again. Open the app and press Start governor.');
