@@ -59,7 +59,7 @@ try {
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
-    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail='Get-Item'},@{script=$systemFacts;args=@{};fail='Get-CimInstance'})){
+    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail='Resolve-CleanupToolUtilitiesRoot'},@{script=$systemFacts;args=@{};fail='Get-CimInstance'})){
         $name=Split-Path $run.script -Leaf;$facts=$run.args
         $once=Join-Path $root ($name+'.json')
         $text=@(& $run.script @facts -OutputPath $once 2>&1) -join "`n"
