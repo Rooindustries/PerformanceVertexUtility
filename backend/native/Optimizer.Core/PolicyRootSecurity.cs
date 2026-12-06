@@ -990,7 +990,7 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened)
+    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened, bool asProtected = false)
     {
         opened = null;
         root = Normalize(root);
@@ -1033,6 +1033,7 @@ public static class PolicyRootSecurity
                     new DirectoryInfo(path).SetAccessControl(Secured(BuiltinUsers));
                     security = DescriptorOf(handle, path);
                 }
+                if (asProtected) continue;
                 if (!security.AreAccessRulesProtected) return path + " inherits permissions";
                 if (!Limited(security, OwnerRights)) return path + " does not limit owner rights";
                 if (InstallRuleProblem(security, path, top: true) is { } rootProblem) return rootProblem;
@@ -1044,7 +1045,7 @@ public static class PolicyRootSecurity
                 var presence = NativeFiles.Probe(path);
                 if (presence == NativeFiles.Presence.Missing) return null;
                 if (presence == NativeFiles.Presence.DeletePending) return path + " is being deleted";
-                if (InstallEntryProblem(path, ref descriptor) is { } problem) return problem;
+                if (InstallEntryProblem(path, ref descriptor, asProtected) is { } problem) return problem;
                 if (!Directory.Exists(path)) return path + " is not a folder";
             }
             var pending = new Stack<(string, byte[])>([(folder, descriptor)]);
@@ -1054,7 +1055,7 @@ public static class PolicyRootSecurity
                 foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
                     var own = parent;
-                    if (InstallEntryProblem(entry.FullName, ref own) is { } problem) return problem;
+                    if (InstallEntryProblem(entry.FullName, ref own, asProtected) is { } problem) return problem;
                     if (entry is DirectoryInfo) pending.Push((entry.FullName, own));
                 }
             }
@@ -1084,7 +1085,7 @@ public static class PolicyRootSecurity
         return null;
     }
 
-    private static string? InstallEntryProblem(string path, ref byte[] descriptor)
+    private static string? InstallEntryProblem(string path, ref byte[] descriptor, bool asProtected)
     {
         using var handle = NativeFiles.OpenLocked(path, shareWrite: false);
         var info = NativeFiles.Info(handle);
@@ -1094,16 +1095,16 @@ public static class PolicyRootSecurity
         descriptor = new RawSecurityDescriptor(own, 0).ControlFlags.HasFlag(ControlFlags.DiscretionaryAclAutoInherited) ? own : NativeFiles.AutoInherited(descriptor, own, info.IsDirectory);
         FileSystemSecurity security = info.IsDirectory ? new DirectorySecurity() : new FileSecurity();
         security.SetSecurityDescriptorBinaryForm(descriptor);
-        return InstallRuleProblem(security, path, top: false);
+        return InstallRuleProblem(security, path, top: false, asProtected);
     }
 
-    private static string? InstallRuleProblem(FileSystemSecurity security, string path, bool top)
+    private static string? InstallRuleProblem(FileSystemSecurity security, string path, bool top, bool asProtected = false)
     {
         var owner = security.GetOwner(typeof(SecurityIdentifier));
         if (!InstallOwner(owner)) return path + " is owned by " + owner;
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
-            if (InstallOwner(rule.IdentityReference)) continue;
+            if (InstallOwner(rule.IdentityReference) || asProtected && rule.IsInherited) continue;
             if (rule.AccessControlType == AccessControlType.Deny || !rule.IsInherited && !(top && Prescribed(rule))) return path + " gives " + rule.IdentityReference.Value + " permissions of its own";
             if (Writes(rule)) return rule.IdentityReference.Value + " can change " + path;
         }
