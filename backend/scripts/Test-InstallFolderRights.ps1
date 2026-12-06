@@ -199,7 +199,7 @@ function Start-Worker([string]$App){
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
     $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
-    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Select-Object -Last 12) -join ' '))}
+    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
     $task=Register-Governor $Old
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $acl=(Get-Acl -LiteralPath $Old).Sddl
@@ -213,7 +213,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
     Assert-Admin $default ('Moved install '+$Label)
     Uninstall $default
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
