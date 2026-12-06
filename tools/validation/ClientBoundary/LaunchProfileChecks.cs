@@ -1127,30 +1127,30 @@ static class LaunchProfileChecks
                 Check(crashError == noReason && crashStatus.HostRunning == false && GameSessionDisplay.Restored(crashStatus) && !TaskExists(crashed.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "A worker that ends abruptly before saving anything ends the start as given up, never preparing, and its sign-in task is removed");
 
-                var orphan = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
-                Directory.CreateDirectory(orphan.SessionRoot);
-                OperationFiles.Write(Path.Combine(orphan.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = orphan.SessionRoot, previewPath = orphan.PreviewPath, reviewHash = orphan.Hash, confirm = true });
-                var orphanTask = Path.Combine(root, "orphan-task.xml");
-                XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, orphan.SessionRoot, StringComparison.Ordinal)).Save(orphanTask);
-                Check(Schtasks("/Create", "/TN", TaskName(orphan.SessionRoot), "/XML", orphanTask).Exit == 0, "A start whose Start already exited leaves its sign-in task for the worker");
-                using var orphanHeld = new ManualResetEventSlim();
-                using var orphanRelease = new ManualResetEventSlim();
-                var orphanHolder = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); orphanHeld.Set(); orphanRelease.Wait(); }) { IsBackground = true };
-                orphanHolder.Start(); orphanHeld.Wait();
-                var orphanAt = DateTime.Now;
+                var exited = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                Directory.CreateDirectory(exited.SessionRoot);
+                OperationFiles.Write(Path.Combine(exited.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = exited.SessionRoot, previewPath = exited.PreviewPath, reviewHash = exited.Hash, confirm = true });
+                var exitedTask = Path.Combine(root, "exited-task.xml");
+                XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, exited.SessionRoot, StringComparison.Ordinal)).Save(exitedTask);
+                Check(Schtasks("/Create", "/TN", TaskName(exited.SessionRoot), "/XML", exitedTask).Exit == 0, "A start whose Start already exited leaves its sign-in task for the worker");
+                using var exitedHeld = new ManualResetEventSlim();
+                using var exitedRelease = new ManualResetEventSlim();
+                var exitedHolder = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); exitedHeld.Set(); exitedRelease.Wait(); }) { IsBackground = true };
+                exitedHolder.Start(); exitedHeld.Wait();
+                var exitedAt = DateTime.Now;
                 try
                 {
-                    Schtasks("/Run", "/TN", TaskName(orphan.SessionRoot));
-                    await Until(() => Task.FromResult(File.Exists(Path.Combine(orphan.SessionRoot, "worker.lock"))), "The sign-in task's worker did not reach its start lock.");
-                    var workers = Process.GetProcessesByName("RooIndustries.SessionHost").Where(process => process.StartTime > orphanAt).ToArray();
+                    Schtasks("/Run", "/TN", TaskName(exited.SessionRoot));
+                    await Until(() => Task.FromResult(File.Exists(Path.Combine(exited.SessionRoot, "worker.lock"))), "The sign-in task's worker did not reach its start lock.");
+                    var workers = Process.GetProcessesByName("RooIndustries.SessionHost").Where(process => process.StartTime > exitedAt).ToArray();
                     Check(workers.Length == 1, "The sign-in task's worker is running");
                     workers[0].Kill(); workers[0].WaitForExit(10000);
                 }
-                finally { orphanRelease.Set(); orphanHolder.Join(); }
-                await Until(() => Task.FromResult(!Schtasks("/Query", "/TN", TaskName(orphan.SessionRoot)).Output.Contains("Running", StringComparison.Ordinal)), "The ended worker's sign-in task still shows as running.");
-                var orphanStatus = await App().ReadGameSessionAsync(orphan.SessionRoot);
-                Console.WriteLine(JsonSerializer.Serialize(new { orphanRunning = orphanStatus.HostRunning, orphanTask = TaskExists(orphan.SessionRoot) }));
-                Check(orphanStatus.HostRunning == false && GameSessionDisplay.Restored(orphanStatus) && !TaskExists(orphan.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
+                finally { exitedRelease.Set(); exitedHolder.Join(); }
+                await Until(() => Task.FromResult(!Schtasks("/Query", "/TN", TaskName(exited.SessionRoot)).Output.Contains("Running", StringComparison.Ordinal)), "The ended worker's sign-in task still shows as running.");
+                var exitedStatus = await App().ReadGameSessionAsync(exited.SessionRoot);
+                Console.WriteLine(JsonSerializer.Serialize(new { exitedRunning = exitedStatus.HostRunning, exitedTask = TaskExists(exited.SessionRoot) }));
+                Check(exitedStatus.HostRunning == false && GameSessionDisplay.Restored(exitedStatus) && !TaskExists(exited.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "When Start has already exited and its worker then ends abruptly, the start reads as given up and its sign-in task is removed");
 
                 var raceReview = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
