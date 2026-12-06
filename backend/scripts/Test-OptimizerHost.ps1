@@ -179,8 +179,10 @@ if($Scenario -eq 'RequestFiles'){
             Assert ($reply.exit -ne 0 -and $reply.message -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses '+$route+' onto an existing file and keeps it byte for byte')
         }
         $freshPreview=Join-Path $caseRoot 'fresh-process-preview.json'
-        $fresh=Invoke-HostRaw $dll 'process-preview' '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$freshPreview;processId=$PID}|ConvertTo-Json -Compress)
-        Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $freshPreview)) 'A release helper writes a process preview to a fresh path'
+        $target=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
+        try {$fresh=Invoke-HostRaw $dll 'process-preview' '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$freshPreview;processId=$target.Id;controls=@{memoryPriority=5}}|ConvertTo-Json -Compress)}
+        finally {Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue}
+        Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $freshPreview)) ('A release helper writes a process preview to a fresh path '+$fresh.message)
         $controls=Join-Path $caseRoot 'session-controls.json'
         [IO.File]::WriteAllText($controls,'{}')
         $session=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -PreviewPath $occupied -ControlsPath $controls -GamePath (Join-Path $env:SystemRoot 'System32\whoami.exe') -LauncherProcessId $PID -HostDirectory $releaseHost -DotNetPath $DotNetPath 2>&1) -join "`n"
