@@ -1403,6 +1403,9 @@ static class BugReportChecks
             new GovernorCheckFailed(2, new(GovernorException.Win32Exception, unchecked((int)0x80004005), 5)),
             new GovernorOwnershipUnread(3, 812, failure, failure, 1, 2),
             new GovernorDamagedRulesSkipped(1),
+            new GovernorRulesUnusable(null, 2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
+            new GovernorReloadFailed(new(GovernorException.JsonException, unchecked((int)0x80131500))),
+            new GovernorSessionConflict(Guid.Parse("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f"), ["gpuPriority"], failure),
         ];
         var current = records.Select(record => GovernorLog.Line(record, stamp)).ToArray();
         var prefix = stamp.ToString("o") + " ";
