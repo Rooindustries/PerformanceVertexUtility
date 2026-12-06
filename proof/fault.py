@@ -54,6 +54,7 @@ if arm == 'fault-unrefused':
 if arm == 'fault-reused':
     swap(engine, '        if (!ProcessSnapshot.Running(journal.Preview.Identity)) return Expired();\n', '')
 if arm == 'fault-publish':
+    swap(files, '            FileStream? staged = null;\n', '')
     swap(files, 'catch (FileNotFoundException) when (attempt < 41 && accept is not null && ((staged = Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault()) is not null || File.Exists(path))) { if (staged is not null) return staged; }',
          'catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }')
 if arm == 'fault-delete':
