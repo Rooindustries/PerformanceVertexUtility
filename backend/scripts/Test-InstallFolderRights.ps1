@@ -126,8 +126,8 @@ function Test-Parity {
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
     $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
     $path=& $case 'rootdeny';Grant $path (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'a deny entry on the folder itself' $false
-    $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$saved=Get-Acl -LiteralPath $file;$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
-    try {Parity $path 'a file administrators cannot open' $false} finally {[IO.File]::SetAccessControl($file,$saved)}
+    $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
+    try {Parity $path 'a file administrators cannot open' $false} finally {& icacls.exe $file /reset /Q|Out-Null}
     $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
     $path=& $case 'inherits';$acl=Get-Acl -LiteralPath $path;$acl.SetAccessRuleProtection($false,$true);Set-Acl -LiteralPath $path -AclObject $acl;Parity $path 'a folder that inherits permissions' $false
     $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
@@ -169,12 +169,12 @@ try {
         if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
     }
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
-    $appMarker=New-Marker 'RooAppMarker'
+    $appMarker=New-Marker 'RooIndustriesAppMarker'
     if($problem=Get-RooIndustriesInstallFolderProblem $parent -Protect){throw ('The custom drive folder could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
     Section 'parity' {Test-Parity}
-    $hostMarker=New-Marker 'RooHostMarker'
+    $hostMarker=New-Marker 'RooIndustriesHostMarker'
     $older=Join-Path $work 'older'
     New-Item -ItemType Directory -Path $older|Out-Null
     & git -C $Source fetch --quiet --depth 1 origin $main
@@ -289,8 +289,8 @@ try {
     [IO.File]::WriteAllText($commands,('create vdisk file="'+$script:vhd+'" maximum=64 type=expandable'+"`r`nselect vdisk file=`""+$script:vhd+"`"`r`nattach vdisk`r`nconvert mbr`r`ncreate partition primary`r`nformat fs=exfat quick label=ROOX`r`nassign letter="+$letter[0]+"`r`n"))
     $text=& diskpart.exe /s $commands|Out-String
     if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
-    $run=Install $newSetup ($letter+'\Roo') 'exfat'
-    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\Roo because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
+    $run=Install $newSetup ($letter+'\RooIndustries') 'exfat'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\RooIndustries because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
     }
 
     Section 'clm' {
