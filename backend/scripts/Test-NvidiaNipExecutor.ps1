@@ -443,6 +443,19 @@ try {
     $mock = @{ ExecutorMode = 'Mock'; MockNvpiShimPath = $successShim }
     $logBeforeIds = @(Read-MockLog $successLog).Count
     $legacyMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $legacyManifestPath)
+    $stickyPath = Join-Path $tempRoot 'sticky-output.json'
+    $movedPath = Join-Path $tempRoot 'sticky-moved.json'
+    foreach ($forced in $false, $true) {
+        foreach ($run in @(@{ Script = $restoreScript; Extra = @{} }, @{ Script = $executorScript; Extra = $mock + @{ Operation = 'Restore'; ConfirmApply = $true; UserApproved = $true } })) {
+            [IO.File]::WriteAllText($stickyPath, 'earlier report')
+            Remove-Item -LiteralPath $movedPath -Force -ErrorAction SilentlyContinue
+            $extra = $run.Extra
+            $breakpoint = Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath }; if ($forced) { throw 'Forced failure after the start refusal.' } }
+            try { $null = & $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1 } catch { $null = $_ } finally { Remove-PSBreakpoint $breakpoint }
+            $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing after its destination is moved away, forced failure: ' + $forced
+            if (-not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report') { Add-Pass $label } else { Add-Failure $label }
+        }
+    }
     $legacyRestore = ConvertFrom-ScriptJson (& $executorScript @selected @mock -Operation Restore `
         -RollbackManifestPath $legacyManifestPath -ConfirmApply -UserApproved)
     $unknownMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $unknownManifestPath)

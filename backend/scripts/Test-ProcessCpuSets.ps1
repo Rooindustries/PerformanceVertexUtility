@@ -113,6 +113,10 @@ public static class CpuSetOracle {
     $preview=Read-Result (& $scriptPath -Action Preview -TargetProcessId $probe.Id -CpuSetId $selected -OutputPath $previewPath)
     Assert ($preview.status -eq 'preview' -and -not (Test-Path $journalPath) -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original)) 'Preview reads live controls without creating recovery or changing the process'
     $a=@{Action='Apply'; InputPath=$previewPath; ReviewSha256=(Get-FileHash $previewPath -Algorithm SHA256).Hash; JournalPath=$journalPath}
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') cpuSetOperation $previewPath
+    Assert ($LASTEXITCODE -eq 0) 'The CPU Set preview matches its published schema'
+    $again=Read-Result (& $scriptPath -Action Preview -TargetProcessId $probe.Id -CpuSetId $selected -OutputPath $previewPath)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $previewPath -Algorithm SHA256).Hash -eq $a.ReviewSha256) 'A preview given the reviewed preview as its destination refuses and keeps it byte for byte'
     $noApproval=Read-Result (& $scriptPath @a)
     Assert ($noApproval.status -eq 'preview' -and -not (Test-Path $journalPath)) 'Unconfirmed apply leaves no journal or mutation'
     $bad=@{}; foreach($key in $a.Keys){$bad[$key]=$a[$key]}; $bad.ReviewSha256=('0'*64)
