@@ -528,6 +528,7 @@ public sealed class ProtectedSessions
                     }
                     else if (!ProcessTarget.Equivalent(field.Name, field.Observed.Require(), desired))
                     {
+                        using var folder = OperationsFolder.LeaseContaining(field.JournalPath);
                         var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
                         var preview = OperationFiles.Read<ProcessControlPreview>(journal.PreviewPath, journal.ReviewHash);
                         identity.Verify(preview.Identity);
@@ -570,7 +571,9 @@ public sealed class ProtectedSessions
     private static ControlRead? SessionOriginal(ProtectedGameState game, JsonElement desired)
     {
         var field = game.Fields.SingleOrDefault(item => item.Name == "ioPriority");
-        if (field?.JournalPath is null || !OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
+        if (field?.JournalPath is null) return null;
+        using var folder = OperationsFolder.LeaseContaining(field.JournalPath);
+        if (!OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
         var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
         game.Identity.Verify(journal.Preview.Identity);
         var change = journal.Changes.SingleOrDefault(item => item.Name == "ioPriority");
@@ -609,6 +612,7 @@ public sealed class ProtectedSessions
             catch (Exception error) { errors.Add(error.Message); }
             foreach (var field in game.Fields.Where(field => field.JournalPath is not null))
                 try {
+                    using var folder = OperationsFolder.LeaseContaining(field.JournalPath!);
                     if (!OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath!))
                     {
                         if (exited) { field.Status = "expired"; field.Error = null; }
@@ -631,9 +635,7 @@ public sealed class ProtectedSessions
                     var saved = OperationFiles.Read<ProcessControlJournal>(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
                     if (saved.Preview.Desired.Count != 1 || !saved.Preview.Desired.TryGetValue(field.Name, out var savedDesired) || !ProcessTarget.Equivalent(field.Name, savedDesired, state.Preview.Controls[field.Name])) throw new InvalidDataException("Native recovery belongs to another control.");
                     var retained = field.Name is "gpuPriority" or "ioPriority" ? gpuHandles?.Find(game.Identity) : null;
-                    ProcessControlJournal result;
-                    using (OperationsFolder.LeaseContaining(field.JournalPath!)) result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!);
-                    field.Status = result.Status;
+                    var result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;
                     var last = result.Changes.Single(change => change.Name == field.Name);
                     if (result.Status == "restored" && last.Status == "unchanged") field.Status = "leftAsIs";
                     field.Observed = last.Observed is { } observed ? ControlRead.From(observed) : null; field.Error = last.Error; if (result.Status is not ("restored" or "expired")) errors.Add("Native restoration needs reconciliation: " + field.Name); }
