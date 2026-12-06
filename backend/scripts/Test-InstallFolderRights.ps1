@@ -236,7 +236,7 @@ function Start-Worker([string]$App){
     $optimizer=Join-Path $App 'backend\bin\optimizer'
     $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
     $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
-    $sync=(@(& (Join-Path $App 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
+    $sync=(@(& (Join-Path $Source 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -AppRoot $App -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
     if($sync.data.taskName){$script:tasks+=$sync.data.taskName}
     if($save.status -ne 'completed' -or $sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+$save.error.message+' '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
