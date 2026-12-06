@@ -106,14 +106,14 @@ public sealed record GovernorRulesUnusable(GovernorFailure? Folder, int Rules, G
         : Folder.Valid && Rules == 0 && Failures.Length == 0);
 }
 
-public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorReloadFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
 {
-    internal override bool Valid => Failure is { Valid: true };
+    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
 }
 
-public sealed record GovernorSessionConflict(Guid RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
+public sealed record GovernorSessionConflict(string RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
 {
-    internal override bool Valid => Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
+    internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
         && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
 }
 
