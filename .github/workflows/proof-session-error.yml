@@ -1,7 +1,7 @@
 name: proof-session-error
 on:
   push:
-    branches: [servi/proof-session-error-7]
+    branches: [servi/proof-session-error-8]
 permissions:
   contents: read
 jobs:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [clean, gov-clean, core, old-secure, old-task, old-games, old-temp, fault-refused, gov-fault-caller, fault-lease-games, fault-secure, fault-keep-task, fault-temp]
+        arm: [clean, core, old-games, fault-lease-games]
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
