@@ -203,6 +203,33 @@ static class LaunchProfileChecks
             return game;
         }
         void EndGame(Process game) { File.WriteAllText(Path.Combine(games.Single(item => item.Process == game).Root, "stop"), ""); Check(game.WaitForExit(15000), "The game fixture exits"); }
+        Process Unopenable()
+        {
+            var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 900 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+            var emptyAcl = new RawAcl(GenericAcl.AclRevision, 0);
+            var aclBytes = new byte[emptyAcl.BinaryLength];
+            emptyAcl.GetBinaryForm(aclBytes, 0);
+            var aclHandle = GCHandle.Alloc(aclBytes, GCHandleType.Pinned);
+            try { Check(SetSecurityInfo(process.Handle, 6, 4, IntPtr.Zero, IntPtr.Zero, aclHandle.AddrOfPinnedObject(), IntPtr.Zero) == 0, "A process nobody may open is running"); }
+            finally { aclHandle.Free(); }
+            return process;
+        }
+        void Repoint(string journalPath, int processId, string created, string? statePath = null)
+        {
+            var journal = JsonNode.Parse(File.ReadAllText(journalPath))!;
+            var previewPath = journal["previewPath"]!.GetValue<string>();
+            var preview = JsonNode.Parse(File.ReadAllText(previewPath))!;
+            var state = statePath is null ? null : JsonNode.Parse(File.ReadAllText(statePath))!;
+            foreach (var identity in new[] { journal["preview"]!["identity"], preview["identity"], state?["games"]![0]!["identity"] }.OfType<JsonNode>())
+            {
+                identity["processId"] = processId;
+                identity["creationTimeFileTimeUtc"] = created;
+            }
+            OperationFiles.Write(previewPath, preview);
+            journal["reviewHash"] = OperationFiles.HashFile(previewPath);
+            OperationFiles.Write(journalPath, journal);
+            if (state is not null) OperationFiles.Write(statePath!, state);
+        }
         async Task<bool> Restored(string sessionRoot) => GameSessionDisplay.Restored(await App().ReadGameSessionAsync(sessionRoot));
         async Task<(int Exit, string Output, string Error)> RemoveAll(string? operationsRoot = null, bool failTaskDiscovery = false)
         {
@@ -752,6 +779,35 @@ static class LaunchProfileChecks
                     await App().RecoverGameSessionAsync(unchanged.SessionRoot);
                 }
                 EndGame(unchangedGame);
+
+                var reusedLauncher = await OpenLauncher();
+                var reused = await Arm(reusedLauncher, new() { ["priorityBoost"] = V(false), ["ioPriority"] = V(2) });
+                var reusedGame = await Game(reusedLauncher);
+                await Until(async () => (await App().ReadGameSessionAsync(reused.SessionRoot)).State?.Status == "active", "The game whose process number is reused later was not verified.");
+                PowerLoss(reused.SessionRoot); reusedLauncher.Kill(); reusedLauncher.WaitForExit(10000); EndGame(reusedGame);
+                var reusedPath = Path.Combine(reused.SessionRoot, "session.json");
+                var reusedState = OperationFiles.Read<ProtectedSessionState>(reusedPath);
+                var gameJournal = reusedState.Games.Single().Fields.Single(field => field.JournalPath is not null).JournalPath!;
+                var launcherJournal = reusedState.LauncherJournal!;
+                var gameCreated = reusedState.Games.Single().Identity.CreationTimeFileTimeUtc;
+                using var stranger = Unopenable();
+                try
+                {
+                    Repoint(launcherJournal, stranger.Id, reusedState.Preview.Launcher.CreationTimeFileTimeUtc);
+                    Repoint(gameJournal, stranger.Id, ProcessSnapshot.Take()[stranger.Id].CreationTimeFileTimeUtc, reusedPath);
+                    var same = await App().RecoverGameSessionAsync(reused.SessionRoot);
+                    Check(same.State?.Status == "recoveryRequired" && same.State.Games.Single().Fields.Single(field => field.JournalPath is not null).Status != "expired" && TaskExists(reused.SessionRoot),
+                        "Recovery still stops at a saved game it confirms is the same process but can't open");
+                    Repoint(gameJournal, stranger.Id, gameCreated, reusedPath);
+                    var uninstall = await RemoveAll();
+                    var after = await App().ReadGameSessionAsync(reused.SessionRoot);
+                    var gameStatus = OperationFiles.Read<ProcessControlJournal>(gameJournal).Status;
+                    var launcherStatus = OperationFiles.Read<ProcessControlJournal>(launcherJournal).Status;
+                    Console.WriteLine(JsonSerializer.Serialize(new { uninstall.Exit, gameStatus, launcherStatus, errors = after.State?.Errors, output = (uninstall.Output + uninstall.Error).Trim() }));
+                    Check(uninstall.Exit == 0 && GameSessionDisplay.Restored(after) && gameStatus == "expired" && launcherStatus == "expired" && !TaskExists(reused.SessionRoot) && NoLaunchPolicy(),
+                        "A saved game and launcher whose process numbers now belong to a process the app can't open expire, the session stops and uninstall cleanup is clean");
+                }
+                finally { stranger.Kill(); stranger.WaitForExit(10000); }
             }
 
             async Task Recovery()
@@ -807,15 +863,9 @@ static class LaunchProfileChecks
                 await CloseLauncher(launchers[^1].Process);
                 await Until(async () => await Restored(ended.SessionRoot), "Closing the launcher did not end the session.");
                 Check(TaskExists(ended.SessionRoot), "A session that ended with its launcher still has its task");
-                using var reused = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 900 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+                using var reused = Unopenable();
                 try
                 {
-                    var emptyAcl = new RawAcl(GenericAcl.AclRevision, 0);
-                    var aclBytes = new byte[emptyAcl.BinaryLength];
-                    emptyAcl.GetBinaryForm(aclBytes, 0);
-                    var aclHandle = GCHandle.Alloc(aclBytes, GCHandleType.Pinned);
-                    try { Check(SetSecurityInfo(reused.Handle, 6, 4, IntPtr.Zero, IntPtr.Zero, aclHandle.AddrOfPinnedObject(), IntPtr.Zero) == 0, "A process nobody may open is running"); }
-                    finally { aclHandle.Free(); }
                     var endedJournal = Path.Combine(ended.SessionRoot, "session.json");
                     var journal = JsonNode.Parse(File.ReadAllText(endedJournal))!;
                     journal["host"]!["processId"] = reused.Id;
@@ -849,10 +899,16 @@ static class LaunchProfileChecks
                     markers.SetValue(marker, DateTime.UtcNow.AddMinutes(1).ToFileTimeUtc(), RegistryValueKind.QWord);
                     Check(PolicyRootSecurity.SavedBeforeProtection(Path.Combine(legacy.SessionRoot, "session.json")), "The fixture journals now predate protection, like an upgraded data folder");
                     var older = await RemoveAll();
-                    using var result = JsonDocument.Parse(older.Output);
-                    var failures = result.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray().Where(session => session.GetProperty("status").GetString() == "failed").ToArray();
-                    Check(older.Exit != 0 && failures.Length == 1 && failures[0].GetProperty("sessionRoot").GetString() == legacy.SessionRoot && TaskExists(legacy.SessionRoot) && Equals(Launch("CpuPriorityClass"), 6),
-                        "Earlier restored journals do not block cleanup, while an earlier unrestored journal still requires approval");
+                    bool olderKept;
+                    try
+                    {
+                        using var result = JsonDocument.Parse(older.Output);
+                        var failures = result.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray().Where(session => session.GetProperty("status").GetString() == "failed").ToArray();
+                        olderKept = older.Exit != 0 && failures.Length == 1 && failures[0].GetProperty("sessionRoot").GetString() == legacy.SessionRoot && TaskExists(legacy.SessionRoot) && Equals(Launch("CpuPriorityClass"), 6);
+                    }
+                    catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException) { olderKept = false; }
+                    if (!olderKept) Console.WriteLine("olderRemoveAll " + (older.Output + older.Error).Trim());
+                    Check(olderKept, "Earlier restored journals do not block cleanup, while an earlier unrestored journal still requires approval");
                 }
                 finally { markers.SetValue(marker, protectedAt, RegistryValueKind.QWord); }
                 Check((await RemoveAll()).Exit == 0 && await Restored(legacy.SessionRoot) && NoLaunchPolicy(), "After the fixture protection time is restored, cleanup recovers the last session");
