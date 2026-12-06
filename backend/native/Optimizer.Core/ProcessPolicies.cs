@@ -315,8 +315,7 @@ public sealed class ProcessPolicyStore
                 ProtectedSessionPreview? reviewed = null;
                 try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
                 catch (Exception) { }
-                string[] held = reviewed is null ? [] : Shared(rule, fields, reviewed);
-                if (held.Length == 0)
+                if (reviewed is null || Shared(rule, fields, reviewed) is not { Length: > 0 } held)
                 {
                     GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
                     continue;
