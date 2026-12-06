@@ -25,13 +25,14 @@ static class StartRaceChecks
         var task = ProtectedSessions.StartTaskName(root);
         var tasks = new[] { task, BrandCompatibility.LegacyGameTaskPrefix + task[^16..] };
         var journal = Path.Combine(root, "session.json");
+        var request = Path.Combine(root, "worker-request.json");
         string? published = null;
         Thread? worker = null;
         using var contended = new ManualResetEventSlim();
         void Work()
         {
             for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
-                try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, (_, _) => { }, CancellationToken.None); return; }
+                try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, request, (_, _) => { }, CancellationToken.None); return; }
                 catch (OperationCanceledException) { published = "saved"; return; }
                 catch (InvalidOperationException error) { published = "refused: " + error.Message; return; }
                 catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && DateTime.UtcNow < until) { contended.Set(); }
@@ -39,7 +40,7 @@ static class StartRaceChecks
         try
         {
             Directory.CreateDirectory(root);
-            OperationFiles.Write(Path.Combine(root, "worker-request.json"), new { schemaVersion = 1 });
+            OperationFiles.Write(request, new { schemaVersion = 1 });
             foreach (var name in tasks)
                 check(Schtasks("/Create", "/TN", name, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c exit", "/F") == 0 && Schtasks("/Change", "/TN", name, "/DISABLE") == 0,
                     "A start's sign-in task that can no longer run is registered (" + order + ")");
