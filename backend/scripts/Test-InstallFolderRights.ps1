@@ -209,7 +209,7 @@ function Assert-Admin([string]$App,[string]$Label){
 }
 function Register-Governor([string]$App,[string]$Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[string]$Root=(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){
     New-Item -ItemType Directory -Force -Path $Root|Out-Null
-    $name='RooIndustriesOptimizationSuite.ProcessRules.'+(-join (1..20|ForEach-Object {'{0:X}' -f (Get-Random -Maximum 16)}))
+    $name='RooIndustriesOptimizationSuite.ProcessRules.'+(Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($sid+'|'+[IO.Path]::GetFullPath($root).ToUpperInvariant())))).Hash.Substring(0,20)
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $App 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') @('policy-run',(Join-Path $root 'worker-request.json')) (Join-Path $App 'backend\bin\optimizer')}
     finally {$script:RooIndustriesScriptsRoot=$scripts}
@@ -231,14 +231,18 @@ function Left([string[]]$Names){@($Names|Where-Object {Get-ScheduledTask -TaskNa
 function Workers([string]$Under){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe' or Name='dotnet.exe'"|Where-Object {[string]$_.CommandLine -match 'policy-run' -and ([string]$_.CommandLine).IndexOf($Under,[StringComparison]::OrdinalIgnoreCase) -ge 0})}
 function Worker-Of([string]$App){Workers (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.')}
 function Governor-Lines($Run){($Run.log -split "`n"|Where-Object {$_ -match 'overnor|uspend|esum|Ignoring|recovery|not protected' -and $_ -notmatch 'Extracting'}) -join ' '}
+function Save-Rule([string]$Exe,[string]$Repo,[string]$Root){
+    $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
+    $save=(@((@{schemaVersion=1;repoRoot=$Repo;policyRoot=$Root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& $Exe rule-save '-') -join "`n")|ConvertFrom-Json
+    if($save.status -ne 'completed'){throw ('The rule in '+$Root+' was not saved: '+$save.error.message)}
+}
 function Start-Worker([string]$App){
     $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+(Split-Path $App -Leaf))
     $optimizer=Join-Path $App 'backend\bin\optimizer'
-    $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
-    $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
+    Save-Rule (Join-Path $optimizer 'Optimizer.Host.exe') $App $root
     $sync=(@(& (Join-Path $App 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
     if($sync.data.taskName){$script:tasks+=$sync.data.taskName}
-    if($save.status -ne 'completed' -or $sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+$save.error.message+' '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
+    if($sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
@@ -251,6 +255,7 @@ function Register-OldGovernor([string]$App){
     New-Item -ItemType Directory -Force -Path (Split-Path $root -Parent)|Out-Null
     Secure-For $root $me 'rules folder'
     [IO.File]::WriteAllText((Join-Path $root 'worker-request.json'),(@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true}|ConvertTo-Json))
+    Save-Rule $hostExe $Source $root
     return Register-Governor $App $me $root
 }
 function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
@@ -298,7 +303,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
     if(-not $script:profile){$script:profile=[StandardUserPlant]::LoadProfile($user,$password)}
     $other=$script:other=(Get-LocalUser -Name $user).SID.Value
-    $local=Join-Path (Get-CimInstance Win32_UserProfile -Filter ("SID='"+$other+"'")).LocalPath 'AppData\Local'
+    $local=Join-Path (Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$other)).ProfileImagePath 'AppData\Local'
     $otherRoot=Join-Path $local ('roo-industries-rules-'+$Mode)
     Secure-For $otherRoot $other 'rules folder'
     $otherTask=Register-Governor $Old $other $otherRoot
