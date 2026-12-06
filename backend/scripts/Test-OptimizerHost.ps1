@@ -172,6 +172,19 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
         $hooks=@(Get-HostHooks $releaseHost)
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
+        $occupied=Join-Path $caseRoot 'occupied-report.json'
+        [IO.File]::WriteAllText($occupied,'earlier report')
+        foreach($route in 'process-preview','protected-session-preview','cleanup-preview','cleanup-batch-preview'){
+            $reply=Invoke-HostRaw $dll $route '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$occupied;processId=$PID}|ConvertTo-Json -Compress)
+            Assert ($reply.exit -ne 0 -and $reply.message -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses '+$route+' onto an existing file and keeps it byte for byte')
+        }
+        $freshPreview=Join-Path $caseRoot 'fresh-process-preview.json'
+        $fresh=Invoke-HostRaw $dll 'process-preview' '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$freshPreview;processId=$PID}|ConvertTo-Json -Compress)
+        Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $freshPreview)) 'A release helper writes a process preview to a fresh path'
+        $controls=Join-Path $caseRoot 'session-controls.json'
+        [IO.File]::WriteAllText($controls,'{}')
+        $session=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -PreviewPath $occupied -ControlsPath $controls -GamePath (Join-Path $env:SystemRoot 'System32\whoami.exe') -LauncherProcessId $PID -HostDirectory $releaseHost -DotNetPath $DotNetPath 2>&1) -join "`n"
+        Assert ($session -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') 'The protected session preview wrapper refuses an existing preview path and keeps it byte for byte'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}

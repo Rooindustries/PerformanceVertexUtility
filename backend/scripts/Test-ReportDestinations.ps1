@@ -1,0 +1,123 @@
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+$repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-report-destinations-'+[Guid]::NewGuid().ToString('N'))
+$missingState=Join-Path $repoRoot 'backend\state\missing-report-destinations'
+function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+function Read-Result($Lines){return (@($Lines|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}) -join [Environment]::NewLine)|ConvertFrom-Json}
+function New-Earlier([string]$Name){$path=Join-Path $root $Name;[IO.File]::WriteAllText($path,'earlier '+$Name);return $path}
+function Test-Refused($Result,[string]$Path){return @($Result.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($Path) -ceq ('earlier '+(Split-Path $Path -Leaf))}
+function Assert-Schema([string]$Definition,[string]$Path){
+    & python (Join-Path $repoRoot 'tools\validation\check_report.py') $Definition $Path
+    Assert ($LASTEXITCODE -eq 0) ('The '+$Definition+' report matches its published schema')
+}
+function Start-Writer([string]$Path,[string]$Mode,[string]$Gate=''){
+    $info=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
+    $info.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$writer+'" -Scripts "'+$PSScriptRoot+'" -Path "'+$Path+'" -Mode '+$Mode+' -Gate "'+$Gate+'"'
+    $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true
+    return [Diagnostics.Process]::Start($info)
+}
+function Complete-Writer($Process){$text=$Process.StandardOutput.ReadToEnd();$Process.WaitForExit();return [pscustomobject]@{exit=$Process.ExitCode;result=($text|ConvertFrom-Json)}}
+try {
+    [IO.Directory]::CreateDirectory($root)|Out-Null
+    $status=Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1'
+    $dest=Join-Path $root 'status.json';$moved=Join-Path $root 'status-moved.json'
+    foreach($forced in $false,$true){
+        [IO.File]::WriteAllText($dest,'earlier status');Remove-Item -LiteralPath $moved -Force -ErrorAction SilentlyContinue
+        $breakpoint=Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action {if(Test-Path -LiteralPath $dest){Move-Item -LiteralPath $dest -Destination $moved};if($forced){throw 'Forced failure after the start refusal.'}}
+        try {$null=& $status -StateRoot $missingState -OutputPath $dest 2>&1}catch{$null=$_}finally{Remove-PSBreakpoint $breakpoint}
+        Assert (-not(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $moved) -and [IO.File]::ReadAllText($moved) -ceq 'earlier status') ('Game Tune status refused at the start writes nothing after its destination is moved away, forced failure: '+$forced)
+    }
+    $fresh=Join-Path $root 'status-fresh.json'
+    $null=& $status -StateRoot $missingState -OutputPath $fresh
+    Assert (Test-Path -LiteralPath $fresh) 'Game Tune status writes its report to a fresh path'
+    Assert-Schema 'gameTuneSessionStatus' $fresh
+    $first=[IO.File]::ReadAllText($fresh)
+    $rerun=Read-Result (& $status -StateRoot $missingState -OutputPath $fresh 2>&1)
+    Assert ($LASTEXITCODE -ne 0 -and @($rerun.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($fresh) -ceq $first) 'A rerun on the same path refuses and keeps the report this build wrote'
+    $raced=Join-Path $root 'status-intruder.json'
+    $breakpoint=Set-PSBreakpoint -Command ConvertTo-Json -Action {if(-not(Test-Path -LiteralPath $raced)){[IO.File]::WriteAllText($raced,'intruder')}}
+    try {$lost=Read-Result (& $status -StateRoot $missingState -OutputPath $raced 2>&1)}finally{Remove-PSBreakpoint $breakpoint}
+    Assert (@($lost.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($raced) -ceq 'intruder') 'Game Tune status keeps a file that appears at its destination before publication'
+
+    $cpu=New-Earlier 'cpu-preview.json';$request=Join-Path $root 'cpu-request.json'
+    [IO.File]::WriteAllText($request,(@{schemaVersion=1;targetProcessId=$PID;resetDefault=$true;outputPath=$cpu}|ConvertTo-Json -Compress))
+    $routed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1') -Feature CpuSets -Action Preview -RequestPath $request 2>&1)
+    Assert (Test-Refused $routed $cpu) 'The request dispatcher refuses an existing CPU Set preview path and keeps it byte for byte'
+    $probe=New-Earlier 'probe.json'
+    $probed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1') -NvpiExecutablePath (Join-Path $root 'missing-nvpi.exe') -ExportPath (Join-Path $root 'probe-export.nip') -OutputPath $probe 2>&1)
+    Assert (Test-Refused $probed $probe) 'The elevated NVIDIA probe refuses an existing output path and keeps it byte for byte'
+    foreach($name in 'Invoke-StutterOptimization.ps1','Invoke-StutterOptimizationRealExecutor.ps1'){
+        $stutter=New-Earlier ($name+'.json')
+        $refused=Read-Result (& (Join-Path $PSScriptRoot $name) -OptimizationId timer-resolution -OutputPath $stutter 2>&1)
+        Assert (Test-Refused $refused $stutter) ($name+' refuses an existing output path and keeps it byte for byte')
+    }
+    $stutterFresh=Join-Path $root 'stutter-fresh.json'
+    $forwarded=@(& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId timer-resolution -OutputPath $stutterFresh 2>&1) -join "`n"
+    Assert ((Test-Path -LiteralPath $stutterFresh) -and $null -ne ([IO.File]::ReadAllText($stutterFresh)|ConvertFrom-Json).schemaVersion -and $forwarded -notlike '*REPORT_NOT_WRITTEN*') 'The stutter parent and its child write one report to a fresh path'
+
+    $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
+    $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
+    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail='Get-Item'},@{script=$systemFacts;args=@{};fail='Get-CimInstance'})){
+        $name=Split-Path $run.script -Leaf;$facts=$run.args
+        $once=Join-Path $root ($name+'.json')
+        $text=@(& $run.script @facts -OutputPath $once 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $once) -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its result once on success')
+        $first=[IO.File]::ReadAllText($once)
+        $again=Read-Result (& $run.script @facts -OutputPath $once 2>&1)
+        Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($once) -ceq $first) ($name+' refuses a rerun on the same path')
+        $failed=Join-Path $root ($name+'-failed.json')
+        $breakpoint=Set-PSBreakpoint -Command $run.fail -Action {throw 'Forced failure inside the facts run.'}
+        try {$text=@(& $run.script @facts -OutputPath $failed 2>&1) -join "`n"}finally{Remove-PSBreakpoint $breakpoint}
+        Assert ((Test-Path -LiteralPath $failed) -and ([IO.File]::ReadAllText($failed)|ConvertFrom-Json).status -eq 'failed' -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its failure once when its try fails')
+    }
+
+    $docs=Get-Content -LiteralPath (Join-Path $repoRoot 'docs\optimization-controls.md')
+    $lines=@($docs|Where-Object {$_ -like "*Join-Path 'C:\RooIndustriesOperations'*"})
+    Assert ($lines.Count -eq 3) 'The guide builds three operation folders'
+    foreach($line in $lines){
+        $paths=foreach($round in 1,2){
+            $value=& ([scriptblock]::Create(($line -split '=',2)[1].Replace('C:\RooIndustriesOperations',$root)))
+            $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'report.json'})
+            $null=& $cleanupFacts -UtilitiesRoot $tools -OutputPath $report
+            Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $report)) ('A report goes to the guide''s fresh path on run '+$round+': '+$line.Trim())
+            $report
+        }
+        Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$line.Trim())
+    }
+
+    $writer=Join-Path $root 'writer.ps1'
+    [IO.File]::WriteAllText($writer,@'
+param([string]$Scripts,[string]$Path,[string]$Mode,[string]$Gate)
+$ErrorActionPreference='Stop'
+. (Join-Path $Scripts 'OperationState.Common.ps1')
+. (Join-Path $Scripts 'BrandCompatibility.Common.ps1')
+Open-RooIndustriesReport $Path
+if($Mode -eq 'race'){[IO.File]::WriteAllText($Gate+'.'+$PID,'');while(-not(Test-Path -LiteralPath $Gate)){Start-Sleep -Milliseconds 20}}
+if($Mode -eq 'intrude'){$null=Set-PSBreakpoint -Command New-RooIndustriesTemporaryFile -Action {[IO.File]::WriteAllText($Path,'intruder')}}
+if($Mode -eq 'fail'){$null=Set-PSBreakpoint -Command New-RooIndustriesTemporaryFile -Action {throw 'Injected publication failure.'}}
+Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=$PID;rows=@(1..2000)}) $Path
+'@)
+    foreach($mode in 'intrude','fail'){
+        $folder=[IO.Directory]::CreateDirectory((Join-Path $root $mode)).FullName
+        $target=Join-Path $folder 'report.json'
+        $done=Complete-Writer (Start-Writer $target $mode)
+        $left=@(Get-ChildItem -LiteralPath $folder -Force)
+        $kept=$(if($mode -eq 'intrude'){$left.Count -eq 1 -and [IO.File]::ReadAllText($target) -ceq 'intruder'}else{$left.Count -eq 0})
+        Assert ($done.exit -ne 0 -and @($done.result.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and $done.result.report.status -eq 'completed' -and $kept) ('Publication '+$mode+': the work''s result reaches stdout, no partial report or temporary is left and nothing is replaced')
+    }
+    $folder=[IO.Directory]::CreateDirectory((Join-Path $root 'race')).FullName
+    $target=Join-Path $folder 'report.json';$gate=Join-Path $root 'race-gate'
+    $racers=@((Start-Writer $target 'race' $gate),(Start-Writer $target 'race' $gate))
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(@(Get-ChildItem -LiteralPath $root -Filter 'race-gate.*').Count -lt 2 -and $clock.Elapsed.TotalSeconds -lt 60){Start-Sleep -Milliseconds 50}
+    [IO.File]::WriteAllText($gate,'')
+    $finished=@($racers|ForEach-Object {Complete-Writer $_})
+    $winner=@($finished|Where-Object {$_.exit -eq 0})
+    $saved=[IO.File]::ReadAllText($target)|ConvertFrom-Json
+    Assert ($winner.Count -eq 1 -and @($finished|Where-Object {@($_.result.errors)[0].code -eq 'REPORT_NOT_WRITTEN'}).Count -eq 1 -and $saved.writer -eq $winner[0].result.writer -and @($saved.rows).Count -eq 2000 -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'Two writers racing for one path: one complete report is published and the other refuses'
+} finally {
+    if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
+}
+Assert (-not(Test-Path -LiteralPath $root)) 'The report destination scenarios remove their folder'

@@ -66,6 +66,11 @@ function New-Case([string]$Name,[string]$FirstMode='remove',[int]$FirstExit=0,[s
     $planPath=Join-Path $directory 'plan.json'
     $preview=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath -AllowFixtureExecution)
     if($preview.status -ne 'preview'){throw ($preview|ConvertTo-Json -Depth 12)}
+    $planHash=(Get-FileHash $planPath).Hash
+    $again=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath -AllowFixtureExecution)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $planPath).Hash -eq $planHash) 'A bulk plan given the approved plan as its destination refuses and keeps it byte for byte'
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') bulkUninstallOperation $planPath
+    Assert ($LASTEXITCODE -eq 0) 'The bulk plan matches its published schema'
     return @{directory=$directory;markers=$markers;counter=$counter;plan=$preview.data;planPath=$planPath;exe=$exe;
         args=@{Action='Apply';InputPath=$planPath;ReviewSha256=(Get-FileHash $planPath).Hash;JournalPath=$journalPath;AllowFixtureExecution=$true;ConfirmApply=$true;ManualReviewApproved=$true}}
 }
@@ -546,6 +551,10 @@ function global:Get-FileHash {
     $reviewPath=Join-Path $case.directory 'leftover-review.json'
     $review=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
     $hash=(Get-FileHash $reviewPath).Hash
+    $again=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $reviewPath).Hash -eq $hash) 'A leftover preview given the approved review as its destination refuses and keeps it byte for byte'
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') leftoverScanResult $reviewPath
+    Assert ($LASTEXITCODE -eq 0) 'The leftover review matches its published schema'
     $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash @fixtureStorage)
     Assert ($previewOnly.status -eq 'preview' -and $previewOnly.dryRun -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath)) 'Unconfirmed leftover cleanup creates no deletion or recovery files'
     $changedReview=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 ('0'*64) -ConfirmApply -ManualReviewApproved @fixtureStorage)

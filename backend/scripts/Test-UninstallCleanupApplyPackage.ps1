@@ -315,6 +315,11 @@ try {
     $preview=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot)
     Assert ($preview.status -eq 'preview' -and (Test-Path $case.targets[0]) -and -not (Test-Path $a.BackupRoot)) 'Default preview writes no backup or deletion state'
     Assert ($preview.approval.officialPreviewSha256 -eq $a.OfficialPreviewSha256) 'Preview binds approval to the exact input bytes'
+    $manifestHash=(Get-FileHash $a.CleanupManifestPath).Hash
+    $onManifest=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot -OutputPath $a.CleanupManifestPath)
+    Assert (@($onManifest.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $a.CleanupManifestPath).Hash -eq $manifestHash) 'A cleanup preview given its approved deletion manifest as its destination refuses and keeps it byte for byte'
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') cleanupDeletionManifest $a.CleanupManifestPath
+    Assert ($LASTEXITCODE -eq 0) 'The cleanup deletion manifest matches its published schema'
     $vanished=New-Case 'targets-disappeared'; $vanishedArgs=$vanished.args
     $reviewArgs=$vanishedArgs.Clone(); $reviewArgs.ExecutorMode='Preview'; $reviewArgs.ConfirmApply=$false
     $reviewed=Read-Result (& $applyScript @reviewArgs)
