@@ -162,7 +162,7 @@ public static class TimerControl
         OperationFiles.Write(path, launch);
         ProcessInfo created;
         try { created = LaunchWorker(executable, command, userToken, autostart); }
-        catch { File.Delete(path); throw; }
+        catch { OperationFiles.Delete<TimerLaunch>(path); throw; }
         using var worker = new SafeProcessHandle(created.Process, ownsHandle: true);
         CloseHandle(created.Thread);
         try
@@ -234,7 +234,7 @@ public static class TimerControl
             if (stopped?.ReleaseStatus is < 0 && (running || state.ReleaseStatus is not < 0) || running && (stopped?.Launch.SessionId != state.Launch.SessionId || stopped.Released && stopped.ReleaseStatus is null)) throw new IOException(stopped?.Error ?? "The timer worker did not confirm release.");
             Retire(roots, state.Launch.SessionId);
         }
-        foreach (var name in new[] { "launch.json", "stop.json" }) File.Delete(Path.Combine(roots.Control, name));
+        foreach (var name in new[] { "launch.json", "stop.json" }) OperationFiles.Delete<TimerLaunch>(Path.Combine(roots.Control, name));
         if (!Split(roots)) File.Delete(StatePath(roots));
     }
     internal static bool EndLegacyWorker(string operations, Action? found)

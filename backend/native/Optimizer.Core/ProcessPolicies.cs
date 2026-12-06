@@ -344,7 +344,7 @@ public sealed class ProcessPolicyStore
         using var lease = LockRules();
         if (!IsRuleId(ruleId)) throw new InvalidDataException("Invalid process rule ID.");
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
-        File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
+        OperationFiles.Delete<SavedProcessRule>(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
     public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
@@ -725,7 +725,7 @@ public sealed partial class ProcessPolicyHost
             if (!moved && !rootLease.Moved)
             {
                 Stop();
-                File.Delete(_store.StopPath);
+                OperationFiles.Delete<PolicyStopRequest>(_store.StopPath);
             }
         }
         return _state;

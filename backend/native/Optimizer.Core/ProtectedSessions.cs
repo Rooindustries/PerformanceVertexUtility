@@ -383,7 +383,7 @@ public sealed class ProtectedSessions
             finally
             {
                 try { Release(root, state, job, gpuHandles); }
-                finally { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }
+                finally { gpuHandles?.Dispose(); job?.Dispose(); OperationFiles.Delete<ProtectedSessionCommand>(CommandPath(root)); }
             }
             return state;
         }
@@ -727,12 +727,12 @@ public sealed class ProtectedSessions
         catch (Exception error) when (error is InvalidDataException or JsonException or FormatException or OverflowException)
         {
             OperationFiles.Write(Path.Combine(root, "command-rejected.json"), new { state.Preview.OperationId, error = error.Message, atUtc = DateTime.UtcNow });
-            File.Delete(CommandPath(root)); return false;
+            OperationFiles.Delete<ProtectedSessionCommand>(CommandPath(root)); return false;
         }
-        if (command.Action == "stop") { File.Delete(CommandPath(root)); return true; }
+        if (command.Action == "stop") { OperationFiles.Delete<ProtectedSessionCommand>(CommandPath(root)); return true; }
         foreach (var field in state.Games.SelectMany(game => game.Fields).Where(field => field.Name == "affinity")) field.Status = "pending";
         state.DesiredAffinity = command.Affinity!; Save(root, state);
-        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); File.Delete(CommandPath(root)); return false;
+        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); OperationFiles.Delete<ProtectedSessionCommand>(CommandPath(root)); return false;
     }
     private void VerifyLaunch(ProtectedSessionPreview plan)
     {
