@@ -173,7 +173,7 @@ begin
   Result := True;
 end;
 
-function CheckInstallFolder(const HostExe: String; const Protect: Boolean; var Problem: String): Boolean;
+function CheckInstallFolder(const HostExe: String; const Protect: Boolean; const Held: String; var Problem: String): Boolean;
 var
   Code: DWORD;
   Arguments, Report: String;
@@ -185,6 +185,8 @@ begin
   Arguments := '--install-folder "' + ExpandConstant('{app}') + '" "' + Report + '"';
   if Protect then
     Arguments := Arguments + ' --protect';
+  if Held <> '' then
+    Arguments := Arguments + ' --held "' + Held + '"';
   Code := 1;
   try
     Passed := RunBounded(HostExe, Arguments, ExpandConstant('{tmp}'), GovernorSetupTimeout, Code) and (Code = 0);
@@ -310,11 +312,11 @@ var
 begin
   Problem := 'setup could not check it';
   HostExe := PayloadRoot + '\backend\bin\optimizer\Optimizer.Host.exe';
-  Result := CheckInstallFolder(HostExe, True, Problem);
+  Result := CheckInstallFolder(HostExe, True, '', Problem);
   Clean := Result and (Problem = '');
   if Result and not Clean then
     Log('Setup protected ' + ExpandConstant('{app}') + ' and runs none of its old files, because ' + Problem + '.');
-  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem) and (Clean or DropOldState(ExpandConstant('{app}')));
+  Result := Result and PinInstallFolder and CheckInstallFolder(HostExe, False, '', Problem) and (Clean or DropOldState(ExpandConstant('{app}')));
   InstallFolderTrusted := Result;
   InstallFolderClean := Result and Clean;
   if Result or (SetupFolderRefusal <> '') then exit;
@@ -572,12 +574,14 @@ var
   LogPath: String;
   Output: AnsiString;
   Problem: String;
+  UninstallData: String;
 begin
   if CurUninstallStep = usUninstall then
   begin
+    UninstallData := ChangeFileExt(ExpandConstant('{uninstallexe}'), '.dat');
     SetupInstallFolder := ExpandConstant('{app}');
     Problem := 'setup could not check it';
-    if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, Problem)) then
+    if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, UninstallData, Problem)) then
     begin
       UnpinInstallFolder;
       RemoveOutsideFolder;
@@ -603,7 +607,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, GovernorSetupTimeout, Code);
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '" -UninstallData "' + UninstallData + '"', Folder, GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;

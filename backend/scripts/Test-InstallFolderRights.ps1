@@ -128,13 +128,13 @@ function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$Sid,$Rights,$Inherit,'None',$Type))
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
-function Parity([string]$Root,[string]$Label,[bool]$Pass){
+function Parity([string]$Root,[string]$Label,[bool]$Pass,[string]$Held=''){
     $report=Join-Path $work 'parity.txt'
     Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
-    & $hostExe --install-folder $Root $report|Out-Null;$code=$LASTEXITCODE
+    & $hostExe --install-folder $Root $report @(if($Held){'--held',$Held})|Out-Null;$code=$LASTEXITCODE
     $text=if(Test-Path -LiteralPath $report){[IO.File]::ReadAllText($report)}else{''}
     $hostProblem=if($code -eq 0 -and $text.StartsWith("pass`n")){''}else{'refused: '+$text}
-    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root
+    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root -Held $Held
     Check ([bool]$hostProblem -eq [bool]$scriptProblem -and [bool]$scriptProblem -ne $Pass) ('Both install folder checks '+$(if($Pass){'pass'}else{'refuse'})+' '+$Label) ('host: '+$hostProblem+'; script: '+$scriptProblem)
 }
 function Test-Parity {
@@ -160,6 +160,14 @@ function Test-Parity {
     $path=& $case 'junction';New-Item -ItemType Junction -Path (Join-Path $path 'link') -Target (Join-Path $path 'sub')|Out-Null;Parity $path 'a link inside the folder' $false
     $path=& $case 'open';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
     try {Parity $path 'a file another program holds open for writing' $false} finally {$stream.Dispose()}
+    $path=& $case 'held';$data=Join-Path $path 'unins000.dat';[IO.File]::WriteAllText($data,'log');$stream=[IO.File]::Open($data,'Open','ReadWrite','Read')
+    try {
+        Parity $path 'a folder whose only file open for writing is the uninstaller log they were given' $true $data
+        $other=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
+        try {Parity $path 'a folder with the given uninstaller log and another file open for writing' $false $data} finally {$other.Dispose()}
+    } finally {$stream.Dispose()}
+    $stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','Read')
+    try {Parity $path 'a given file open for writing below the top of the folder' $false (Join-Path $path 'sub\file.txt')} finally {$stream.Dispose()}
     $parent=& $case 'parent';Grant $parent 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';$path=Join-Path $parent 'app';New-RooIndustriesProtectedFolder $path;Parity $path 'a folder whose parent standard users can rename' $false
     $real=& $case 'real';New-RooIndustriesProtectedFolder (Join-Path $real 'app');$link=Join-Path $base 'chain';New-Item -ItemType Junction -Path $link -Target $real|Out-Null;Parity (Join-Path $link 'app') 'a folder reached through a junction' $false
     Parity (Join-Path $base 'absent') 'a missing folder' $false
@@ -335,6 +343,30 @@ try {
         Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and (Test-Path -LiteralPath (Join-Path $failing 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'
         Check ($had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and -not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'That uninstall removes the scheduled tasks, shortcuts and uninstall entry' ([string]$had)
     } finally {if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
+    $whole=Join-Path $parent 'whole'
+    $run=Install $govSetup $whole 'whole-install'
+    if($run.exit -ne 0){throw ('The install for the full uninstall failed: '+$run.exit)}
+    $governor=Start-Worker $whole
+    $listed=Test-Path -LiteralPath $entry
+    $log=Join-Path $work 'whole-uninstall.log'
+    Start-Process -FilePath (Join-Path $whole 'unins000.exe') -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$log+'"')
+    $deadline=[DateTime]::UtcNow.AddMinutes(5)
+    while((Read-Log $log) -notmatch 'Game session cleanup finished|Uninstall ran nothing' -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 50}
+    try {([IO.File]::Open((Join-Path $whole 'unins000.dat'),'Open','ReadWrite','ReadWrite, Delete')).Dispose();$second='a second program opened it for writing'}
+    catch {$second=$_.Exception.InnerException.Message+' ('+('{0:X8}' -f $_.Exception.InnerException.HResult)+')'}
+    while((Test-Path -LiteralPath $whole) -and (Read-Log $log) -notlike '*Uninstall ran nothing*' -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
+    $text=Read-Log $log
+    Check ($second -like '*(80070020)') 'While the uninstaller runs, no other program can open its log for writing' $second
+    Check ($text -like '*Governor removal finished with exit code 0*' -and -not (Get-ScheduledTask -TaskName $governor.task -ErrorAction SilentlyContinue) -and -not @(Worker-Of $whole).Count) 'Uninstall of a clean install removes the governor and its task' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
+    Check ($listed -and -not (Test-Path -LiteralPath $entry) -and -not (Test-Path -LiteralPath $whole)) 'Uninstall of a clean install removes its uninstall entry and the install folder' ([string]$listed+' '+(Snapshot $whole))
+    $busy=Join-Path $parent 'busy'
+    $run=Install $newSetup $busy 'busy-install'
+    if($run.exit -ne 0){throw ('The install for the busy uninstall failed: '+$run.exit)}
+    $log=Join-Path $work 'busy-uninstall.log'
+    $stream=[IO.File]::Open((Join-Path $busy 'payload.txt'),'Open','ReadWrite','ReadWrite')
+    try {Uninstall $busy $log} finally {$stream.Dispose()}
+    $text=Read-Log $log
+    Check ($text -like ('*Uninstall ran nothing from '+$busy+' because it is not protected ('+$busy+' or a file in it is open for writing by another program)*') -and (Test-Path -LiteralPath (Join-Path $busy 'payload.txt'))) 'Uninstall refuses while another program holds a file in the folder open for writing' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
     }
 
     Section 'exfat' {
@@ -350,7 +382,7 @@ try {
 
     Section 'clm' {
     $oldGovernor=Stage $older '0.9.1' -Governor
-    foreach($name in 'clm-main','clm-head'){New-RooIndustriesProtectedFolder (Join-Path $parent $name)}
+    foreach($name in 'clm-main','clm-head','clm-gone'){New-RooIndustriesProtectedFolder (Join-Path $parent $name)}
     $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
     [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
     try {
@@ -369,9 +401,14 @@ try {
         $outcome=Plant (Join-Path $app 'backend\planted.txt')
         $changed=& $governor;$changedExit=$LASTEXITCODE
         $ErrorActionPreference='Stop'
+        $gone=Join-Path $parent 'clm-gone\app'
+        $removal=Install $govSetup $gone 'clm-gone'
+        Uninstall $gone (Join-Path $work 'clm-gone-uninstall.log')
+        $removed=Read-Log (Join-Path $work 'clm-gone-uninstall.log')
     } finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
     Check ($protectedExit -eq 0 -and $written) 'In Constrained Language the installed governor setup uses the state folder of a protected install' $protected
     Check ($outcome -eq 'created' -and $changedExit -ne 0 -and ($changed -replace '\s') -like ('*becauseitsinstallfolderisnotprotected('+$app+'\backend*') -and -not (Test-Path -LiteralPath $state)) 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason' $changed
+    Check ($removal.exit -eq 0 -and $removed -like '*Governor removal finished with exit code 0*') 'In Constrained Language uninstall removes the governor' (($removed -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
     $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
     Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
     Check ($mode -like 'ConstrainedLanguage*' -and $after.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $parent 'clm-head\app\payload.txt')) -eq '0.10.1') 'Setup installs while Windows forces Constrained Language' $after.exit

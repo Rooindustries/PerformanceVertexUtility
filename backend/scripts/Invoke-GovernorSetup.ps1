@@ -4,7 +4,8 @@
     [string]$StatePath='',
     [string]$LogPath='',
     [int]$SetupProcessId=0,
-    [string]$HostRoot=''
+    [string]$HostRoot='',
+    [string]$UninstallData=''
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
@@ -376,7 +377,7 @@ if($full){
 }
 foreach($given in @($StatePath,$LogPath|Where-Object {$_}|ForEach-Object {Resolve-PathText $_})){
     if(-not (Test-StartsWith $given ($appRootPath+'\'))){continue}
-    & {if(-not $script:SetupCommonLoaded){. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')};Assert-RooIndustriesInstallFolder $appRootPath (Split-Path $given -Parent)}
+    & {if(-not $script:SetupCommonLoaded){. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')};Assert-RooIndustriesInstallFolder $appRootPath (Split-Path $given -Parent) $UninstallData}
 }
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
