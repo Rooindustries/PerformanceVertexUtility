@@ -117,10 +117,11 @@ function Step-Wizard($Process,[string]$Log){
     try {
         while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
             Start-Sleep -Milliseconds 500
+            $seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name+'/'+$_.Current.ProcessId+'/'+$_.Current.IsOffscreen}) -join ', ')
             $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
-            if(-not $window){$seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name}) -join ', ');continue}
+            if(-not $window -or $window.Current.IsOffscreen){continue}
             $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
-            $seen='wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
+            $seen+='; wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
             foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled})){
                 $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
                 if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
@@ -130,6 +131,7 @@ function Step-Wizard($Process,[string]$Log){
         }
     } catch {$seen+='; '+$_.Exception.Message}
     if(-not $Process.HasExited){
+        $seen+='; processes: '+((@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Process.Id))+@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$Process.Id))|ForEach-Object {$p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue;$_.Name+' cpu '+$p.TotalProcessorTime.TotalSeconds+' threads '+((@($p.Threads)|ForEach-Object {[string]$_.ThreadState+'/'+$(if([string]$_.ThreadState -eq 'Wait'){[string]$_.WaitReason})}) -join ',')}) -join ' | ')
         & taskkill.exe /PID $Process.Id /T /F|Out-Null
         throw ('The wizard did not finish; last seen '+$seen+'; setup log ends '+((@((Read-Log $Log) -split "`n")|Select-Object -Last 12) -join ' '))
     }
@@ -704,7 +706,7 @@ try {
     $run=Install $govSetup $refused 'refused-retry'
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
     Uninstall $default
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
     $run=Install $newSetup $stopped 'stopped-install'
