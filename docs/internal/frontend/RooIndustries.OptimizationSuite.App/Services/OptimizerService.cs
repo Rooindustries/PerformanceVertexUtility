@@ -156,7 +156,7 @@ public sealed partial class OptimizerService
     public async Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
     {
         var result = await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", CleanupArguments("Restore", review), waitForRemoval: true);
-        if (result.Status == "success") File.Delete(Path.Combine(_storage, "files-active.json"));
+        if (result.Status == "success") RooIndustries.Optimizer.OperationFiles.Delete<JsonElement>(Path.Combine(_storage, "files-active.json"));
         return result;
     }
 

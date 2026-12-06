@@ -46,6 +46,32 @@ static class ReplaceFaultChecks
             try { recovered = OperationFiles.Read<Snapshot>(Path.Combine(root, "journal.json")); } catch (Exception error) { lost = error; }
             check(lost is null && recovered?.Generation == 7 && File.Exists(cased) && !File.Exists(Path.Combine(root, "journal.json")),
                 "A write left for Journal.json is found by a reader of journal.json, the same file on Windows: " + lost?.Message);
+            var live = OperationFiles.TemporaryPath(path);
+            using (var writer = new FileStream(live, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                writer.Write(JsonSerializer.SerializeToUtf8Bytes(new Snapshot(8, "writing"), OperationFiles.Json));
+                writer.Flush();
+                OperationFiles.Delete<Snapshot>(path);
+            }
+            lost = null;
+            try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            check(lost is FileNotFoundException && File.Exists(live) && !File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
+                "A deleted record takes its finished staged copy with it, so the next read finds nothing, while a write still in progress and a file of another kind stay: " + lost?.Message);
+            File.Delete(live);
+            var kept = Path.Combine(root, "journal.invalid");
+            OperationFiles.Delete<Snapshot>(Path.Combine(root, "journal.json"), kept);
+            check(!File.Exists(cased) && OperationFiles.Read<Snapshot>(kept).Generation == 7 && !File.Exists(Path.Combine(root, "journal.json")),
+                "A record set aside under another name keeps the staged copy that was read and leaves nothing behind for the next read");
+            var reviews = Path.Combine(root, "cleanup-reviews");
+            var review = new string('a', 64);
+            ApplicationCleanupRegistrations.Save(reviews, review, new() { ["service"] = "fingerprint" });
+            var map = ApplicationCleanupRegistrations.PathFor(reviews, review);
+            var finished = OperationFiles.TemporaryPath(map);
+            File.Copy(map, finished);
+            File.SetLastWriteTimeUtc(finished, DateTime.UtcNow.AddSeconds(-30));
+            ApplicationCleanupRegistrations.Remove(reviews, review);
+            check(ApplicationCleanupRegistrations.Read(reviews, review) is null && !File.Exists(finished),
+                "A removed cleanup review takes its finished staged copy with it, so a later read never brings it back");
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The replace fault fixture removes its directory");

@@ -33,7 +33,7 @@ public sealed class TweakChoiceStore(string path)
         if (selections.Length > 0) profiles.Add(new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray()));
         if (profiles.Count == 0)
         {
-            File.Delete(path);
+            OperationFiles.Delete<TweakChoiceFile>(path);
             return new(1, file.Owner, null, []);
         }
         if (profiles.Count > 100) throw new InvalidDataException("At most 100 Windows choice profiles can be saved.");
