@@ -457,6 +457,13 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     Note 'rotation' ([ordered]@{seeded=$seeded;rotatedLength=$(if(Test-Path -LiteralPath $rotated){(Get-Item -LiteralPath $rotated).Length});liveLength=(Get-Item -LiteralPath $log).Length})
     Assert ((Test-Path -LiteralPath $rotated) -and (Get-Item -LiteralPath $rotated).Length -ge $seeded -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log over 256 KB is moved aside and a fresh one started, so the log stays capped'
     Assert (([IO.File]::ReadAllText($log)) -like '*Skipped a game session*') 'The fresh log holds the new entry'
+    [IO.File]::WriteAllText($log,('x'*99+"`n")*3000)
+    $reader=[IO.FileStream]::new($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    try {Core 'governor-log' @{message='Written while a reader has the log open'}|Out-Null} finally {$reader.Dispose()}
+    $held=[IO.File]::ReadAllText($log)
+    Core 'governor-log' @{message='Written after the reader closed'}|Out-Null
+    Note 'readerOpen' ([ordered]@{heldLength=$held.Length;liveLength=(Get-Item -LiteralPath $log).Length})
+    Assert ($held -like '*Written while a reader has the log open*' -and ([IO.File]::ReadAllText($log)) -like '*Written after the reader closed*' -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log line is written while another program reads the log, and the log is moved aside once it closes'
     $archive=Join-Path $script:scenarioRoot 'outside-archive.log'
     [IO.File]::WriteAllText($archive,"archive`n")
     [IO.File]::Delete($rotated)
