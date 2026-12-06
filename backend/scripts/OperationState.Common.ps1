@@ -23,6 +23,35 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
+function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null) {
+    $failure = [ordered]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = 'REPORT_NOT_WRITTEN'; message = $Message }) }
+    if ($null -ne $Report) { $failure.report = $Report }
+    [pscustomobject]$failure | ConvertTo-Json -Depth 34
+    exit 1
+}
+
+function Open-RooIndustriesReport([string]$Path) {
+    $script:RooIndustriesReport = $null
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    $full = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path (Get-Location) $Path }))
+    if (Test-Path -LiteralPath $full) { Exit-RooIndustriesReport ('Something is already saved at the report path, so this run stopped before changing anything: ' + $full) }
+    $script:RooIndustriesReport = [pscustomobject]@{ path = $Path; full = $full }
+}
+
+function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {
+    $json = $Value | ConvertTo-Json -Depth $Depth
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $json }
+    try {
+        $report = $script:RooIndustriesReport
+        if ($null -eq $report -or $report.path -cne $Path) { throw 'This run did not take the report path when it started.' }
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($report.full)) | Out-Null
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+        $file = New-RooIndustriesTemporaryFile $report.full
+        try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish($false) } finally { $file.Dispose() }
+    } catch { Exit-RooIndustriesReport ('Nothing was written to the report path ' + $Path + ': ' + $_.Exception.Message) $Value }
+    return $json
+}
+
 function Get-RooIndustriesOperationTemporaries([string]$Full) {
     $directory = [IO.Path]::GetDirectoryName($Full)
     if (-not [IO.Directory]::Exists($directory)) { return @() }

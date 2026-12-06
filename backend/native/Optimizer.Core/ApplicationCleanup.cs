@@ -179,7 +179,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         };
         var review = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, OperationFiles.Json);
         if (registrationsFolder is not null) ApplicationCleanupRegistrations.Save(registrationsFolder, OperationFiles.Hash(review), registrations);
-        OperationFiles.WriteBytes(outputPath, review);
+        OperationFiles.WriteBytes(outputPath, review, replace: false);
         return result;
 
         CleanupPart SavePart<T>(string name, T preview)

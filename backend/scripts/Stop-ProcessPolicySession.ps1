@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Resolve-PolicyRestoreAuditStateRoot {
     param(

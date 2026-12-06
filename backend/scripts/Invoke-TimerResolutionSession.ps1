@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 $typeDefinition = @"
 using System;

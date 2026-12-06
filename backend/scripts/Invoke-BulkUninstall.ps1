@@ -8,6 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot
     $key=[string]$Plan.fixtureUninstallKey
@@ -154,6 +155,5 @@ try {
 } catch {$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
 finally {if($null -ne $lease){$lease.Dispose()}}
 if($null -ne $attemptsBefore -and $null -ne $journal){$result.changed=(($journal.entries|Measure-Object -Property attemptCount -Sum).Sum -gt $attemptsBefore)}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
-$result|ConvertTo-Json -Depth 32
+Write-RooIndustriesReport $result $(if($outputSafe){$OutputPath})
 if($result.status -eq 'failed'){exit 1}

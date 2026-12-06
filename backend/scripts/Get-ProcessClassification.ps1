@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackgroundPlacement.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'

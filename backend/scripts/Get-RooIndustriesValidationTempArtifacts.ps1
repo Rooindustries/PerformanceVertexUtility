@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Test-PathInsideRoot {
     param(

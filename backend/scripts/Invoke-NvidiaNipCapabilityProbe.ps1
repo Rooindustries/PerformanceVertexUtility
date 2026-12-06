@@ -12,6 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Test-NvidiaProbePathInsideTemp {
     param([string]$Path)

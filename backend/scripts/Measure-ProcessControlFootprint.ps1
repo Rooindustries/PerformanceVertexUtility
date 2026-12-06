@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Remove-ProcessControlMeasureRoot {
     param([string]$Path)

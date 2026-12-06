@@ -63,13 +63,7 @@ function Write-RooIndustriesJsonOutput {
         [object]$Value,
         [string]$OutputPath
     )
-    $json = $Value | ConvertTo-Json -Depth 24
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        $resolved = Resolve-RooIndustriesPath $OutputPath (Join-Path (Get-Location) $OutputPath)
-        Ensure-RooIndustriesDirectory (Split-Path $resolved -Parent)
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
-    }
-    return $json
+    return Write-RooIndustriesReport $Value $OutputPath 24
 }
 
 function Get-RooIndustriesArray {
