@@ -67,7 +67,7 @@ function Open-AsUser([string]$Path){[StandardUserPlant]::Open($user,$password,$P
 function Test-UserWrite([string]$Path){$outcome=Open-AsUser $Path;if($outcome -is [IO.Stream]){$outcome.Dispose();return 'opened'};$outcome}
 function New-Marker([string]$Name){
     $path=Join-Path $work ($Name+'.exe')
-    Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class '+$Name+' { public static void Main(string[] args) { System.IO.File.AppendAllText(@"'+$path+'.txt", "ran " + string.Join(" ", args) + "\r\n"); if (args.Length > 0 && args[0] == "--hold") System.Threading.Thread.Sleep(600000); } }')
+    Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class '+$Name+' { public static void Main(string[] args) { System.IO.File.AppendAllText(@"'+$path+'.txt", "ran " + string.Join(" ", args) + " from " + System.AppDomain.CurrentDomain.BaseDirectory + "\r\n"); if (args.Length > 0 && args[0] == "--hold") System.Threading.Thread.Sleep(600000); } }')
     return $path
 }
 function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
@@ -204,10 +204,26 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
     $task=Register-Governor $Old
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
+    $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
+    $data=Get-RooIndustriesLocalDataRoot
+    $kept=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
+    if($Mode -ne 'wizard'){$open=Start-Process -FilePath (Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru;$script:held+=$open;Start-Sleep -Seconds 2}
+    $ran=Ran $appMarker
     $acl=(Get-Acl -LiteralPath $Old).Sddl
     $before=Snapshot $Old
     $run=Install $govSetup $Dir ($Label+'-'+$Mode) -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')
     $payload=Join-Path $default 'payload.txt'
+    if($Mode -ne 'wizard'){
+        $expected=if($Mode -eq 'updater'){1}else{0}
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        do {Start-Sleep -Milliseconds 500;$started=@((Ran $appMarker).Substring($ran.Length) -split "`r`n"|Where-Object {$_})}while($started.Count -lt $expected -and [DateTime]::UtcNow -lt $deadline)
+        $new=@($started|Where-Object {$_ -like ('* from '+$default+'\app\')})
+        Check ($open.WaitForExit(10000) -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
+    }
+    Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
+    $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
+    Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 1 governor tasks*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') ('The '+$Mode+' upgrade suspends the governor of the old folder '+$Label) (($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' ')
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
