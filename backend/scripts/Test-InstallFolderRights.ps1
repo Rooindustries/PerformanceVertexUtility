@@ -236,7 +236,7 @@ function Start-Worker([string]$App){
     $optimizer=Join-Path $App 'backend\bin\optimizer'
     $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
     $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
-    $sync=(@(& (Join-Path $Source 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -AppRoot $App -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
+    $sync=(@(& (Join-Path $App 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
     if($sync.data.taskName){$script:tasks+=$sync.data.taskName}
     if($save.status -ne 'completed' -or $sync.status -ne 'completed'){throw ('The governor of '+$App+' did not start: '+$save.error.message+' '+(@($sync.errors|ForEach-Object {$_.message}) -join '; '))}
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
@@ -244,7 +244,14 @@ function Start-Worker([string]$App){
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Secure-For([string]$Root,[string]$Sid,[string]$Label){
     $secured=(@((@{schemaVersion=1;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
-    if($secured.status -ne 'completed'){throw ('The '+$Label+' of another Windows user was not secured: '+$secured.error.message)}
+    if($secured.status -ne 'completed'){throw ('The '+$Label+' was not secured: '+$secured.error.message)}
+}
+function Register-OldGovernor([string]$App){
+    $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+(Split-Path $App -Leaf))
+    New-Item -ItemType Directory -Force -Path (Split-Path $root -Parent)|Out-Null
+    Secure-For $root $me 'rules folder'
+    [IO.File]::WriteAllText((Join-Path $root 'worker-request.json'),(@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true}|ConvertTo-Json))
+    return Register-Governor $App $me $root
 }
 function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
     Secure-For $Data $Sid 'data folder'
@@ -272,9 +279,7 @@ function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
 function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
     $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
     if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
-    $task=(Start-Worker $Old).task
-    Disable-ScheduledTask -TaskName $task|Out-Null;Stop-ScheduledTask -TaskName $task
-    foreach($worker in @(Worker-Of $Old)){Stop-Process -Id $worker.ProcessId -Force;Wait-Process -Id $worker.ProcessId -Timeout 10 -ErrorAction SilentlyContinue}
+    $task=Register-OldGovernor $Old
     $saved='Performance Vertex Utility Saved Launch Settings '+$id+'000000'
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $Old 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $Old 'app')}
@@ -806,9 +811,7 @@ try {
     Open-Folder $refused
     $run=Install $oldSetup $refused 'refused-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
-    $task=(Start-Worker $refused).task
-    Disable-ScheduledTask -TaskName $task|Out-Null;Stop-ScheduledTask -TaskName $task
-    foreach($worker in @(Worker-Of $refused)){Stop-Process -Id $worker.ProcessId -Force;Wait-Process -Id $worker.ProcessId -Timeout 10 -ErrorAction SilentlyContinue}
+    $task=Register-OldGovernor $refused
     [void](Plant (Join-Path $refused 'backend\planted.ps1'))
     New-Item -ItemType Directory -Force -Path $default|Out-Null
     $blocker=Join-Path $default 'blocker.txt'
