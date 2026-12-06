@@ -157,6 +157,7 @@ OutputBaseFilename=SetupEventProof
 [Files]
 $setupFiles
 Source: "{#SourceDir}\backend\bin\optimizer\*"; DestDir: "{app}\backend\bin\optimizer"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\backend\scripts\*"; DestDir: "{app}\backend\scripts"; Flags: ignoreversion
 Source: "{#SourceDir}\backend\profiles\protected-processes.json"; DestDir: "{app}\backend\profiles"; Flags: ignoreversion
 Source: "{#SourceDir}\proof-payload.txt"; DestDir: "{app}"; Flags: ignoreversion
 [Code]

@@ -110,7 +110,7 @@ function Register-Governor([string]$App){
 }
 function Worker-Of([string]$App){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.ExecutablePath -ieq (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') -and [string]$_.CommandLine -match 'policy-run'})}
 function Start-Worker([string]$App){
-    $root=Join-Path $work ('rules-'+(Split-Path $App -Leaf))
+    $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+(Split-Path $App -Leaf))
     $optimizer=Join-Path $App 'backend\bin\optimizer'
     $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Install folder rule';enabled=$true;matchMode='path';executablePath=$hostMarker;executableHash=$null;controls=@{cpuPriority='AboveNormal'};cpuSelection=$null}
     $save=(@((@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& (Join-Path $optimizer 'Optimizer.Host.exe') rule-save '-') -join "`n")|ConvertFrom-Json
@@ -307,6 +307,7 @@ try {
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$chain+'\app because it is not protected ('+$chain+' is a link*') -and -not (Test-Path -LiteralPath (Join-Path $real 'app\payload.txt'))) 'Setup refuses an install folder reached through a junction and names the folder' $run.exit
     $silentSetup=Stage $Source '0.10.3' -HostFrom $silentHost
     $silent=Join-Path $parent 'silent'
+    New-RooIndustriesProtectedFolder $silent
     $run=Install $silentSetup $silent 'silent-host'
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$silent+' because it is not protected (setup could not check it)*') -and -not (Test-Path -LiteralPath (Join-Path $silent 'payload.txt'))) 'Setup refuses when its helper exits 0 without a pass report' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
     }
