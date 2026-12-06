@@ -25,8 +25,7 @@ try {
     $dest=Join-Path $root 'status.json';$moved=Join-Path $root 'status-moved.json'
     foreach($forced in $false,$true){
         [IO.File]::WriteAllText($dest,'earlier status');Remove-Item -LiteralPath $moved -Force -ErrorAction SilentlyContinue
-        $breakpoint=Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action {if(Test-Path -LiteralPath $dest){Move-Item -LiteralPath $dest -Destination $moved}}
-        if($forced){function global:ConvertTo-Json{throw 'Forced failure after the start refusal.'}}
+        $breakpoint=Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action {if(Test-Path -LiteralPath $dest){Move-Item -LiteralPath $dest -Destination $moved};if($forced){function global:ConvertTo-Json{throw 'Forced failure after the start refusal.'}}}
         $caught=''
         try {$null=& $status -StateRoot $missingState -OutputPath $dest 2>&1}catch{$caught=$_.Exception.Message}finally{Remove-PSBreakpoint $breakpoint;Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue}
         Assert (($caught -like 'Forced failure*') -eq $forced -and -not(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $moved) -and [IO.File]::ReadAllText($moved) -ceq 'earlier status') ('Game Tune status refused at the start writes nothing after its destination is moved away, forced failure: '+$forced)
@@ -61,7 +60,7 @@ try {
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
-    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail=@{UtilitiesRoot="bad`0root"}},@{script=$systemFacts;args=@{};fail=@{};shadow='Get-CimInstance'})){
+    foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail=@{UtilitiesRoot="bad`0root"}},@{script=$systemFacts;args=@{};fail=@{};shadow='ForEach-Object'})){
         $name=Split-Path $run.script -Leaf;$facts=$run.args
         $once=Join-Path $root ($name+'.json')
         $text=@(& $run.script @facts -OutputPath $once 2>&1) -join "`n"
