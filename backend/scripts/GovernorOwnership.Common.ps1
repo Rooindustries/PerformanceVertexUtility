@@ -11,7 +11,8 @@ $script:RooIndustriesProcessOperationPreview=$null
 $script:RooIndustriesGovernorLogExceptions=@('IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','UnauthorizedAccessException','InvalidDataException','InvalidOperationException','ArgumentException','Win32Exception')
 
 function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
-    while($Exception.InnerException){$Exception=$Exception.InnerException}
+    while($Exception -is [Management.Automation.MethodInvocationException] -and $Exception.InnerException){$Exception=$Exception.InnerException}
+    for($inner=$Exception.InnerException;$inner;$inner=$inner.InnerException){if($inner -is [IO.IOException] -or $inner -is [UnauthorizedAccessException] -or $inner -is [ComponentModel.Win32Exception]){$Exception=$inner}}
     $name=$Exception.GetType().Name
     $failure=[ordered]@{exception=$(if($name -in $script:RooIndustriesGovernorLogExceptions){$name}else{'Other'});hResult=$Exception.HResult}
     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}

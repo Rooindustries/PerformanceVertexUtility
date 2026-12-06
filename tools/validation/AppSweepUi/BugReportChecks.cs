@@ -1386,9 +1386,9 @@ static class BugReportChecks
         var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).FullName, "governor.log");
         var savedService = RooIndustries.OptimizationSuite.App.BugReports;
         var sender = new FakeSender { Result = new(false, 404) };
-        const string Data = @"C:\Users\Quillon\AppData\Local\RooIndustriesOptimizationSuite";
-        const string Denied = @"Access to the path '" + Data + @"\process-rules\host.json' is denied for QUILL-RIG9\Quillon.";
-        string[] identifiers = ["Quillon", "QUILL-RIG9", @"C:\Users", "Access to the path", "Quill game", "r1.json"];
+        const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";
+        const string Denied = @"Access to the path '" + Data + @"\process-rules\host.json' is denied for QUILL-RIG9\Carol.";
+        string[] identifiers = ["Carol", "QUILL-RIG9", @"C:\Users", "Access to the path", "Quill game", "r1.json"];
         var failure = new GovernorFailure(GovernorException.IOException, unchecked((int)0x80070020), 32);
         var stamp = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
         GovernorRecord[] records =
@@ -1408,8 +1408,8 @@ static class BugReportChecks
         var prefix = stamp.ToString("o") + " ";
         string[] legacy =
         [
-            prefix + @"Checked a matching process: {""processId"":4242,""created"":""133456789012345678"",""check"":7,""firstCheck"":6,""firstCheckStarted"":1,""beforeFirstCheckStarted"":0,""applied"":[""C:\\Users\\Quillon\\game.exe on QUILL-RIG9""],""refused"":{},""started"":1,""processorSeconds"":0.5}",
-            prefix + @"The PC name changed: kept 3 saved rules for this Windows user (QUILL-RIG9\Quillon, C:\Users\Quillon).",
+            prefix + @"Checked a matching process: {""processId"":4242,""created"":""133456789012345678"",""check"":7,""firstCheck"":6,""firstCheckStarted"":1,""beforeFirstCheckStarted"":0,""applied"":[""C:\\Users\\Carol\\game.exe on QUILL-RIG9""],""refused"":{},""started"":1,""processorSeconds"":0.5}",
+            prefix + @"The PC name changed: kept 3 saved rules for this Windows user (QUILL-RIG9\Carol, C:\Users\Carol).",
             prefix + "Refused a rule change because " + Data + @"\operations\process-1\journal.json could not be read (" + Denied + ").",
             prefix + "Skipped a game session that could not be read while checking the rule Quill game: " + Data + @"\operations\game-session-1 (" + Denied + ")",
             prefix + "Skipped a damaged saved rule while reading the saved rules. The saved rule r1.json could not be read: " + Denied,
@@ -1420,11 +1420,11 @@ static class BugReportChecks
         ];
         string[] forged =
         [
-            current[6] + @" C:\Users\Quillon",
-            current[6].Replace("InvalidDataException", "QuillonException", StringComparison.Ordinal),
+            current[6] + @" C:\Users\Carol",
+            current[6].Replace("InvalidDataException", "CarolException", StringComparison.Ordinal),
             current[7].Replace(@"""retrySeconds"":2,", @"""retrySeconds"":2,""retrySeconds"":2,", StringComparison.Ordinal),
-            current[1].Replace("true}", @"true,""user"":""Quillon""}", StringComparison.Ordinal),
-            prefix + @"Checked a matching process: C:\Users\Quillon",
+            current[1].Replace("true}", @"true,""user"":""Carol""}", StringComparison.Ordinal),
+            prefix + @"Checked a matching process: C:\Users\Carol",
         ];
         var torn = current[5][40..];
         check(current.All(line => GovernorLog.Parse(line) is not null) && legacy.Concat(forged).Append(torn).Append(current[0][..^1]).All(line => GovernorLog.Parse(line) is null),

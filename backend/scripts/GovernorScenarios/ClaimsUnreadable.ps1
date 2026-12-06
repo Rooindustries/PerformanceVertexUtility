@@ -390,13 +390,13 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
     $before=if(Test-Path -LiteralPath $log){@([IO.File]::ReadAllLines($log)).Count}else{0}
     $streams=@($Hold|ForEach-Object {[IO.File]::Open($_,'Open','Read','None')})
     $folder=[IO.DirectoryInfo]::new($rules)
-    $deny=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
+    $denial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
     $acl=$folder.GetAccessControl()
-    if($Deny){$acl.AddAccessRule($deny);$folder.SetAccessControl($acl)}
+    if($Deny){$acl.AddAccessRule($denial);$folder.SetAccessControl($acl)}
     try {Get-RooIndustriesGovernorOwnership|Out-Null}
     finally {
         foreach($stream in $streams){$stream.Dispose()}
-        if($Deny){[void]$acl.RemoveAccessRule($deny);$folder.SetAccessControl($acl)}
+        if($Deny){[void]$acl.RemoveAccessRule($denial);$folder.SetAccessControl($acl)}
     }
     return @([IO.File]::ReadAllLines($log)).Count-$before
 }

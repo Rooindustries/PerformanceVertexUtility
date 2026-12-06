@@ -23,7 +23,8 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
 {
     public static GovernorFailure Of(Exception error)
     {
-        while (error.InnerException is { } inner) error = inner;
+        for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
+            if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
         return new(Enum.TryParse<GovernorException>(error.GetType().Name, out var type) && Enum.IsDefined(type) ? type : GovernorException.Other, error.HResult, win32);
     }
