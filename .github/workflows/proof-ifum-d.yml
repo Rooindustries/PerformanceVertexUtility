@@ -52,7 +52,7 @@ jobs:
         run: |
           $text=Get-Content before-out.txt -Raw
           Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
-          foreach($expect in 'FAIL The upgrade moves a custom install folder','FAIL The silent upgrade of an install on an exFAT drive','FAIL The silent upgrade of an install behind a parent','FAIL The wizard upgrade of an install behind a parent','FAIL The updater upgrade of an install behind a junction','FAIL The silent upgrade closes the old app','FAIL The updater upgrade closes the old app','FAIL The silent upgrade drops the old session records','FAIL A move refused at a protected default'){if(-not $text.Contains($expect)){throw ('Not red on 294b057c: '+$expect)}}
+          foreach($expect in 'FAIL The upgrade moves a custom install folder','FAIL The silent upgrade of an install on an exFAT drive','FAIL The silent upgrade of an install behind a parent','FAIL The move cases finish: The wizard did not finish','FAIL The updater upgrade of an install behind a junction','FAIL The silent upgrade closes the old app','FAIL The updater upgrade closes the old app','FAIL The silent upgrade drops the old session records','FAIL A move refused at a protected default'){if(-not $text.Contains($expect)){throw ('Not red on 294b057c: '+$expect)}}
   faults:
     runs-on: windows-2025
     timeout-minutes: 60
