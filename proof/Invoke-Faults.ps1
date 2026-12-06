@@ -17,6 +17,8 @@ $faults=@{
     'suspend-failure-kept'=@(@($iss,'    InstallFolderTrusted := False;',''),@($iss,'    InstallFolderClean := False;',''))
     'relaunch-default'=@(,@($iss,'  WaitForUpdateApp;','  WaitForUpdateApp; PayloadInstalled := True;'))
     'worker-from-app'=@(,@('backend\scripts\Invoke-GovernorSetup.ps1','$workerScript=Join-Path $HostRoot ''backend\scripts\Invoke-ProcessPolicyWorker.ps1''','$workerScript=Join-Path $AppRoot ''backend\scripts\Invoke-ProcessPolicyWorker.ps1'''))
+    'deleted-before-copy'=@(@($iss,'[Dirs]',"[InstallDelete]`nType: filesandordirs; Name: ""{app}\backend\bin\optimizer""`nType: filesandordirs; Name: ""{app}\backend\scripts""`n[Dirs]"),@($iss,'; BeforeInstall: SetAsideOldProgram',''))
+    'aside-kept'=@(,@($iss,"    if GetArrayLength(SetAside) > 0 then`n      DelTree(AsidePath(''), True, True, True);`n",''))
     'cleanup'=@(,@('backend\scripts\Test-InstallFolderRights.ps1','$uninstaller=Join-Path $App ''unins000.exe''','throw (''uninstall fault for ''+$App)'))
 }
 if(-not $faults.ContainsKey($Fault)){throw ('Unknown fault '+$Fault)}
