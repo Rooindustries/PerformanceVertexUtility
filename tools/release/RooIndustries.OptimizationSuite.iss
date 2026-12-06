@@ -243,6 +243,7 @@ begin
   Problem := 'setup could not check it';
   try
     ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
+    ExtractTemporaryFiles('{app}\backend\profiles\protected-processes.json');
     HostExe := ExpandConstant('{tmp}\') + '{app}\backend\bin\optimizer\Optimizer.Host.exe';
     Result := CheckInstallFolder(HostExe, True, Problem) and PinInstallFolder and CheckInstallFolder(HostExe, False, Problem);
   except
@@ -288,15 +289,18 @@ end;
 function RunGovernorSetup(const Action: String): Boolean;
 var
   Code: DWORD;
-  LogPath: String;
+  LogPath, HostRoot: String;
   Output: AnsiString;
 begin
   LogPath := SetupFolder + '\governor-setup.log';
+  HostRoot := '';
+  if Action = 'Suspend' then
+    HostRoot := ' -HostRoot "' + ExpandConstant('{tmp}\') + '{app}"';
   Code := 1;
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
-      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
+      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostRoot,
       SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);

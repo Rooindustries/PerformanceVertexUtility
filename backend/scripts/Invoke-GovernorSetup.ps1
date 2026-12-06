@@ -3,7 +3,8 @@
     [Parameter(Mandatory=$true)][string]$AppRoot,
     [string]$StatePath='',
     [string]$LogPath='',
-    [int]$SetupProcessId=0
+    [int]$SetupProcessId=0,
+    [string]$HostRoot=''
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
@@ -430,6 +431,8 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $AppRoot=[IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
+$HostRoot=if($HostRoot){[IO.Path]::GetFullPath($HostRoot).TrimEnd('\')}else{$AppRoot}
+$runHost=Join-Path $HostRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 
 function Save-Records($Records){
     if($StatePath){Save-SetupFile $StatePath (ConvertTo-Json -InputObject @($Records.ToArray()) -Depth 5)}
@@ -437,7 +440,7 @@ function Save-Records($Records){
 
 function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
     $ErrorActionPreference='Continue'
-    $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
+    $output=if($Path){@(& $runHost $HostAction $Path 2>&1)}else{@($Json|& $runHost $HostAction '-' 2>&1)}
     $code=$global:LASTEXITCODE
     $errors=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_})
     $text=(@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n").Trim()
@@ -447,7 +450,7 @@ function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
 }
 
 function Invoke-Host([string]$HostAction,[string]$PolicyRoot,[hashtable]$Extra=@{}){
-    $request=@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$PolicyRoot;confirm=$true}
+    $request=@{schemaVersion=1;repoRoot=$HostRoot;policyRoot=$PolicyRoot;confirm=$true}
     foreach($key in $Extra.Keys){$request[$key]=$Extra[$key]}
     $json=$request|ConvertTo-Json -Depth 5 -Compress
     $run=Start-HostProcess $HostAction $json ''
@@ -585,7 +588,7 @@ function Stop-Governor($Task){
         else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
         return [pscustomobject]@{wasRunning=$true;state=$state}
     }
-    if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}
+    if(-not (Test-Path -LiteralPath $runHost)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}
     $status=Invoke-Host 'policy-status' $Task.policyRoot
     $wasRunning=($status.hostRunning -eq $true)
     if($wasRunning){
