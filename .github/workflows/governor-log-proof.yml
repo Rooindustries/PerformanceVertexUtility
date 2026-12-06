@@ -60,6 +60,7 @@ jobs:
           $failed=@(Select-String -Path artifacts\proof\fault-k8-path.log -Pattern '^FAIL ')
           $failed | ForEach-Object { $_.Line }
           if($failed.Count -eq 0){throw 'the fault stayed green'}
+          exit 0
       - name: Report faults are caught
         if: matrix.case == 'faults-report'
         shell: powershell
