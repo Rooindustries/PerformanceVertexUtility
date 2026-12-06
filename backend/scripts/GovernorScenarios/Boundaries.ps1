@@ -48,7 +48,7 @@ function New-GameSession($Context){
 function Start-GameSession($Session,[switch]$Later){
     $arguments=@{Action='Start';PreviewPath=$Session.file;ReviewHash=$Session.hash;SessionRoot=$Session.root;HostDirectory=$hostDirectory;DotNetPath=$DotNetPath;ConfirmApply=$true}
     if(-not $Later){return & (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') @arguments}
-    $script=('& ''{0}'' -Action Start -PreviewPath ''{1}'' -ReviewHash ''{2}'' -SessionRoot ''{3}'' -HostDirectory ''{4}'' -DotNetPath ''{5}'' -ConfirmApply *> ''{6}''' -f (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'),$Session.file,$Session.hash,$Session.root,$hostDirectory,$DotNetPath,($Session.root+'.start.log'))
+    $script=('& {{try {{& ''{0}'' -Action Start -PreviewPath ''{1}'' -ReviewHash ''{2}'' -SessionRoot ''{3}'' -HostDirectory ''{4}'' -DotNetPath ''{5}'' -ConfirmApply}} catch {{$_.Exception.Message}}}} *> ''{6}''' -f (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'),$Session.file,$Session.hash,$Session.root,$hostDirectory,$DotNetPath,($Session.root+'.start.log'))
     $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru
     $script:probes.Add($process)
     return $process
@@ -510,11 +510,13 @@ function Test-ScenarioGovernorLogText {
 }
 
 function Test-ScenarioSessionErrorUnderLease {
-    $session=New-GameSession (New-GameContext)
+    $context=New-GameContext
+    $session=New-GameSession $context
+    Save-Rule (New-Rule $context.game @{gpuPriority=1} 'Owning rule')|Out-Null
     [IO.Directory]::CreateDirectory($session.root)|Out-Null
     $failure=Join-Path $session.root 'worker-error.json'
     [IO.File]::WriteAllText($failure+'.pause','')
-    $start=Start-GameSession ([pscustomobject]@{file=$session.file;hash='0';root=$session.root}) -Later
+    $start=Start-GameSession $session -Later
     $paused=Wait-Until {Test-Path -LiteralPath ($failure+'.paused')} 60 50
     Assert ($null -ne $paused) 'The worker failed and is saving its reason'
     $aside=$session.root+'-moved'
@@ -524,7 +526,8 @@ function Test-ScenarioSessionErrorUnderLease {
     $start.WaitForExit(90000)|Out-Null
     $said=if(Test-Path -LiteralPath ($session.root+'.start.log')){[IO.File]::ReadAllText($session.root+'.start.log')}else{''}
     $status=Core 'protected-session-status' @{sessionRoot=$session.root}
+    foreach($rule in @(Core 'rules-list'|Where-Object {Test-SameText $_.name 'Owning rule'})){Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null}
     Note 'sessionErrorUnderLease' ([ordered]@{attempt=$attempt;start=$said;hostRunning=$status.hostRunning;state=$status.state})
     Assert ($attempt -like 'refused*') 'While the worker saves its reason, its session folder is held and cannot be moved away'
-    Assert ($said -like '*Session startup failed: Reviewed operation bytes changed*' -and $status.hostRunning -eq $false -and $null -eq $status.state) 'Start reports the reason the worker saved, and status shows the start as ended'
+    Assert ($said -like '*Session startup failed: Managed by the governor: gpuPriority*' -and $status.hostRunning -eq $false -and $null -eq $status.state) 'Start reports the reason the worker saved, and status shows the start as ended'
 }
