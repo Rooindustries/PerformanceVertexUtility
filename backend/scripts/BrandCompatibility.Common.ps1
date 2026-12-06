@@ -211,7 +211,29 @@ function Get-RooIndustriesInstallEntryProblem([string]$Path) {
     return Get-RooIndustriesInstallRuleProblem $item.GetAccessControl() $Path $false
 }
 
+function Get-RooIndustriesHostInstallFolderProblem([string]$Root,[string]$Folder,[bool]$Protect) {
+    $Root=$Root.Replace('/','\').TrimEnd('\')
+    $Folder=$Folder.Replace('/','\').TrimEnd('\')
+    foreach($path in $Root,$Folder){if($path -notmatch '^[A-Za-z]:\\[^\\]' -or $path -match '\\\\|(^|\\)\.{1,2}(\\|$)'){return $path+' could not be checked because it is not a plain full path'}}
+    if($Folder -ine $Root -and -not ($Folder.Length -gt $Root.Length -and $Folder.Substring(0,$Root.Length+1) -ieq ($Root+'\'))){return $Folder+' is outside '+$Root}
+    $exe=Join-Path $Root 'backend\bin\optimizer\Optimizer.Host.exe'
+    if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){return $Root+' could not be checked because '+$exe+' is missing'}
+    $ErrorActionPreference='Continue'
+    $report=New-TemporaryFile
+    try {
+        $global:LASTEXITCODE=-1
+        & $exe --install-folder $Root $report.FullName @(if($Protect){'--protect'}) 2>$null|Out-Null
+        $code=$global:LASTEXITCODE
+        $text=[string](Get-Content -LiteralPath $report.FullName -Raw -ErrorAction Stop)
+    } catch {return $Root+' could not be checked ('+$_.Exception.Message+')'}
+    finally {Remove-Item -LiteralPath $report.FullName -Force -ErrorAction SilentlyContinue}
+    if($code -eq 0){return ''}
+    if($code -eq 1 -and $text){return $text}
+    return $Root+' could not be checked (the helper exited with '+$code+')'
+}
+
 function Get-RooIndustriesInstallFolderProblem([string]$Root,[string]$Folder=$Root,[switch]$Protect) {
+    if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){return Get-RooIndustriesHostInstallFolderProblem $Root $Folder $Protect}
     $path=$Root
     try {
         $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')

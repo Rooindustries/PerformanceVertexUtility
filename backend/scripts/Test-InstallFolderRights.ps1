@@ -152,7 +152,8 @@ function Test-Parity {
     [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
     try {$text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ('$ExecutionContext.SessionState.LanguageMode;try{. '''+$common+''';$p=Get-RooIndustriesInstallFolderProblem '''+(Join-Path $base 'clean')+'''}catch{$p=$_.Exception.Message};if($p){''REFUSED ''+$p}else{''ALLOWED''}') 2>&1|Out-String}
     finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
-    Check ($text -like 'ConstrainedLanguage*' -and $text -like '*REFUSED *' -and $text -notlike '*ALLOWED*') 'In Constrained Language the script check cannot run, so it refuses even a protected folder' $text
+    $missing='REFUSED '+(Join-Path $base 'clean')+' could not be checked because '+(Join-Path $base 'clean\backend\bin\optimizer\Optimizer.Host.exe')+' is missing'
+    Check ($text -like 'ConstrainedLanguage*' -and ($text -replace '\s') -like ('*'+($missing -replace '\s')+'*') -and $text -notlike '*ALLOWED*') 'In Constrained Language the script check refuses a protected folder without the installed helper' $text
     & $hostExe --install-folder (Join-Path $base 'clean') (Join-Path $work 'parity.txt')|Out-Null
     Check ($LASTEXITCODE -eq 0) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
 }
@@ -302,7 +303,22 @@ try {
         $mode=& powershell.exe -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode'|Out-String
         $before=Install $oldGovernor (Join-Path $parent 'clm-main\app') 'clm-main'
         $after=Install $govSetup (Join-Path $parent 'clm-head\app') 'clm-head'
+        $app=Join-Path $parent 'clm-head\app'
+        $state=Join-Path $app 'setup\governor-suspended.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path $state -Parent)|Out-Null
+        $governor={& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $app 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $app -StatePath $state 2>&1|Out-String}
+        $ErrorActionPreference='Continue'
+        $protected=& $governor;$protectedExit=$LASTEXITCODE
+        $written=Test-Path -LiteralPath $state
+        if(Get-ScheduledTask -TaskName 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -Confirm:$false}
+        Remove-Item -LiteralPath $state -ErrorAction SilentlyContinue
+        Grant (Join-Path $app 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+        $outcome=Plant (Join-Path $app 'backend\planted.txt')
+        $changed=& $governor;$changedExit=$LASTEXITCODE
+        $ErrorActionPreference='Stop'
     } finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
+    Check ($protectedExit -eq 0 -and $written) 'In Constrained Language the installed governor setup uses the state folder of a protected install' $protected
+    Check ($outcome -eq 'created' -and $changedExit -ne 0 -and ($changed -replace '\s') -like ('*becauseitsinstallfolderisnotprotected('+$app+'\backend*') -and -not (Test-Path -LiteralPath $state)) 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason' $changed
     $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
     Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
     Check ($mode -like 'ConstrainedLanguage*' -and $after.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $parent 'clm-head\app\payload.txt')) -eq '0.10.1') 'Setup installs while Windows forces Constrained Language' $after.exit
