@@ -103,10 +103,11 @@ public sealed class ProtectedSessions
         var ended = File.Exists(FailurePath(root)) || File.Exists(CancelPath(root));
         if (!ended && Runnable(root, false, false)) return true;
         StatusStep("lookup");
+        PolicyRootLease? folder = null;
         FileStream lease;
-        try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
-        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return !ended; }
-        catch (UnauthorizedAccessException) { return false; }
+        try { folder = OperationsFolder.LeaseContaining(root); lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { folder?.Dispose(); return !ended && (error.HResult & 0xffff) is 32 or 33; }
+        using (folder)
         using (lease)
         {
             StatusStep("locked");
@@ -383,6 +384,7 @@ public sealed class ProtectedSessions
     public bool CancelStart(string root)
     {
         if (File.Exists(StatePath(root))) return false;
+        using var folder = OperationsFolder.LeaseContaining(root);
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
