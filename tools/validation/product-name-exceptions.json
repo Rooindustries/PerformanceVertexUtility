@@ -165,6 +165,13 @@
       "reason": "Protected session task name pattern; uninstall cleanup finds leftover tasks by this prefix."
     },
     {
+      "text": "|Roo Industries Protected Session |",
+      "files": [
+        "tools/release/RooIndustries.OptimizationSuite.iss"
+      ],
+      "reason": "Protected session task prefix in the uninstaller's task list; a refused uninstall removes these tasks by name."
+    },
+    {
       "text": "\"Roo Industries Protected Session \"",
       "files": [
         "backend/native/Optimizer.Core/ProtectedSessions.cs"
