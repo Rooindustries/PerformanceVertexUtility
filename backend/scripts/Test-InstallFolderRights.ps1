@@ -1,7 +1,8 @@
-param([string]$Source=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent))
+param([string]$Source=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),[string[]]$Section=@())
 $ErrorActionPreference='Stop'
 $script:Failed=0
 function Check([bool]$Passed,[string]$Message,[string]$Detail=''){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message+$(if($Detail){': '+$Detail}))}}
+function Section([string]$Name,[scriptblock]$Body){if($Section.Count -and $Name -notin $Section){return};try {& $Body} catch {Check $false ('The '+$Name+' cases finish') ([string]$_)}}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Installing setup needs administrator rights';return}
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){Write-Output 'SKIP Setup installs the app and adds a Windows user only on disposable GitHub-hosted runners';return}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
@@ -27,22 +28,28 @@ using Microsoft.Win32.SafeHandles;
 public static class StandardUserPlant {
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool LogonUser(string user, string domain, string password, int type, int provider, out SafeAccessTokenHandle token);
-    public static string Plant(string user, string password, string path) {
+    public static string Plant(string user, string password, string path, byte[] content) {
         SafeAccessTokenHandle token;
         if (!LogonUser(user, ".", password, 3, 0, out token)) throw new Win32Exception();
         using (token) {
             return WindowsIdentity.RunImpersonated(token, () => {
-                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, "planted by a standard user"); return "created"; }
+                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); if (content == null) File.WriteAllText(path, "planted by a standard user"); else File.WriteAllBytes(path, content); return "created"; }
                 catch (UnauthorizedAccessException error) { return "refused: " + error.Message; }
             });
         }
     }
 }
 '@
-function Plant([string]$Path){[StandardUserPlant]::Plant($user,$password,$Path)}
-function Stage([string]$From,[string]$Version){
+function Plant([string]$Path,[byte[]]$Content=$null){[StandardUserPlant]::Plant($user,$password,$Path,$Content)}
+function New-Marker([string]$Name){
+    $path=Join-Path $work ($Name+'.exe')
+    Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class '+$Name+' { public static void Main(string[] args) { System.IO.File.AppendAllText(@"'+$path+'.txt", "ran " + string.Join(" ", args) + "\r\n"); if (args.Length > 0 && args[0] == "--hold") System.Threading.Thread.Sleep(600000); } }')
+    return $path
+}
+function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
+function Stage([string]$From,[string]$Version,[switch]$Governor){
     $stage=Join-Path $work ('stage-'+$Version)
-    foreach($file in 'backend\scripts\BrandCompatibility.Common.ps1','backend\native\ProcessOutput\RooIndustriesProcessStop.cs','assets\brand\roo-industries\favicon.ico'){
+    foreach($file in 'backend\scripts\BrandCompatibility.Common.ps1','backend\scripts\Start-RooIndustriesHelper.cmd','backend\native\ProcessOutput\RooIndustriesProcessStop.cs','assets\brand\roo-industries\favicon.ico'){
         New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $stage $file) -Parent)|Out-Null
         Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $stage $file)
     }
@@ -50,7 +57,10 @@ function Stage([string]$From,[string]$Version){
     Copy-Item -LiteralPath $hostDir -Destination (Join-Path $stage 'backend\bin\optimizer') -Recurse
     New-Item -ItemType Directory -Path (Join-Path $stage 'backend\profiles')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles\protected-processes.json') -Destination (Join-Path $stage 'backend\profiles')
-    [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action)`r`nexit 0`r`n")
+    New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
+    Copy-Item -LiteralPath $appMarker -Destination (Join-Path $stage 'app\RooIndustries.OptimizationSuite.App.exe')
+    if($Governor){Copy-Item -LiteralPath (Join-Path $From 'backend\scripts\Invoke-GovernorSetup.ps1') -Destination (Join-Path $stage 'backend\scripts')}
+    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`nif(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',((`$AppRoot,(Split-Path `$AppRoot -Parent)|ForEach-Object {try {[IO.Directory]::Move(`$_,`$_+'-moved');[IO.Directory]::Move(`$_+'-moved',`$_);'moved '+`$_} catch {'held '+`$_}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
     $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version),(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss'))
@@ -64,10 +74,10 @@ function Install([string]$Setup,[string]$App,[string]$Label){
     if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
     return [pscustomobject]@{exit=$process.ExitCode;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''})}
 }
-function Uninstall([string]$App){
+function Uninstall([string]$App,[string]$Log=''){
     $uninstaller=Join-Path $App 'unins000.exe'
     if(-not (Test-Path -LiteralPath $uninstaller)){return}
-    Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+    Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'+$(if($Log){' /LOG="'+$Log+'"'})) -Wait
     $deadline=[DateTime]::UtcNow.AddMinutes(5)
     while((Test-Path -LiteralPath $uninstaller) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
     if(Test-Path -LiteralPath $uninstaller){throw ('The uninstaller did not finish for '+$App)}
@@ -79,6 +89,18 @@ function Assert-Admin([string]$App,[string]$Label){
         $outcome=Plant (Join-Path $App $target)
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
+}
+function Register-Governor([string]$App){
+    $root=Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id)
+    New-Item -ItemType Directory -Force -Path $root|Out-Null
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $name='RooIndustriesOptimizationSuite.ProcessRules.'+(-join (1..20|ForEach-Object {'{0:X}' -f (Get-Random -Maximum 16)}))
+    $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $App 'backend\scripts'
+    try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') @('policy-run',(Join-Path $root 'worker-request.json')) (Join-Path $App 'backend\bin\optimizer')}
+    finally {$script:RooIndustriesScriptsRoot=$scripts}
+    $script:tasks+=$name
+    Register-ScheduledTask -TaskName $name -TaskPath '\' -Description ('Roo Industries process rules | '+$sid+' | '+$root) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
+    return $name
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
@@ -103,6 +125,9 @@ function Test-Parity {
     Parity $path 'a file a standard user owns' $false
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
     $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
+    $path=& $case 'rootdeny';Grant $path (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'a deny entry on the folder itself' $false
+    $path=& $case 'unreadable';$file=Join-Path $path 'sub\file.txt';$saved=Get-Acl -LiteralPath $file;$only=[Security.AccessControl.FileSecurity]::new();$only.SetAccessRuleProtection($true,$false);$only.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-18','FullControl','Allow'));[IO.File]::SetAccessControl($file,$only)
+    try {Parity $path 'a file administrators cannot open' $false} finally {[IO.File]::SetAccessControl($file,$saved)}
     $path=& $case 'writer';Grant $path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';Parity $path 'a folder standard users can change' $false
     $path=& $case 'inherits';$acl=Get-Acl -LiteralPath $path;$acl.SetAccessRuleProtection($false,$true);Set-Acl -LiteralPath $path -AclObject $acl;Parity $path 'a folder that inherits permissions' $false
     $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
@@ -132,6 +157,9 @@ function Test-Parity {
     Check ($LASTEXITCODE -eq 0) 'The native check still passes that folder, so setup decides in Constrained Language' ([IO.File]::ReadAllText((Join-Path $work 'parity.txt')))
 }
 $errors=[Collections.Generic.List[object]]::new()
+$script:tasks=@()
+$script:held=$null
+$script:vhd=''
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
     $hostDir=Join-Path $Source 'backend\bin\optimizer'
@@ -141,22 +169,28 @@ try {
         if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
     }
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
+    $appMarker=New-Marker 'RooAppMarker'
     if($problem=Get-RooIndustriesInstallFolderProblem $parent -Protect){throw ('The custom drive folder could not be protected: '+$problem+'; '+$drive+' is '+(Get-Acl -LiteralPath $drive).Sddl)}
     New-LocalUser -Name $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires|Out-Null
     if(-not @(Get-LocalGroupMember -SID 'S-1-5-32-545'|Where-Object {$_.Name -like ('*\'+$user)}).Count){Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user}
-    Test-Parity
+    Section 'parity' {Test-Parity}
+    $hostMarker=New-Marker 'RooHostMarker'
     $older=Join-Path $work 'older'
     New-Item -ItemType Directory -Path $older|Out-Null
     & git -C $Source fetch --quiet --depth 1 origin $main
     if($LASTEXITCODE -ne 0){throw 'The earlier version could not be fetched'}
-    & git -C $Source archive --format=tar -o (Join-Path $work 'older.tar') $main -- tools/release backend/scripts/BrandCompatibility.Common.ps1 backend/native/ProcessOutput/RooIndustriesProcessStop.cs assets/brand/roo-industries/favicon.ico LICENSE
+    & git -C $Source archive --format=tar -o (Join-Path $work 'older.tar') $main -- tools/release backend/scripts/BrandCompatibility.Common.ps1 backend/scripts/Invoke-GovernorSetup.ps1 backend/scripts/Start-RooIndustriesHelper.cmd backend/native/ProcessOutput/RooIndustriesProcessStop.cs assets/brand/roo-industries/favicon.ico LICENSE
     if($LASTEXITCODE -ne 0){throw 'The earlier version could not be unpacked'}
     & tar.exe -xf (Join-Path $work 'older.tar') -C $older
     $oldSetup=Stage $older '0.9.0'
     $newSetup=Stage $Source '0.10.0'
+    $govSetup=Stage $Source '0.10.1' -Governor
 
+    Section 'fresh' {
     $fresh=Join-Path $parent 'fresh'
     $run=Install $newSetup $fresh 'fresh'
+    $rename=if(Test-Path -LiteralPath (Join-Path $work 'rename.txt')){[IO.File]::ReadAllText((Join-Path $work 'rename.txt'))}else{'the probe did not run'}
+    Check ($rename -ceq ('held '+$fresh+';held '+$parent)) 'Setup holds the install folder and its parent so neither can be renamed while it installs' $rename
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $fresh 'payload.txt')) -eq '0.10.0') 'A fresh install to a folder on another drive succeeds' $run.exit
     Write-Output (($run.log -split "`n"|Where-Object {$_ -like '*unpacked its helper*'}) -join ' ')
     Assert-Admin $fresh 'Fresh install'
@@ -165,7 +199,9 @@ try {
         Check ($run.exit -eq 0) ('Upgrade '+$round+' over the fresh install succeeds') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
     }
     Uninstall $fresh
+    }
 
+    Section 'planted' {
     $planted=Join-Path $parent 'planted'
     Open-Folder $planted
     $run=Install $oldSetup $planted 'planted-older'
@@ -177,7 +213,9 @@ try {
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$planted+' because it is not protected (*backend\planted.ps1 is owned by *No files were changed.*')) 'The upgrade refuses a custom install folder with a file a standard user added and names the folder' $run.exit
     Check ((Snapshot $planted) -ceq $before) 'The refused upgrade changes no file in the install folder'
     Uninstall $planted
+    }
 
+    Section 'clean' {
     $clean=Join-Path $parent 'clean'
     Open-Folder $clean
     $run=Install $oldSetup $clean 'clean-older'
@@ -186,7 +224,9 @@ try {
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $clean 'payload.txt')) -eq '0.10.0') 'The upgrade of a clean earlier custom install succeeds' $run.exit
     Assert-Admin $clean 'Upgraded install'
     Uninstall $clean
+    }
 
+    Section 'dev' {
     $dev=Join-Path $parent 'dev'
     Open-Folder $dev
     New-Item -ItemType Directory -Path (Join-Path $dev 'backend'),(Join-Path $dev 'setup')|Out-Null
@@ -199,12 +239,113 @@ try {
     $text=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $dev 'backend\scripts\Invoke-GovernorSetup.ps1') -Action Suspend -AppRoot $dev -StatePath (Join-Path $dev 'setup\governor-suspended.json') 2>&1|Out-String
     $ErrorActionPreference='Stop'
     Check ($LASTEXITCODE -ne 0 -and ($text -replace '\s') -like '*becauseitsinstallfolderisnotprotected*' -and -not (Test-Path -LiteralPath (Join-Path $dev 'setup\governor-suspended.json'))) 'Governor setup refuses a setup folder a standard user can change' $text
+    }
+
+    Section 'swap' {
+    $swap=Join-Path $parent 'swap'
+    Open-Folder $swap
+    $run=Install $oldSetup $swap 'swap-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    [void](Register-Governor $swap)
+    $outcome=Plant (Join-Path $swap 'backend\bin\optimizer\Optimizer.Host.exe') ([IO.File]::ReadAllBytes($hostMarker))
+    Check ($outcome -eq 'created') 'A standard user can swap the helper of the earlier custom install for another program' $outcome
+    $run=Install $govSetup $swap 'swap-upgrade'
+    Check ($run.log -like '*Suspended 1 governor tasks*') 'The upgrade suspends the governor of the swapped install' (($run.log -split "`n"|Where-Object {$_ -like '*overnor*'}) -join ' ')
+    Check (-not (Ran $hostMarker)) 'The upgrade never runs the program the standard user put in place of the helper' (Ran $hostMarker)
+    Check ($run.exit -eq 0 -and (Get-FileHash -LiteralPath (Join-Path $swap 'backend\bin\optimizer\Optimizer.Host.exe')).Hash -eq (Get-FileHash -LiteralPath $hostExe).Hash) 'The upgrade replaces the swapped helper with its own' $run.exit
+    Uninstall $swap
+    }
+
+    Section 'unsafe' {
+    $owned=Join-Path $parent 'owned'
+    New-RooIndustriesProtectedFolder $owned
+    & icacls.exe $owned /setowner $user|Out-Null
+    $run=Install $newSetup (Join-Path $owned 'app') 'owned-parent'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$owned+'\app because it is not protected ('+$owned+' is owned by *') -and -not (Test-Path -LiteralPath (Join-Path $owned 'app\payload.txt'))) 'Setup refuses an install folder whose parent a standard user owns and names the folder' $run.exit
+    $real=Join-Path $parent 'real'
+    New-RooIndustriesProtectedFolder $real
+    $chain=Join-Path $parent 'chain'
+    New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
+    $run=Install $newSetup (Join-Path $chain 'app') 'junction-parent'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$chain+'\app because it is not protected ('+$chain+' is a link*') -and -not (Test-Path -LiteralPath (Join-Path $real 'app\payload.txt'))) 'Setup refuses an install folder reached through a junction and names the folder' $run.exit
+    }
+
+    Section 'uninstall' {
+    $failing=Join-Path $parent 'failing'
+    $run=Install $newSetup $failing 'failing-install'
+    if($run.exit -ne 0){throw ('The install for the uninstall case failed: '+$run.exit)}
+    Grant (Join-Path $failing 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+    $outcome=Plant (Join-Path $failing 'backend\planted.txt')
+    $log=Join-Path $work 'failing-uninstall.log'
+    Uninstall $failing $log
+    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*' -and -not (Test-Path -LiteralPath (Join-Path $failing 'setup')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'Uninstall from a folder a standard user changed runs nothing from it and leaves what the user added' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
+    }
+
+    Section 'exfat' {
+    $script:vhd=Join-Path $work 'exfat.vhdx'
+    $letter=@(68..90|ForEach-Object {[string][char]$_+':'}|Where-Object {-not (Test-Path -LiteralPath ($_+'\'))})[-1]
+    $commands=Join-Path $work 'exfat.txt'
+    [IO.File]::WriteAllText($commands,('create vdisk file="'+$script:vhd+'" maximum=64 type=expandable'+"`r`nselect vdisk file=`""+$script:vhd+"`"`r`nattach vdisk`r`nconvert mbr`r`ncreate partition primary`r`nformat fs=exfat quick label=ROOX`r`nassign letter="+$letter[0]+"`r`n"))
+    $text=& diskpart.exe /s $commands|Out-String
+    if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
+    $run=Install $newSetup ($letter+'\Roo') 'exfat'
+    Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\Roo because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
+    }
+
+    Section 'clm' {
+    $oldGovernor=Stage $older '0.9.1' -Governor
+    foreach($name in 'clm-main','clm-head'){New-RooIndustriesProtectedFolder (Join-Path $parent $name)}
+    $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
+    [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
+    try {
+        $mode=& powershell.exe -NoProfile -NonInteractive -Command '$ExecutionContext.SessionState.LanguageMode'|Out-String
+        $before=Install $oldGovernor (Join-Path $parent 'clm-main\app') 'clm-main'
+        $after=Install $govSetup (Join-Path $parent 'clm-head\app') 'clm-head'
+    } finally {[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}
+    $reason={param($run)(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*could not*' -or $_ -like '*Constrained*' -or $_ -like '*Task Scheduler only*'}) -join ' ')}
+    Write-Output ('Constrained Language ('+$mode.Trim()+'): main setup exit '+$before.exit+' '+(& $reason $before)+'; head setup exit '+$after.exit+' '+(& $reason $after))
+    Check ($mode -like 'ConstrainedLanguage*' -and $after.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $parent 'clm-head\app\payload.txt')) -eq '0.10.1') 'Setup installs while Windows forces Constrained Language' $after.exit
+    }
+
+    Section 'running' {
+    $running=Join-Path $parent 'running'
+    $run=Install $govSetup $running 'running-install'
+    if($run.exit -ne 0){throw ('The install for the running case failed: '+$run.exit)}
+    [void](Register-Governor $running)
+    $script:held=Start-Process -FilePath (Join-Path $running 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru
+    Start-Sleep -Seconds 2
+    $run=Install $govSetup $running 'running-upgrade'
+    Check ($run.exit -eq 0 -and $run.log -like '*Suspended 1 governor tasks*' -and [IO.File]::ReadAllText((Join-Path $running 'payload.txt')) -eq '0.10.1') 'An upgrade while the app is open and the governor is set up ends installed' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*Governor*' -or $_ -like '*close*'}) -join ' '))
+    }
+
+    Section 'rollback' {
+    $trusted=Join-Path $parent 'trusted'
+    $run=Install $newSetup $trusted 'trusted-install'
+    if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
+    $task=Register-Governor $trusted
+    Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
+    $run=Install $govSetup $trusted 'trusted-rollback'
+    Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $task).State -ne 'Disabled') 'A failed upgrade of a protected install starts the governor again through setup''s own helper' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    $untrusted=Join-Path $parent 'untrusted'
+    Open-Folder $untrusted
+    $run=Install $oldSetup $untrusted 'untrusted-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $task=Register-Governor $untrusted
+    Remove-Item -LiteralPath (Join-Path $untrusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $untrusted 'payload.txt')|Out-Null
+    $run=Install $govSetup $untrusted 'untrusted-rollback'
+    Check ($run.exit -ne 0 -and $run.log -like ('*The Governor stays suspended because '+$untrusted+' was not protected when setup started*') -and $run.log -notlike '*Governor Resume*' -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A failed upgrade of a folder others could change keeps its governor suspended and says why' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State)
+    }
 } catch {
     $errors.Add($_)
 } finally {
+    if($script:held){try {if(-not $script:held.HasExited){$script:held.Kill()}} catch {$errors.Add($_)}}
+    foreach($task in @($script:tasks)+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'){try {if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}} catch {$errors.Add($_)}}
+    if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
-    foreach($folder in $parent,$parity,$work){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
+    foreach($folder in $parent,$parity,$work,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
 if($errors.Count){throw $errors[0]}
 Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
