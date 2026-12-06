@@ -507,6 +507,18 @@ function Test-ScenarioGovernorLogText {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log,[Text.Encoding]::UTF8)}else{''}
     Note 'textLog' ([ordered]@{exit=$child.ExitCode;log=$text})
     Assert ($text.Contains($message)) 'From Windows PowerShell 5.1, a governor log line reaches a rules folder with an accented name with its accented and symbol characters intact'
+    $absent=Join-Path $script:scenarioRoot 'no-rules'
+    $capture=Join-Path $script:scenarioRoot 'capture.cmd'
+    $request=Join-Path $script:scenarioRoot 'captured-request.json'
+    [IO.File]::WriteAllText($capture,'@more > "'+$request+'"')
+    Remove-Item -LiteralPath (Join-Path (Split-Path $scripts -Parent) 'bin\optimizer\hostpolicy.dll') -ErrorAction SilentlyContinue
+    $body=('. ''{0}'';function Get-RooIndustriesLocalDataRoot {{''{1}''}};$env:ROO_INDUSTRIES_DOTNET_EXE=''{2}'';Write-RooIndustriesGovernorOwnershipLog ''A line while no rules folder exists''' -f (Join-Path $scripts 'GovernorOwnership.Common.ps1'),$absent,$capture)
+    $child=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))) -WindowStyle Hidden -PassThru
+    $script:probes.Add($child)
+    $child.WaitForExit(120000)|Out-Null
+    $sent=if(Test-Path -LiteralPath $request){[IO.File]::ReadAllText($request)}else{''}
+    Note 'missingRulesLog' ([ordered]@{exit=$child.ExitCode;request=$sent})
+    Assert ($sent.Contains('A line while no rules folder exists') -and -not (Test-Path -LiteralPath $absent)) 'From PowerShell, a governor log line still goes to the app''s log writer when no rules folder exists, and nothing is created for it'
 }
 
 function Test-ScenarioSessionErrorUnderLease {
