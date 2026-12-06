@@ -1,6 +1,8 @@
 param([Parameter(Mandatory)][string]$Fault)
 $ErrorActionPreference='Stop'
 $faults=@{
+    'clm-refuses'=@('backend\scripts\BrandCompatibility.Common.ps1','if($code -eq 0){return ''''}','if($false){return ''''}')
+    'clm-allows'=@('backend\scripts\BrandCompatibility.Common.ps1','if($code -eq 0){return ''''}','return ''''')
     'explicit-entry-read'=@('backend\native\Optimizer.Core\PolicyRootSecurity.cs','descriptor = new RawSecurityDescriptor(own, 0).ControlFlags.HasFlag(ControlFlags.DiscretionaryAclAutoInherited) ? own : NativeFiles.AutoInherited(descriptor, own, info.IsDirectory);','descriptor = own;')
     'old-host-run'=@('backend\scripts\Invoke-GovernorSetup.ps1','$runHost=Join-Path $HostRoot ''backend\bin\optimizer\Optimizer.Host.exe''','$runHost=$hostExe')
     'ancestor-skipped'=@('backend\native\Optimizer.Core\PolicyRootSecurity.cs','if (AncestorProblem(security, path) is { } problem) return problem;','_ = AncestorProblem(security, path);')

@@ -3,7 +3,7 @@ on: push
 jobs:
   head:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,9 +19,69 @@ jobs:
         run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-SetupAppDataAbort.ps1,Test-InstallFolderRights.ps1
       - if: always()
         shell: powershell
-        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'unpacked its helper|PASS |FAIL ' | Select-Object -First 120 | ForEach-Object { $_.Line }
+        run: Get-ChildItem -Recurse -Filter *.log artifacts\validation | Select-String -Pattern 'unpacked its helper|Constrained Language|PASS |FAIL ' | Select-Object -First 150 | ForEach-Object { $_.Line }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: proof-ifr-head
           path: artifacts/validation/
+  fault:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fault: clm-refuses, section: clm, expect: 'FAIL In Constrained Language the installed governor setup uses the state folder of a protected install'}
+          - {fault: clm-allows, section: clm, expect: 'FAIL In Constrained Language the installed governor setup refuses an install a standard user changed'}
+    name: fault (${{ matrix.fault }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section ${{ matrix.section }} *>&1|Tee-Object fault-out.txt
+      - shell: powershell
+        run: |
+          $text=Get-Content fault-out.txt -Raw
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *'}) -join "`n")
+          if(-not $text.Contains('${{ matrix.expect }}')){throw 'The fault was not caught at its check'}
+          Write-Output ('Caught: '+(($text -split "`n"|Where-Object {$_.Contains('${{ matrix.expect }}')})[0]))
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - shell: powershell
+        run: |
+          git checkout bc3efadb -- backend/native backend/scripts tools/release
+          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section clm *>&1|Tee-Object before-out.txt
+      - shell: powershell
+        run: |
+          $text=Get-Content before-out.txt -Raw
+          Write-Output (($text -split "`n"|Where-Object {$_ -like 'PASS *' -or $_ -like 'FAIL *' -or $_ -like 'Constrained Language*'}) -join "`n")
+          if(-not $text.Contains('FAIL In Constrained Language the installed governor setup uses the state folder of a protected install')){throw 'The new test did not fail on bc3efadb'}
